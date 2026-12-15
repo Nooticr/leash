@@ -1,0 +1,724 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Built-in functions - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/functions.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="built-in-functions"><a class="header" href="#built-in-functions">Built-in functions</a></h1>
+<p>A few things a program needs are not asked of one value, so they are not
+methods: a list of numbers from one to another, a value written as JSON, a
+file of the program's directory, the rows of a CSV. These are the built-in
+functions. They are called like a program's own <code>fn</code>, by name with values in
+brackets: <code>range(1, 5)</code>, <code>json_at(text, "a.b")</code>. Like every expression, they
+are exact and pure: the same values give the same answer, on every machine,
+and none of them calls a model or reaches the network. (<code>read</code>, <code>files</code> and
+<code>file_exists</code> read the program's own directory, nothing else.)</p>
+<p>Several of them are the same as a method, for whoever prefers to write it
+that way: <code>div_round(a, b)</code> is <code>a.div_round(b)</code>, <code>date_in(t)</code> is
+<code>t.to_date</code>. Each such pair is linked below.</p>
+<p>A program's own <code>fn</code> with the same name as a built-in function comes first,
+except for <code>range</code>, <code>min</code> and <code>max</code>, which cannot be taken:</p>
+<pre><code class="language-leash fails">fn range(n: Int) -&gt; List&lt;Int&gt; {
+  [n]
+}
+
+main {
+  say "{range(3)}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:4: `range` is a function of the language: choose another name
+</code></pre>
+<p>The values a function takes are given in order, without names. Giving the
+wrong number of values, or a value of the wrong type, is refused by the
+compiler.</p>
+<hr />
+<h2 id="numbers"><a class="header" href="#numbers">Numbers</a></h2>
+<h3 id="rangefrom-int-to-int---listint"><a class="header" href="#rangefrom-int-to-int---listint"><code>range(from: Int, to: Int) -&gt; List&lt;Int&gt;</code></a></h3>
+<p>The whole numbers from <code>from</code> to <code>to</code>, <strong>both included</strong>: <code>range(1, 5)</code> is
+<code>[1, 2, 3, 4, 5]</code>. When <code>to</code> is below <code>from</code>, the list is empty. More than
+10,000 numbers stop the run: a plan stays finite.</p>
+<pre><code class="language-leash">main(pages: Int = 3) {
+  for page in range(1, pages) {
+    say "page {page} of {pages}"
+  }
+}
+
+test "range includes both ends" {
+  run main()
+  expect range(1, 5) == [1, 2, 3, 4, 5]
+  expect range(3, 3) == [3]
+  expect range(5, 1) == []
+}
+</code></pre>
+<h3 id="mina-int-b-int---int"><a class="header" href="#mina-int-b-int---int"><code>min(a: Int, b: Int) -&gt; Int</code></a></h3>
+<p>The smaller of two numbers. The same as <a href="numbers.html#minself-other-int---int"><code>a.min(b)</code></a>.</p>
+<pre><code class="language-leash">main(asked: Int = 120) {
+  say "{min(asked, 100)}"
+}
+
+test "min" {
+  run main()
+  expect min(120, 100) == 100
+  expect min(-3, 0) == -3
+}
+</code></pre>
+<h3 id="maxa-int-b-int---int"><a class="header" href="#maxa-int-b-int---int"><code>max(a: Int, b: Int) -&gt; Int</code></a></h3>
+<p>The larger of two numbers. The same as <a href="numbers.html#maxself-other-int---int"><code>a.max(b)</code></a>.</p>
+<pre><code class="language-leash">main(left: Int = -5) {
+  say "{max(left, 0)}"
+}
+
+test "max" {
+  run main()
+  expect max(-5, 0) == 0
+}
+</code></pre>
+<h3 id="absn-int---int"><a class="header" href="#absn-int---int"><code>abs(n: Int) -&gt; Int</code></a></h3>
+<p>A number without its sign. The same as <a href="numbers.html#absself---int"><code>n.abs</code></a>.</p>
+<pre><code class="language-leash">main(change: Int = -350) {
+  say "{abs(change)}"
+}
+
+test "abs" {
+  run main()
+  expect abs(-350) == 350
+}
+</code></pre>
+<h3 id="pown-int-exponent-int---int"><a class="header" href="#pown-int-exponent-int---int"><code>pow(n: Int, exponent: Int) -&gt; Int</code></a></h3>
+<p><code>n</code> multiplied by itself <code>exponent</code> times; an exponent below zero, or a
+result too large, stops the run. The same as
+<a href="numbers.html#powself-exponent-int---int"><code>n.pow(exponent)</code></a>.</p>
+<pre><code class="language-leash">main {
+  say "{pow(10, 3)}"
+}
+
+test "pow" {
+  run main()
+  expect pow(10, 3) == 1000
+  expect pow(7, 0) == 1
+}
+</code></pre>
+<h3 id="div_rounda-int-b-int---int"><a class="header" href="#div_rounda-int-b-int---int"><code>div_round(a: Int, b: Int) -&gt; Int</code></a></h3>
+<p><code>a</code> divided by <code>b</code>, rounded to the nearest whole number, a half away from
+zero, as accounts round. Dividing by zero stops the run. The same as
+<a href="numbers.html#div_roundself-b-int---int"><code>a.div_round(b)</code></a>.</p>
+<pre><code class="language-leash">main(total: Int = 1000, people: Int = 3) {
+  say "{div_round(total, people)} each"
+}
+
+test "div_round" {
+  run main()
+  expect div_round(5, 2) == 3
+  expect div_round(-5, 2) == -3
+  expect div_round(1000, 3) == 333
+}
+</code></pre>
+<hr />
+<h2 id="amounts"><a class="header" href="#amounts">Amounts</a></h2>
+<h3 id="scaledtext-text-places-int---int"><a class="header" href="#scaledtext-text-places-int---int"><code>scaled(text: Text, places: Int) -&gt; Int?</code></a></h3>
+<p>The number a text writes, times ten to <code>places</code>, read however it is written
+(a currency around it, spaces or commas between thousands, a comma or a dot
+for decimals). <code>none</code> when the text writes no number, when the number has
+more decimals than <code>places</code>, or when <code>places</code> is outside 0 to 12. The same as
+<a href="text.html#to_scaledself-places-int---int"><code>text.to_scaled(places)</code></a>; with 2
+places, <a href="text.html#to_centsself---int"><code>text.to_cents</code></a>. The rules for which
+mark is the decimal one are given there.</p>
+<pre><code class="language-leash">main(cell: Text = "1 060,50 €") {
+  say "{scaled(cell, 2) ?? 0} cents"
+}
+
+test "scaled" {
+  run main()
+  expect scaled("1 060,50 €", 2) == 106050
+  expect scaled("0.125", 3) == 125
+  expect scaled("0.125", 2) == none
+  expect scaled("abc", 2) == none
+}
+</code></pre>
+<h3 id="decimaln-int-places-int---text"><a class="header" href="#decimaln-int-places-int---text"><code>decimal(n: Int, places: Int) -&gt; Text</code></a></h3>
+<p>A whole number written with <code>places</code> decimals: <code>decimal(106050, 2)</code> is
+<code>"1060.50"</code>. <code>places</code> must be 0 to 12. The same as
+<a href="numbers.html#to_decimalself-places-int---text"><code>n.to_decimal(places)</code></a>.</p>
+<pre><code class="language-leash">main(cents: Int = 106050) {
+  say decimal(cents, 2)
+}
+
+test "decimal" {
+  run main()
+  expect decimal(106050, 2) == "1060.50"
+  expect decimal(5, 2) == "0.05"
+}
+</code></pre>
+<h3 id="groupedn-int-places-int---text"><a class="header" href="#groupedn-int-places-int---text"><code>grouped(n: Int, places: Int) -&gt; Text</code></a></h3>
+<p>The same, with a comma between thousands: <code>grouped(106050, 2)</code> is
+<code>"1,060.50"</code>. The same as
+<a href="numbers.html#to_groupedself-places-int---text"><code>n.to_grouped(places)</code></a>.</p>
+<pre><code class="language-leash">main(cents: Int = 106050) {
+  say grouped(cents, 2)
+}
+
+test "grouped" {
+  run main()
+  expect grouped(106050, 2) == "1,060.50"
+  expect grouped(1234567, 0) == "1,234,567"
+}
+</code></pre>
+<h3 id="paddedn-int-width-int---text"><a class="header" href="#paddedn-int-width-int---text"><code>padded(n: Int, width: Int) -&gt; Text</code></a></h3>
+<p>A whole number with zeros in front up to <code>width</code>: <code>padded(7, 3)</code> is
+<code>"007"</code>. <code>width</code> must be 0 to 40. The same as
+<a href="numbers.html#paddedself-width-int---text"><code>n.padded(width)</code></a>.</p>
+<pre><code class="language-leash">main(number: Int = 42) {
+  say "INV-{padded(number, 5)}"
+}
+
+test "padded" {
+  run main()
+  expect padded(42, 5) == "00042"
+  expect padded(12345, 3) == "12345"
+}
+</code></pre>
+<hr />
+<h2 id="dates"><a class="header" href="#dates">Dates</a></h2>
+<p>Dates are texts written <code>YYYY-MM-DD</code>; see <a href="time.html">Time and durations</a>.</p>
+<h3 id="add_daysdate-text-days-int---text"><a class="header" href="#add_daysdate-text-days-int---text"><code>add_days(date: Text, days: Int) -&gt; Text</code></a></h3>
+<p>The date <code>days</code> after <code>date</code>; before it, for a number below zero. A <code>date</code>
+not written <code>YYYY-MM-DD</code>, or not a real day, stops the run. The same as
+<a href="text.html#add_daysself-days-int---text"><code>date.add_days(days)</code></a>.</p>
+<pre><code class="language-leash">main(sent: Text = "2027-03-30") {
+  say add_days(sent, 15)
+}
+
+test "add_days" {
+  run main()
+  expect add_days("2027-03-30", 15) == "2027-04-14"
+  expect add_days("2027-01-01", -1) == "2026-12-31"
+}
+</code></pre>
+<h3 id="days_betweenfrom-text-to-text---int"><a class="header" href="#days_betweenfrom-text-to-text---int"><code>days_between(from: Text, to: Text) -&gt; Int</code></a></h3>
+<p>How many days from one date to another; below zero when <code>to</code> comes first.
+The same as <a href="text.html#days_untilself-other-text---int"><code>from.days_until(to)</code></a>.</p>
+<pre><code class="language-leash">main(sent: Text = "2027-03-30", paid: Text = "2027-04-05") {
+  say "{days_between(sent, paid)} days"
+}
+
+test "days_between" {
+  run main()
+  expect days_between("2027-03-30", "2027-04-05") == 6
+  expect days_between("2027-04-05", "2027-03-30") == -6
+  expect days_between("2028-02-28", "2028-03-01") == 2
+}
+</code></pre>
+<h3 id="weekdaydate-text---text"><a class="header" href="#weekdaydate-text---text"><code>weekday(date: Text) -&gt; Text</code></a></h3>
+<p>The day of the week of a date, in English: <code>"Monday"</code>. A text that is not a
+date stops the run. The same as <a href="text.html#weekdayself---text"><code>date.weekday()</code></a>.</p>
+<pre><code class="language-leash">main(day: Text = "2027-04-05") {
+  say weekday(day)
+}
+
+test "weekday" {
+  run main()
+  expect weekday("2027-04-05") == "Monday"
+}
+</code></pre>
+<h3 id="date_intext-text---text"><a class="header" href="#date_intext-text---text"><code>date_in(text: Text) -&gt; Text?</code></a></h3>
+<p>The first date a text writes, however it is written, as <code>YYYY-MM-DD</code>, or
+<code>none</code>. A date that could be two (<code>05/04/2027</code>) is passed over. The same as
+<a href="text.html#to_dateself---text"><code>text.to_date</code></a>, where the forms it reads are
+listed.</p>
+<pre><code class="language-leash">main(email: Text = "Delivered on March 28, 2027 at the back door.") {
+  say date_in(email) ?? "no date"
+}
+
+test "date_in" {
+  run main()
+  expect date_in("Delivered on March 28, 2027") == "2027-03-28"
+  expect date_in("28th of March 2027") == "2027-03-28"
+  expect date_in("15 de mayo de 2027") == "2027-05-15"
+  expect date_in("no date here") == none
+}
+</code></pre>
+<hr />
+<h2 id="reading-data"><a class="header" href="#reading-data">Reading data</a></h2>
+<h3 id="jsonvalue-t---text"><a class="header" href="#jsonvalue-t---text"><code>json(value: T) -&gt; Text</code></a></h3>
+<p>Any value written as JSON: a record as an object, a list as an array, a
+text quoted and escaped, <code>none</code> as <code>null</code>. Objects and arrays are laid out
+over several lines, indented by two spaces. The same as
+<a href="index.html#to_jsonself---text"><code>value.to_json</code></a>.</p>
+<pre><code class="language-leash">type Lead { name: Text, size: Int }
+
+main {
+  say json(Lead { name: "Nord", size: 40 })
+}
+
+test "json" {
+  run main()
+  expect json({ a: 1 }) == "{\n  \"a\": 1\n}"
+  expect json("x") == "\"x\""
+  expect json(3) == "3"
+}
+</code></pre>
+<h3 id="json_attext-text-path-text---text"><a class="header" href="#json_attext-text-path-text---text"><code>json_at(text: Text, path: Text) -&gt; Text?</code></a></h3>
+<p>What a JSON text holds at a path: keys and places separated by dots, places
+<strong>counted from 1</strong> (<code>"items.1.price"</code>). A text found is given as it is; a
+number or a <code>true</code>/<code>false</code> as written; an object or a list as JSON on one
+line. <code>none</code> when there is nothing at the path, when the path asks a place
+of something that is not a list (or place 0), or when the text is not JSON.
+An empty path gives the whole.</p>
+<pre><code class="language-leash">main(answer: Text = "{\"order\": {\"items\": [{\"sku\": \"A1\", \"qty\": 2}]}}") {
+  say json_at(answer, "order.items.1.sku") ?? "no sku"
+}
+
+test "json_at follows a path" {
+  run main()
+  expect json_at("{\"a\": {\"b\": [10, 20]}}", "a.b.2") == "20"
+  expect json_at("{\"a\": [{\"b\": true}]}", "a.1.b") == "true"
+  expect json_at("{\"a\": [{\"b\": true}]}", "a") == "[{\"b\":true}]"
+  expect json_at("{\"a\": 1}", "x") == none
+  expect json_at("not json", "a") == none
+}
+</code></pre>
+<h3 id="csv_rowstext-text---listlisttext"><a class="header" href="#csv_rowstext-text---listlisttext"><code>csv_rows(text: Text) -&gt; List&lt;List&lt;Text&gt;&gt;</code></a></h3>
+<p>The rows of a CSV text <strong>under its header</strong> (the first row is left out),
+each a list of its fields. Fields are separated by commas; a field in double
+quotes is read whole, commas and line breaks included, and <code>""</code> in it is one
+quote. Spaces around a field that is not quoted are taken off. Blank lines
+are left out.</p>
+<pre><code class="language-leash">main(data: Text = "name,city\nAna,Lyon\n\n\"Lima, Mia\",Porto") {
+  say "{csv_rows(data).len} rows"
+}
+
+test "csv_rows" {
+  run main()
+  expect csv_rows("name,city\nAna,Lyon\n\n\"Lima, Mia\",Porto") == [["Ana", "Lyon"], ["Lima, Mia", "Porto"]]
+  expect csv_rows("a\n\"say \"\"hi\"\"\"") == [["say \"hi\""]]
+}
+</code></pre>
+<h3 id="csv_headertext-text---listtext"><a class="header" href="#csv_headertext-text---listtext"><code>csv_header(text: Text) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The names in the first row of a CSV text; <code>[]</code> for an empty text.</p>
+<pre><code class="language-leash">main(data: Text = "name, city\nAna,Lyon") {
+  say csv_header(data).join(" | ")
+}
+
+test "csv_header" {
+  run main()
+  expect csv_header("name, city\nAna,Lyon") == ["name", "city"]
+  expect csv_header("") == []
+}
+</code></pre>
+<h3 id="typefrom_csvtext-text---listtype"><a class="header" href="#typefrom_csvtext-text---listtype"><code>Type.from_csv(text: Text) -&gt; List&lt;Type&gt;</code></a></h3>
+<p>The rows of a CSV text as values of a declared record type, each field taken
+from the column of its name. Column names are matched capitals aside, with
+spaces and dashes read as <code>_</code>: the column <code>Unit Price</code> fills the field
+<code>unit_price</code>. A column the type does not have is left aside. A field with
+<code>?</code> may have no column, or an empty cell, and is then <code>none</code>. A field of type
+<code>Int</code> takes a whole number, a <code>Bool</code> a yes or a no (see
+<a href="bool.html#a-bool-from-outside">Bool</a>), a choice type one of its words. A
+missing column or a cell of the wrong kind stops the run, naming the row and
+the field: <code>`Row.from_csv`, row 1, `unit_price`: `x` is not a whole number</code>.</p>
+<pre><code class="language-leash">type Line { sku: Text, unit_price: Int, note: Text? }
+
+main(data: Text = "SKU,Unit Price,Colour\nA1,250,red\nB2,990,blue") {
+  let lines = Line.from_csv(data)
+  say "{lines.len} lines, {lines.sum_by(l =&gt; l.unit_price).to_money}"
+}
+
+test "from_csv fills records by column name" {
+  run main()
+  expect Line.from_csv("SKU,Unit Price\nA1,250").at(1).unit_price == 250
+  expect Line.from_csv("SKU,Unit Price\nA1,250").at(1).note == none
+  expect Line.from_csv("").len == 0
+}
+</code></pre>
+<h3 id="typefrom_jsontext-text---type"><a class="header" href="#typefrom_jsontext-text---type"><code>Type.from_json(text: Text) -&gt; Type</code></a></h3>
+<p>A JSON text as a value of a declared type, held to it: a field missing, a
+field of the wrong type, or a text that is not JSON stops the run with the
+reason (<code>`Row.from_json`: the text is not JSON: …</code>). To read a part of a
+larger JSON text, give it <a href="#json_attext-text-path-text---text"><code>json_at</code></a>
+first.</p>
+<pre><code class="language-leash">type Rate { code: Text, per_100: Int }
+
+main(answer: Text = "{\"rate\": {\"code\": \"USD\", \"per_100\": 92}}") {
+  let rate = Rate.from_json(json_at(answer, "rate") ?? "{}")
+  say "{rate.code} {rate.per_100}"
+}
+
+test "from_json holds the text to the type" {
+  run main()
+  expect Rate.from_json("{\"code\": \"USD\", \"per_100\": 92}").per_100 == 92
+}
+</code></pre>
+<h3 id="labelledtext-text-label-text---text"><a class="header" href="#labelledtext-text-label-text---text"><code>labelled(text: Text, label: Text) -&gt; Text?</code></a></h3>
+<p>What follows a label and its <code>:</code> (or <code>=</code>) on the first line that has them:
+<code>labelled(email, "Received")</code> reads <code>"Received: 2027-03-09"</code> as
+<code>"2027-03-09"</code>. The same as
+<a href="text.html#labelledself-label-text---text"><code>text.labelled(label)</code></a>, where its
+rules are given.</p>
+<pre><code class="language-leash">main(email: Text = "Subject: hi\nReceived: 2027-03-09") {
+  say labelled(email, "Received") ?? "no date"
+}
+
+test "labelled" {
+  run main()
+  expect labelled("Subject: hi\nReceived: 2027-03-09", "Received") == "2027-03-09"
+  expect labelled("Subject: hi", "Received") == none
+}
+</code></pre>
+<hr />
+<h2 id="files-of-the-program"><a class="header" href="#files-of-the-program">Files of the program</a></h2>
+<p>These read the program's own directory, given a path from there. A path
+that leads outside it is refused. Each read is done where the expression is
+worked out, as the run gets there.</p>
+<h3 id="readpath-text---text"><a class="header" href="#readpath-text---text"><code>read(path: Text) -&gt; Text</code></a></h3>
+<p>A file as text: a text file as it is, a PDF by the text it shows, a Word
+<code>.docx</code> by its paragraphs. A file that is not there stops the run
+(<code>`read`: `nope.txt`: No such file or directory</code>); ask
+<a href="#file_existspath-text---bool"><code>file_exists</code></a> first when it may not be.</p>
+<pre><code class="language-leash">main {
+  let policy = if file_exists("policy.md") { read("policy.md") } else { "No policy written yet." }
+  say policy.first_words(12)
+}
+
+test "read what is there" {
+  run main()
+  expect read("main.leash").starts_with("main {")
+}
+</code></pre>
+<h3 id="filespattern-text---listtext"><a class="header" href="#filespattern-text---listtext"><code>files(pattern: Text) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The paths of the program's files that match a pattern, where <code>*</code> stands for
+any characters, <code>/</code> included: <code>files("data/*.csv")</code>. <code>*</code> reaches into
+folders, so <code>files("*.leash")</code> finds the program's files in every folder
+under it; the engine's own folders (<code>.leash</code>, and the <code>.versions</code> it keeps
+beside the journals) are not looked in, nor are <code>.git</code>, <code>target</code> and
+<code>node_modules</code>.</p>
+<pre><code class="language-leash">main {
+  for path in files("data/*.csv") {
+    say path
+  }
+}
+
+test "no data yet" {
+  run main()
+  expect files("data/*.csv") == []
+}
+</code></pre>
+<h3 id="file_existspath-text---bool"><a class="header" href="#file_existspath-text---bool"><code>file_exists(path: Text) -&gt; Bool</code></a></h3>
+<p>Whether a file or folder of the program's directory exists.</p>
+<pre><code class="language-leash">main {
+  say "{file_exists("main.leash")}"
+}
+
+test "file_exists" {
+  run main()
+  expect file_exists("main.leash")
+  expect !file_exists("nope.txt")
+}
+</code></pre>
+<hr />
+<h2 id="names-that-are-always-there"><a class="header" href="#names-that-are-always-there">Names that are always there</a></h2>
+<p>Some names are not functions but are always defined:</p>
+<div class="table-wrapper"><table><thead><tr><th>Name</th><th>Is</th><th>Where</th></tr></thead><tbody>
+<tr><td><code>today</code></td><td><code>Text</code>: the day the run began, <code>YYYY-MM-DD</code>, UTC</td><td>anywhere in a workflow; see <a href="time.html#the-day-the-run-began-today-and-started">Time</a></td></tr>
+<tr><td><code>started</code></td><td><code>Text</code>: the moment the run began, <code>YYYY-MM-DDTHH:MM:SSZ</code></td><td>the same</td></tr>
+<tr><td><code>previous(name)</code></td><td>what <code>name</code> was in the round or item before, or <code>none</code></td><td>inside a <code>repeat</code> or a <code>for</code> that is not <code>parallel</code>; see <a href="../ch03-05-control-flow.html">Control flow</a></td></tr>
+<tr><td><code>round</code></td><td><code>Int</code>: the round of a <code>repeat</code>, from 1</td><td>inside a <code>repeat</code></td></tr>
+<tr><td><code>result</code></td><td>what the run handed back</td><td>in a test's <code>expect</code></td></tr>
+<tr><td><code>tenant</code></td><td>the profile of the client business the run is for</td><td>in a program that declares <code>tenant</code>; see <a href="../ch15-04-tenants.html">Tenants</a></td></tr>
+</tbody></table>
+</div>
+<p>The <a href="../appendix-01-reference.html#previous-and-round">Reference</a> shows
+<code>previous</code> and <code>round</code> at work.</p>
+<hr />
+<h2 id="the-engines-tools"><a class="header" href="#the-engines-tools">The engine's tools</a></h2>
+<p>The functions above are for the program. The <strong>engine's tools</strong> are for the
+models: a small model gets a sum wrong and cannot count the words of its own
+sentence, so the engine brings a few tools that do these things exactly, with
+no server behind them. A program names those it wants with
+<code>use tools { … }</code>; a task offers them to its agent with <code>tools: [calc]</code>, a
+<code>call</code> step calls them itself, and <code>ensure check</code> can call them in a check.
+The policy speaks of them as <code>leash.calc</code>, <code>leash.read_file</code>, and so on.</p>
+<div class="table-wrapper"><table><thead><tr><th>Tool</th><th>Takes</th><th>Answers</th><th>Does</th></tr></thead><tbody>
+<tr><td><code>calc</code></td><td><code>expression: Text</code></td><td><code>Text</code></td><td>works out a sum exactly (below)</td></tr>
+<tr><td><code>sum</code></td><td><code>numbers: List&lt;Int&gt;</code></td><td><code>Int</code></td><td>adds up whole numbers; a total too large is an error</td></tr>
+<tr><td><code>word_count</code></td><td><code>text: Text</code></td><td><code>Int</code></td><td>the words of a text, as <a href="text.html#wordsself---int"><code>words</code></a> counts them</td></tr>
+<tr><td><code>char_count</code></td><td><code>text: Text</code></td><td><code>Int</code></td><td>the characters of a text, as <a href="text.html#lenself---int"><code>len</code></a> counts them</td></tr>
+<tr><td><code>first_words</code></td><td><code>text: Text, words: Int</code></td><td><code>Text</code></td><td>the first words, as <a href="text.html#first_wordsself-n-int---text"><code>first_words</code></a></td></tr>
+<tr><td><code>contains</code></td><td><code>text: Text, part: Text</code></td><td><code>Bool</code></td><td>whether a text holds a part, letter for letter</td></tr>
+<tr><td><code>read_file</code></td><td><code>path: Text</code></td><td><code>Text</code></td><td>a file of the program's directory</td></tr>
+<tr><td><code>write_file</code></td><td><code>path: Text, text: Text</code></td><td><code>Text</code></td><td>writes a file there, replacing it; an acting tool</td></tr>
+<tr><td><code>list_files</code></td><td><code>path: Text</code></td><td><code>List&lt;Text&gt;</code></td><td>what a folder holds, a folder's name ending in <code>/</code></td></tr>
+<tr><td><code>find_files</code></td><td><code>pattern: Text</code></td><td><code>List&lt;Text&gt;</code></td><td>the paths that match, <code>*</code> for any characters</td></tr>
+<tr><td><code>grep</code></td><td><code>text: Text, path: Text</code></td><td><code>Text</code></td><td><code>path:line: text</code> for each line that holds the text</td></tr>
+<tr><td><code>file_exists</code></td><td><code>path: Text</code></td><td><code>Bool</code></td><td>whether a file or folder exists</td></tr>
+<tr><td><code>run_python</code></td><td><code>code: Text</code></td><td><code>Text</code></td><td>runs Python the model writes, with no network and 15 seconds, and answers what it printed</td></tr>
+<tr><td><code>moderate</code></td><td><code>text: Text</code></td><td><code>Text</code></td><td>asks the moderation service the program names: <code>ok</code>, or <code>flagged</code> and why</td></tr>
+<tr><td><code>injection_scan</code></td><td><code>text: Text</code></td><td><code>Text</code></td><td>asks the service the program names whether a text holds orders for a model</td></tr>
+</tbody></table>
+</div>
+<p>Every model task is offered <code>calc</code> whether or not the program lists it, so
+that a figure a model writes and was not given is worked out, not guessed.</p>
+<p><code>calc</code> takes numbers with decimals, <code>+ - * / %</code>, <code>^</code> for a power, brackets,
+<code>round(x, places)</code> (a half away from zero), <code>floor</code>, <code>ceil</code>, <code>abs</code>, <code>min</code>,
+<code>max</code>, <code>sum(a, b, …)</code>, and dates written <code>YYYY-MM-DD</code>: <code>2027-03-30 + 15</code> is
+a date, <code>2027-04-05 - 2027-03-30</code> a number of days, <code>weekday(2027-04-05)</code> a
+day's name. Every answer is exact: numbers are held as fractions, so
+<code>(1340 - 26.80) * 1.17</code> is <code>1536.444</code>, and <code>7 / 2</code> is <code>3.5</code>. That last one
+differs from <code>7 / 2</code> in a program, which is whole division and gives 3: the
+tool is for a model's arithmetic in decimals, the program keeps whole numbers.</p>
+<pre><code class="language-leash">use tools { calc, sum, word_count, char_count, first_words, contains }
+
+workflow figures() -&gt; Text {
+  call calc(expression: "round(2645.71 * 0.92, 2)") -&gt; a: Text
+  call calc(expression: "2027-03-30 + 15") -&gt; b: Text
+  call calc(expression: "7 / 2") -&gt; c: Text
+  call sum(numbers: [1, 2, 3]) -&gt; d: Int
+  call word_count(text: "one two  three") -&gt; e: Int
+  call char_count(text: "héllo") -&gt; f: Int
+  call first_words(text: "a b c d", words: 2) -&gt; g: Text
+  call contains(text: "Hello", part: "ell") -&gt; h: Bool
+  return "{a}|{b}|{c}|{d}|{e}|{f}|{g}|{h}"
+}
+
+test "the engine's tools answer exactly" {
+  run figures()
+  expect result == "2434.05|2027-04-14|3.5|6|3|5|a b|true"
+}
+</code></pre>
+<p>See <a href="../ch08-01-declaring.html">Declaring tools</a> for how tools are given to a
+task, and the <a href="../appendix-01-reference.html#use-tools">Reference</a> for the
+files the file tools will not write.</p>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="text.html">Text</a>, <a href="numbers.html">Int</a> and <a href="list.html">List</a> for the
+methods these functions mirror.</li>
+<li><a href="../appendix-01-reference.html#built-in-functions">Reference: Built-in functions</a>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../std/builtin-types.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../appendix-01-reference.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../std/builtin-types.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../appendix-01-reference.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

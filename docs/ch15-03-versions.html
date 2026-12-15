@@ -1,0 +1,532 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Versions and migration - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch15-03-versions.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="versions-and-migration"><a class="header" href="#versions-and-migration">Versions and migration</a></h1>
+<p>A run can wait for days: for a person, for a <code>wait 90d</code>, for a signal. In
+that time you will change the program and deploy it again. Two things must
+not happen then. A parked run must not wake up in a program whose steps
+have moved under it, reading an answer at an address that now means
+something else. And you must not be stuck with every old run on old code
+forever, when the change you made does not concern them.</p>
+<p>Leash handles the first by keeping, beside the journals, the exact version
+of the program each run began on: <strong>a run finishes on its own version</strong>. It
+handles the second by <strong>migration</strong>: a parked run can be carried to the new
+version when the compiler proves the move is safe, by a person, or by
+itself when the program's policy says so.</p>
+<h2 id="every-run-keeps-its-version"><a class="header" href="#every-run-keeps-its-version">Every run keeps its version</a></h2>
+<p><em>Listing 15-5: a refund that waits ninety days for the parcel (refunds/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+workflow refund(order: Text) -&gt; Text {
+  access { run: [support, owner]  decide: [owner] }
+
+  ask owner -&gt; approve_refund: Approval { label: "Refund this order?"  show: order }
+  wait 90d
+  ask owner -&gt; parcel_back: Approval { label: "Did the parcel come back?"  show: order }
+  return "refund of {order} closed"
+}
+</code></pre>
+<p>Begin two runs. The first is approved and parks on the <code>wait</code>; the second
+parks on the first question:</p>
+<pre><code class="language-bash">leash run . refund order=A-17 --as support --journal runs/a17.jsonl
+leash answer runs/a17.jsonl 1.1 approve --as owner
+leash run . --journal runs/a17.jsonl
+</code></pre>
+<pre><code class="language-text">-- resuming: 4 event(s) already in the journal
+#5    1.1           approve_refund   ask.done            
+#6    1.2           wait             wait.started        for 90d
+-- waiting: a `wait` until 2027-03-14 19:41 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal runs/a17.jsonl`
+</code></pre>
+<pre><code class="language-bash">leash run . refund order=B-2 --as support --journal runs/b2.jsonl
+leash versions . --runs runs
+</code></pre>
+<pre><code class="language-text">c55b8ec8dd3b  2 live, 0 ended  kept 2026-12-14 19:41 UTC  newest: new runs begin here
+    a17
+    b2
+</code></pre>
+<p>When a run is played for the first time on a version of the program, the
+engine copies that version into <code>runs/.versions/&lt;plan&gt;/</code>: the <code>.leash</code>
+files, the texts they import, the folders of their skills, the <code>tools.lock</code>
+and <code>models.lock</code>, each with a checksum. A version is named by its plan, the
+hash of its words, so all the runs of one version share one copy. The data
+the program works on (the files its tools read and write) is not copied.
+<code>leash versions</code> lists the versions kept, newest first, with the runs on
+each.</p>
+<p>Now edit the program. The second question gets new words:</p>
+<pre><code class="language-leash fragment">  ask owner -&gt; parcel_back: Approval { label: "Has the parcel come back to the warehouse?"  show: order }
+</code></pre>
+<p>The runs do not change. <code>leash status</code> on the first says where it stands:</p>
+<pre><code class="language-text">plan c55b8ec8dd3b   run: waiting   6 event(s)
+version: an earlier one (the program is now 12215760ba72): the run finishes on it; `leash migrate . runs/a17.jsonl` moves it if what it waits for is in the new one
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● refund  running
+1.1              ✓ approve_refund  done
+</code></pre>
+<p><code>leash run</code>, <code>leash serve</code>, <code>leash cancel</code>, <code>leash audit</code>, <code>leash status</code>
+and <code>leash fork</code> all read a run's own version, whatever the program is now.
+A parked run resumes on it, hooks included; a stopped run is wound up on it;
+an audit is made against it. <strong>New runs</strong> begin on the newest version: the
+program as it is when the command or the server starts. Only the newest
+version fires its schedules, listens to its signals and serves its exposed
+paths.</p>
+<h2 id="moving-a-run-what-the-compiler-proves"><a class="header" href="#moving-a-run-what-the-compiler-proves">Moving a run: what the compiler proves</a></h2>
+<p>Keeping every run on its old version is always safe, but it means a
+waiting run will ask the old question in the old words, and a bug you fixed
+stays in it. <code>leash migrate</code> carries one parked run to the program as it is
+now, when it can be done without changing anything the run has already
+lived through.</p>
+<p>The conditions, which the compiler checks step by step against the version
+the run is on:</p>
+<ol>
+<li><strong>What was played is the same.</strong> Every step the run has played is still
+in the program, at the same address, written the same way, fed the same
+values and inside the same blocks: a loop that has begun, the branch an
+<code>if</code> took, a workflow <code>ensure</code> that passed, the type of an output, the
+settings and hooks of every workflow it has entered, and everything
+declared outside workflows (agents, tools, types). Everything not reached
+yet is free to change.</li>
+<li><strong>What it waits for is there, and compatible.</strong> At the same address, the
+same kind of step. For a question: the same role, the same name for the
+answer, the same kind of answer and, for a value, the same type down to
+its fields. For a <code>wait</code>: nothing more; its moment is on record and
+stays.</li>
+<li><strong>Whoever asks may.</strong> With <code>--as</code>, the rule for stopping a run applies:
+whoever began it, a role that may run the workflow, or one that decides
+in it.</li>
+<li><strong>Nobody is playing it.</strong> A run being played is refused; it is moved
+when it waits.</li>
+</ol>
+<p>Both runs pass after the first edit, since neither has reached the question
+whose words changed. Now make a second edit, to the question the first run
+has already answered:</p>
+<pre><code class="language-leash fragment">  ask owner -&gt; approve_refund: Approval { label: "Refund this order in full?"  show: order }
+</code></pre>
+<p><code>--dry-run yes</code> asks without moving anything:</p>
+<pre><code class="language-bash">leash migrate . runs/a17.jsonl --as owner --dry-run yes
+</code></pre>
+<pre><code class="language-text">this run cannot be carried over:
+  `approve_refund` (1.1) was played, and has changed since
+It finishes on the version it began on.
+</code></pre>
+<pre><code class="language-bash">leash migrate . runs/b2.jsonl --as owner --dry-run yes
+</code></pre>
+<pre><code class="language-text">it can be carried over: 0 step(s) already played are kept as they are, and everything it waits for is in the new program
+</code></pre>
+<p>The owner said yes to "Refund this order?", not to "Refund this order in
+full?". Moving run <code>a17</code> would put on record an answer to a question that
+was never asked, so it stays. Run <code>b2</code> has not been asked yet: it can be
+asked the new question. Without <code>--dry-run</code>, the move writes one line to
+the journal, <code>run.migrated</code>, with the plan it came from and goes to, who
+moved it, and the proof. A move can be made again, to another version or
+back. A run that has ended is not moved.</p>
+<p>Over HTTP, <code>POST /runs/{id}/migrate</code> with <code>{as, dry_run}</code> does the same.</p>
+<h2 id="before-deploying-leash-versions-plan"><a class="header" href="#before-deploying-leash-versions-plan">Before deploying: <code>leash versions plan</code></a></h2>
+<p>Asking run by run does not scale. <code>leash versions plan</code> asks for every run
+not ended that is on an earlier version, and writes nothing:</p>
+<pre><code class="language-bash">leash versions plan . --runs runs
+</code></pre>
+<pre><code class="language-text">version 272daf639261 (policy: migrate waiting runs never)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from c55b8ec8dd3b): 2 step(s) compared, waiting at refund/approve_refund (1.1); left as it is by the policy (`never`); the owner can still approve it
+</code></pre>
+<p>For each run: whether it can move and, if not, the compiler's reason; then
+what the policy would do with it. <code>--json yes</code> gives the same as data.
+<code>--check yes</code> makes it a gate for a deployment pipeline: it exits with 1 if
+a run would be left on an earlier version, because the proof fails or
+because the policy (<code>never</code>) keeps it there. Here both runs would be:</p>
+<pre><code class="language-bash">leash versions plan . --runs runs --check yes
+</code></pre>
+<pre><code class="language-text">2 run(s) would finish on an earlier version
+</code></pre>
+<p>A run the policy puts to the owner (<code>ask</code>) is not counted: it is asked
+about, not left.</p>
+<h2 id="moving-by-themselves-migrate-waiting-runs"><a class="header" href="#moving-by-themselves-migrate-waiting-runs">Moving by themselves: <code>migrate waiting runs</code></a></h2>
+<p>The program says, in its <code>policy</code>, what is done with waiting runs when a new
+version is deployed:</p>
+<p><em>Listing 15-6: waiting runs move by themselves, and the owner is told (refunds/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+policy {
+  migrate waiting runs auto
+}
+
+workflow refund(order: Text) -&gt; Text {
+  access { run: [support, owner]  decide: [owner] }
+
+  ask owner -&gt; approve_refund: Approval { label: "Refund this order in full?"  show: order }
+  wait 90d
+  ask owner -&gt; parcel_back: Approval { label: "Has the parcel come back to the warehouse?"  show: order }
+  return "refund of {order} closed"
+}
+
+workflow tell_the_owner(d: VersionDeployed) -&gt; Text {
+  on signal version_deployed as owner
+  access { run: [owner] }
+  say "{d.moved} waiting run(s) moved, {d.stayed} stayed, {d.proposed} wait for you"
+  return "{d.member} runs {d.plan}"
+}
+</code></pre>
+<pre><code class="language-leash fragment">policy {
+  migrate waiting runs auto | ask | never  [for &lt;workflow&gt;, ...]
+}
+</code></pre>
+<ul>
+<li><strong><code>auto</code></strong>: every waiting run the compiler proves can go on in the new
+version is moved; the others stay on theirs.</li>
+<li><strong><code>ask</code></strong>: the same runs are proposed to the owner, and nothing moves
+until they approve.</li>
+<li><strong><code>never</code></strong>: nothing moves by itself; only <code>leash migrate</code> moves a run.
+Saying nothing is <code>never</code>, so a program written before this line existed
+behaves as it did.</li>
+<li><strong><code>for refund, intake</code></strong> limits a line to those workflows. A line that
+names a workflow beats one that names none; of several lines of one kind,
+the most cautious holds.</li>
+</ul>
+<p>The proof is the one <code>leash migrate</code> makes, and nothing weaker. A run moves
+by itself only if it waits at a question or a <code>wait</code> (a run cut short goes
+on from where it is) and only if its own version was kept. The policy line
+itself is not part of what a run is compared on, so a program can adopt it
+and move its runs in the same deployment.</p>
+<p>The plan now says what will happen:</p>
+<pre><code class="language-text">version 1fbc6fd5b2ce (policy: migrate waiting runs auto)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from c55b8ec8dd3b): 2 step(s) compared, waiting at refund/approve_refund (1.1); moved when the server starts
+</code></pre>
+<h3 id="when-runs-move"><a class="header" href="#when-runs-move">When runs move</a></h3>
+<p>There is no hot reload: deploying is starting the server on the new program.
+Runs are moved:</p>
+<ul>
+<li><strong>when <code>leash serve</code> starts</strong>, before any run is played, so a run whose
+moment has come is played on the new version;</li>
+<li><strong>every hour</strong>, for runs that have since reached a place they can be moved
+from;</li>
+<li><strong>when <code>leash versions migrate</code> is run.</strong></li>
+</ul>
+<p>Start the server on Listing 15-6:</p>
+<pre><code class="language-bash">leash serve . --port 7744 --runs runs
+</code></pre>
+<pre><code class="language-text">leash: serving 2 workflow(s) on http://127.0.0.1:7744  plan 1fbc6fd5b2ce  runs in runs  (no LEASH_TOKEN: open to anyone who can reach it)
+leash: run b2 moved to version 1fbc6fd5b2ce: 0 step(s) already played are the same, and it waits where the new program has the same step
+leash: run a17 stays on version c55b8ec8dd3b: `approve_refund` (1.1) was played, and has changed since
+leash: 1 run(s) are still on the earlier version c55b8ec8dd3b: they finish on it; new runs begin on 1fbc6fd5b2ce
+</code></pre>
+<p>A move is made under the mark that says a process plays the run, and is
+committed by one line, <code>run.migrated</code>, with <code>from</code>, <code>to</code>, <code>by</code> (<code>auto</code> or
+the person), <code>policy</code> (<code>auto</code> or <code>approved</code>) and <code>proof</code> (the steps
+compared and where the run waits). A crash before the line leaves the run on
+its version, whole; a crash in the middle of it leaves a half line that is
+cut off when the run is next played. Replay, <code>leash audit</code> and the chain of
+hashes read a moved run as any other.</p>
+<h3 id="version_deployed"><a class="header" href="#version_deployed"><code>version_deployed</code></a></h3>
+<p>A <strong>deployment</strong> is the first start on a plan other than the one the last
+start saw. The engine writes it down in <code>runs/.versions/deployments.jsonl</code>
+and says the signal <code>version_deployed</code> once for it, however often the
+server is restarted afterwards. A program that names the signal has it
+declared, with this type:</p>
+<pre><code class="language-leash fragment">type VersionDeployed {
+  member: Text, plan: Text, previous: Text, policy: Text,
+  moved: Int, stayed: Int, proposed: Int, reasons: [Text]
+}
+</code></pre>
+<p><code>moved</code> counts the runs this deployment moved, <code>stayed</code> those still on an
+earlier version, <code>proposed</code> those waiting for the owner, and <code>reasons</code> says
+why each run stayed (twenty lines at most). <code>tell_the_owner</code> in Listing 15-6
+listens to it. The run it began said:</p>
+<pre><code class="language-text">1 waiting run(s) moved, 1 stayed, 0 wait for you
+</code></pre>
+<p>In a workspace, the signal goes to the member that deployed and, over a
+transport, to every member that hears it, once.</p>
+<h3 id="ask-the-owner-approves-the-moves"><a class="header" href="#ask-the-owner-approves-the-moves"><code>ask</code>: the owner approves the moves</a></h3>
+<p>With <code>migrate waiting runs ask</code>, and one more edit to the second question,
+the plan proposes instead of moving:</p>
+<pre><code class="language-text">version 247dcc844158 (policy: migrate waiting runs ask)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from 1fbc6fd5b2ce): 2 step(s) compared, waiting at refund/approve_refund (1.1); proposed to the owner (`leash versions migrate --approve yes`)
+</code></pre>
+<p><code>leash versions migrate</code> is the owner's answer:</p>
+<pre><code class="language-bash">leash versions migrate . --runs runs --dry-run yes
+</code></pre>
+<pre><code class="language-text">can move, waits for the owner (ask policy): b2 (refund): --approve yes, or --run b2
+stays on version c55b8ec8dd3b: a17 (refund): `approve_refund` (1.1) was played, and has changed since
+</code></pre>
+<pre><code class="language-bash">leash versions migrate . --runs runs --run b2 --as owner
+</code></pre>
+<pre><code class="language-text">moved b2: 0 step(s) already played are kept as they are, and everything it waits for is in the new program
+</code></pre>
+<p><code>--approve yes</code> approves every run that can move; <code>--run ID</code> one of them.
+Both work whatever the policy says: they are the owner moving the runs.</p>
+<h2 id="pruning-versions"><a class="header" href="#pruning-versions">Pruning versions</a></h2>
+<p>Versions take disk space, and the ones no run needs can go:</p>
+<pre><code class="language-bash">leash versions . --runs runs
+</code></pre>
+<pre><code class="language-text">247dcc844158  1 live, 0 ended  kept 2026-12-14 19:41 UTC  newest: new runs begin here
+    b2
+1fbc6fd5b2ce  0 live, 1 ended  kept 2026-12-14 19:41 UTC  no run under way: can be pruned with --ended yes
+c55b8ec8dd3b  1 live, 0 ended  kept 2026-12-14 19:41 UTC  runs finish here
+    a17
+</code></pre>
+<pre><code class="language-bash">leash versions prune . --runs runs --dry-run yes
+</code></pre>
+<pre><code class="language-text">kept version 247dcc844158: it is the newest version: new runs begin on it
+kept version 1fbc6fd5b2ce: 1 run(s) that ended are on it, and are read on their own version
+kept version c55b8ec8dd3b: 1 run(s) not ended are on it
+no version is unneeded
+</code></pre>
+<p>The newest version is never removed, nor one that a run not ended is on. By
+default a version that ended runs are on is kept too, since those are read,
+audited and replayed on it; <code>--ended yes</code> removes it all the same, and those
+journals are then read but no longer audited. <code>leash prune</code> and the server's
+hourly sweep do the same after the policy's <code>keep journals</code> has deleted what
+it deletes, so a version goes with its last journal.</p>
+<h2 id="in-a-deployment-pipeline"><a class="header" href="#in-a-deployment-pipeline">In a deployment pipeline</a></h2>
+<p>The pieces fit together as one routine:</p>
+<ol>
+<li><code>leash versions plan &lt;program&gt; --runs &lt;copy of the runs&gt; --check yes</code>
+in CI: no waiting run will be stranded on an earlier version.
+<code>leash deploy --check yes --runs-snapshot DIR</code> runs the same check for
+each member of a workspace (<a href="ch16-01-deploy.html">Containers and <code>deploy.toml</code></a>).</li>
+<li>Start the server on the new program. The runs the policy lets move are
+moved before anything is played; <code>/ready</code> answers 200 once that is done.</li>
+<li><code>version_deployed</code> tells whoever listens what moved and what stayed.</li>
+</ol>
+<p>The next section, <a href="ch15-04-tenants.html">Tenants</a>, keeps the runs of different
+client businesses apart on the same server.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch15-02-serving.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch15-04-tenants.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch15-02-serving.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch15-04-tenants.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,560 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Tasks - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch06-01-tasks.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="tasks"><a class="header" href="#tasks">Tasks</a></h1>
+<p>A <strong>task</strong> is the step that asks an agent for a piece of work: a goal in
+words, a result of a declared type, and the conditions that result must meet.
+It is the only step in which a model writes anything, and it is a step like
+the others: it has an address in the plan, a line on the journal for each
+attempt, and an end the audit looks for. This section builds a small customer
+desk for a pottery shop: one task sorts each message, another writes the
+reply.</p>
+<h2 id="the-shortest-task"><a class="header" href="#the-shortest-task">The shortest task</a></h2>
+<p><em>Listing 6-1: two tasks written as calls (desk/main.leash)</em></p>
+<pre><code class="language-leash">agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Kind = "refund" | "delivery" | "other"
+
+main(message: Text = "My teapot arrived cracked. Can I have my money back?") {
+  let kind: Kind = task "Is this message about a refund, a delivery, or something else? {message}"
+  let reply = task "A short, kind reply to this {kind} message: {message}"
+  say "sorted as {kind}"
+  return reply
+}
+
+test "a refund request gets a reply" {
+  run main()
+  task kind returns "refund"
+  task reply returns "We are sorry the teapot arrived cracked. We will refund you today."
+  expect done
+  expect result.contains("refund")
+}
+</code></pre>
+<p><code>task "&lt;goal&gt;"</code> asks the workflow's agent (here the only one) for the goal,
+with the values it names written in: <code>{message}</code> becomes the customer's text.
+The result is bound by the <code>let</code>, and the task is named after it: <code>kind</code> and
+<code>reply</code>. Its type is what the <code>let</code> says, <code>Kind</code>, or <code>Text</code> when it says
+nothing.</p>
+<p><code>Kind</code> is a <strong>choice type</strong>: one of three words and nothing else. The model is
+shown the three as the only shape it may hand in, and an answer that is none
+of them is refused as of the wrong type. That alone is a check, and often the
+best one: a model asked to choose among three words cannot ramble. Choice
+types are the subject of <a href="ch07-02-enums.html">Choices and <code>enum</code></a>.</p>
+<p>The <code>test</code> plays the workflow with no model: <code>task kind returns "refund"</code> is
+what the agent would hand in. Run it:</p>
+<pre><code class="language-bash">leash test desk
+</code></pre>
+<pre><code class="language-text">ok    a refund request gets a reply  (13 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/reply
+      nothing computed reads what `reply` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<p>The test passed, and <code>leash test</code> then said something uncomfortable: <code>reply</code>
+is held to nothing. A short task is held to its type and to having something
+in it, and the engine refuses a result that only says the task back, but
+"I'm sorry, I can't help with that." would be taken, and so would a thousand
+words. A real run says the same at its end, for each text no check read. The
+short form is for starting; what makes a result trustworthy is written in
+braces.</p>
+<h2 id="a-task-written-out"><a class="header" href="#a-task-written-out">A task written out</a></h2>
+<p><em>Listing 6-2: the same desk, with its tasks written out (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Kind = "refund" | "delivery" | "other"
+
+main(message: Text = "My teapot arrived cracked. Can I have my money back?") {
+  on fail { retry 2  notify owner "A customer message was not answered"  abort }
+
+  task sort -&gt; kind: Kind {
+    goal:      "Is this message about a refund, a delivery, or something else? {message}"
+    unchecked: ok
+  }
+
+  reply: Text = task answer {
+    goal: "A short, kind reply to this {kind} message: {message}"
+    ensure reply.words &gt;= 8             else "two sentences, not a word"
+    ensure reply.words &lt;= 60            else "at most sixty words"
+    ensure reply.lower != message.lower else "a reply, not the message said back"
+  }
+
+  say "sorted as {kind}"
+  return reply
+}
+
+test "a refund request gets a reply" {
+  run main()
+  task sort returns "refund"
+  task answer returns "We are sorry the teapot arrived cracked. We will refund you today."
+  expect done
+  expect result.contains("refund")
+}
+</code></pre>
+<pre><code class="language-bash">leash test desk
+</code></pre>
+<pre><code class="language-text">ok    a refund request gets a reply  (14 events)
+1 test(s), 0 failed
+</code></pre>
+<p>No more warning. The two forms of a task written out are the same task:</p>
+<pre><code class="language-leash fragment">task &lt;name&gt; -&gt; &lt;result&gt;: &lt;type&gt; {
+  goal: "&lt;what to do, with {values}&gt;"
+  [&lt;setting&gt;: &lt;value&gt;]
+  ensure &lt;condition&gt; [else "&lt;plain words&gt;"]
+  ...
+  [on fail { ... }]
+}
+
+&lt;result&gt;: &lt;type&gt; = task &lt;name&gt; { ... }
+</code></pre>
+<ul>
+<li><code>&lt;name&gt;</code> names the task: in the plan, on the journal, in a test
+(<code>task answer returns ...</code>), in <code>leash explain</code>.</li>
+<li><code>&lt;result&gt;: &lt;type&gt;</code> names the result and says its type. The result is bound
+to <code>&lt;result&gt;</code> for the steps after the task, and the <code>ensure</code> lines read it by
+that name.</li>
+<li><code>goal:</code> is what the agent is asked, in words. <code>{name}</code> writes a value in.
+The goal may also be a value, <code>goal: brief(ticket)</code>.</li>
+<li><code>ensure</code> lines say when the result is ready. Each is a condition the engine
+checks, in order; <code>else</code> says it in plain words, for the model and for the
+person who reads why a run failed. They are the subject of the
+<a href="ch06-02-ensure.html">next section</a>.</li>
+<li><code>on fail</code> may be written on the task itself, and then comes before its
+agent's and its workflow's.</li>
+</ul>
+<p>The short form is a task written out with its name taken from the result:
+<code>let reply = task "..."</code> is <code>reply: Text = task reply { goal: "..." }</code>, and
+<code>return task "..."</code> is a task named <code>answer</code> (then <code>answer_2</code>) of the
+workflow's result type. A short task may still take braces after its goal,
+for settings and checks:</p>
+<pre><code class="language-leash fragment">let reply = task "A short reply to: {message}" {
+  ensure reply.words &lt;= 60   else "at most sixty words"
+}
+</code></pre>
+<h3 id="a-task-must-say-what-done-means"><a class="header" href="#a-task-must-say-what-done-means">A task must say what done means</a></h3>
+<p>A task written out with no <code>ensure</code> is refused, because nothing would say what
+"ready" means:</p>
+<p><em>Listing 6-3: a task with no ensure</em></p>
+<pre><code class="language-leash fails">agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+main(name: Text = "Ana") {
+  note: Text = task thanks {
+    goal: "One friendly sentence thanking {name} for an order"
+  }
+  return note
+}
+</code></pre>
+<pre><code class="language-text">main.leash:4:21: task `thanks` has no `ensure`: nothing says what "ready" means
+</code></pre>
+<p>The one exception is <code>sort</code> in Listing 6-2. Its result is a choice and holds
+no text for a check to read, so <code>unchecked: ok</code> may stand in for an <code>ensure</code>:
+the task says, in the file, that its result is free. A check that has the
+model agree with what the program already knows only costs attempts. Where
+the program knows better, it says so in a step after the task. <code>unchecked: ok</code> is accepted only for results made of choices: <code>Bool</code>, a choice type, or a
+record or list of those. On a <code>Text</code> it is refused with the same message as
+Listing 6-3.</p>
+<h2 id="typed-results"><a class="header" href="#typed-results">Typed results</a></h2>
+<p>A task's result may be any type of the program: a number, a list, a record.
+The model is shown the shape and must hand in that shape; the compiler checks
+every use of it.</p>
+<p><em>Listing 6-4: a field the result does not have</em></p>
+<pre><code class="language-leash fails">agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Order { id: Text, cents: Int }
+
+main(mail: Text = "Order A-17, 36 euros") {
+  order: Order = task read {
+    goal: "Read the order number and amount in cents from: {mail}"
+    ensure order.total &gt; 0
+  }
+  return order.id
+}
+</code></pre>
+<pre><code class="language-text">main.leash:8:18: Order has no field `total` (it has: id, cents)
+</code></pre>
+<p>And a word that is none of a choice type's words is refused where it is
+written, before anything runs:</p>
+<p><em>Listing 6-5: a misspelt choice</em></p>
+<pre><code class="language-leash fails">agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Kind = "refund" | "delivery" | "other"
+
+main(m: Text = "Refund please") {
+  kind: Kind = task sort { goal: "Is this a refund, a delivery, or other? {m}"  unchecked: ok }
+  return if kind == "refnud" { "r" } else { "q" }
+}
+</code></pre>
+<pre><code class="language-text">main.leash:7:3: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
+</code></pre>
+<h2 id="task-settings"><a class="header" href="#task-settings">Task settings</a></h2>
+<p>Besides its goal and its checks, a task takes settings that say who does it,
+what it may read and touch, and what the engine does to its result. Here
+are most of them, in a desk that totals an order, writes a line, and saves
+it as a note in a CRM:</p>
+<p><em>Listing 6-6: task settings (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+use tools { calc }
+
+agent desk  { provider: local  model: hub::text::qwen_1_5b }
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { quantity: Int, unit_cents: Int }
+
+api crm {
+  url: "https://crm.example/api"
+  tool add_note(id: Int, body: Text) -&gt; Text once post "/contacts/{id}/notes" "Add a note to a contact."
+}
+
+main(order: Order = Order { quantity: 3, unit_cents: 1800 }, customer: Int = 7) {
+  agents: [desk, clerk]
+  access { decide: [owner] }
+  on fail { retry 2  notify owner "The order of customer {customer} was not handled"  abort }
+
+  task compute -&gt; total: Int {
+    label:  "Work out the total"
+    by:     clerk
+    goal:   "The total in cents: {order.quantity} times {order.unit_cents}"
+    tools:  [calc]
+    answer: [calc]
+    ensure total == order.quantity * order.unit_cents
+  }
+
+  task line -&gt; thanks: Text {
+    system:  "Be brief."
+    goal:    "A thank-you line for an order of {order.quantity} mugs"
+    tools:   []
+    fix:     thanks.trim
+    fix:     thanks.first_words(12)
+    example: "Thank you for choosing our mugs"
+    ensure thanks.words &gt;= 4   else "a line, not a word"
+  }
+
+  task save -&gt; receipt: Text {
+    goal:     "Save this line as a note on contact {customer} with add_note: {thanks}"
+    tools:    [add_note]
+    requires: [add_note]
+    reads:    [total]
+    autonomy: ask
+    empty:    ok
+    ensure receipt.len &lt;= 200
+  }
+
+  return "{total} {thanks} {receipt}"
+}
+</code></pre>
+<p><code>use tools { calc }</code> brings in the engine's calculator, and <code>api crm</code> declares
+a tool that is a plain HTTP request; tools are the subject of
+<a href="ch08-00-tools.html">Tools</a>. The settings, in the order they appear:</p>
+<div class="table-wrapper"><table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>label: "..."</code></td><td>The name shown to people. Fixed text.</td></tr>
+<tr><td><code>by: &lt;agent&gt;</code></td><td>The agent that does this task, instead of the workflow's first. <code>by: clerk("Sud")</code> gives it inputs.</td></tr>
+<tr><td><code>tools: [a, b]</code></td><td>The tools the agent is offered for this task, and no others; <code>[]</code> for none. Without <code>tools:</code>, a task is offered <code>calc</code> alone.</td></tr>
+<tr><td><code>answer: [calc]</code></td><td>Tools whose answer may be the result: when <code>calc</code> answers a value that would pass the type and every <code>ensure</code>, it is handed in, as if the agent had. A small model that works a sum out and then loses its place is done all the same. The task's checks must then all be computed.</td></tr>
+<tr><td><code>system: "..."</code></td><td>Added to the system prompt, after the agent's and the workflows'.</td></tr>
+<tr><td><code>fix: &lt;expression&gt;</code></td><td>Applied by the engine to the result before it is checked, in turn when there are several. A fix gives a value of the same type and calls no tool. It does what trimming, cutting and lowering can do; it does not make a wrong answer right.</td></tr>
+<tr><td><code>example: &lt;value&gt;</code></td><td>One result of the right form, shown as a form and not as the answer. Small models follow one example better than a paragraph; give one that could not be the answer.</td></tr>
+<tr><td><code>requires: [t]</code></td><td>Tools the agent must have called, and been answered by, before it may hand in. The agent is not offered the hand-in until then.</td></tr>
+<tr><td><code>reads: [x]</code></td><td>More values for the agent to read. By default it reads only what its goal, its system text and its checks name.</td></tr>
+<tr><td><code>autonomy: ask</code></td><td>A person is asked before this task runs; see <a href="ch09-03-autonomy.html">Autonomy rules</a>.</td></tr>
+<tr><td><code>empty: ok</code></td><td>An empty text is a result. Otherwise a text with nothing in it is refused.</td></tr>
+</tbody></table>
+</div>
+<p>A few more settings connect a task to what outlives a run, and have their
+own sections: <code>knows:</code> (passages of a <a href="ch12-02-knowledge.html">knowledge</a>
+source), <code>remembers:</code> (what the task proposes to write to a
+<a href="ch12-01-memory.html">memory</a>), and <code>learns:</code> (what was refused before, from a
+<a href="ch06-04-learning.html">lessons</a> store). Two more are below: <code>unchecked: ok</code>
+and <code>explore</code> with <code>pick</code>. A goal may also place the list of its checks where
+it wants them, with <code>{checks}</code>. The full table is
+<a href="appendix-01-reference.html#task-settings">Task settings</a> in the reference.</p>
+<p>The compiler holds the settings to each other: a <code>requires</code> tool must be in
+<code>tools</code>, an <code>example</code> must be of the task's type, a <code>fix</code> must give the same
+type (a record's fix rebuilds the record: <code>fix: Answer { ...answer, reply: answer.reply.trim }</code>), and an <code>answer</code> task may not use <code>check</code> or <code>judge</code>.</p>
+<h2 id="explore-and-pick-several-candidates-one-kept"><a class="header" href="#explore-and-pick-several-candidates-one-kept"><code>explore</code> and <code>pick</code>: several candidates, one kept</a></h2>
+<p>Some work has no single right answer, and the first try of a model is rarely
+its best. <code>explore: N</code> has the task written N times side by side, each
+candidate told it is one of several and to take its own approach; then one
+more turn sees all the candidates and hands in the number of the one to keep,
+by the criterion <code>pick:</code> gives.</p>
+<p><em>Listing 6-7: three openers, one kept (desk/main.leash)</em></p>
+<pre><code class="language-leash">agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana", item: Text = "a teapot") {
+  task opener -&gt; line: Text {
+    goal:    "The first line of a thank-you note to {name}, who bought {item}"
+    explore: 3
+    pick:    "the warmest line that names what was bought"
+    ensure line.contains(name)   else "the line names the customer"
+    ensure line.words &gt;= 4       else "a line, not a name"
+    ensure line.words &lt;= 15      else "at most fifteen words"
+  }
+  say "{line_candidates.len} candidates"
+  return line
+}
+
+test "three openers, one kept" {
+  run main()
+  task opener when line_number == 1 returns "Thank you so much, Ana!"
+  task opener when line_number == 2 returns "Ana, your teapot is on its way, and we are so glad."
+  task opener returns "Dear Ana, thank you for choosing our teapot."
+  task opener_pick returns 3
+  expect done
+  expect result.contains("teapot")
+}
+</code></pre>
+<p>Nothing new holds this up: it is a loop over the task, a task that picks, and
+the result bound to the task's name. The plan shows it:</p>
+<pre><code class="language-text">plan e22b87681f0f
+1               main                       workflow  
+1.1[i]            opener                   task      tools=[] ensure x3
+1.2               opener_pick              task      tools=[] ensure x1
+1                 if true                    
+1                 else                       
+1.3               say                      say       
+</code></pre>
+<p>So every candidate is held to the task's own <code>ensure</code>s, with attempts of its own (a candidate that keeps failing fails the task), and the candidates are
+also a list, <code>line_candidates</code>. Each candidate is told its number,
+<code>line_number</code>, which is also how the test above answers each one differently.
+<code>explore</code> takes 2 to 8, needs <code>pick</code>, and cannot go with <code>requires</code> (each
+candidate would call the tool). It costs N tasks and one more turn. When the
+candidates should be picked by another, larger model, use <code>best of</code> instead;
+see <a href="ch06-04-learning.html">Best of N, lessons and learning</a>.</p>
+<p>Every task in this section ended with a few <code>ensure</code> lines. The
+<a href="ch06-02-ensure.html">next section</a> is about what those lines can say, and what
+happens when one does not hold.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch06-00-tasks.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch06-02-ensure.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch06-00-tasks.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch06-02-ensure.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,621 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Notes and carried work - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch12-03-notes.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="notes-and-carried-work"><a class="header" href="#notes-and-carried-work">Notes and carried work</a></h1>
+<p>A memory is about a subject: a customer, an order. Two other things outlive a
+run, and belong to the work itself rather than to anyone it serves:</p>
+<ul>
+<li>what a <strong>workflow</strong> knows about its own past runs: when it last ran, how
+many times, which stores it has already seen. These are its <em>notes</em>.</li>
+<li>work that was found but <strong>not finished</strong>, and must be neither forgotten nor
+found a second time: a repair that has to wait until tomorrow. This is
+<em>carried work</em>, kept in a <code>queue</code>.</li>
+</ul>
+<p>Both live on the board, beside the team's <a href="ch11-04-figures.html">figures</a>, and
+both are on the journal. This section builds a desk that looks after online
+stores, first with notes, then with a queue. The full desk, with a tool and a
+rule, is <a href="https://github.com/nooticr/leash/tree/main/examples/carried/"><code>examples/carried</code></a>.</p>
+<h2 id="notes"><a class="header" href="#notes">Notes</a></h2>
+<p><em>Listing 12-11: a workflow that keeps notes (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+workflow desk(found: List&lt;Text&gt; = ["north", "south"]) -&gt; Text {
+  notes {
+    last_run: Text = ""
+    runs:     Int = 0
+    seen:     List&lt;Text&gt; = []
+  }
+  say "run {runs + 1}; the last was on {last_run}; {seen.len} store(s) seen"
+  for store in found {
+    if !seen.contains(store) {
+      note seen += store
+    }
+  }
+  note last_run = "{today}"
+  note runs += 1
+  return "{runs} run(s) so far"
+}
+
+test "a first run starts from the start values" {
+  run desk(found: ["north"]) as owner
+  expect done
+  expect runs == 1
+  expect seen == ["north"]
+}
+
+test "a later run reads what the last one left" {
+  given runs = 4
+  given seen = ["north"]
+  run desk(found: ["north", "south"]) as owner
+  expect done
+  expect result == "5 run(s) so far"
+  expect seen == ["north", "south"]
+}
+</code></pre>
+<h3 id="declaring-notes"><a class="header" href="#declaring-notes">Declaring notes</a></h3>
+<p>The <code>notes</code> block is written in the workflow:</p>
+<pre><code class="language-leash fragment">notes {
+  &lt;name&gt;: &lt;type&gt; [untrusted] = &lt;start value&gt;
+  ...
+}
+</code></pre>
+<p>Each note has a name, a type (any type) and a start value: what it holds
+before any run has written it. A note is read by its name, like an input:
+<code>{runs + 1}</code>, <code>seen.contains(store)</code>. Notes belong to their workflow: no
+workflow reads another's. What workflows share goes through a figure, a
+signal or a queue.</p>
+<p>Notes belong to a workflow that <em>begins</em> runs: one started from the command
+line or a server, by a <code>schedule</code>, a signal, a <code>spawn</code>, or ready work. A
+workflow that another one <code>run</code>s is part of that run, and has no runs of its
+own to remember:</p>
+<p><em>Listing 12-12: notes in a workflow that is run by another (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+workflow step() -&gt; Text {
+  notes { runs: Int = 0 }
+  note runs += 1
+  return "x"
+}
+main() {
+  run step() -&gt; s
+  return s
+}
+</code></pre>
+<pre><code class="language-text">main.leash:8:3: `run step`: it keeps notes, which belong to the runs it begins itself: begin it with `spawn`, a schedule or a signal
+</code></pre>
+<h3 id="writing-a-note"><a class="header" href="#writing-a-note">Writing a note</a></h3>
+<pre><code class="language-leash fragment">note &lt;name&gt; = &lt;value&gt; [anyway]
+note &lt;name&gt; += &lt;value&gt;
+</code></pre>
+<ul>
+<li><code>note last_run = "{today}"</code> sets the note.</li>
+<li><code>note runs += 1</code> adds to a number; <code>note seen += store</code> appends to a list
+(an item, or a whole list).</li>
+</ul>
+<p>What is written is held to the note's type:</p>
+<p><em>Listing 12-13: a text written to a number (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+workflow desk() -&gt; Text {
+  notes { runs: Int = 0 }
+  note runs = "many"
+  return "x"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:4:8: what is written to note `runs` is a Text, where an Int is expected
+</code></pre>
+<h3 id="two-runs"><a class="header" href="#two-runs">Two runs</a></h3>
+<pre><code class="language-bash">$ leash run . desk --journal runs/r1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             desk             run.started         desk by owner  plan d51de1d7ae32…
+#2    1             desk             workflow.started    
+#3    1.1           say              said                run 1; the last was on ; 0 store(s) seen
+#4    1             desk             loop.expanded       2 x store
+#5    1[0]          desk             branch.taken        !seen.contains(store)  (then branch)
+#6    1.2[0]        note_seen[0]     note.written        seen += north -&gt; now ["north"] (version 1)
+#7    1[1]          desk             branch.taken        !seen.contains(store)  (then branch)
+#8    1.2[1]        note_seen[1]     note.written        seen += south -&gt; now ["north","south"] (version 2)
+#9    1.3           note_last_run    note.written        last_run = 2026-12-14 -&gt; now 2026-12-14 (version 1)
+#10   1.4           note_runs        note.written        runs += 1 -&gt; now 1 (version 1)
+#11   1             desk             workflow.done       
+#12   1             desk             run.done            1 run(s) so far
+-- done
+"1 run(s) so far"
+</code></pre>
+<pre><code class="language-bash">$ leash run . desk found='["east"]' --journal runs/r2.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             desk             run.started         desk by owner  plan d51de1d7ae32…
+#2    1             desk             workflow.started    
+#3    1.1           say              said                run 2; the last was on 2026-12-14; 2 store(s) seen
+#4    1             desk             loop.expanded       1 x store
+#5    1[0]          desk             branch.taken        !seen.contains(store)  (then branch)
+#6    1.2[0]        note_seen[0]     note.written        seen += east -&gt; now ["north","south","east"] (version 3)
+#7    1.3           note_last_run    note.written        last_run = 2026-12-14 -&gt; now 2026-12-14 (version 2)
+#8    1.4           note_runs        note.written        runs += 1 -&gt; now 2 (version 2)
+#9    1             desk             workflow.done       
+#10   1             desk             run.done            2 run(s) so far
+-- done
+"2 run(s) so far"
+</code></pre>
+<p>The second run began knowing what the first left: two stores seen, and the
+day. Each <code>note</code> step is one transaction on the board and one line on the
+journal (<code>note.written</code>), with the value written, what the note became and
+its version.</p>
+<h3 id="what-a-run-sees-of-its-notes"><a class="header" href="#what-a-run-sees-of-its-notes">What a run sees of its notes</a></h3>
+<p>The rules are few, and each exists so that a run is reproducible:</p>
+<ul>
+<li><strong>Read at the start, and recorded.</strong> As a run begins, it reads its
+workflow's notes, and they go on its first line with the version of each.
+That is what the run sees, from its first step to its last, except for what
+it writes itself, which it reads back: after <code>note runs += 1</code>, <code>runs</code> is
+the new value, which is why the first run returned <code>1 run(s) so far</code>. A run
+played again reads its first line, never the board: it cannot see a value
+a later run wrote.</li>
+<li><strong>Written once.</strong> A <code>note</code> step played again after a crash finds its
+answer on the board or its line on the journal, and changes nothing.</li>
+<li><strong>Two runs at once.</strong> <code>note x = v</code> writes only if the note is still at the
+version this run last read or wrote. If another run wrote it in the
+meantime, the step fails, on record, saying who wrote it and when, and
+writes nothing; begun again, the run reads what the other wrote. <code>note x = v anyway</code> writes over whatever is there: the last writer wins. <code>note x += v</code> is applied to what is there at that moment, so additions made side by
+side all count, and it never fails for that.</li>
+<li><strong>When the program changes.</strong> A kept value that no longer fits the type the
+note is declared with stops the run before it does anything, and says
+which note and how to put it right. A value that still fits is read as it
+is.</li>
+<li><strong>Untrusted text</strong> does not become the program's own by waiting a day. A
+note written with text that came from outside is refused unless the note
+is declared <code>untrusted</code>, the text is narrowed to a choice type, or
+<code>.vouch("why")</code> says why it is safe.</li>
+<li>A note is at most 64 KB as JSON: a note is what the next run must know; the
+journal is the record of what happened.</li>
+</ul>
+<h3 id="showing-and-editing-notes"><a class="header" href="#showing-and-editing-notes">Showing and editing notes</a></h3>
+<pre><code class="language-bash">$ leash notes . desk --runs runs
+desk
+  last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  runs             = 2   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  seen             = ["north","south","east"]   (version 3, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+</code></pre>
+<p>A person may set a note, held to its type, or clear it back to its start
+value:</p>
+<pre><code class="language-bash">$ leash notes . desk set runs 10 --runs runs
+`runs` of `desk` is now version 3
+$ leash notes . desk set runs '"ten"' --runs runs
+not a Int: expected Int, got ten
+$ leash notes . desk clear seen --runs runs
+cleared 1 note(s) of `desk`
+$ leash notes . desk --runs runs
+desk
+  last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  runs             = 10   (version 3, written 2026-12-14 19:52:10Z by a person)
+  seen               (not written yet: it is what the program says it starts as)
+</code></pre>
+<p>On a server: <code>GET /notes/{workflow}</code>, <code>PUT /notes/{workflow}/{name}</code> and
+<code>DELETE /notes/{workflow}[/{name}]</code>. In a test, <code>given runs = 4</code> sets a note
+as an earlier run left it, and <code>expect seen == […]</code> reads it as this run left
+it.</p>
+<h2 id="carried-work-queue"><a class="header" href="#carried-work-queue">Carried work: <code>queue</code></a></h2>
+<p>The desk finds stores with something wrong. Some can be repaired now; others
+must wait, because the store is asleep until tomorrow. A note could hold a
+list of stores to come back to, but a list in a note is fragile: two runs at
+once would take the same store, a store found twice would be listed twice,
+and nothing would say how many times a repair was tried. A <code>queue</code> is made
+for this.</p>
+<p><em>Listing 12-14: a queue of fixes (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, ops }
+
+type Fix { store: Text, problem: Text }
+
+queue fixes: Fix by store
+
+workflow desk(scan: List&lt;Fix&gt; = []) -&gt; Text {
+  on ready fixes as ops
+  on fail { notify owner "The desk stopped"  abort }
+  for f in scan {
+    if f.problem == "feed empty" {
+      add fixes f "found in the scan"
+    } else {
+      defer fixes f for 1d "the store is asleep until tomorrow"
+    }
+  }
+  for f in fixes.ready limit 20 {
+    if f.attempts &gt; 3 {
+      close fixes f blocked "tried {f.attempts - 1} times; last: {f.reason}"
+    } else {
+      say "repairing {f.store}: {f.problem}"
+      close fixes f done "repaired: {f.problem}"
+    }
+  }
+  return "the desk has looked"
+}
+
+test "what is ready is taken and closed, what waits stays" {
+  run desk(scan: [Fix { store: "north", problem: "feed empty" }, Fix { store: "south", problem: "prices stale" }]) as owner
+  expect done
+  expect fixes.len == 2
+  expect fixes.first.state == "done"
+}
+</code></pre>
+<h3 id="declaring-a-queue"><a class="header" href="#declaring-a-queue">Declaring a queue</a></h3>
+<pre><code class="language-leash fragment">queue &lt;name&gt;: &lt;record type&gt; by &lt;field&gt;
+</code></pre>
+<p><code>queue fixes: Fix by store</code> is written at the top of a file. Each item is a
+<code>Fix</code>, and the field after <code>by</code> (a text or a number) names it: <strong>the same
+store is the same item</strong>, whichever run finds it. An item found again while
+it is still open is not added twice, and keeps its history.</p>
+<h3 id="the-steps"><a class="header" href="#the-steps">The steps</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Step</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>add fixes f</code></td><td>carries the item, ready at once</td></tr>
+<tr><td><code>defer fixes f for 1d</code></td><td>carries it, ready this long after the step</td></tr>
+<tr><td><code>defer fixes f until 2027-01-04</code></td><td>carries it, ready on that date (or a moment)</td></tr>
+<tr><td><code>defer fixes f until connected(f.store)</code></td><td>carries it, ready when a <code>rule</code> holds, asked each time a run looks</td></tr>
+<tr><td><code>for f in fixes.ready limit 20 { … }</code></td><td>takes what is ready, oldest first, at most 20, and loops over it</td></tr>
+<tr><td><code>close fixes f done</code></td><td>ends the item</td></tr>
+<tr><td><code>close fixes f blocked "why"</code></td><td>ends it, saying why it could not be done</td></tr>
+</tbody></table>
+</div>
+<p><code>add</code> and <code>defer</code> may end with a reason, a text, as here. Inside the loop, <code>f</code>
+has the fields of <code>Fix</code> plus two the queue keeps: <code>f.attempts</code>, how many
+times a run has taken it (counting this one), and <code>f.reason</code>, the last reason
+anyone gave. The desk uses them to give up on a fix after three tries.</p>
+<p>A <code>rule</code> named by <code>defer … until</code> may <code>check</code> a tool: it is how the
+application's own data decides when work is ready. <a href="https://github.com/nooticr/leash/tree/main/examples/carried/"><code>examples/carried</code></a>
+defers each fix <code>until connected(f.store)</code>, a rule that asks the shop's API
+whether the store is connected.</p>
+<h3 id="a-run-and-the-next"><a class="header" href="#a-run-and-the-next">A run, and the next</a></h3>
+<p>Two stores are found; one can be repaired now:</p>
+<pre><code class="language-bash">$ leash run . desk scan='[{"store":"north","problem":"feed empty"},{"store":"south","problem":"prices stale"}]' --as owner --journal runs/r1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             desk             run.started         desk by owner  plan 66d1fda3ccea…
+#2    1             desk             workflow.started    
+#3    1             desk             loop.expanded       2 x f
+#4    1[0]          desk             branch.taken        f.problem == "feed empty"  (then branch)
+#5    1.1[0]        add_fixes[0]     queue.put           fixes north: ready
+#6    1[1]          desk             branch.taken        f.problem == "feed empty"  (else branch)
+#7    1.2[1]        defer_fixes[1]   queue.put           fixes south: deferred
+#8    1.3           take_fixes       queue.taken         fixes: took 1, 1 waiting
+#9    1             desk             loop.expanded       1 x f
+#10   1[0]          desk             branch.taken        f.attempts &gt; 3  (else branch)
+#11   1.5[0]        say[0]           said                repairing north: feed empty
+#12   1.6[0]        close_fixes[0]   queue.closed        fixes north: done (repaired: feed empty)
+#13   1             desk             workflow.done       
+#14   1             desk             run.done            the desk has looked
+-- done
+"the desk has looked"
+</code></pre>
+<p><code>north</code> was added and taken in the same run; <code>south</code> waits for tomorrow.
+<code>leash carried</code> shows the queue and each item's history:</p>
+<pre><code class="language-bash">$ leash carried . --runs runs
+fixes            1 deferred, 1 done
+$ leash carried . fixes --runs runs
+</code></pre>
+<pre><code class="language-text">north            done      attempts 1    last: repaired: feed empty
+    2026-12-14 19:54:52Z added 1a2761f4b61-1781-0: found in the scan
+    2026-12-14 19:54:52Z taken 1a2761f4b61-1781-0
+    2026-12-14 19:54:52Z done 1a2761f4b61-1781-0: repaired: feed empty
+south            deferred  attempts 0  until 2026-12-15 19:54:52Z  last: the store is asleep until tomorrow
+    2026-12-14 19:54:52Z deferred 1a2761f4b61-1781-0: the store is asleep until tomorrow
+</code></pre>
+<p>The store woke early, and a person says so (an application would call <code>POST /carried/fixes/south/ready</code>). The next run, given nothing new, takes it:</p>
+<pre><code class="language-bash">$ leash carried . fixes ready south --runs runs
+`south` of `fixes`: ready done
+$ leash run . desk --as owner --journal runs/r2.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             desk             run.started         desk by owner  plan 66d1fda3ccea…
+#2    1             desk             workflow.started    
+#3    1             desk             loop.expanded       0 x f
+#4    1.3           take_fixes       queue.taken         fixes: took 1, 0 waiting
+#5    1             desk             loop.expanded       1 x f
+#6    1[0]          desk             branch.taken        f.attempts &gt; 3  (else branch)
+#7    1.5[0]        say[0]           said                repairing south: prices stale
+#8    1.6[0]        close_fixes[0]   queue.closed        fixes south: done (repaired: prices stale)
+#9    1             desk             workflow.done       
+#10   1             desk             run.done            the desk has looked
+-- done
+"the desk has looked"
+</code></pre>
+<pre><code class="language-bash">$ leash carried . --runs runs
+fixes            2 done
+</code></pre>
+<h3 id="taken-not-shared"><a class="header" href="#taken-not-shared">Taken, not shared</a></h3>
+<p>Taking an item is one transaction: two runs side by side never take the same
+one. A taken item is held by its run. One the run does not close is let go
+when the run ends (done, failed or cancelled), ready again, with its attempts
+one more and the reason on its history. A run parked on a <code>wait</code> or a
+question keeps what it took. A run that died without ending holds its items
+until it is resumed, or until a person says <code>leash carried &lt;program&gt; fixes release ID</code>.</p>
+<p>No step reads a queue except by taking what is ready, so no run decides on a
+list another run is changing:</p>
+<p><em>Listing 12-15: counting a queue (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+main() {
+  return "{fixes.len} waiting"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:12: `fixes` is read before anything produces it
+</code></pre>
+<h3 id="work-that-begins-a-run-on-ready"><a class="header" href="#work-that-begins-a-run-on-ready">Work that begins a run: <code>on ready</code></a></h3>
+<p><code>on ready fixes as ops</code>, in the desk, makes a run begin, as <code>ops</code>, when the
+queue has an item ready: added, deferred to a moment that came, or made ready
+from outside. <code>leash serve</code> looks every ten seconds, and begins one unless a
+run it began that way is still going. An item taken three times without
+being closed no longer begins runs by itself, so a failing run does not
+begin itself without end. An item waiting on a rule does not begin a run,
+since a rule is asked by a run; the application says when it holds, with
+<code>POST /carried/fixes/ID/ready</code>.</p>
+<p>A run begun by ready work is given no inputs:</p>
+<p><em>Listing 12-16: <code>on ready</code> on a workflow with a required input (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+workflow desk(day: Text) -&gt; Text {
+  on ready fixes as owner
+  return day
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default
+</code></pre>
+<h3 id="hands-on-the-queue"><a class="header" href="#hands-on-the-queue">Hands on the queue</a></h3>
+<div class="table-wrapper"><table><thead><tr><th></th><th>Command line</th><th>Server</th></tr></thead><tbody>
+<tr><td>queues, and what is in each state</td><td><code>leash carried &lt;program&gt;</code></td><td><code>GET /carried</code></td></tr>
+<tr><td>the items of a queue, with history</td><td><code>leash carried &lt;program&gt; &lt;queue&gt; [state]</code></td><td><code>GET /carried/{queue}[?state=]</code></td></tr>
+<tr><td>hand work in from outside</td><td><code>… &lt;queue&gt; add JSON [until DATE]</code></td><td><code>POST /carried/{queue}</code></td></tr>
+<tr><td>let go, make ready, close, drop</td><td><code>… &lt;queue&gt; release|ready|drop ID</code>, <code>close ID done|blocked [why]</code></td><td><code>POST /carried/{queue}/{id}/release|ready|close</code>, <code>DELETE /carried/{queue}/{id}</code></td></tr>
+</tbody></table>
+</div>
+<p>In a test, <code>expect fixes.first.state == "done"</code> reads the queue as a list of
+its items, each with its fields and <code>id</code>, <code>state</code>, <code>attempts</code> and <code>reason</code>.</p>
+<h2 id="how-long-it-is-all-kept"><a class="header" href="#how-long-it-is-all-kept">How long it is all kept</a></h2>
+<p>The <code>policy</code> says how long notes and closed items are kept, as it does for
+journals:</p>
+<pre><code class="language-leash fragment">policy {
+  keep notes 180d        // a note nobody has written for this long is cleared
+  keep carried 30d       // an item is dropped this long after it was closed
+  redact emails after 7d
+}
+</code></pre>
+<p><code>leash prune</code>, and <code>leash serve</code> every hour, carry this out. Open work
+(ready, deferred or taken) is never dropped or scrubbed: it is the work
+itself.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>The chapter in a few lines: a program keeps what it learns of each subject
+in a <strong>memory</strong>, the turns of a conversation in a <strong>session</strong>, the text it
+answers from as <strong>knowledge</strong>, a workflow's own past in <strong>notes</strong>, and
+unfinished work in a <strong>queue</strong>. Each is typed, each read and write is on the
+journal with a version, and none lets two runs overwrite each other in
+silence. A run played again reads what it read the first time.</p>
+<p>The next chapter, <a href="ch13-00-modules.html">Modules and workspaces</a>, splits a
+program into files, and joins several programs into one organisation.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch12-02-knowledge.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch13-00-modules.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch12-02-knowledge.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch13-00-modules.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

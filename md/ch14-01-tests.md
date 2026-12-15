@@ -1,0 +1,718 @@
+# Tests
+
+A test says that a workflow does what it is written to do: which steps it
+plays, in which order, what it asks of people, which tools it calls with
+which values, and how it ends. It does this without a model. Wherever the
+real run would ask a model or a person, the test says what they answer, and
+the engine plays everything else for real.
+
+This section writes the tests of a small support desk, one at a time, and
+reads what `leash test` says about each.
+
+## The desk and its first test
+
+The desk takes an order number and a customer's message. A model sorts the
+message (a refund, a question, something else), the engine looks the order
+up in the shop's API, the owner approves any refund before it is made, and a
+model writes the answer to the customer.
+
+*Listing 14-1: the support desk and its first test (desk/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+type Order { id: Text, cents: Int, delivered: Bool }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -> Order            get  "/orders/{id}"        "One order, by its number."
+  tool refund(id: Text, cents: Int) -> Text once post "/orders/{id}/refund" "Refund an order."
+}
+
+workflow main(order: Text, message: Text) -> Text {
+  agent: clerk
+  access { run: [support, owner]  decide: [owner] }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+
+  call find_order(id: order) -> o: Order
+
+  if kind == "refund" {
+    ask owner -> ok: Approval { label: "Refund this order?"  show: o }
+    call refund(id: o.id, cents: o.cents) -> receipt: Text
+  }
+
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words <= 60      else "at most sixty words"
+  }
+  return reply
+}
+
+test "a refund is approved, then the customer is answered" {
+  run main(order: "A-17", message: "The lamp came broken, I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  tool refund returns "refunded 4500"
+  task answer returns "Your order A-17 is refunded: 45.00 will be back on your card within a week."
+  expect done
+  expect result.starts_with("Your order A-17")
+}
+```
+
+Everything above the `test` block is the program, as earlier chapters built
+programs: an agent, two types, an `api` with two tools, and one workflow.
+The test is the last nine lines. It plays this run:
+
+1. `main` is begun with these inputs, as the role `support`.
+2. Task `sort` asks the model what the message is. The test answers for the
+   model: `"refund"`.
+3. `call find_order` goes to the shop's API. The test answers for the API:
+   an `Order` of 4500 cents, delivered.
+4. The `if` takes its first branch, since `kind` is `"refund"`, and the run
+   asks the owner. The test answers for the owner: approve.
+5. `call refund` is answered by the test, then task `answer` is, with a
+   reply of sixteen words.
+6. The run ends. The test expects it ended `done`, and that its result
+   begins as it should.
+
+Run it with `leash test`, from the program's folder:
+
+```bash
+leash test .
+```
+
+```text
+ok    a refund is approved, then the customer is answered  (22 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/answer
+      `reply` would pass as its input `order` given back (A-17)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+The first line is the verdict: the test passed, and the run it played wrote
+22 events to its journal. The block after the count is about the program,
+not the test; it is explained in [What the checks would let
+through](#what-the-checks-would-let-through) below, and we will fix what it
+found.
+
+Notice what did not happen. `ANTHROPIC_API_KEY` and `SHOP_TOKEN` are not
+set, and `shop.example` does not exist: a test needs neither. The plan, the
+branch, the type checks on the order, the `ensure` checks on the reply and
+the question to the owner were all played by the engine that plays real
+runs.
+
+## The form of a test
+
+```leash,fragment
+test "<what it shows>" {
+  run <workflow>(<input>: <value>, ...) [as <role>]
+  <what the agents, tools and people answer>
+  expect <outcome or condition>
+  ...
+}
+```
+
+- **`test "..."`** names the test. The name is what `leash test` prints, so
+  write it as a sentence that says what the test shows.
+- **`run`** begins the run: the workflow, its inputs by name, and the role
+  it is begun as. The role is held to the workflow's `access` as for a real
+  run. A test has exactly one `run`.
+- **The scripted lines** say what each outside party answers when the run
+  reaches it: `task` for a model doing a task, `tool` for a tool, `answer`
+  for a person, `judge` for a model judging, and a few more below.
+- **`expect`** lines say what must hold once the run has gone as far as it
+  can. A test needs at least one.
+
+### Scripted answers
+
+`task sort returns "refund"` says what the agent of task `sort` hands in.
+The value is held to the task's type exactly as a model's would be: a
+`Kind` must be one of its three words, an `Order` must have its three
+fields. A value of the wrong type fails the test where a model's wrong
+answer would fail an attempt.
+
+`tool find_order returns Order { ... }` says what a tool answers when the
+run calls it, whether the engine calls it (`call`) or a model does from
+inside a task. No request leaves the machine.
+
+`answer ok with approve` answers the question named `ok`, the name after
+`->` in the `ask`. An `Approval` takes `approve`, `reject`, `retry` or
+`abort`; a question of another type takes `provide` and a value
+(`answer address with provide "12 rue Haute"`).
+
+Write the lines in the order the plan reaches them, as Listing 14-1 does:
+the test then reads as the story of the run. The engine does not need that
+order across names (a `task` line is found by its task, a `tool` line by its
+tool), so moving the `tool refund` line above `task sort` changes nothing.
+Order matters among lines of the same name: two `answer ok` lines answer
+the first and the second question named `ok`, in the order of the plan.
+
+## A test cannot pass by accident
+
+A test that passes because it checked nothing is worse than no test. Leash
+refuses or fails a test in each of the ways it could pass by accident.
+
+A test that names something the program does not have is refused before
+anything runs. Here the test speaks of a task `reply`, but the task is
+called `answer` (`reply` is the name of its result):
+
+*Listing 14-2: a test that names a task the program does not have*
+
+```leash,fails
+use roles { support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+workflow main(order: Text, message: Text) -> Text {
+  agent: clerk
+  access { run: [support] }
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+  }
+  return reply
+}
+
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task reply returns "Order A-17 leaves our workshop tomorrow."
+  expect done
+}
+```
+
+```text
+main.leash:21:8: test "a question is answered": no task `reply`
+      21 |   task reply returns "Order A-17 leaves our workshop tomorrow."
+         |        ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The same holds for a tool, an input, a role, a question, a step and an
+event name: `expect event ensure.failled` is refused with
+`` `ensure.failled` is not an event a run writes ``. Rename `task reply` to
+`task answer` and the test compiles.
+
+Three more mistakes compile and then fail. Each is shown here on the desk of
+Listing 14-1, with one test changed.
+
+**A step the test says nothing about.** A test for a question, that forgets
+to say what task `answer` hands in:
+
+```leash,fragment
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  expect done
+}
+```
+
+```text
+FAIL  a question is answered
+        ./main.leash: task `answer` ran, but the test does not say what it does
+        ./main.leash:47: expected done, the run is failed (main/answer: agent `clerk`: this test does not say what task `answer` does)
+1 test(s), 1 failed
+```
+
+The engine does not invent an answer for a model. A task that runs with no
+line for it fails, and the test says so.
+
+**An answer nobody asked for.** The same test with an `answer ok with
+approve` line, and a `task answer` line:
+
+```leash,fragment
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  answer ok with approve
+  task answer returns "Order A-17 leaves our workshop tomorrow."
+  expect done
+}
+```
+
+```text
+FAIL  a question is answered
+        ./main.leash: `answer ok with approve` was never asked for
+1 test(s), 1 failed
+```
+
+The run ended `done`, as expected, but a question is never asked for a
+question message: the `if` took no branch. A line that was never used means
+the test's author believed the run went somewhere it did not, so the test
+fails.
+
+**A question left open.** A refund with no `answer` line:
+
+```leash,fragment
+test "a refund" {
+  run main(order: "A-17", message: "Broken. Money back please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  tool refund returns "refunded 4500"
+  task answer returns "Your order A-17 is refunded."
+  expect done
+}
+```
+
+```text
+FAIL  a refund
+        ./main.leash:49: expected done, the run is waiting (waiting on `ok`: Refund this order?)
+1 test(s), 1 failed
+```
+
+With nobody to answer, the run parks at the question, as a real run would,
+and ends the test `waiting`. Each failure names what was expected, what
+happened, and where.
+
+## Several attempts: `then returns`
+
+A task's `ensure` checks are the heart of a program, and a test should see
+them refuse something. `task t returns A then returns B` scripts two
+attempts: the first hands in `A`; if `A` is refused, the second attempt
+hands in `B`. With more `then returns`, each answers the next attempt, and
+the last answers every attempt after.
+
+The desk's `answer` task has two checks, and `leash test` told us above that
+they let a bad reply through: the order number alone, `"A-17"`, names the
+order and is under sixty words. Listing 14-3 adds the check that closes that
+hole, `ensure reply.words >= 8`, and a test whose model hands in exactly that
+bad reply first. It also gives the owner's question a timeout, and adds four
+tests for the other ways a run can end.
+
+*Listing 14-3: the desk with a closed hole, a reminder, and five tests (desk/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+type Order { id: Text, cents: Int, delivered: Bool }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -> Order            get  "/orders/{id}"        "One order, by its number."
+  tool refund(id: Text, cents: Int) -> Text once post "/orders/{id}/refund" "Refund an order."
+}
+
+workflow main(order: Text, message: Text) -> Text {
+  agent: clerk
+  access { run: [support, owner]  decide: [owner] }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+
+  call find_order(id: order) -> o: Order
+
+  if kind == "refund" {
+    ask owner -> ok: Approval {
+      label: "Refund this order?"
+      show:  o
+      timeout 48h then notify owner "A refund has waited two days for you"
+    }
+    call refund(id: o.id, cents: o.cents) -> receipt: Text
+  }
+
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words >= 8       else "a sentence, not a number"
+    ensure reply.words <= 60      else "at most sixty words"
+  }
+  return reply
+}
+
+test "a refund is approved, then the customer is answered" {
+  run main(order: "A-17", message: "The lamp came broken, I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  tool refund returns "refunded 4500"
+  task answer
+    returns "A-17"
+    then returns "Your order A-17 is refunded: 45.00 will be back on your card within a week."
+  expect done
+  expect result.starts_with("Your order A-17")
+  expect event ensure.failed in answer
+  expect event tool.called
+}
+
+test "a question needs no one's yes" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  task answer returns "Your order A-17 leaves our workshop tomorrow and reaches you on Friday."
+  expect done
+}
+
+test "a refund the owner turns down fails the run" {
+  run main(order: "A-17", message: "I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with reject
+  expect failed
+}
+
+test "two days without an answer: the owner is reminded" {
+  run main(order: "A-17", message: "Money back, please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  later 49h
+  expect waiting
+  expect event notify.sent
+}
+
+test "the customer gives up before the owner answers" {
+  run main(order: "A-17", message: "Money back, now.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  cancel as support "the customer withdrew"
+  expect cancelled
+}
+```
+
+```bash
+leash test .
+```
+
+```text
+ok    a refund is approved, then the customer is answered  (29 events)
+ok    a question needs no one's yes  (17 events)
+ok    a refund the owner turns down fails the run  (14 events)
+ok    two days without an answer: the owner is reminded  (12 events)
+ok    the customer gives up before the owner answers  (12 events)
+5 test(s), 0 failed
+```
+
+The block about checks is gone: with the new `ensure`, every wrong result
+`leash test` tried is refused. In the first test, `"A-17"` is handed in,
+refused by `reply.words >= 8`, and the second attempt passes; `expect event
+ensure.failed in answer` holds because the refusal is in the journal. The
+run has 29 events now, against 22 before: the refused attempt is on record.
+
+`returns … then returns …` counts attempts of one execution of the task.
+Inside a `for` loop, each item begins the count again, so a line that is
+refused once is refused once for each item; inside a `repeat`, each round
+does.
+
+## How a run can end
+
+`expect done` is one of five outcomes, the same five a real run has:
+
+| Outcome | The run |
+|---|---|
+| `expect done` | returned its result |
+| `expect failed` | stopped on a failure: a task out of attempts, a no to an `Approval`, an `abort` |
+| `expect waiting` | is parked: a question nobody in the test answers, a `wait` that has not come |
+| `expect cancelled` | was told to stop (`cancel as`) |
+| `expect refused` | was never begun: the role, the inputs or the context were not allowed |
+
+The four new tests of Listing 14-3 each end one way:
+
+- **`answer ok with reject`**: a no to an `Approval` fails the step, and the
+  run with it. The refund is never called, and `expect failed` holds.
+- **`later 49h`**: time goes by in the test as it would on the server. The
+  question's `timeout 48h then notify owner ...` fires once the 48 hours
+  are past; the question stays open, so the run is still `waiting`, and the
+  journal holds a `notify.sent`. `later` also lets a `wait 3d` come, or a
+  `wait for signal ... timeout` run out.
+- **`cancel as support "the customer withdrew"`**: the run is told to stop
+  where it waits, as `leash cancel` would tell it
+  ([Runs and journals](ch15-01-runs.md)). A role that may not stop the
+  workflow is refused at compile time. `cancel as` is played when the run
+  waits on a person and the test has no answer left to give.
+- With no `answer` line at all, a refund ends `waiting`, as in the
+  failure we saw earlier; `expect waiting` makes that the point of a test.
+
+`clock "2026-03-02T10:00:00Z"` sets the run's clock where it begins, for a
+workflow that reads the time: `started` is that moment, and `today` its
+day, in the run and in the test's `expect` lines alike.
+
+## What an `expect` can say
+
+An outcome is one kind of expectation. The others read what the run left:
+
+| Line | Holds when |
+|---|---|
+| `expect result.starts_with("Your order")` | the condition holds; `result` is what the run returned |
+| `expect handled == 1` | a note, a figure or a queue the run wrote is so |
+| `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
+| `expect called archive_run` | a handler (a function of the application) was called |
+| `expect told answer "A-17"` | the agent of task `answer` was sent that text in its first message |
+| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played) |
+| `expect emitted order_paid` | the run said that signal |
+| `expect loaded refunds` | the run loaded that skill |
+| `expect read refunds "references/windows.md"` | the run read that file of the skill |
+
+The events are the journal's names: `task.done`, `task.attempt_failed`,
+`task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
+`tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`,
+`branch.taken`, `memory.read`, `memory.written`, and the others listed in
+the [reference](appendix-01-reference.md#test).
+
+## A task in a loop: `when`
+
+A `task` line answers every execution of its task. When a task runs once
+for each item of a loop, the items usually need different answers. A line
+with `when` answers only where its condition holds; the line without one
+answers the rest.
+
+*Listing 14-4: one line for each kind of message (inbox/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow inbox(messages: List<Text>) -> List<Text> {
+  agent: clerk
+  kinds = for m in messages {
+    kind: Kind = task sort {
+      goal:      "What does this customer want? {m}"
+      unchecked: ok
+    }
+    yield kind
+  }
+  return kinds
+}
+
+test "each message is sorted on its own" {
+  run inbox(messages: ["Money back, please.", "When does it ship?"]) as support
+  task sort when m.contains("Money") returns "refund"
+  task sort returns "question"
+  expect done
+  expect result == ["refund", "question"]
+}
+```
+
+```text
+ok    each message is sorted on its own  (11 events)
+1 test(s), 0 failed
+```
+
+The condition reads what stands where the task runs: here `m`, the loop's
+item; elsewhere `round` and `previous(...)` in a `repeat`, and the values
+earlier steps made. On a `tool` line, `when` reads the call's arguments by
+name: `tool find_order when id == "B-2" returns ...`. The first line whose
+condition holds answers. A `when` line that never answered fails the test,
+since it was written for a case the run never reached. Write the condition
+as `m.contains("money")`, lower case, and the first message, which says
+"Money", no longer matches:
+
+```text
+FAIL  each message is sorted on its own
+        ./main.leash: the 1st `task sort` line never answered: its `when` held nowhere the task ran
+        ./main.leash:28: expected result == ["refund", "question"], it is false
+1 test(s), 1 failed
+```
+
+## Judges
+
+A task checked by `ensure judge "..."` asks a model whether the result
+holds. In a test, that model's verdicts are scripted too, with `judge`
+lines. Add a judge to the desk's `answer` task:
+
+```leash,fragment
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words >= 8       else "a sentence, not a number"
+    ensure reply.words <= 60      else "at most sixty words"
+    ensure judge "The reply is polite and promises nothing the shop has not done"
+  }
+```
+
+and the test says what the judge answers to each attempt:
+
+```leash,fragment
+test "the judge turns down a curt reply" {
+  run main(order: "A-17", message: "When does it ship?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  task answer
+    returns "A-17 ships when it ships, stop writing to us."
+    then returns "Your order A-17 leaves our workshop tomorrow; you will get the tracking link by email."
+  judge answer returns false "it is rude"
+  judge answer returns true
+  expect done
+  expect event ensure.failed in answer
+}
+```
+
+```text
+ok    the judge turns down a curt reply  (27 events)
+1 test(s), 0 failed
+```
+
+Several `judge` lines for one task are its answers in turn, the last one
+for every question after. `judge t returns false "why"` gives the reason a
+real judge would give with its no. A task with a judge and no `judge` line
+fails the test ("no judge answered"), as a task with no `task` line does.
+Where a task names several judges (`ensure judge by critic ...`), `judge t
+by critic returns ...` answers for that one. The forms for cascades, `best
+of` pickers and sampled judges (`unsure`, `picks 2`, `trusted t since 3`)
+are in the [reference](appendix-01-reference.md#test); judges themselves are
+in [Judges](ch06-03-judges.md).
+
+## What the run is given: `given`, `signal`, `tenant`
+
+Some runs read more than their inputs:
+
+```leash,fragment
+test "a note that is too long goes up to the owner" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }                 // a context value, a figure or a note, as the run begins
+  signal customer_replied(Reply { thread: "t-1", text: "Thanks!" })   // arrives while the run waits
+  ...
+}
+```
+
+- `given name = value` sets a value of the run's context (`use context`),
+  one of the team's figures, or a note, as it stands when the run begins.
+- `signal s(value)` delivers a signal while the run waits for it
+  ([Waiting](ch11-02-waiting.md)).
+- `rule refunds set auto [as owner] [when cents <= 10000]` plays the run
+  with one of the [rules the owner can adjust](ch09-03-autonomy.md) set as
+  the owner would have set it.
+- `tenant acme` plays the run for a tenant, its profile read from
+  `tenants/acme.json`; `tenant acme = Shop { ... }` writes the profile in
+  the test ([Tenants](ch15-04-tenants.md)).
+
+## What the checks would let through
+
+A passing test shows that the right result is accepted. It does not show
+that a wrong one is refused. After the tests, `leash test` takes each
+text a test handed in, makes wrong results from it, and plays them against
+the task's checks, with no model:
+
+| Wrong result | What is put in place of the text |
+|---|---|
+| an input given back | each text the task read, one after the other |
+| an answer beside the point | "I'm sorry, I can't help with that." |
+| its first word alone | when the right text has four words or more |
+| the same said over and over | the right text, repeated to a thousand words |
+
+What gets through is said once for each task, as at the start of this
+section: `` `reply` would pass as its input `order` given back (A-17) ``.
+The desk's reply had to name the order and stay under sixty words, and
+`"A-17"` does both. The listing's last line says the four ways to close
+such a hole: say what the text must contain, bound its length, compare it
+with what the task read, or have a model read it. We bounded its length.
+
+Three flags change what `leash test` does with holes:
+
+| | |
+|---|---|
+| `leash test` | says them; the exit status is the tests' |
+| `leash test --holes fail` | also fails (exit 1) when a hole is open that no `judge` or `check` stands behind: for CI |
+| `leash test --holes off` | says nothing of them |
+| `leash test --holes ask` | asks each judge, for real, whether it says no to the wrong results; needs the judge's model |
+
+On Listing 14-1, `leash test . --holes fail` prints the same report and
+exits with 1; on Listing 14-3 it exits with 0.
+
+This search sees the task's type, its `ensure` checks that are
+computations, and the engine's own refusals (an empty text, the goal handed
+back). It does not see a workflow's own `ensure`, a `check` (whose tool is
+not called) or a way of being wrong that is none of the four. A task held
+only by a `judge` or a `check` is reported apart, as "held by a `judge` or a
+`check` alone".
+
+## Seeing what a model would be sent
+
+The scripted answers stand in for a model, but the engine still builds each
+message it would have sent. `leash explain` plays the tests and prints them:
+the system text, the message word for word, the shape the model must hand
+in, and what a second attempt is told after a refusal.
+
+```bash
+leash explain . --test "a refund is approved, then the customer is answered" --task answer
+```
+
+```text
+test "a refund is approved, then the customer is answered"
+
+main/answer  (agent clerk, attempt 1)
+  system
+    | `reply` is accepted only if every one of these holds:
+    | - reply.contains(order): it names the order
+    | - reply.words >= 8: a sentence, not a number
+    | - reply.words <= 60: at most sixty words
+  sent
+    | Answer the customer about order A-17: The lamp came broken, I want my money back.
+    | 
+    | What you can read:
+    | {
+    |   "order": "A-17",
+    |   "message": "The lamp came broken, I want my money back."
+    | }
+    | 
+    | Hand in `reply` when it is ready, and nothing else.
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  tools it may call: calc
+  the test has the agent answer
+    | submit({"reply":"A-17"})
+
+main/answer  (agent clerk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: reply.words >= 8 (reply.words is 1): a sentence, not a number
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Your order A-17 is refunded: 45.00 will be back on your card within a week."})
+```
+
+The model is told its checks before its first answer, and a second attempt
+is told why the first was refused. That is the way to read the prompts of a program without spending a token.
+`leash explain . --unsaid yes` lists what the program leaves to the engine
+(who does a task when no agent is named, what happens when no `on fail`
+says), and needs no test.
+
+## Tests in a build
+
+`leash test` exits with 0 when every test passed and with 1 otherwise, so it
+is a step of any CI pipeline. The image `leash docker` writes plays `leash
+check` and `leash test` while it is built, and is not built when one fails
+([Containers and `deploy.toml`](ch16-01-deploy.md)). From Rust,
+`leash::build_check("flows")` in a `build.rs` makes `cargo build` fail on a
+refused program or a failed test.
+
+The full list of test lines is in the [reference](appendix-01-reference.md#test).
+The next section, [Evals](ch14-02-evals.md), plays the same desk with real
+models.

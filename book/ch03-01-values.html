@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Values and let - The Leash book</title>
+<meta name="description" content="Most of a Leash program is about values: the message a task reads, the words a model chose, the number of words in an answer, the price of an order.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch current"><div class="sb-row"><a href="ch03-01-values.html" aria-current="page"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 3 &middot; Common concepts</div><h1>Values and <code>let</code></h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch03-01-values.md">ch03-01-values.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#naming-a-value-with-let">Naming a value with let</a></li><li class="l2"><a href="#a-name-is-given-once">A name is given once</a></li><li class="l3"><a href="#no-values-at-the-top-of-a-file">No values at the top of a file</a></li><li class="l2"><a href="#saying-the-type">Saying the type</a></li><li class="l2"><a href="#writing-values">Writing values</a></li><li class="l2"><a href="#values-inside-texts">Values inside texts</a></li><li class="l2"><a href="#texts-of-several-lines">Texts of several lines</a></li><li class="l2"><a href="#operators">Operators</a></li><li class="l3"><a href="#when-a-value-cannot-be-worked-out">When a value cannot be worked out</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>Most of a Leash program is about values: the message a task reads, the words a model chose, the number of words in an answer, the price of an order. This section shows how a value gets a name with <code>let</code>, why a name can never be given a second value, how each kind of value is written, how values are put into texts, and which operators combine them.</p>
+<p>The running example is the smallest piece of a shop: an order of a few mugs, and what it costs.</p>
+<h2 id="naming-a-value-with-let"><a class="anchor" href="#naming-a-value-with-let">Naming a value with <code>let</code></a></h2>
+<figure class="listing"><figcaption>Listing 3-1: the cost of an order, worked out step by step (shop/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> quantity = <span class="t-n">3</span>
+  <span class="t-k">let</span> unit_cents = <span class="t-n">1250</span>
+  <span class="t-k">let</span> total_cents = quantity * unit_cents
+  <span class="t-k">say</span> <span class="t-s">"{quantity} mugs at {unit_cents} cents: {total_cents} cents"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run shop --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>3 mugs at 1250 cents: 3750 cents
+ok</code></pre></div>
+<p>(With <code>--quiet yes</code>, <code>leash run</code> prints what the program says, then its result: here <code>ok</code>.)</p>
+<p>The form of <code>let</code> is:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">let</span> &lt;name&gt; = &lt;value&gt;
+<span class="t-k">let</span> &lt;name&gt;: &lt;<span class="t-k">type</span>&gt; = &lt;value&gt;</code></pre></div>
+<ul>
+<li><code>let</code> starts the step.</li>
+<li><code>&lt;name&gt;</code> is the name the value goes by in the steps after this one. A name is made of letters, digits and <code>_</code>, and starts with a letter or <code>_</code>. Any alphabet works (<code>rédacteur</code> is a name). By convention, names of values are in lower case with <code>_</code> between words, as in Rust: <code>unit_cents</code>, not <code>unitCents</code>. Do not use the language's own words (<code>task</code>, <code>if</code>, <code>match</code> and the others listed in <a href="appendix-02-keywords.html">Appendix B</a>) as names.</li>
+<li><code>: &lt;type&gt;</code>, if you write it, says what type the value must have. It is explained <a href="#saying-the-type">below</a>.</li>
+<li><code>&lt;value&gt;</code> is any expression: a literal like <code>3</code>, another name, an arithmetic expression, a call to a function or a method.</li>
+</ul>
+<p>A name can only be read <em>after</em> the <code>let</code> that makes it. The order of the text is the order of the run, and the compiler refuses a name read before anything produces it, as you saw in <a href="ch01-02-hello-world.html#checking-a-program">Hello, world!</a>. A name made inside a block (a branch of an <code>if</code>, the body of a loop) stays inside that block; <a href="ch03-05-control-flow.html">Control flow</a> shows how a value is handed out of one.</p>
+<h2 id="a-name-is-given-once"><a class="anchor" href="#a-name-is-given-once">A name is given once</a></h2>
+<p>Suppose shipping costs 500 cents, and you add it to the total the way you would in most languages:</p>
+<figure class="listing"><figcaption>Listing 3-2: adding to a total by assigning it again (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> quantity = <span class="t-n">3</span>
+  <span class="t-k">let</span> unit_cents = <span class="t-n">1250</span>
+  <span class="t-k">let</span> total_cents = quantity * unit_cents
+  total_cents = total_cents + <span class="t-n">500</span>
+  <span class="t-k">say</span> <span class="t-s">"{total_cents} cents"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `total_cents`
+       5 |   total_cents = total_cents + 500
+         |   ^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>Leash has no assignment. A workflow is a list of steps, and a line that starts with a name is not one of them. Nor can you make the name again with a second <code>let</code>, as Rust's shadowing would allow:</p>
+<figure class="listing"><figcaption>Listing 3-3: giving the same name twice (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> quantity = <span class="t-n">3</span>
+  <span class="t-k">let</span> unit_cents = <span class="t-n">1250</span>
+  <span class="t-k">let</span> total_cents = quantity * unit_cents
+  <span class="t-k">let</span> total_cents = total_cents + <span class="t-n">500</span>
+  <span class="t-k">say</span> <span class="t-s">"{total_cents} cents"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:7: `total_cents` is already defined in this workflow
+       5 |   let total_cents = total_cents + 500
+         |       ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>This is a deliberate choice, and it is worth knowing why. A run of a Leash program may stop halfway (a person has not answered yet, the machine restarted) and be played again later from its journal. The engine then walks the plan from the top, works out every value again, and skips the steps the journal already holds. For that to be safe, a name must mean one value for the whole of a workflow: when you read <code>total_cents</code> anywhere, in a goal, in a check, in the journal, it is the same number. A program with no assignment is also easier to read: to know what a name holds, find its one <code>let</code>.</p>
+<p>The fix is to give the new value a new name, one that says what it is:</p>
+<figure class="listing"><figcaption>Listing 3-4: each value with a name of its own, and the order as inputs (shop/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(customer: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>, quantity: <span class="t-t">Int</span> = <span class="t-n">3</span>) {
+  <span class="t-k">let</span> unit_cents = <span class="t-n">1250</span>
+  <span class="t-k">let</span> total_cents = quantity * unit_cents
+  <span class="t-k">let</span> shipping_cents = <span class="t-n">500</span>
+  <span class="t-k">let</span> to_pay = total_cents + shipping_cents
+  <span class="t-k">say</span> <span class="t-s">"{customer}: {quantity} mugs, {to_pay.to_money} to pay"</span>
+  <span class="t-k">return</span> to_pay.to_money
+}</code></pre></div></figure>
+<p>The quantity and the customer are now <strong>inputs</strong> of <code>main</code>, with defaults, so they can be given on the command line. <code>to_pay.to_money</code> is a method of <code>Int</code> that writes a number of cents as an amount with two decimals; the <a href="../std/numbers.html">standard library page for numbers</a> lists the others.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run shop quantity=5 customer=Louis --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Louis: 5 mugs, 67.50 to pay
+67.50</code></pre></div>
+<p>A name made inside a loop is the one exception that is not an exception: each item of a <code>for</code> and each round of a <code>repeat</code> makes its names afresh, because each item is a new piece of the run. You will see it in <a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h3 id="no-values-at-the-top-of-a-file"><a class="anchor" href="#no-values-at-the-top-of-a-file">No values at the top of a file</a></h3>
+<p>There are no global variables in Leash. The top level of a file holds declarations (<code>agent</code>, <code>type</code>, <code>fn</code>, <code>workflow</code> and the rest), and steps live inside workflows. At the top of a file, <code>let</code> has one use only, which is to name a model, and the compiler says so:</p>
+<figure class="listing"><figcaption>Listing 3-5: a value named at the top of a file (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">let</span> shipping_cents = <span class="t-n">500</span>
+
+<span class="t-k">main</span> {
+  <span class="t-k">say</span> <span class="t-s">"{shipping_cents}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:1:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; other values are named inside a workflow
+       1 | let shipping_cents = 500
+         | ^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>A fixed value that several workflows share is a function with no inputs, <code>fn shipping_cents() -&gt; Int = 500</code>, called as <code>shipping_cents()</code>. Functions are the subject of <a href="ch03-03-functions.html">Functions</a>.</p>
+<h2 id="saying-the-type"><a class="anchor" href="#saying-the-type">Saying the type</a></h2>
+<p>Every value has a type, and the compiler works it out from the value: <code>3</code> is an <code>Int</code>, <code>"Ana"</code> is a <code>Text</code>. You can also say the type yourself, after a colon. The compiler then holds the value to it:</p>
+<figure class="listing"><figcaption>Listing 3-6: a value that is not of the type its <code>let</code> says (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> quantity: <span class="t-t">Int</span> = <span class="t-s">"three"</span>
+  <span class="t-k">say</span> <span class="t-s">"{quantity}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:7: `quantity` is said to be an Int, and is given a Text
+       2 |   let quantity: Int = "three"
+         |       ^^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>Most of the time you leave the type out. You write it in two cases. The first is to say what an empty or missing value is: <code>let tags: List&lt;Text&gt; = []</code>, <code>let note: Text? = none</code>. The second matters more in Leash: a <code>let</code> with a type can turn a text into a <strong>choice type</strong>, such as <code>type Kind = "refund" | "question"</code>. <code>let kind: Kind = word</code> is accepted by the compiler, and when the run gets there, the engine checks that <code>word</code> is one of the choices, and fails the run there if it is not. <a href="ch03-02-types.html">Types</a> explains choice types and every other type.</p>
+<p>A <code>let</code> can also take a pair of values apart, which <a href="ch03-02-types.html#tuples">Types</a> explains with tuples:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">let</span> (&lt;name&gt;, &lt;name&gt;) = &lt;tuple&gt;</code></pre></div>
+<h2 id="writing-values"><a class="anchor" href="#writing-values">Writing values</a></h2>
+<p>Here is a value of each kind Leash has, written out as a literal:</p>
+<figure class="listing"><figcaption>Listing 3-7: one literal of each kind (lit/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> count = <span class="t-n">42</span>
+  <span class="t-k">let</span> below = -<span class="t-n">7</span>
+  <span class="t-k">let</span> name = <span class="t-s">"Ana"</span>
+  <span class="t-k">let</span> sure = <span class="t-k">true</span>
+  <span class="t-k">let</span> tags = [<span class="t-s">"new"</span>, <span class="t-s">"urgent"</span>]
+  <span class="t-k">let</span> order = { id: <span class="t-s">"A-17"</span>, lines: <span class="t-n">2</span> }
+  <span class="t-k">let</span> pair = (<span class="t-s">"Ana"</span>, <span class="t-n">3</span>)
+  <span class="t-k">let</span> <span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>
+  <span class="t-k">say</span> <span class="t-s">"{count} {below} {name} {sure} {tags} {order} {pair} {note}"</span>
+  <span class="t-k">return</span> name
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>42 -7 Ana true ["new","urgent"] {"id":"A-17","lines":2} ["Ana",3] none
+Ana</code></pre></div>
+<ul>
+<li><strong>Whole numbers</strong>: <code>42</code>, <code>-7</code>. They are of type <code>Int</code>, 64 bits. There are no decimal numbers in Leash (see <a href="ch03-02-types.html#numbers-are-whole">Types</a>).</li>
+<li><strong>Texts</strong>: between double quotes, <code>"Ana"</code>. A text of several lines is written between three double quotes, <a href="#texts-of-several-lines">below</a>.</li>
+<li><strong>Booleans</strong>: <code>true</code> and <code>false</code>.</li>
+<li><strong>Lists</strong>: between square brackets, <code>["new", "urgent"]</code>. The commas are optional when the items stand on lines of their own.</li>
+<li><strong>Records</strong>: between braces, <code>{ id: "A-17", lines: 2 }</code>: fields with names. With a type declared for it, a record is written with the type's name first, <code>Order { id: "A-17", lines: 2 }</code>.</li>
+<li><strong>Tuples</strong>: between round brackets, <code>("Ana", 3)</code>: two values or more, side by side, with no names.</li>
+<li><strong><code>none</code></strong>: no value, for a type that allows none (<code>Text?</code>).</li>
+<li><strong>Durations</strong>, such as <code>30s</code>, <code>5m</code>, <code>2h</code> and <code>3d</code>, are written where a step takes one (<code>wait 3d</code>, a question's <code>timeout 48h</code>).</li>
+</ul>
+<p>When a value that is not a text is written into a text, as the <code>say</code> above does, lists, records and tuples are written as JSON. Each of these kinds is explained in <a href="ch03-02-types.html">Types</a>.</p>
+<h2 id="values-inside-texts"><a class="anchor" href="#values-inside-texts">Values inside texts</a></h2>
+<p>You have already used the most common thing in Leash code: braces inside a text, which write a value into it. They are how a task's goal gets the message it is about, and how a <code>say</code> reports what happened. Inside the braces goes any expression, not only a name:</p>
+<figure class="listing"><figcaption>Listing 3-8: expressions inside a text (interp/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"ana lopez"</span>, unread: <span class="t-t">Int</span> = <span class="t-n">3</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">say</span> <span class="t-s">"Hello, {name.upper}! You have {unread * 2} new messages."</span>
+  <span class="t-k">say</span> <span class="t-s">"Your note: {note ?? "</span><span class="t-k">none</span> <span class="t-k">given</span><span class="t-s">"}"</span>
+  <span class="t-k">say</span> <span class="t-s">"Braces: \{ and \}; a quote: \"; a backslash: \\"</span>
+  <span class="t-k">say</span> <span class="t-s">"JSON: {\"name\": \"{name}\", \"unread\": {unread}}"</span>
+  <span class="t-k">say</span> <span class="t-s">"Two lines:\nthe second"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Hello, ANA LOPEZ! You have 6 new messages.
+Your note: none given
+Braces: { and }; a quote: "; a backslash: \
+JSON: {"name": "ana lopez", "unread": 3}
+Two lines:
+the second
+ok</code></pre></div>
+<p>The rules, line by line:</p>
+<ul>
+<li><code>{name.upper}</code> calls a method, <code>{unread * 2}</code> computes. Anything that gives a value can go between the braces.</li>
+<li>An expression inside braces may hold a text of its own: <code>{note ?? "none given"}</code>. A value that may be none and is none is written <code>none</code>; <code>??</code> gives a value to write in its place.</li>
+<li>Six escapes are recognised: <code>\{</code> and <code>\}</code> for literal braces, <code>\"</code> for a quote, <code>\\</code> for a backslash, <code>\n</code> for a new line and <code>\t</code> for a tab. Any other backslash is refused (<code>\d</code>, for instance), so a typo does not slip into a goal unseen.</li>
+<li>A brace that cannot start a value is a plain brace, which makes JSON simple to write: a <code>{</code> followed by a quoted key, or a <code>{}</code>, is left as it is.</li>
+</ul>
+<h2 id="texts-of-several-lines"><a class="anchor" href="#texts-of-several-lines">Texts of several lines</a></h2>
+<p>Goals for models are often long. A text between three double quotes runs over several lines, and is indented with the code around it:</p>
+<figure class="listing"><figcaption>Listing 3-9: a text of several lines (multi/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>, items: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"a blue mug"</span>, <span class="t-s">"a teapot"</span>]) {
+  <span class="t-k">let</span> letter = <span class="t-s">"""
+    Dear {name},
+
+    Your order holds:
+      {items.join("\n  ")}
+
+    Thank you for "shopping" with us.
+    """</span>
+  <span class="t-k">say</span> letter
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Dear Ana,
+
+Your order holds:
+  a blue mug
+  a teapot
+
+Thank you for "shopping" with us.
+ok</code></pre></div>
+<p>The line where the opening quotes stand and the line of the closing quotes are not part of the text, and neither is the margin that all its lines share: here, the four spaces before <code>Dear</code>. Indentation beyond the margin is kept, as the two spaces before <code>a blue mug</code> show. A single <code>"</code> inside is part of the text, and braces write values as in any text.</p>
+<h2 id="operators"><a class="anchor" href="#operators">Operators</a></h2>
+<p>Values are combined with operators, which mostly do what they do in other languages:</p>
+<figure class="listing"><figcaption>Listing 3-10: the operators (ops/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(a: <span class="t-t">Int</span> = <span class="t-n">7</span>, b: <span class="t-t">Int</span> = <span class="t-n">2</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">let</span> sum = a + b
+  <span class="t-k">let</span> whole = a / b
+  <span class="t-k">let</span> rest = a % b
+  <span class="t-k">let</span> negative = -a / b
+  <span class="t-k">let</span> both = a &gt; b &amp;&amp; !(b == <span class="t-n">0</span>)
+  <span class="t-k">let</span> either = a &lt; <span class="t-n">0</span> || b &lt; <span class="t-n">0</span>
+  <span class="t-k">let</span> words = [<span class="t-s">"one"</span>] + [<span class="t-s">"two"</span>, <span class="t-s">"three"</span>]
+  <span class="t-k">let</span> joined = <span class="t-s">"tea"</span> + <span class="t-s">"pot"</span>
+  <span class="t-k">let</span> size = <span class="t-k">note</span>?.len ?? <span class="t-n">0</span>
+  <span class="t-k">say</span> <span class="t-s">"{sum} {whole} {rest} {negative} {both} {either} {words.len} {joined} {size}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>9 3 1 -3 true false 3 teapot 0
+ok</code></pre></div>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Operators, from loosest to tightest</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>a || b</code></td>
+<td>or</td>
+</tr>
+<tr class="even">
+<td><code>a &amp;&amp; b</code></td>
+<td>and</td>
+</tr>
+<tr class="odd">
+<td><code>==  !=  &lt;  &lt;=  &gt;  &gt;=</code></td>
+<td>comparison</td>
+</tr>
+<tr class="even">
+<td><code>a ?? b</code></td>
+<td><code>a</code>, or <code>b</code> when <code>a</code> is none</td>
+</tr>
+<tr class="odd">
+<td><code>+  -</code></td>
+<td>add and subtract; <code>+</code> also joins two texts or two lists</td>
+</tr>
+<tr class="even">
+<td><code>*  /  %</code></td>
+<td>multiply, whole division, remainder</td>
+</tr>
+<tr class="odd">
+<td><code>!x</code> <code>-x</code></td>
+<td>not, minus</td>
+</tr>
+<tr class="even">
+<td><code>x.f</code> <code>x?.f</code> <code>x.m(...)</code> <code>x.0</code></td>
+<td>a field, a field if there, a method, a part of a tuple</td>
+</tr>
+</tbody>
+</table></div>
+<p>A few of them need a word more:</p>
+<ul>
+<li><strong><code>/</code> is whole division.</strong> <code>7 / 2</code> is <code>3</code>, and the remainder is <code>7 % 2</code>. Division rounds toward zero, so <code>-7 / 2</code> is <code>-3</code>. The built-in <code>div_round(a, b)</code> rounds to the nearest instead.</li>
+<li><strong><code>!</code>, <code>&amp;&amp;</code> and <code>||</code> take <code>Bool</code> values only.</strong> Leash has no "truthy" values: <code>if count</code> is refused; write <code>if count &gt; 0</code>. The words <code>and</code>, <code>or</code> and <code>not</code> are not operators.</li>
+<li><strong><code>==</code> and <code>!=</code> work on any two values of the same type</strong>, records and lists included. Values of different types are never equal, and the compiler refuses to compare them (Listing 3-11, below).</li>
+<li><strong>One comparison per expression.</strong> <code>a &lt; b &lt; c</code> is refused; write <code>a &lt; b &amp;&amp; b &lt; c</code>.</li>
+<li><strong><code>??</code> and <code>?.</code></strong> are for values that may be none, explained in <a href="ch03-02-types.html#optional-values">Types</a>.</li>
+</ul>
+<figure class="listing"><figcaption>Listing 3-11: a number compared with a text (cmp/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(count: <span class="t-t">Int</span> = <span class="t-n">1</span>, <span class="t-k">answer</span>: <span class="t-t">Text</span> = <span class="t-s">"1"</span>) {
+  <span class="t-k">let</span> same = count == <span class="t-k">answer</span>
+  <span class="t-k">say</span> <span class="t-s">"{same}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:20: `==` compares an Int with a Text: they are never equal
+       2 |   let same = count == answer
+         |                    ^^
+1 error(s): nothing was run</code></pre></div>
+<p>To compare them, turn one into the other's type: <code>answer.int == count</code>, or <code>"{count}" == answer</code>.</p>
+<p>Brackets group as usual: <code>(a + b) * c</code>. The full table, with every case, is <a href="appendix-03-operators.html">Appendix C</a>.</p>
+<h3 id="when-a-value-cannot-be-worked-out"><a class="anchor" href="#when-a-value-cannot-be-worked-out">When a value cannot be worked out</a></h3>
+<p>Some expressions pass the compiler and still have no value when the run gets to them: a division by zero, a number too large for 64 bits, the fifth item of a list of three. Leash does not make up a value for them. The run fails at that step, and says why:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run ops2 b=0 --view lines</code></pre></div>
+<p>for this program:</p>
+<figure class="listing"><figcaption>Listing 3-12: a division that may be by zero (ops2/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(a: <span class="t-t">Int</span> = <span class="t-n">7</span>, b: <span class="t-t">Int</span> = <span class="t-n">2</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{a} / {b} is {a / b}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 54017a13e8ff…
+#2    1             main             workflow.started    
+#3    1             main             workflow.failed     this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+#4    1             main             run.failed          this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+-- failed: this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero</code></pre></div>
+<p><code>leash run</code> exits with status 1. A number that grows past the largest <code>Int</code> fails the same way ("is too large a number"), rather than wrapping round to a negative one. When a value may legitimately be missing, such as the first item of a list that may be empty, the method gives an optional value instead of failing, and the program says what stands in for it; see <a href="ch03-02-types.html#optional-values">Optional values</a>.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p><code>let</code> gives a value a name for the steps after it, once: there is no assignment, so every name means one value for the whole workflow, and a run played again computes the same values. A <code>let</code> may say the type it expects. Values are written as literals, put into texts with braces, and combined with operators that refuse to mix types. Next, <a href="ch03-02-types.html">Types</a> looks at each kind of value in turn.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch03-00-common-concepts.html" rel="prev"><small>Previous</small><b><span class="no">3.</span> Common concepts</b></a><a class="next" href="ch03-02-types.html" rel="next"><small>Next</small><b><span class="no">3.2.</span> Types</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#naming-a-value-with-let">Naming a value with let</a></li><li class="l2"><a href="#a-name-is-given-once">A name is given once</a></li><li class="l3"><a href="#no-values-at-the-top-of-a-file">No values at the top of a file</a></li><li class="l2"><a href="#saying-the-type">Saying the type</a></li><li class="l2"><a href="#writing-values">Writing values</a></li><li class="l2"><a href="#values-inside-texts">Values inside texts</a></li><li class="l2"><a href="#texts-of-several-lines">Texts of several lines</a></li><li class="l2"><a href="#operators">Operators</a></li><li class="l3"><a href="#when-a-value-cannot-be-worked-out">When a value cannot be worked out</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Values and `let`
+
+Most of a Leash program is about values: the message a task reads, the
+words a model chose, the number of words in an answer, the price of an
+order. This section shows how a value gets a name with `let`, why a name
+can never be given a second value, how each kind of value is written, how
+values are put into texts, and which operators combine them.
+
+The running example is the smallest piece of a shop: an order of a few mugs,
+and what it costs.
+
+## Naming a value with `let`
+
+*Listing 3-1: the cost of an order, worked out step by step (shop/main.leash)*
+
+```leash
+main {
+  let quantity = 3
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  say "{quantity} mugs at {unit_cents} cents: {total_cents} cents"
+  return "ok"
+}
+```
+
+```bash
+leash run shop --quiet yes
+```
+
+```text
+3 mugs at 1250 cents: 3750 cents
+ok
+```
+
+(With `--quiet yes`, `leash run` prints what the program says, then its
+result: here `ok`.)
+
+The form of `let` is:
+
+```leash,fragment
+let <name> = <value>
+let <name>: <type> = <value>
+```
+
+- `let` starts the step.
+- `<name>` is the name the value goes by in the steps after this one. A
+  name is made of letters, digits and `_`, and starts with a letter or `_`.
+  Any alphabet works (`rédacteur` is a name). By convention, names of values
+  are in lower case with `_` between words, as in Rust: `unit_cents`, not
+  `unitCents`. Do not use the language's own words (`task`, `if`, `match`
+  and the others listed in [Appendix B](appendix-02-keywords.md)) as names.
+- `: <type>`, if you write it, says what type the value must have. It is
+  explained [below](#saying-the-type).
+- `<value>` is any expression: a literal like `3`, another name, an
+  arithmetic expression, a call to a function or a method.
+
+A name can only be read *after* the `let` that makes it. The order of the
+text is the order of the run, and the compiler refuses a name read before
+anything produces it, as you saw in [Hello, world!](ch01-02-hello-world.md#checking-a-program).
+A name made inside a block (a branch of an `if`, the body of a loop) stays
+inside that block; [Control flow](ch03-05-control-flow.md) shows how a
+value is handed out of one.
+
+## A name is given once
+
+Suppose shipping costs 500 cents, and you add it to the total the way you
+would in most languages:
+
+*Listing 3-2: adding to a total by assigning it again (shop/main.leash)*
+
+```leash,fails
+main {
+  let quantity = 3
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  total_cents = total_cents + 500
+  say "{total_cents} cents"
+  return "ok"
+}
+```
+
+```text
+main.leash:5:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `total_cents`
+       5 |   total_cents = total_cents + 500
+         |   ^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+Leash has no assignment. A workflow is a list of steps, and a line that
+starts with a name is not one of them. Nor can you make the name again with a
+second `let`, as Rust's shadowing would allow:
+
+*Listing 3-3: giving the same name twice (shop/main.leash)*
+
+```leash,fails
+main {
+  let quantity = 3
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  let total_cents = total_cents + 500
+  say "{total_cents} cents"
+  return "ok"
+}
+```
+
+```text
+main.leash:5:7: `total_cents` is already defined in this workflow
+       5 |   let total_cents = total_cents + 500
+         |       ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+This is a deliberate choice, and it is worth knowing why. A run of a Leash
+program may stop halfway (a person has not answered yet, the machine
+restarted) and be played again later from its journal. The engine then walks
+the plan from the top, works out every value again, and skips the steps the
+journal already holds. For that to be safe, a name must mean one value for
+the whole of a workflow: when you read `total_cents` anywhere, in a goal, in
+a check, in the journal, it is the same number. A program with no
+assignment is also easier to read: to know what a name holds, find its one
+`let`.
+
+The fix is to give the new value a new name, one that says what it is:
+
+*Listing 3-4: each value with a name of its own, and the order as inputs (shop/main.leash)*
+
+```leash
+main(customer: Text = "Ana", quantity: Int = 3) {
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  let shipping_cents = 500
+  let to_pay = total_cents + shipping_cents
+  say "{customer}: {quantity} mugs, {to_pay.to_money} to pay"
+  return to_pay.to_money
+}
+```
+
+The quantity and the customer are now **inputs** of `main`, with defaults,
+so they can be given on the command line. `to_pay.to_money` is a method of
+`Int` that writes a number of cents as an amount with two decimals; the
+[standard library page for numbers](std/numbers.md) lists the others.
+
+```bash
+leash run shop quantity=5 customer=Louis --quiet yes
+```
+
+```text
+Louis: 5 mugs, 67.50 to pay
+67.50
+```
+
+A name made inside a loop is the one exception that is not an exception:
+each item of a `for` and each round of a `repeat` makes its names afresh,
+because each item is a new piece of the run. You will see it in
+[Control flow](ch03-05-control-flow.md).
+
+### No values at the top of a file
+
+There are no global variables in Leash. The top level of a file holds
+declarations (`agent`, `type`, `fn`, `workflow` and the rest), and steps live
+inside workflows. At the top of a file, `let` has one use only, which is to
+name a model, and the compiler says so:
+
+*Listing 3-5: a value named at the top of a file (shop/main.leash)*
+
+```leash,fails
+let shipping_cents = 500
+
+main {
+  say "{shipping_cents}"
+  return "ok"
+}
+```
+
+```text
+main.leash:1:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; other values are named inside a workflow
+       1 | let shipping_cents = 500
+         | ^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+A fixed value that several workflows share is a function with no inputs,
+`fn shipping_cents() -> Int = 500`, called as `shipping_cents()`. Functions
+are the subject of [Functions](ch03-03-functions.md).
+
+## Saying the type
+
+Every value has a type, and the compiler works it out from the value:
+`3` is an `Int`, `"Ana"` is a `Text`. You can also say the type yourself,
+after a colon. The compiler then holds the value to it:
+
+*Listing 3-6: a value that is not of the type its `let` says (shop/main.leash)*
+
+```leash,fails
+main {
+  let quantity: Int = "three"
+  say "{quantity}"
+  return "ok"
+}
+```
+
+```text
+main.leash:2:7: `quantity` is said to be an Int, and is given a Text
+       2 |   let quantity: Int = "three"
+         |       ^^^^^^^^
+1 error(s): nothing was run
+```
+
+Most of the time you leave the type out. You write it in two cases. The
+first is to say what an empty or missing value is: `let tags: List<Text> =
+[]`, `let note: Text? = none`. The second matters more in Leash: a `let` with
+a type can turn a text into a **choice type**, such as `type Kind = "refund"
+| "question"`. `let kind: Kind = word` is accepted by the compiler, and when
+the run gets there, the engine checks that `word` is one of the choices, and
+fails the run there if it is not. [Types](ch03-02-types.md) explains choice
+types and every other type.
+
+A `let` can also take a pair of values apart, which [Types](ch03-02-types.md#tuples)
+explains with tuples:
+
+```leash,fragment
+let (<name>, <name>) = <tuple>
+```
+
+## Writing values
+
+Here is a value of each kind Leash has, written out as a literal:
+
+*Listing 3-7: one literal of each kind (lit/main.leash)*
+
+```leash
+main {
+  let count = 42
+  let below = -7
+  let name = "Ana"
+  let sure = true
+  let tags = ["new", "urgent"]
+  let order = { id: "A-17", lines: 2 }
+  let pair = ("Ana", 3)
+  let note: Text? = none
+  say "{count} {below} {name} {sure} {tags} {order} {pair} {note}"
+  return name
+}
+```
+
+```text
+42 -7 Ana true ["new","urgent"] {"id":"A-17","lines":2} ["Ana",3] none
+Ana
+```
+
+- **Whole numbers**: `42`, `-7`. They are of type `Int`, 64 bits. There are
+  no decimal numbers in Leash (see [Types](ch03-02-types.md#numbers-are-whole)).
+- **Texts**: between double quotes, `"Ana"`. A text of several lines is
+  written between three double quotes, [below](#texts-of-several-lines).
+- **Booleans**: `true` and `false`.
+- **Lists**: between square brackets, `["new", "urgent"]`. The commas are
+  optional when the items stand on lines of their own.
+- **Records**: between braces, `{ id: "A-17", lines: 2 }`: fields with
+  names. With a type declared for it, a record is written with the type's
+  name first, `Order { id: "A-17", lines: 2 }`.
+- **Tuples**: between round brackets, `("Ana", 3)`: two values or more, side
+  by side, with no names.
+- **`none`**: no value, for a type that allows none (`Text?`).
+- **Durations**, such as `30s`, `5m`, `2h` and `3d`, are written where a
+  step takes one (`wait 3d`, a question's `timeout 48h`).
+
+When a value that is not a text is written into a text, as the `say` above
+does, lists, records and tuples are written as JSON. Each of these kinds is
+explained in [Types](ch03-02-types.md).
+
+## Values inside texts
+
+You have already used the most common thing in Leash code: braces inside a
+text, which write a value into it. They are how a task's goal gets the
+message it is about, and how a `say` reports what happened. Inside the
+braces goes any expression, not only a name:
+
+*Listing 3-8: expressions inside a text (interp/main.leash)*
+
+```leash
+main(name: Text = "ana lopez", unread: Int = 3, note: Text? = none) {
+  say "Hello, {name.upper}! You have {unread * 2} new messages."
+  say "Your note: {note ?? "none given"}"
+  say "Braces: \{ and \}; a quote: \"; a backslash: \\"
+  say "JSON: {\"name\": \"{name}\", \"unread\": {unread}}"
+  say "Two lines:\nthe second"
+  return "ok"
+}
+```
+
+```text
+Hello, ANA LOPEZ! You have 6 new messages.
+Your note: none given
+Braces: { and }; a quote: "; a backslash: \
+JSON: {"name": "ana lopez", "unread": 3}
+Two lines:
+the second
+ok
+```
+
+The rules, line by line:
+
+- `{name.upper}` calls a method, `{unread * 2}` computes. Anything that
+  gives a value can go between the braces.
+- An expression inside braces may hold a text of its own:
+  `{note ?? "none given"}`. A value that may be none and is none is written
+  `none`; `??` gives a value to write in its place.
+- Six escapes are recognised: `\{` and `\}` for literal braces, `\"` for a
+  quote, `\\` for a backslash, `\n` for a new line and `\t` for a tab. Any
+  other backslash is refused (`\d`, for instance), so a typo does not slip
+  into a goal unseen.
+- A brace that cannot start a value is a plain brace, which makes JSON simple
+  to write: a `{` followed by a quoted key, or a `{}`, is left as it is.
+
+## Texts of several lines
+
+Goals for models are often long. A text between three double quotes runs
+over several lines, and is indented with the code around it:
+
+*Listing 3-9: a text of several lines (multi/main.leash)*
+
+```leash
+main(name: Text = "Ana", items: List<Text> = ["a blue mug", "a teapot"]) {
+  let letter = """
+    Dear {name},
+
+    Your order holds:
+      {items.join("\n  ")}
+
+    Thank you for "shopping" with us.
+    """
+  say letter
+  return "ok"
+}
+```
+
+```text
+Dear Ana,
+
+Your order holds:
+  a blue mug
+  a teapot
+
+Thank you for "shopping" with us.
+ok
+```
+
+The line where the opening quotes stand and the line of the closing quotes
+are not part of the text, and neither is the margin that all its lines
+share: here, the four spaces before `Dear`. Indentation beyond the margin is
+kept, as the two spaces before `a blue mug` show. A single `"` inside is
+part of the text, and braces write values as in any text.
+
+## Operators
+
+Values are combined with operators, which mostly do what they do in other
+languages:
+
+*Listing 3-10: the operators (ops/main.leash)*
+
+```leash
+main(a: Int = 7, b: Int = 2, note: Text? = none) {
+  let sum = a + b
+  let whole = a / b
+  let rest = a % b
+  let negative = -a / b
+  let both = a > b && !(b == 0)
+  let either = a < 0 || b < 0
+  let words = ["one"] + ["two", "three"]
+  let joined = "tea" + "pot"
+  let size = note?.len ?? 0
+  say "{sum} {whole} {rest} {negative} {both} {either} {words.len} {joined} {size}"
+  return "ok"
+}
+```
+
+```text
+9 3 1 -3 true false 3 teapot 0
+ok
+```
+
+| Operators, from loosest to tightest | Meaning |
+|---|---|
+| `a \|\| b` | or |
+| `a && b` | and |
+| `==  !=  <  <=  >  >=` | comparison |
+| `a ?? b` | `a`, or `b` when `a` is none |
+| `+  -` | add and subtract; `+` also joins two texts or two lists |
+| `*  /  %` | multiply, whole division, remainder |
+| `!x`  `-x` | not, minus |
+| `x.f`  `x?.f`  `x.m(...)`  `x.0` | a field, a field if there, a method, a part of a tuple |
+
+A few of them need a word more:
+
+- **`/` is whole division.** `7 / 2` is `3`, and the remainder is `7 % 2`.
+  Division rounds toward zero, so `-7 / 2` is `-3`. The built-in
+  `div_round(a, b)` rounds to the nearest instead.
+- **`!`, `&&` and `||` take `Bool` values only.** Leash has no "truthy"
+  values: `if count` is refused; write `if count > 0`. The words `and`, `or`
+  and `not` are not operators.
+- **`==` and `!=` work on any two values of the same type**, records and
+  lists included. Values of different types are never equal, and the
+  compiler refuses to compare them (Listing 3-11, below).
+- **One comparison per expression.** `a < b < c` is refused; write
+  `a < b && b < c`.
+- **`??` and `?.`** are for values that may be none, explained in
+  [Types](ch03-02-types.md#optional-values).
+
+*Listing 3-11: a number compared with a text (cmp/main.leash)*
+
+```leash,fails
+main(count: Int = 1, answer: Text = "1") {
+  let same = count == answer
+  say "{same}"
+  return "ok"
+}
+```
+
+```text
+main.leash:2:20: `==` compares an Int with a Text: they are never equal
+       2 |   let same = count == answer
+         |                    ^^
+1 error(s): nothing was run
+```
+
+To compare them, turn one into the other's type: `answer.int == count`, or
+`"{count}" == answer`.
+
+
+Brackets group as usual: `(a + b) * c`. The full table, with every case, is
+[Appendix C](appendix-03-operators.md).
+
+### When a value cannot be worked out
+
+Some expressions pass the compiler and still have no value when the run gets
+to them: a division by zero, a number too large for 64 bits, the fifth item
+of a list of three. Leash does not make up a value for them. The run fails
+at that step, and says why:
+
+```bash
+leash run ops2 b=0 --view lines
+```
+
+for this program:
+
+*Listing 3-12: a division that may be by zero (ops2/main.leash)*
+
+```leash
+main(a: Int = 7, b: Int = 2) {
+  say "{a} / {b} is {a / b}"
+  return "ok"
+}
+```
+
+```text
+#1    1             main             run.started         main  plan 54017a13e8ff…
+#2    1             main             workflow.started    
+#3    1             main             workflow.failed     this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+#4    1             main             run.failed          this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+-- failed: this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+```
+
+`leash run` exits with status 1. A number that grows past the largest `Int`
+fails the same way ("is too large a number"), rather than wrapping round to
+a negative one. When a value may legitimately be missing, such as the first
+item of a list that may be empty, the method gives an optional value instead
+of failing, and the program says what stands in for it; see
+[Optional values](ch03-02-types.md#optional-values).
+
+## Summary
+
+`let` gives a value a name for the steps after it, once: there is no
+assignment, so every name means one value for the whole workflow, and a run
+played again computes the same values. A `let` may say the type it expects.
+Values are written as literals, put into texts with braces, and combined with
+operators that refuse to mix types. Next, [Types](ch03-02-types.md) looks at
+each kind of value in turn.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch03-01-values.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

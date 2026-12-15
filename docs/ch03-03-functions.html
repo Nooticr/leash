@@ -1,0 +1,493 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Functions - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch03-03-functions.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="functions"><a class="header" href="#functions">Functions</a></h1>
+<p>A <code>let</code> names a value. A <strong>function</strong> names a computation, so that it can be
+written once and used wherever it is needed: in several workflows, in the
+goal of a task, in the checks that decide whether a model's answer is
+accepted. In Leash a function is declared with <code>fn</code>, and it is <strong>pure</strong>: it
+reads its inputs and nothing else, and gives a value. It never calls a
+model, a tool or a person. That restriction is what lets a function be used
+anywhere, including inside an <code>ensure</code>, and it is what keeps a run that is
+played again from its journal exactly the same.</p>
+<p>The running example works out what an order of mugs costs, with shipping.</p>
+<h2 id="declaring-and-calling-a-function"><a class="header" href="#declaring-and-calling-a-function">Declaring and calling a function</a></h2>
+<p><em>Listing 3-27: two functions, and calls to them (shop/main.leash)</em></p>
+<pre><code class="language-leash">fn shipping_cents(total_cents: Int) -&gt; Int = if total_cents &gt;= 5000 { 0 } else { 500 }
+
+fn to_pay(quantity: Int, unit_cents: Int = 1250) -&gt; Int {
+  let total = quantity * unit_cents
+  total + shipping_cents(total)
+}
+
+main(quantity: Int = 3) {
+  say "{quantity} mugs: {to_pay(quantity).to_money}"
+  say "5 mugs: {to_pay(5).to_money}"
+  say "3 teapots: {to_pay(3, unit_cents: 2400).to_money}"
+  say "by name: {to_pay(unit_cents: 800, quantity: 2).to_money}"
+  return to_pay(quantity).to_money
+}
+</code></pre>
+<pre><code class="language-bash">leash run shop --quiet yes
+</code></pre>
+<pre><code class="language-text">3 mugs: 42.50
+5 mugs: 62.50
+3 teapots: 72.00
+by name: 21.00
+42.50
+</code></pre>
+<p>Shipping costs 5.00 below 50.00 and nothing above, so three mugs (37.50)
+pay it and five (62.50) do not.</p>
+<p>A function has two forms. The long one has a body between braces:</p>
+<pre><code class="language-leash fragment">fn &lt;name&gt;(&lt;input&gt;: &lt;type&gt; [= &lt;default&gt;], ...) -&gt; &lt;type&gt; {
+  let &lt;name&gt; = &lt;value&gt;
+  ...
+  &lt;value&gt;
+}
+</code></pre>
+<p>and the short one is a single expression after <code>=</code>:</p>
+<pre><code class="language-leash fragment">fn &lt;name&gt;(&lt;input&gt;: &lt;type&gt; [= &lt;default&gt;], ...) -&gt; &lt;type&gt; = &lt;value&gt;
+</code></pre>
+<p>Their parts:</p>
+<ul>
+<li><code>fn</code> declares a function. Functions are declared at the top of a file,
+never inside a workflow, and in any order: <code>to_pay</code> calls
+<code>shipping_cents</code>, and could as well be written above it.</li>
+<li><code>&lt;name&gt;</code> starts with a small letter, as names of values do. A capital
+letter begins a type or the shape of an enum, and the compiler refuses an
+<code>fn</code> named with one.</li>
+<li>The inputs, between brackets, each with a type, and optionally a default
+after <code>=</code>. A function may have no inputs at all: <code>fn shipping_flat() -&gt; Int = 500</code> is how a program shares a fixed value, since there are no
+global variables (<a href="ch03-01-values.html#no-values-at-the-top-of-a-file">Values and <code>let</code></a>).</li>
+<li><code>-&gt; &lt;type&gt;</code> is the type of the value it gives. Unlike a <code>let</code>, a function
+always says its types, at both ends: they are what other code relies on.</li>
+<li>The body. In the long form it holds <code>let</code>s, each read by the lines after
+it, and ends with the value, on its own line, with no keyword before it.
+<code>total + shipping_cents(total)</code> is the value <code>to_pay</code> gives.</li>
+</ul>
+<p>There is no <code>return</code> in a function. A function works out one value, and the
+last line is it; <code>return</code> is a step, and ends a workflow. The compiler says
+so if you write one:</p>
+<p><em>Listing 3-28: <code>return</code> inside a function (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">fn with_vat(cents: Int) -&gt; Int {
+  return cents + cents / 5
+}
+
+main { return "{with_vat(100)}" }
+</code></pre>
+<pre><code class="language-text">main.leash:2:3: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... =&gt; { ... } }`)
+       2 |   return cents + cents / 5
+         |   ^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>To give one value or another, a function uses an <code>if</code> or a <code>match</code> as its
+value, as <code>shipping_cents</code> does. Both are explained in
+<a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h3 id="giving-inputs"><a class="header" href="#giving-inputs">Giving inputs</a></h3>
+<p>A call gives inputs in order, <code>to_pay(5)</code>, by name, <code>to_pay(unit_cents: 800, quantity: 2)</code>, or the first ones in order and the rest by name,
+<code>to_pay(3, unit_cents: 2400)</code>. An input with a default may be left out.
+Names make a call with several numbers readable: <code>to_pay(3, 2400)</code> says less
+than <code>to_pay(3, unit_cents: 2400)</code>.</p>
+<p>The compiler checks each call against the function: the inputs it is given,
+their types, and the inputs it is missing.</p>
+<p><em>Listing 3-29: a call with an input of the wrong type (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">fn to_pay(quantity: Int, unit_cents: Int = 1250) -&gt; Int = quantity * unit_cents
+
+main { return "{to_pay("three")}" }
+</code></pre>
+<pre><code class="language-text">main.leash:3:17: `quantity`, given to `to_pay`, is a Text, where an Int is expected
+       3 | main { return "{to_pay("three")}" }
+         |                 ^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<h3 id="the-type-of-the-result"><a class="header" href="#the-type-of-the-result">The type of the result</a></h3>
+<p>The value a function gives must be of the type it declares. The compiler
+checks it where the function is declared, not only where it is called:</p>
+<p><em>Listing 3-30: a function that gives another type than it says (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">fn label(cents: Int) -&gt; Text = cents * 2
+
+main { return label(100) }
+</code></pre>
+<pre><code class="language-text">main.leash:1:4: what fn `label` gives is an Int, where a Text is expected
+       1 | fn label(cents: Int) -&gt; Text = cents * 2
+         |    ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>Here the fix is to write the number into a text: <code>= "{cents * 2}"</code>, or
+<code>= (cents * 2).to_money</code>.</p>
+<h2 id="functions-are-pure"><a class="header" href="#functions-are-pure">Functions are pure</a></h2>
+<p>A function reads its inputs, and nothing else. It cannot read a name of the
+workflow that calls it:</p>
+<p><em>Listing 3-31: a function that reads a name of a workflow (greet/main.leash)</em></p>
+<pre><code class="language-leash fails">fn greeting(name: Text) -&gt; Text = "Hello, {name}, from {company}"
+
+main(company: Text = "Atelier Nord") {
+  return greeting("Ana")
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:57: `company` is read before anything produces it
+       1 | fn greeting(name: Text) -&gt; Text = "Hello, {name}, from {company}"
+         |                                                         ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>Inside the function, <code>company</code> is not a name at all: the function's world
+is its inputs. The fix is to make it one, <code>fn greeting(name: Text, company: Text)</code>, and pass it.</p>
+<p>Nor can a function ask a model, call a tool or put a question to a person.
+Those are steps (<code>task</code>, <code>call</code>, <code>ask</code>), and steps live in workflows. The
+same goes for the names the engine gives a run, such as <code>today</code>: the day a
+run began is a fact about the run, not about the inputs, so a function that
+needs it takes it as an input.</p>
+<p>This is what purity buys:</p>
+<ul>
+<li><strong>The same inputs always give the same value.</strong> So nothing a function
+does is written to the journal, and a run played again from its journal
+gets the same values without asking anyone anything.</li>
+<li><strong>A function can be called anywhere a value goes</strong>: in a <code>let</code>, in a
+<code>say</code>, in another function, in the goal of a task, and in the checks of a
+task, where calling a model would make no sense.</li>
+<li><strong>A function can be tested by reading it.</strong> It has no hidden inputs.</li>
+</ul>
+<p>Anything heavier than a pure computation (reading a database, calling a
+service) is a tool, which a workflow calls with <code>call</code>, or which a model is
+offered in a task; tools are <a href="ch08-00-tools.html">Chapter 8</a>.</p>
+<h2 id="functions-in-a-tasks-checks"><a class="header" href="#functions-in-a-tasks-checks">Functions in a task's checks</a></h2>
+<p>Here is where a function earns its keep in Leash. A task's <code>ensure</code> lines are
+expressions, so they can call functions. The amount a reply must quote is
+worked out once, by <code>to_pay</code>, and the same function writes it into the goal
+and checks it in the answer:</p>
+<p><em>Listing 3-32: a function used in a task's goal and in its check (reply/main.leash)</em></p>
+<pre><code class="language-leash">agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+fn shipping_cents(total_cents: Int) -&gt; Int = if total_cents &gt;= 5000 { 0 } else { 500 }
+
+fn to_pay(quantity: Int, unit_cents: Int = 1250) -&gt; Int {
+  let total = quantity * unit_cents
+  total + shipping_cents(total)
+}
+
+main(customer: Text = "Ana", quantity: Int = 3) {
+  agent: clerk
+  let reply = task "Tell {customer} what their {quantity} mugs cost, shipping included: {to_pay(quantity).to_money}" {
+    ensure reply.contains(to_pay(quantity).to_money)   else "the amount, as written"
+    ensure reply.words &lt;= 40                           else "at most forty words"
+  }
+  return reply
+}
+
+test "the reply gives the amount with shipping" {
+  run main(customer: "Ana", quantity: 3)
+  task reply
+    returns "Hello Ana, your three mugs cost 37.50."
+    then returns "Hello Ana, your three mugs cost 42.50 with shipping."
+  expect done
+  expect event ensure.failed in reply
+}
+</code></pre>
+<pre><code class="language-bash">leash test reply
+</code></pre>
+<pre><code class="language-text">ok    the reply gives the amount with shipping  (14 events)
+1 test(s), 0 failed
+</code></pre>
+<p>The first scripted reply forgets the shipping, quotes 37.50, and is refused,
+because <code>to_pay(3)</code> is 42.50; the second is accepted. A model that gets the
+sum wrong is caught by the same code that made the sum. Tasks and their
+checks are <a href="ch06-00-tasks.html">Chapter 6</a>; a check that is a yes or no
+question with a name of its own, a <code>rule</code>, is
+<a href="ch06-02-ensure.html"><code>ensure</code>: what done means</a>.</p>
+<h2 id="recursion"><a class="header" href="#recursion">Recursion</a></h2>
+<p>A function may call itself, and two functions may call each other:</p>
+<p><em>Listing 3-33: functions that call themselves (sums/main.leash)</em></p>
+<pre><code class="language-leash">fn sum_to(n: Int) -&gt; Int = if n == 0 { 0 } else { n + sum_to(n - 1) }
+
+fn sum_from(n: Int, total: Int = 0) -&gt; Int = if n == 0 { total } else { sum_from(n - 1, total + n) }
+
+main(n: Int = 10) {
+  say "1 + ... + {n} = {sum_from(n)}"
+  say "the same, again: {sum_to(n)}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">1 + ... + 10 = 55
+the same, again: 55
+ok
+</code></pre>
+<p>Both add the numbers from 1 to <code>n</code>, but not in the same way, and the
+difference shows with a large <code>n</code>:</p>
+<pre><code class="language-bash">leash run sums n=300000 --quiet yes
+</code></pre>
+<pre><code class="language-text">1 + ... + 300000 = 45000150000
+-- failed: this `say` holds a value that cannot be worked out: `sum_to` went 250000 calls deep without giving a value, the policy's `limit depth` (the default is 250000; `limit depth unlimited` lifts it): a call that comes last in an `fn` costs no depth, one that something is done with afterwards stays open until it gives its value
+</code></pre>
+<p>In <code>sum_to</code>, the call <code>sum_to(n - 1)</code> is not the last thing done: its value
+is then added to <code>n</code>. So every call stays open until the ones below it give
+their values, and 300 000 calls are open at once. The engine counts them,
+and stops the run past 250 000 (the policy's <code>limit depth</code>, which a program
+can raise in its <code>policy</code> block; see the
+<a href="appendix-01-reference.html#policy">Reference</a>). It stops the run
+cleanly, with the function's name, rather than crashing the process: the
+calls are kept on a stack the engine holds in memory, so the limit is the
+same on every machine.</p>
+<p>In <code>sum_from</code>, the call <code>sum_from(n - 1, total + n)</code> is the last thing the
+function does, with the running total carried as an input. A call in that
+place (a <em>tail call</em>) replaces the call it is in, and costs no depth at all:
+<code>sum_from</code> runs as long as it must, in no room. When a function must recurse
+deeply, write it so.</p>
+<p>Recursion is one of the two ways Leash computes without a fixed bound; the
+other is the <code>repeat until</code> loop of <a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h2 id="built-in-functions-methods-and-generic-functions"><a class="header" href="#built-in-functions-methods-and-generic-functions">Built-in functions, methods and generic functions</a></h2>
+<p>Leash comes with built-in functions you call as you call your own:
+<code>range(1, 5)</code>, <code>min(a, b)</code>, <code>max(a, b)</code>, <code>div_round(a, b)</code>, <code>decimal(n, 2)</code>,
+<code>add_days("2027-03-30", 15)</code>, <code>json(value)</code> and more. They are listed in
+<a href="std/functions.html">Built-in functions</a>. A function of your own with the same
+name as a built-in one comes first, except for <code>range</code>, <code>min</code> and <code>max</code>.</p>
+<p>Two forms extend <code>fn</code>, and have their own chapter,
+<a href="ch07-04-traits.html">Generics, traits and methods</a>:</p>
+<ul>
+<li>a <strong>method</strong> is an <code>fn</code> written inside an <code>impl</code> block for a type, and
+called with a dot: <code>line.total()</code> instead of <code>total(line)</code>;</li>
+<li>a <strong>generic</strong> function takes a type as well as values,
+<code>fn first&lt;T&gt;(xs: List&lt;T&gt;) -&gt; T?</code>, and is written once for every type.</li>
+</ul>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>An <code>fn</code> names a computation. It is declared at the top of a file, says the
+types of its inputs and of its result, and gives the value of its last
+line; there is no <code>return</code>. It reads only its inputs and calls no model,
+tool or person, which is why it can be called anywhere, a task's checks
+included, and why a run played again gets the same values. It may call
+itself; a call in tail position costs no depth, and other calls are limited
+by the policy's <code>limit depth</code>. Next, <a href="ch03-04-comments.html">Comments</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch03-02-types.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch03-04-comments.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch03-02-types.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch03-04-comments.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

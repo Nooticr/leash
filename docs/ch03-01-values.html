@@ -1,0 +1,607 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Values and let - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch03-01-values.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="values-and-let"><a class="header" href="#values-and-let">Values and <code>let</code></a></h1>
+<p>Most of a Leash program is about values: the message a task reads, the
+words a model chose, the number of words in an answer, the price of an
+order. This section shows how a value gets a name with <code>let</code>, why a name
+can never be given a second value, how each kind of value is written, how
+values are put into texts, and which operators combine them.</p>
+<p>The running example is the smallest piece of a shop: an order of a few mugs,
+and what it costs.</p>
+<h2 id="naming-a-value-with-let"><a class="header" href="#naming-a-value-with-let">Naming a value with <code>let</code></a></h2>
+<p><em>Listing 3-1: the cost of an order, worked out step by step (shop/main.leash)</em></p>
+<pre><code class="language-leash">main {
+  let quantity = 3
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  say "{quantity} mugs at {unit_cents} cents: {total_cents} cents"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-bash">leash run shop --quiet yes
+</code></pre>
+<pre><code class="language-text">3 mugs at 1250 cents: 3750 cents
+ok
+</code></pre>
+<p>(With <code>--quiet yes</code>, <code>leash run</code> prints what the program says, then its
+result: here <code>ok</code>.)</p>
+<p>The form of <code>let</code> is:</p>
+<pre><code class="language-leash fragment">let &lt;name&gt; = &lt;value&gt;
+let &lt;name&gt;: &lt;type&gt; = &lt;value&gt;
+</code></pre>
+<ul>
+<li><code>let</code> starts the step.</li>
+<li><code>&lt;name&gt;</code> is the name the value goes by in the steps after this one. A
+name is made of letters, digits and <code>_</code>, and starts with a letter or <code>_</code>.
+Any alphabet works (<code>rédacteur</code> is a name). By convention, names of values
+are in lower case with <code>_</code> between words, as in Rust: <code>unit_cents</code>, not
+<code>unitCents</code>. Do not use the language's own words (<code>task</code>, <code>if</code>, <code>match</code>
+and the others listed in <a href="appendix-02-keywords.html">Appendix B</a>) as names.</li>
+<li><code>: &lt;type&gt;</code>, if you write it, says what type the value must have. It is
+explained <a href="#saying-the-type">below</a>.</li>
+<li><code>&lt;value&gt;</code> is any expression: a literal like <code>3</code>, another name, an
+arithmetic expression, a call to a function or a method.</li>
+</ul>
+<p>A name can only be read <em>after</em> the <code>let</code> that makes it. The order of the
+text is the order of the run, and the compiler refuses a name read before
+anything produces it, as you saw in <a href="ch01-02-hello-world.html#checking-a-program">Hello, world!</a>.
+A name made inside a block (a branch of an <code>if</code>, the body of a loop) stays
+inside that block; <a href="ch03-05-control-flow.html">Control flow</a> shows how a
+value is handed out of one.</p>
+<h2 id="a-name-is-given-once"><a class="header" href="#a-name-is-given-once">A name is given once</a></h2>
+<p>Suppose shipping costs 500 cents, and you add it to the total the way you
+would in most languages:</p>
+<p><em>Listing 3-2: adding to a total by assigning it again (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">main {
+  let quantity = 3
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  total_cents = total_cents + 500
+  say "{total_cents} cents"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `total_cents`
+       5 |   total_cents = total_cents + 500
+         |   ^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>Leash has no assignment. A workflow is a list of steps, and a line that
+starts with a name is not one of them. Nor can you make the name again with a
+second <code>let</code>, as Rust's shadowing would allow:</p>
+<p><em>Listing 3-3: giving the same name twice (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">main {
+  let quantity = 3
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  let total_cents = total_cents + 500
+  say "{total_cents} cents"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:7: `total_cents` is already defined in this workflow
+       5 |   let total_cents = total_cents + 500
+         |       ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>This is a deliberate choice, and it is worth knowing why. A run of a Leash
+program may stop halfway (a person has not answered yet, the machine
+restarted) and be played again later from its journal. The engine then walks
+the plan from the top, works out every value again, and skips the steps the
+journal already holds. For that to be safe, a name must mean one value for
+the whole of a workflow: when you read <code>total_cents</code> anywhere, in a goal, in
+a check, in the journal, it is the same number. A program with no
+assignment is also easier to read: to know what a name holds, find its one
+<code>let</code>.</p>
+<p>The fix is to give the new value a new name, one that says what it is:</p>
+<p><em>Listing 3-4: each value with a name of its own, and the order as inputs (shop/main.leash)</em></p>
+<pre><code class="language-leash">main(customer: Text = "Ana", quantity: Int = 3) {
+  let unit_cents = 1250
+  let total_cents = quantity * unit_cents
+  let shipping_cents = 500
+  let to_pay = total_cents + shipping_cents
+  say "{customer}: {quantity} mugs, {to_pay.to_money} to pay"
+  return to_pay.to_money
+}
+</code></pre>
+<p>The quantity and the customer are now <strong>inputs</strong> of <code>main</code>, with defaults,
+so they can be given on the command line. <code>to_pay.to_money</code> is a method of
+<code>Int</code> that writes a number of cents as an amount with two decimals; the
+<a href="std/numbers.html">standard library page for numbers</a> lists the others.</p>
+<pre><code class="language-bash">leash run shop quantity=5 customer=Louis --quiet yes
+</code></pre>
+<pre><code class="language-text">Louis: 5 mugs, 67.50 to pay
+67.50
+</code></pre>
+<p>A name made inside a loop is the one exception that is not an exception:
+each item of a <code>for</code> and each round of a <code>repeat</code> makes its names afresh,
+because each item is a new piece of the run. You will see it in
+<a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h3 id="no-values-at-the-top-of-a-file"><a class="header" href="#no-values-at-the-top-of-a-file">No values at the top of a file</a></h3>
+<p>There are no global variables in Leash. The top level of a file holds
+declarations (<code>agent</code>, <code>type</code>, <code>fn</code>, <code>workflow</code> and the rest), and steps live
+inside workflows. At the top of a file, <code>let</code> has one use only, which is to
+name a model, and the compiler says so:</p>
+<p><em>Listing 3-5: a value named at the top of a file (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">let shipping_cents = 500
+
+main {
+  say "{shipping_cents}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; other values are named inside a workflow
+       1 | let shipping_cents = 500
+         | ^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>A fixed value that several workflows share is a function with no inputs,
+<code>fn shipping_cents() -&gt; Int = 500</code>, called as <code>shipping_cents()</code>. Functions
+are the subject of <a href="ch03-03-functions.html">Functions</a>.</p>
+<h2 id="saying-the-type"><a class="header" href="#saying-the-type">Saying the type</a></h2>
+<p>Every value has a type, and the compiler works it out from the value:
+<code>3</code> is an <code>Int</code>, <code>"Ana"</code> is a <code>Text</code>. You can also say the type yourself,
+after a colon. The compiler then holds the value to it:</p>
+<p><em>Listing 3-6: a value that is not of the type its <code>let</code> says (shop/main.leash)</em></p>
+<pre><code class="language-leash fails">main {
+  let quantity: Int = "three"
+  say "{quantity}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:7: `quantity` is said to be an Int, and is given a Text
+       2 |   let quantity: Int = "three"
+         |       ^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>Most of the time you leave the type out. You write it in two cases. The
+first is to say what an empty or missing value is: <code>let tags: List&lt;Text&gt; = []</code>, <code>let note: Text? = none</code>. The second matters more in Leash: a <code>let</code> with
+a type can turn a text into a <strong>choice type</strong>, such as <code>type Kind = "refund" | "question"</code>. <code>let kind: Kind = word</code> is accepted by the compiler, and when
+the run gets there, the engine checks that <code>word</code> is one of the choices, and
+fails the run there if it is not. <a href="ch03-02-types.html">Types</a> explains choice
+types and every other type.</p>
+<p>A <code>let</code> can also take a pair of values apart, which <a href="ch03-02-types.html#tuples">Types</a>
+explains with tuples:</p>
+<pre><code class="language-leash fragment">let (&lt;name&gt;, &lt;name&gt;) = &lt;tuple&gt;
+</code></pre>
+<h2 id="writing-values"><a class="header" href="#writing-values">Writing values</a></h2>
+<p>Here is a value of each kind Leash has, written out as a literal:</p>
+<p><em>Listing 3-7: one literal of each kind (lit/main.leash)</em></p>
+<pre><code class="language-leash">main {
+  let count = 42
+  let below = -7
+  let name = "Ana"
+  let sure = true
+  let tags = ["new", "urgent"]
+  let order = { id: "A-17", lines: 2 }
+  let pair = ("Ana", 3)
+  let note: Text? = none
+  say "{count} {below} {name} {sure} {tags} {order} {pair} {note}"
+  return name
+}
+</code></pre>
+<pre><code class="language-text">42 -7 Ana true ["new","urgent"] {"id":"A-17","lines":2} ["Ana",3] none
+Ana
+</code></pre>
+<ul>
+<li><strong>Whole numbers</strong>: <code>42</code>, <code>-7</code>. They are of type <code>Int</code>, 64 bits. There are
+no decimal numbers in Leash (see <a href="ch03-02-types.html#numbers-are-whole">Types</a>).</li>
+<li><strong>Texts</strong>: between double quotes, <code>"Ana"</code>. A text of several lines is
+written between three double quotes, <a href="#texts-of-several-lines">below</a>.</li>
+<li><strong>Booleans</strong>: <code>true</code> and <code>false</code>.</li>
+<li><strong>Lists</strong>: between square brackets, <code>["new", "urgent"]</code>. The commas are
+optional when the items stand on lines of their own.</li>
+<li><strong>Records</strong>: between braces, <code>{ id: "A-17", lines: 2 }</code>: fields with
+names. With a type declared for it, a record is written with the type's
+name first, <code>Order { id: "A-17", lines: 2 }</code>.</li>
+<li><strong>Tuples</strong>: between round brackets, <code>("Ana", 3)</code>: two values or more, side
+by side, with no names.</li>
+<li><strong><code>none</code></strong>: no value, for a type that allows none (<code>Text?</code>).</li>
+<li><strong>Durations</strong>, such as <code>30s</code>, <code>5m</code>, <code>2h</code> and <code>3d</code>, are written where a
+step takes one (<code>wait 3d</code>, a question's <code>timeout 48h</code>).</li>
+</ul>
+<p>When a value that is not a text is written into a text, as the <code>say</code> above
+does, lists, records and tuples are written as JSON. Each of these kinds is
+explained in <a href="ch03-02-types.html">Types</a>.</p>
+<h2 id="values-inside-texts"><a class="header" href="#values-inside-texts">Values inside texts</a></h2>
+<p>You have already used the most common thing in Leash code: braces inside a
+text, which write a value into it. They are how a task's goal gets the
+message it is about, and how a <code>say</code> reports what happened. Inside the
+braces goes any expression, not only a name:</p>
+<p><em>Listing 3-8: expressions inside a text (interp/main.leash)</em></p>
+<pre><code class="language-leash">main(name: Text = "ana lopez", unread: Int = 3, note: Text? = none) {
+  say "Hello, {name.upper}! You have {unread * 2} new messages."
+  say "Your note: {note ?? "none given"}"
+  say "Braces: \{ and \}; a quote: \"; a backslash: \\"
+  say "JSON: {\"name\": \"{name}\", \"unread\": {unread}}"
+  say "Two lines:\nthe second"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">Hello, ANA LOPEZ! You have 6 new messages.
+Your note: none given
+Braces: { and }; a quote: "; a backslash: \
+JSON: {"name": "ana lopez", "unread": 3}
+Two lines:
+the second
+ok
+</code></pre>
+<p>The rules, line by line:</p>
+<ul>
+<li><code>{name.upper}</code> calls a method, <code>{unread * 2}</code> computes. Anything that
+gives a value can go between the braces.</li>
+<li>An expression inside braces may hold a text of its own:
+<code>{note ?? "none given"}</code>. A value that may be none and is none is written
+<code>none</code>; <code>??</code> gives a value to write in its place.</li>
+<li>Six escapes are recognised: <code>\{</code> and <code>\}</code> for literal braces, <code>\"</code> for a
+quote, <code>\\</code> for a backslash, <code>\n</code> for a new line and <code>\t</code> for a tab. Any
+other backslash is refused (<code>\d</code>, for instance), so a typo does not slip
+into a goal unseen.</li>
+<li>A brace that cannot start a value is a plain brace, which makes JSON simple
+to write: a <code>{</code> followed by a quoted key, or a <code>{}</code>, is left as it is.</li>
+</ul>
+<h2 id="texts-of-several-lines"><a class="header" href="#texts-of-several-lines">Texts of several lines</a></h2>
+<p>Goals for models are often long. A text between three double quotes runs
+over several lines, and is indented with the code around it:</p>
+<p><em>Listing 3-9: a text of several lines (multi/main.leash)</em></p>
+<pre><code class="language-leash">main(name: Text = "Ana", items: List&lt;Text&gt; = ["a blue mug", "a teapot"]) {
+  let letter = """
+    Dear {name},
+
+    Your order holds:
+      {items.join("\n  ")}
+
+    Thank you for "shopping" with us.
+    """
+  say letter
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">Dear Ana,
+
+Your order holds:
+  a blue mug
+  a teapot
+
+Thank you for "shopping" with us.
+ok
+</code></pre>
+<p>The line where the opening quotes stand and the line of the closing quotes
+are not part of the text, and neither is the margin that all its lines
+share: here, the four spaces before <code>Dear</code>. Indentation beyond the margin is
+kept, as the two spaces before <code>a blue mug</code> show. A single <code>"</code> inside is
+part of the text, and braces write values as in any text.</p>
+<h2 id="operators"><a class="header" href="#operators">Operators</a></h2>
+<p>Values are combined with operators, which mostly do what they do in other
+languages:</p>
+<p><em>Listing 3-10: the operators (ops/main.leash)</em></p>
+<pre><code class="language-leash">main(a: Int = 7, b: Int = 2, note: Text? = none) {
+  let sum = a + b
+  let whole = a / b
+  let rest = a % b
+  let negative = -a / b
+  let both = a &gt; b &amp;&amp; !(b == 0)
+  let either = a &lt; 0 || b &lt; 0
+  let words = ["one"] + ["two", "three"]
+  let joined = "tea" + "pot"
+  let size = note?.len ?? 0
+  say "{sum} {whole} {rest} {negative} {both} {either} {words.len} {joined} {size}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">9 3 1 -3 true false 3 teapot 0
+ok
+</code></pre>
+<div class="table-wrapper"><table><thead><tr><th>Operators, from loosest to tightest</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>a || b</code></td><td>or</td></tr>
+<tr><td><code>a &amp;&amp; b</code></td><td>and</td></tr>
+<tr><td><code>==  !=  &lt;  &lt;=  &gt;  &gt;=</code></td><td>comparison</td></tr>
+<tr><td><code>a ?? b</code></td><td><code>a</code>, or <code>b</code> when <code>a</code> is none</td></tr>
+<tr><td><code>+  -</code></td><td>add and subtract; <code>+</code> also joins two texts or two lists</td></tr>
+<tr><td><code>*  /  %</code></td><td>multiply, whole division, remainder</td></tr>
+<tr><td><code>!x</code>  <code>-x</code></td><td>not, minus</td></tr>
+<tr><td><code>x.f</code>  <code>x?.f</code>  <code>x.m(...)</code>  <code>x.0</code></td><td>a field, a field if there, a method, a part of a tuple</td></tr>
+</tbody></table>
+</div>
+<p>A few of them need a word more:</p>
+<ul>
+<li><strong><code>/</code> is whole division.</strong> <code>7 / 2</code> is <code>3</code>, and the remainder is <code>7 % 2</code>.
+Division rounds toward zero, so <code>-7 / 2</code> is <code>-3</code>. The built-in
+<code>div_round(a, b)</code> rounds to the nearest instead.</li>
+<li><strong><code>!</code>, <code>&amp;&amp;</code> and <code>||</code> take <code>Bool</code> values only.</strong> Leash has no "truthy"
+values: <code>if count</code> is refused; write <code>if count &gt; 0</code>. The words <code>and</code>, <code>or</code>
+and <code>not</code> are not operators.</li>
+<li><strong><code>==</code> and <code>!=</code> work on any two values of the same type</strong>, records and
+lists included. Values of different types are never equal, and the
+compiler refuses to compare them (Listing 3-11, below).</li>
+<li><strong>One comparison per expression.</strong> <code>a &lt; b &lt; c</code> is refused; write
+<code>a &lt; b &amp;&amp; b &lt; c</code>.</li>
+<li><strong><code>??</code> and <code>?.</code></strong> are for values that may be none, explained in
+<a href="ch03-02-types.html#optional-values">Types</a>.</li>
+</ul>
+<p><em>Listing 3-11: a number compared with a text (cmp/main.leash)</em></p>
+<pre><code class="language-leash fails">main(count: Int = 1, answer: Text = "1") {
+  let same = count == answer
+  say "{same}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:20: `==` compares an Int with a Text: they are never equal
+       2 |   let same = count == answer
+         |                    ^^
+1 error(s): nothing was run
+</code></pre>
+<p>To compare them, turn one into the other's type: <code>answer.int == count</code>, or
+<code>"{count}" == answer</code>.</p>
+<p>Brackets group as usual: <code>(a + b) * c</code>. The full table, with every case, is
+<a href="appendix-03-operators.html">Appendix C</a>.</p>
+<h3 id="when-a-value-cannot-be-worked-out"><a class="header" href="#when-a-value-cannot-be-worked-out">When a value cannot be worked out</a></h3>
+<p>Some expressions pass the compiler and still have no value when the run gets
+to them: a division by zero, a number too large for 64 bits, the fifth item
+of a list of three. Leash does not make up a value for them. The run fails
+at that step, and says why:</p>
+<pre><code class="language-bash">leash run ops2 b=0 --view lines
+</code></pre>
+<p>for this program:</p>
+<p><em>Listing 3-12: a division that may be by zero (ops2/main.leash)</em></p>
+<pre><code class="language-leash">main(a: Int = 7, b: Int = 2) {
+  say "{a} / {b} is {a / b}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 54017a13e8ff…
+#2    1             main             workflow.started    
+#3    1             main             workflow.failed     this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+#4    1             main             run.failed          this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+-- failed: this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+</code></pre>
+<p><code>leash run</code> exits with status 1. A number that grows past the largest <code>Int</code>
+fails the same way ("is too large a number"), rather than wrapping round to
+a negative one. When a value may legitimately be missing, such as the first
+item of a list that may be empty, the method gives an optional value instead
+of failing, and the program says what stands in for it; see
+<a href="ch03-02-types.html#optional-values">Optional values</a>.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p><code>let</code> gives a value a name for the steps after it, once: there is no
+assignment, so every name means one value for the whole workflow, and a run
+played again computes the same values. A <code>let</code> may say the type it expects.
+Values are written as literals, put into texts with braces, and combined with
+operators that refuse to mix types. Next, <a href="ch03-02-types.html">Types</a> looks at
+each kind of value in turn.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch03-00-common-concepts.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch03-02-types.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch03-00-common-concepts.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch03-02-types.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,461 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>B. Keywords - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/appendix-02-keywords.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="b-keywords"><a class="header" href="#b-keywords">B. Keywords</a></h1>
+<p>This appendix lists the words of the Leash language. They come in three
+kinds:</p>
+<ul>
+<li><strong>Reserved words</strong> say something to the language wherever they stand.
+They are never the name of a value, a function, a type or an agent.</li>
+<li><strong>Words of one place</strong> mean something only where a form expects them
+(<code>to</code> in <code>limit … to 20</code>, <code>note</code> at the start of a step) and are plain
+names anywhere else.</li>
+<li><strong>Names the engine gives</strong>, such as <code>today</code> and <code>result</code>, are values that
+are there without being declared.</li>
+</ul>
+<p>Each word links to the chapter that explains it. The
+<a href="appendix-01-reference.html#every-keyword">Reference</a> gives each its exact form.</p>
+<h2 id="reserved-words"><a class="header" href="#reserved-words">Reserved words</a></h2>
+<p>Do not use these as names. The compiler refuses the ones a value or a step
+could be read as:</p>
+<ul>
+<li><code>true</code>, <code>false</code>, <code>none</code>, <code>self</code>, <code>Self</code>, <code>if</code>, <code>else</code>, <code>match</code>, <code>for</code>,
+<code>in</code>, <code>let</code>, <code>fn</code>, <code>return</code>, <code>yield</code>, <code>not</code> and <code>and</code> never name anything
+a program declares: a value, an input, an <code>fn</code>, an agent or a workflow
+(<code>let if = 1</code> is refused: <code>`if` is a reserved word of the language, and cannot name a value</code>);</li>
+<li>the words that begin a step (<code>task</code>, <code>run</code>, <code>call</code>, <code>ask</code>, <code>say</code>, <code>wait</code>,
+<code>fail</code>, <code>ensure</code>, <code>emit</code>, <code>spawn</code>, <code>await</code>, <code>repeat</code>, <code>until</code>, <code>workflow</code>,
+<code>agent</code>) never name a value, an input, an <code>fn</code> or the item of a loop. A
+workflow or an agent may still be called <code>ask</code>, since it is named where a
+step cannot begin (<code>run ask(...)</code>);</li>
+<li>the built-in types are never the name of a type (a <code>type Text { … }</code> is
+refused: <code>`Text` is a type of the language</code>).</li>
+</ul>
+<p>The other words below are accepted as names (a value may be called <code>rule</code> or
+<code>policy</code>), but an editor will not rename anything to one of them: treat
+every word below as taken.</p>
+<h3 id="declarations"><a class="header" href="#declarations">Declarations</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>What it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>workflow</code></td><td>declares a workflow: inputs, a typed result, steps</td><td><a href="ch04-01-declaring.html">Declaring a workflow</a></td></tr>
+<tr><td><code>main</code></td><td>the workflow started when none is named</td><td><a href="ch01-02-hello-world.html">Hello, world!</a></td></tr>
+<tr><td><code>task</code></td><td>work done by an agent, with a typed result</td><td><a href="ch06-01-tasks.html">Tasks</a></td></tr>
+<tr><td><code>agent</code></td><td>declares an agent; <code>agent:</code> names the one a workflow uses</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
+<tr><td><code>type</code></td><td>declares a record, or a choice of a few words</td><td><a href="ch07-01-records.html">Records</a></td></tr>
+<tr><td><code>enum</code></td><td>declares a type that is one of several shapes</td><td><a href="ch07-02-enums.html">Choices and <code>enum</code></a></td></tr>
+<tr><td><code>fn</code></td><td>declares a pure function</td><td><a href="ch03-03-functions.html">Functions</a></td></tr>
+<tr><td><code>rule</code></td><td>a named condition; in a policy, how far an agent acts alone</td><td><a href="ch06-02-ensure.html"><code>ensure</code></a>, <a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
+<tr><td><code>trait</code></td><td>what several types can do</td><td><a href="ch07-04-traits.html">Generics, traits and methods</a></td></tr>
+<tr><td><code>impl</code></td><td>the methods of a type</td><td><a href="ch07-04-traits.html">Generics, traits and methods</a></td></tr>
+<tr><td><code>self</code></td><td>inside an <code>impl</code>, the value a method is asked of</td><td><a href="ch07-04-traits.html">Generics, traits and methods</a></td></tr>
+<tr><td><code>Self</code></td><td>inside an <code>impl</code> or a <code>trait</code>, the type itself</td><td><a href="ch07-04-traits.html">Generics, traits and methods</a></td></tr>
+<tr><td><code>tools</code></td><td>declares a tool server; a task's list of tools</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
+<tr><td><code>api</code></td><td>declares tools that are plain HTTP requests</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
+<tr><td><code>handlers</code></td><td>the application's own hooks, reached by POST</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
+<tr><td><code>signal</code></td><td>declares something that can happen, with a type</td><td><a href="ch11-01-signals.html">Signals</a></td></tr>
+<tr><td><code>policy</code></td><td>what holds for every run: approvals, gates, limits</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>team</code></td><td>a goal, figures and targets shared by workflows</td><td><a href="ch11-04-figures.html">Shared figures and team rules</a></td></tr>
+<tr><td><code>test</code></td><td>plays a run with scripted agents and people</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>use</code></td><td>declares roles, context values, the engine's tools</td><td><a href="ch09-01-ask.html">Roles and <code>ask</code></a></td></tr>
+<tr><td><code>import</code></td><td>brings in a file</td><td><a href="ch13-01-files.html">Files and modules</a></td></tr>
+<tr><td><code>public</code>, <code>private</code></td><td>who may reach a declaration of a module</td><td><a href="ch13-01-files.html">Files and modules</a></td></tr>
+<tr><td><code>expose</code></td><td>puts a workflow at a path of the server</td><td><a href="ch15-02-serving.html">Serving</a></td></tr>
+<tr><td><code>access</code></td><td>who may start, watch and answer a workflow</td><td><a href="ch09-01-ask.html">Roles and <code>ask</code></a></td></tr>
+</tbody></table>
+</div>
+<h3 id="steps"><a class="header" href="#steps">Steps</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>What it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>let</code></td><td>gives a value a name</td><td><a href="ch03-01-values.html">Values and <code>let</code></a></td></tr>
+<tr><td><code>say</code></td><td>a line for whoever follows the run</td><td><a href="ch04-02-the-plan.html">The plan</a></td></tr>
+<tr><td><code>call</code></td><td>the engine calls a tool itself</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
+<tr><td><code>run</code></td><td>plays another workflow and waits for it; in a test, the run to play</td><td><a href="ch04-03-calling.html">Calling workflows</a></td></tr>
+<tr><td><code>start</code></td><td>begins a workflow beside what follows</td><td><a href="ch04-03-calling.html">Calling workflows</a></td></tr>
+<tr><td><code>await</code></td><td>waits for a workflow begun with <code>start</code></td><td><a href="ch04-03-calling.html">Calling workflows</a></td></tr>
+<tr><td><code>spawn</code></td><td>begins a separate run and goes on</td><td><a href="ch04-03-calling.html">Calling workflows</a></td></tr>
+<tr><td><code>ask</code></td><td>a question to a person</td><td><a href="ch09-01-ask.html">Roles and <code>ask</code></a></td></tr>
+<tr><td><code>wait</code></td><td>waits for a while, or for a signal</td><td><a href="ch11-02-waiting.html">Waiting</a></td></tr>
+<tr><td><code>emit</code></td><td>says that a signal happened</td><td><a href="ch11-01-signals.html">Signals</a></td></tr>
+<tr><td><code>post</code></td><td>sets or adds to a team metric</td><td><a href="ch11-04-figures.html">Shared figures and team rules</a></td></tr>
+<tr><td><code>fail</code></td><td>stops the workflow, failed, with a reason</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+<tr><td><code>ensure</code></td><td>a condition a result must meet</td><td><a href="ch06-02-ensure.html"><code>ensure</code></a></td></tr>
+<tr><td><code>return</code></td><td>what the workflow hands back</td><td><a href="ch04-02-the-plan.html">The plan</a></td></tr>
+<tr><td><code>yield</code></td><td>the value a block or a loop's round hands out</td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+</tbody></table>
+</div>
+<h3 id="control-flow"><a class="header" href="#control-flow">Control flow</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>What it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>if</code>, <code>else</code></td><td>a branch, or one of two values</td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+<tr><td><code>match</code></td><td>chooses by pattern, as a step or a value</td><td><a href="ch07-03-match.html"><code>match</code> and patterns</a></td></tr>
+<tr><td><code>for</code>, <code>in</code></td><td>a loop over a list</td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+<tr><td><code>parallel</code></td><td>steps side by side; <code>for … parallel N</code></td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+<tr><td><code>repeat</code>, <code>until</code></td><td>a loop that ends on a condition</td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+</tbody></table>
+</div>
+<h3 id="failures-and-hooks"><a class="header" href="#failures-and-hooks">Failures and hooks</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>What it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>on</code></td><td>begins a hook: <code>on fail</code>, <code>on error</code>, <code>on signal</code>, <code>on event</code>…</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+<tr><td><code>notify</code></td><td>tells a role, in a hook or <code>on fail</code></td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+<tr><td><code>retry</code></td><td>tries a failed task again</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+<tr><td><code>abort</code></td><td>stops the run, in <code>on fail</code> or an <code>ask</code>'s choices</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+<tr><td><code>escalate</code></td><td><code>escalate to</code>: hands a failed task to another agent</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+</tbody></table>
+</div>
+<h3 id="tasks-and-checks"><a class="header" href="#tasks-and-checks">Tasks and checks</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>What it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>goal</code></td><td>what a task asks; what a team works towards</td><td><a href="ch06-01-tasks.html">Tasks</a></td></tr>
+<tr><td><code>by</code></td><td>the agent of one task; the key of a queue or a watch</td><td><a href="ch06-01-tasks.html">Tasks</a></td></tr>
+<tr><td><code>check</code></td><td>inside <code>ensure</code>: the engine calls a tool to check</td><td><a href="ch06-02-ensure.html"><code>ensure</code></a></td></tr>
+<tr><td><code>judge</code></td><td>inside <code>ensure</code>: a model judges</td><td><a href="ch06-03-judges.html">Judges</a></td></tr>
+<tr><td><code>quorum</code></td><td>how many judges, or how many people, must say yes</td><td><a href="ch06-03-judges.html">Judges</a>, <a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>rubric</code></td><td>named criteria, each judged on its own</td><td><a href="ch06-03-judges.html">Judges</a></td></tr>
+</tbody></table>
+</div>
+<h3 id="values-and-types"><a class="header" href="#values-and-types">Values and types</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>What it is</th><th>Page</th></tr></thead><tbody>
+<tr><td><code>none</code></td><td>no value, for an optional type</td><td><a href="std/optional.html">Optional values</a></td></tr>
+<tr><td><code>true</code>, <code>false</code></td><td>the two <code>Bool</code> values</td><td><a href="std/bool.html">Bool</a></td></tr>
+<tr><td><code>Text</code></td><td>the type of texts</td><td><a href="std/text.html">Text</a></td></tr>
+<tr><td><code>Int</code></td><td>the type of whole numbers</td><td><a href="std/numbers.html">Int</a></td></tr>
+<tr><td><code>Bool</code></td><td>the type of <code>true</code> and <code>false</code></td><td><a href="std/bool.html">Bool</a></td></tr>
+<tr><td><code>List</code></td><td><code>List&lt;T&gt;</code>, the type of lists</td><td><a href="std/list.html">List</a></td></tr>
+<tr><td><code>Url</code>, <code>Audio</code>, <code>Image</code></td><td>an address, a recording, a picture</td><td><a href="std/builtin-types.html">Approval and other built-in types</a></td></tr>
+<tr><td><code>Approval</code></td><td>a person's yes, from an <code>ask</code></td><td><a href="std/builtin-types.html#approval">Approval and other built-in types</a></td></tr>
+<tr><td><code>result</code></td><td>in a test or an eval, what the run handed back</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>not</code>, <code>and</code></td><td>reserved, and not operators: write <code>!</code> and <code>&amp;&amp;</code></td><td><a href="appendix-03-operators.html">Operators</a></td></tr>
+</tbody></table>
+</div>
+<p><code>Agent</code> is a built-in type too (<a href="std/builtin-types.html#agent">Approval and other built-in
+types</a>), but it is not on the reserved list.</p>
+<h2 id="words-of-one-place"><a class="header" href="#words-of-one-place">Words of one place</a></h2>
+<p>These mean something where a form expects them, and are plain names
+anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p>
+<h3 id="workflows-tasks-and-agents"><a class="header" href="#workflows-tasks-and-agents">Workflows, tasks and agents</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>Where, and what it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>agents</code></td><td>a workflow's setting: several agents for one workflow</td><td><a href="ch04-01-declaring.html">Declaring a workflow</a></td></tr>
+<tr><td><code>budget</code></td><td>credits and time for one workflow</td><td><a href="ch04-01-declaring.html">Declaring a workflow</a></td></tr>
+<tr><td><code>system</code></td><td>an agent's or a task's own instructions</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
+<tr><td><code>from</code></td><td>an agent that starts from another</td><td><a href="ch05-03-variants.html">Variants, fallbacks and agent values</a></td></tr>
+<tr><td><code>persona</code></td><td>role, voice and language of an agent; the language is checked</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
+<tr><td><code>rules</code>, <code>forbid</code>, <code>disclose</code></td><td>house rules attached to an agent: what must not hold, words added to every text</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
+<tr><td><code>skill</code>, <code>skills</code></td><td>a folder with a SKILL.md, and the skills an agent may load</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
+<tr><td><code>quarantined</code></td><td>an agent that reads untrusted text and answers only in the program's words</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>reads</code></td><td>what a task is given to read; a tool that only reads</td><td><a href="ch06-01-tasks.html">Tasks</a></td></tr>
+<tr><td><code>answer</code></td><td>a task setting (<code>answer: [calc]</code>); in a test, a person's answer</td><td><a href="ch06-01-tasks.html">Tasks</a>, <a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>best</code></td><td><code>best of N</code>: candidates, and another agent picks one</td><td><a href="ch06-04-learning.html">Best of N, lessons and learning</a></td></tr>
+<tr><td><code>explore</code>, <code>pick</code></td><td>a task that explores, and the step that picks</td><td><a href="ch06-04-learning.html">Best of N, lessons and learning</a></td></tr>
+<tr><td><code>learns</code>, <code>lessons</code>, <code>teaches</code></td><td>what was refused before, kept and shown to a task</td><td><a href="ch06-04-learning.html">Best of N, lessons and learning</a></td></tr>
+<tr><td><code>sample</code></td><td>a judge that looks at a share of the results</td><td><a href="ch06-03-judges.html">Judges</a></td></tr>
+<tr><td><code>with</code></td><td>what a judge is shown besides the text</td><td><a href="ch06-03-judges.html">Judges</a></td></tr>
+<tr><td><code>cascade</code></td><td>judges asked one after another</td><td><a href="ch06-03-judges.html">Judges</a></td></tr>
+<tr><td><code>isolated</code></td><td><code>for … isolated as</code>: a loop whose items fail alone</td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+<tr><td><code>previous</code>, <code>round</code></td><td>what a name was the round before; the round's number</td><td><a href="ch03-05-control-flow.html">Control flow</a></td></tr>
+</tbody></table>
+</div>
+<h3 id="tools-and-data"><a class="header" href="#tools-and-data">Tools and data</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>Where, and what it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>tool</code></td><td>a tool contract inside <code>tools</code> or <code>api</code></td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
+<tr><td><code>require</code></td><td>a condition on a tool call's arguments</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
+<tr><td><code>fails</code></td><td>in a tool contract: how a failure is classed</td><td><a href="ch10-02-kinds.html">Kinds of failure</a></td></tr>
+<tr><td><code>untrusted</code></td><td>text written by someone outside the program</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>acts</code></td><td>a tool that changes something</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>spotlight</code></td><td>marks the text from outside in what a model reads</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>pii</code>, <code>secret</code></td><td>after a type: it holds personal data, a secret</td><td><a href="ch08-03-data.html">Protecting data</a></td></tr>
+<tr><td><code>mask</code>, <code>allow</code>, <code>deny</code></td><td>in a policy: what a model or tool may have of the data</td><td><a href="ch08-03-data.html">Protecting data</a></td></tr>
+<tr><td><code>egress</code></td><td>in a policy: the hosts the engine may speak to</td><td><a href="ch08-03-data.html">Protecting data</a></td></tr>
+<tr><td><code>moderation</code>, <code>injection_scan</code></td><td>where the engine's screens ask</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+</tbody></table>
+</div>
+<h3 id="people-policy-and-approvals"><a class="header" href="#people-policy-and-approvals">People, policy and approvals</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>Where, and what it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>label</code>, <code>show</code></td><td>the question an <code>ask</code> puts, and what it shows</td><td><a href="ch09-01-ask.html">Roles and <code>ask</code></a></td></tr>
+<tr><td><code>provide</code></td><td>in an <code>ask</code> or <code>on fail</code>: a person supplies the value</td><td><a href="ch09-01-ask.html">Roles and <code>ask</code></a></td></tr>
+<tr><td><code>timeout</code>, <code>then</code></td><td>how long an <code>ask</code> or a wait lasts, and what happens after</td><td><a href="ch09-01-ask.html">Roles and <code>ask</code></a></td></tr>
+<tr><td><code>approve</code>, <code>reject</code></td><td>in a policy: a person says yes to each call; in a test, the answers</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>gate</code></td><td>a condition every matching tool call must meet</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>limit</code>, <code>to</code>, <code>per</code>, <code>total</code></td><td>a ceiling on calls, money, tokens or rounds, by window or key</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>starter</code></td><td><code>not starter</code>: the person who started the run may not approve</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>keep</code>, <code>redact</code>, <code>after</code></td><td>how long journals and notes are kept; what is scrubbed</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>autonomy</code></td><td><code>auto</code>, <code>notify</code> or <code>ask</code> before a task runs</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
+<tr><td><code>auto</code></td><td>acts alone</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
+<tr><td><code>never</code>, <code>always</code>, <code>may change</code>, <code>propose rule</code>, <code>because</code>, <code>when</code></td><td>rules the owner can adjust, and proposals to change them</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
+<tr><td><code>before</code>, <code>after</code></td><td>hooks played before or after each task</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+<tr><td><code>backoff</code></td><td>in <code>on fail</code>: wait before each retry, doubled</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
+</tbody></table>
+</div>
+<h3 id="teams-signals-and-work-over-time"><a class="header" href="#teams-signals-and-work-over-time">Teams, signals and work over time</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>Where, and what it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>where</code></td><td><code>wait for signal … where</code>: only signals that match</td><td><a href="ch11-02-waiting.html">Waiting</a></td></tr>
+<tr><td><code>follow</code>, <code>every</code></td><td>calls a tool again and again until a condition holds</td><td><a href="ch11-02-waiting.html">Waiting</a></td></tr>
+<tr><td><code>watch</code>, <code>changed</code></td><td>looks at a tool on a clock and emits what is new</td><td><a href="ch11-03-watchers.html">Watchers and follow-ups</a></td></tr>
+<tr><td><code>schedule</code></td><td>begins a workflow on a clock</td><td><a href="ch11-03-watchers.html">Watchers and follow-ups</a></td></tr>
+<tr><td><code>gather</code>, <code>skip</code></td><td>on a signal: wait and take several at once; pass some over</td><td><a href="ch11-01-signals.html">Signals</a></td></tr>
+<tr><td><code>metric</code>, <code>target</code></td><td>a figure the team reads and moves</td><td><a href="ch11-04-figures.html">Shared figures and team rules</a></td></tr>
+<tr><td><code>workspace</code></td><td>several programs that work as one organisation</td><td><a href="ch13-02-workspaces.html">Workspaces and the organisation</a></td></tr>
+<tr><td><code>memory</code>, <code>remembers</code></td><td>what the program remembers of each subject</td><td><a href="ch12-01-memory.html">Memory and sessions</a></td></tr>
+<tr><td><code>session</code></td><td>the last turns of each conversation</td><td><a href="ch12-01-memory.html">Memory and sessions</a></td></tr>
+<tr><td><code>knowledge</code>, <code>knows</code></td><td>text the program holds, found before a model is asked</td><td><a href="ch12-02-knowledge.html">Knowledge</a></td></tr>
+<tr><td><code>notes</code>, <code>note</code>, <code>anyway</code></td><td>values kept between runs, and a write over another run's</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code></td><td>work carried between runs</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>tenant</code>, <code>quota</code></td><td>the client businesses one program serves</td><td><a href="ch15-04-tenants.html">Tenants</a></td></tr>
+</tbody></table>
+</div>
+<h3 id="tests-and-evals"><a class="header" href="#tests-and-evals">Tests and evals</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Word</th><th>Where, and what it does</th><th>Chapter</th></tr></thead><tbody>
+<tr><td><code>expect</code></td><td>what a test checks at the end</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>returns</code></td><td>what a scripted task, tool or judge answers</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>given</code></td><td>a context value, metric or note as the run begins</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>later</code></td><td>time goes by in a test</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>cancel</code></td><td>the run is told to stop</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>eval</code>, <code>cases</code>, <code>times</code>, <code>against</code></td><td>measures how often real models get it right</td><td><a href="ch14-02-evals.html">Evals</a></td></tr>
+</tbody></table>
+</div>
+<h2 id="names-the-engine-gives"><a class="header" href="#names-the-engine-gives">Names the engine gives</a></h2>
+<p>These are values, not keywords: they are there without being declared, in
+the places listed.</p>
+<div class="table-wrapper"><table><thead><tr><th>Name</th><th>Is</th><th>Where</th></tr></thead><tbody>
+<tr><td><code>today</code></td><td>the day the run began, <code>YYYY-MM-DD</code></td><td>anywhere in a workflow (<a href="std/time.html#the-day-the-run-began-today-and-started">Time and durations</a>)</td></tr>
+<tr><td><code>started</code></td><td>the moment the run began</td><td>anywhere in a workflow</td></tr>
+<tr><td><code>round</code></td><td>the round of a <code>repeat</code>, from 1</td><td>inside a <code>repeat</code></td></tr>
+<tr><td><code>result</code></td><td>what the run handed back</td><td>in a test's <code>expect</code>, an eval</td></tr>
+<tr><td><code>case</code></td><td>the case being played</td><td>in an eval</td></tr>
+<tr><td><code>worked_out</code></td><td>what a task's tools answered</td><td>in a task's checks</td></tr>
+<tr><td><code>failure</code>, <code>source</code>, <code>failed_tool</code>, <code>failure_status</code>, <code>failure_reason</code></td><td>what failed, and why</td><td>in an <code>on fail</code> message (<a href="ch10-02-kinds.html">Kinds of failure</a>)</td></tr>
+<tr><td><code>tenant</code></td><td>the profile of the client business the run is for</td><td>in a program that declares tenants</td></tr>
+</tbody></table>
+</div>
+<p>The functions of the language (<code>range</code>, <code>min</code>, <code>max</code>, <code>json_at</code>…) are not
+keywords either; they are listed in <a href="std/functions.html">Built-in functions</a>.
+<code>range</code>, <code>min</code> and <code>max</code> cannot be the name of an <code>fn</code>; the others give way
+to a program's own <code>fn</code> of the same name.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="appendix-01-reference.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="appendix-03-operators.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="appendix-01-reference.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="appendix-03-operators.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

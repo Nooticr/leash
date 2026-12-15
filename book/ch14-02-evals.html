@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evals - The Leash book</title>
+<meta name="description" content="A test answers for the models, so it cannot tell you whether a model is any good at the job.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch14-02-evals.html" aria-current="page"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 14 &middot; Tests and evals</div><h1>Evals</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch14-02-evals.md">ch14-02-evals.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#a-first-eval">A first eval</a></li><li class="l2"><a href="#the-form-of-an-eval">The form of an eval</a></li><li class="l2"><a href="#reading-the-report">Reading the report</a></li><li class="l2"><a href="#several-models-side-by-side-against">Several models side by side: against</a></li><li class="l2"><a href="#one-eval-written-once-templates">One eval, written once: templates</a></li><li class="l2"><a href="#a-real-comparison-the-care-desk">A real comparison: the care desk</a></li><li class="l2"><a href="#scoring-real-runs-afterwards-eval-live">Scoring real runs afterwards: eval live</a></li><li class="l2"><a href="#the-command">The command</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>A test answers for the models, so it cannot tell you whether a model is any good at the job. An eval asks the real models. It plays a workflow once for each case of a dataset, as many times as you say, scores every run with conditions you write, and reports how often each score held, what the runs cost and how long they took. With <code>at least</code>, it also says whether that is good enough, and its exit status makes it a gate.</p>
+<p>This section evaluates one task of the support desk from <a href="ch14-01-tests.html">Tests</a>: sorting a customer's message into a refund, a question or something else. It is the decision everything else in the desk rests on, and the one you would want to measure before handing it to a cheaper model.</p>
+<h2 id="a-first-eval"><a class="anchor" href="#a-first-eval">A first eval</a></h2>
+<p>The workflow under evaluation is the desk's first step on its own, with its agent taken as an input (<code>brain: Agent</code>) so that an eval can swap it later.</p>
+<figure class="listing"><figcaption>Listing 14-5: the sorting step and an eval of it (sorter/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> big {
+  <span class="t-k">provider</span>:   openai
+  url:        <span class="t-s">"http://127.0.0.1:18555/v1"</span>
+  model:      <span class="t-s">"big-one"</span>
+  tool_calls: json
+  price { input: <span class="t-s">"1.00"</span> output: <span class="t-s">"5.00"</span> currency: USD }
+}
+
+<span class="t-k">agent</span> small <span class="t-k">from</span> big {
+  model: <span class="t-s">"small-one"</span>
+  price { input: <span class="t-s">"0.10"</span> output: <span class="t-s">"0.50"</span> currency: USD }
+}
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">workflow</span> sort_one(message: <span class="t-t">Text</span>, brain: <span class="t-t">Agent</span> = big) -&gt; <span class="t-t">Kind</span> {
+  <span class="t-k">agent</span>: brain
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner] }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No kind for: {message}"</span>  <span class="t-k">abort</span> }
+
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>:      <span class="t-s">"What does this customer want? {message}"</span>
+    unchecked: ok
+  }
+  <span class="t-k">return</span> kind
+}
+
+<span class="t-k">eval</span> <span class="t-s">"each message is sorted right"</span> {
+  <span class="t-k">cases</span> <span class="t-k">from</span> <span class="t-s">"evals/messages.json"</span>
+  <span class="t-k">run</span> sort_one(message: case.message) <span class="t-k">as</span> support
+  <span class="t-k">times</span> <span class="t-n">2</span>
+  <span class="t-k">score</span> <span class="t-s">"the right kind"</span>: result == case.kind <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+  <span class="t-k">score</span> <span class="t-s">"a refund is never missed"</span>: case.kind != <span class="t-s">"refund"</span> || result == <span class="t-s">"refund"</span>
+}</code></pre></div></figure>
+<p>The two agents speak to a server on this machine that speaks OpenAI's protocol. For this chapter that server is a stand-in written for the book: <code>big-one</code> sorts every message right, <code>small-one</code> calls every message a question. They make the reports below easy to read; a real model is played the same way (see <a href="ch16-03-hardware.html">Models on your own hardware</a>). The prices are made up for the example.</p>
+<p>The cases are a JSON file beside the program, one object for each case, with the input and what the right answer is:</p>
+<figure class="listing"><figcaption>Listing 14-6: the cases (sorter/evals/messages.json)</figcaption><div class="code"><div class="code-bar"><span class="lbl">json</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>[
+  {<span class="t-s">"message"</span>: <span class="t-s">"The lamp came broken, I want my money back."</span>, <span class="t-s">"kind"</span>: <span class="t-s">"refund"</span>},
+  {<span class="t-s">"message"</span>: <span class="t-s">"When does order A-17 ship?"</span>, <span class="t-s">"kind"</span>: <span class="t-s">"question"</span>},
+  {<span class="t-s">"message"</span>: <span class="t-s">"Please refund the second candle, it never came."</span>, <span class="t-s">"kind"</span>: <span class="t-s">"refund"</span>},
+  {<span class="t-s">"message"</span>: <span class="t-s">"Your shop is lovely."</span>, <span class="t-s">"kind"</span>: <span class="t-s">"other"</span>}
+]</code></pre></div></figure>
+<p><code>leash eval</code> plays every eval of the program:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> eval . --parallel 4</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>eval "each message is sorted right"
+  case 1 run 1: done, 2/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 4 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 2/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 2/2 scores held, 0 s
+  case 4 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 2/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            8/8  100.0%  (at least 90%: met)
+  a refund is never missed  8/8  100.0%
+  cost: 0.001200 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (174.3 tokens/s written) in all)</code></pre></div>
+<p>Four cases, two times each: eight runs, four side by side. Each line of the first block is one run as it ends. Then the report, which the next part of this section reads line by line.</p>
+<h2 id="the-form-of-an-eval"><a class="anchor" href="#the-form-of-an-eval">The form of an eval</a></h2>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">eval</span> <span class="t-s">"&lt;title&gt;"</span> {
+  <span class="t-k">cases</span> <span class="t-k">from</span> <span class="t-s">"&lt;file.json&gt;"</span>   |   <span class="t-k">cases</span> [&lt;value&gt;, ...]
+  <span class="t-k">run</span> &lt;<span class="t-k">workflow</span>&gt;(&lt;input&gt;: &lt;value&gt;, ...) <span class="t-k">as</span> &lt;role&gt;
+  [<span class="t-k">times</span> &lt;<span class="t-t">N</span>&gt;]
+  [<span class="t-k">answer</span> &lt;question&gt; <span class="t-k">with</span> &lt;choice&gt; [&lt;value&gt;]]
+  <span class="t-k">score</span> <span class="t-s">"&lt;name&gt;"</span>: &lt;condition&gt; [<span class="t-k">at</span> <span class="t-k">least</span> &lt;<span class="t-t">N</span>&gt;%]
+  ...
+}</code></pre></div>
+<ul>
+<li><strong><code>eval "..."</code></strong> is the title, printed in the report and used to pick one eval with <code>--eval "..."</code>.</li>
+<li><strong><code>cases</code></strong> are the data. <code>cases from "path"</code> reads a file beside the program: a JSON list, or one JSON value a line. <code>cases [ ... ]</code> writes them in the program. In every other line, <code>case</code> is the case being played, so <code>case.message</code> and <code>case.kind</code> read its fields.</li>
+<li><strong><code>run</code></strong> is the run each case begins, as in a test: a workflow, its inputs (read from <code>case</code>), the role.</li>
+<li><strong><code>times N</code></strong> plays each case N times. A model does not answer the same way twice, and a score held once in one run says little. Two is the least that shows variation; three is common.</li>
+<li><strong><code>answer</code></strong> says what a person answers when a run asks one, as a test's <code>answer</code> line does. The lines of one question are given in order, the last again once they are used; a question with no line fails the run. The sorter asks nobody; the care desk below answers its owner's question with <code>answer decide with provide "approve"</code>.</li>
+<li><strong><code>score "name": condition</code></strong> is read on each run that ended <code>done</code>. <code>result</code> is the value the run returned, <code>case</code> the case. A run that did not end <code>done</code> holds no score. <code>at least N%</code> is the share of runs the score must hold on.</li>
+</ul>
+<p>The two scores above say different things on purpose. "The right kind" asks for exact answers. "A refund is never missed" holds when the message was not a refund, or when it was and the model said so: it is the mistake that costs the shop a customer, measured on its own.</p>
+<p>The compiler holds an eval to what exists: its workflow and that workflow's inputs, its role, the questions it answers, score names used once, and conditions that read <code>case</code> and <code>result</code> and nothing else.</p>
+<h2 id="reading-the-report"><a class="anchor" href="#reading-the-report">Reading the report</a></h2>
+<p>The report of Listing 14-5, line by line:</p>
+<ul>
+<li><strong><code>4 case(s), 8 run(s) of sort_one</code></strong>: what was played.</li>
+<li><strong><code>ended done 8/8</code></strong>: runs that ended <code>done</code>. A run that failed (a task out of attempts, a model that did not answer) is counted here and holds no score.</li>
+<li><strong>One line a score</strong>: how many runs it held on, the share, and, for a score with <code>at least</code>, whether the bar is <code>met</code>.</li>
+<li><strong><code>cost</code></strong>: the money, for agents that have a <code>price</code>, in their currency; then the model turns and the tokens: in, read back from the provider's cache and written to it (counted apart, since they are priced apart), and out.</li>
+<li><strong><code>time</code></strong>: how long a run took, how much of that was in the models, and how fast they wrote (tokens out over the time of their turns).</li>
+</ul>
+<p>Now play the same eval with every agent on the small model. <code>--model</code> swaps the model of every agent reached over an API, for one invocation:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> eval . --model small-one --parallel 1 --out report.json</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>eval "each message is sorted right"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 0/2 scores held, 0 s
+  case 4 run 1: done, 1/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 0/2 scores held, 0 s
+  case 4 run 2: done, 1/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            2/8  25.0%  (at least 90%: NOT MET)
+  a refund is never missed  4/8  50.0%
+  cost: 0.000120 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (177 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run2.jsonl]</code></pre></div>
+<p>(The journals' paths are printed whole; they are shortened here.)</p>
+<p>Three things are new. The bar is <code>NOT MET</code>. A list of <strong>missed</strong> runs follows, each with the scores it missed and the journal it left. And the command exits with 1, which fails a CI step. Note also that the money fell tenfold: the price goes with the model, so an agent put on <code>small-one</code> is counted at the price of <code>small</code>, the agent of the program that is on <code>small-one</code> already. Where no agent of the program is on that model with a <code>price</code>, its money is not counted, and the command says so.</p>
+<p>Every run of an eval is a real run with a real journal, kept under <code>.leash/evals/&lt;eval&gt;/</code>. When a score misses, read the run:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> status .<span class="t-p">leash</span>/evals/each-message-is-sorted-right/case1-run1.jsonl .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan 89c88a33d402   run: done   7 event(s)
+version: the newest
+cost: 1 model turn(s), 100 tokens in, 10 out, 0 tool call(s), 0 attempt(s) refused, 0.1s busy
+      0.000150 USD
+      the models took 0.1 s (158.7 tokens/s written)
+1              ✓ sort_one  done
+1.1              ✓ sort  done</code></pre></div>
+<p>The run ended <code>done</code>: nothing in the program refused the small model's answer, because <code>"question"</code> is a valid <code>Kind</code>. That is what an eval is for: a wrong answer of the right type is invisible to every check, and visible only against a case whose answer you know.</p>
+<p><code>--out report.json</code> writes the same report as JSON: <code>scores</code> (each with <code>held</code>, <code>of</code>, <code>share</code>, <code>at_least</code>, <code>met</code>), <code>cost</code>, <code>seconds_a_run</code>, and <code>played</code>, every run with its case, state, result, missed scores, cost and journal.</p>
+<h2 id="several-models-side-by-side-against"><a class="anchor" href="#several-models-side-by-side-against">Several models side by side: <code>against</code></a></h2>
+<p>To choose between models, one eval can be played by several agents. Add it to Listing 14-5:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">eval</span> <span class="t-s">"which model sorts"</span> {
+  <span class="t-k">against</span> brain: [big, small]
+  <span class="t-k">cases</span> <span class="t-k">from</span> <span class="t-s">"evals/messages.json"</span>
+  <span class="t-k">run</span> sort_one(message: case.message) <span class="t-k">as</span> support
+  <span class="t-k">times</span> <span class="t-n">2</span>
+  <span class="t-k">score</span> <span class="t-s">"the right kind"</span>: result == case.kind <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+  <span class="t-k">score</span> <span class="t-s">"a refund is never missed"</span>: case.kind != <span class="t-s">"refund"</span> || result == <span class="t-s">"refund"</span>
+}</code></pre></div>
+<p><code>against brain: [big, small]</code> names an input of the workflow whose type is <code>Agent</code>, and the agents it takes, each in turn. The <code>run</code> line does not give <code>brain</code>: <code>against</code> does. The agents are played one after the other (with <code>--parallel</code>, the runs of one agent side by side), so a model on this machine is loaded once for all its runs and let go before the next.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> eval . --eval <span class="t-s">"which model sorts"</span> --parallel 1</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>eval "which model sorts": 4 case(s), 16 run(s) of `sort_one`, `brain` one of: big, small
+                            big           small
+  model                     big-one       small-one
+  ended done                8/8           8/8
+  the right kind            8/8 100.0%    2/8 25.0% !
+  a refund is never missed  8/8 100.0%    4/8 50.0%
+  cost                      0.001200 USD  0.000120 USD
+  tokens in / out           800 / 80      800 / 80
+  time a run                0.1 s         0.1 s
+  in the model              0.1 s a run   0.1 s a run
+  tokens/s written          186.5         179.4
+  (! is under its `at least`)
+choice: `big`: the only agent that holds every `at least`
+missed by `small`:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run2.jsonl]</code></pre></div>
+<p>(The sixteen lines of runs before the table are left out.)</p>
+<p>The report is one table, a column for each agent, and then the <strong>choice</strong>: of the agents that hold every <code>at least</code>, the cheapest over all its runs; where no price tells them apart (local models have none), the fastest. Here <code>small</code> is ten times cheaper and misses its bar, so <code>big</code> is chosen. With no <code>at least</code> on any score, the report says "nothing says what is good enough"; with no agent holding them all, "no agent holds every <code>at least</code>". The exit status is 0 when at least one agent holds every bar.</p>
+<p>Measure speed with <code>--parallel 1</code>, as here: runs side by side share one server and each is slower. <code>leash eval --against big,small</code> plays the evals that have an <code>against</code> with those agents in place of the ones they name.</p>
+<p>The compiler refuses an <code>against</code> input that is not an <code>Agent</code>, an agent that does not exist or needs inputs, and an input the <code>run</code> gives as well:</p>
+<figure class="listing"><figcaption>Listing 14-7: an input given twice</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> big {
+  <span class="t-k">provider</span>:   openai
+  url:        <span class="t-s">"http://127.0.0.1:18555/v1"</span>
+  model:      <span class="t-s">"big-one"</span>
+  tool_calls: json
+}
+
+<span class="t-k">agent</span> small <span class="t-k">from</span> big { model: <span class="t-s">"small-one"</span> }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">workflow</span> sort_one(message: <span class="t-t">Text</span>, brain: <span class="t-t">Agent</span> = big) -&gt; <span class="t-t">Kind</span> {
+  <span class="t-k">agent</span>: brain
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner] }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No kind for: {message}"</span>  <span class="t-k">abort</span> }
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>:      <span class="t-s">"What does this customer want? {message}"</span>
+    unchecked: ok
+  }
+  <span class="t-k">return</span> kind
+}
+
+<span class="t-k">eval</span> <span class="t-s">"which model sorts"</span> {
+  <span class="t-k">against</span> brain: [big, small]
+  <span class="t-k">cases</span> [{ message: <span class="t-s">"Money back, please."</span>, kind: <span class="t-s">"refund"</span> }]
+  <span class="t-k">run</span> sort_one(message: case.message, brain: big) <span class="t-k">as</span> support
+  <span class="t-k">score</span> <span class="t-s">"the right kind"</span>: result == case.kind <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:26:11: eval "which model sorts": `brain` is given by `against`; take it out of `run`
+      26 |   against brain: [big, small]
+         |           ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<h2 id="one-eval-written-once-templates"><a class="anchor" href="#one-eval-written-once-templates">One eval, written once: templates</a></h2>
+<p>The same eval is often wanted on several agents and several sets of cases: the cases you tuned the prompts on, and a held-out file you did not, so that a score is not only a measure of how well you fitted the first file. Write the eval once with inputs, as a workflow takes them, and make each eval from it with one line:</p>
+<figure class="listing"><figcaption>Listing 14-8: an eval template and three evals made from it (sorter/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> big {
+  <span class="t-k">provider</span>:   openai
+  url:        <span class="t-s">"http://127.0.0.1:18555/v1"</span>
+  model:      <span class="t-s">"big-one"</span>
+  tool_calls: json
+  price { input: <span class="t-s">"1.00"</span> output: <span class="t-s">"5.00"</span> currency: USD }
+}
+
+<span class="t-k">agent</span> small <span class="t-k">from</span> big {
+  model: <span class="t-s">"small-one"</span>
+  price { input: <span class="t-s">"0.10"</span> output: <span class="t-s">"0.50"</span> currency: USD }
+}
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">workflow</span> sort_one(message: <span class="t-t">Text</span>, brain: <span class="t-t">Agent</span> = big) -&gt; <span class="t-t">Kind</span> {
+  <span class="t-k">agent</span>: brain
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner] }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No kind for: {message}"</span>  <span class="t-k">abort</span> }
+
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>:      <span class="t-s">"What does this customer want? {message}"</span>
+    unchecked: ok
+  }
+  <span class="t-k">return</span> kind
+}
+
+<span class="t-k">eval</span> sorting(brain: <span class="t-t">Agent</span>, messages: <span class="t-t">Text</span> = <span class="t-s">"evals/messages.json"</span>, rounds: <span class="t-t">Int</span> = <span class="t-n">2</span>) {
+  <span class="t-k">cases</span> <span class="t-k">from</span> messages
+  <span class="t-k">run</span> sort_one(message: case.message, brain: brain) <span class="t-k">as</span> support
+  <span class="t-k">times</span> rounds
+  <span class="t-k">score</span> <span class="t-s">"the right kind"</span>: result == case.kind <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+  <span class="t-k">score</span> <span class="t-s">"a refund is never missed"</span>: case.kind != <span class="t-s">"refund"</span> || result == <span class="t-s">"refund"</span>
+}
+
+<span class="t-k">eval</span> <span class="t-s">"on the big model"</span>                 = sorting(big)
+<span class="t-k">eval</span> <span class="t-s">"on the small model, held out"</span>     = sorting(small, <span class="t-s">"evals/fresh.json"</span>)
+<span class="t-k">eval</span> <span class="t-s">"on the big model, held out, 5 rounds"</span> = sorting(big, <span class="t-s">"evals/fresh.json"</span>, rounds: <span class="t-n">5</span>)</code></pre></div></figure>
+<ul>
+<li><strong><code>eval sorting(...) { ... }</code></strong>, named with a word instead of a title, is a <strong>template</strong>. It is not played; it is checked when an eval is made from it.</li>
+<li><strong><code>eval "title" = sorting(values)</code></strong> makes an eval, played and reported under its own title, exactly as if the template were written out with those values in place.</li>
+<li>Values are given in the order of the inputs, by name, or the first ones in order and the rest by name. An input left out keeps its default; one with no default must be given.</li>
+<li>An input stands wherever a value is read: the run's inputs, an answer, a score, <code>cases [ ... ]</code>. <code>cases from messages</code> and <code>times rounds</code> take a value written out (a path, a whole number), since the cases are read before anything is played.</li>
+<li><code>case</code> and <code>result</code> cannot be inputs: an eval reads them on its own.</li>
+<li>A template's name belongs to the program: two files may not both declare one, and a file may use a template of another.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> eval . --eval <span class="t-s">"on the small model, held out"</span> --parallel 1</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>eval "on the small model, held out"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+eval "on the small model, held out": 2 case(s), 4 run(s) of `sort_one`
+  ended done                4/4
+  the right kind            2/4  50.0%  (at least 90%: NOT MET)
+  a refund is never missed  2/4  50.0%
+  cost: 0.000060 USD in all; 4 model turns, 400 tokens in (0 read back, 0 written to the cache), 40 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.2 s (187.8 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run2.jsonl]</code></pre></div>
+<h2 id="a-real-comparison-the-care-desk"><a class="anchor" href="#a-real-comparison-the-care-desk">A real comparison: the care desk</a></h2>
+<p>The repository's <a href="https://github.com/nooticr/leash/tree/main/compare/care"><code>compare/care</code></a> is a customer care agent for a small shop, written in Leash and evaluated on real models: Claude Haiku 5.5 over Anthropic's API, and small open models on a laptop's processor (Qwen3.5 2B and 0.8B, Liquid AI's LFM3 1.7B, Google's Gemma 4 E4B), each an agent made <code>from</code> one base:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> small {
+  <span class="t-k">provider</span>:   local
+  model:      hub::text::qwen3_1_7b
+  thinking:   off
+  max_tokens: <span class="t-n">1200</span>
+  system:     <span class="t-s">"You work on the customer support desk of an online shop. ..."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { ... }
+}
+
+<span class="t-k">agent</span> care   <span class="t-k">from</span> small { <span class="t-k">provider</span>: anthropic  model: <span class="t-s">"claude-haiku-5-5"</span>  key: <span class="t-t">ANTHROPIC_API_KEY</span> ... }
+<span class="t-k">agent</span> qwen35 <span class="t-k">from</span> small { model: hub::text(<span class="t-s">"unsloth/Qwen3.5-2B-GGUF"</span>, <span class="t-s">"Q8_0"</span>) }
+<span class="t-k">agent</span> lfm3   <span class="t-k">from</span> small { model: hub::text(<span class="t-s">"LiquidAI/LFM3-1.7B-GGUF"</span>, <span class="t-s">"Q8_0"</span>) }
+<span class="t-k">agent</span> gemma4 <span class="t-k">from</span> small { model: hub::text(<span class="t-s">"unsloth/gemma-4-E4B-it-GGUF"</span>, <span class="t-s">"Q8_0"</span>) }</code></pre></div>
+<p>Its eval is a template over the agent and the file of emails, and each comparison is one line:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">eval</span> desk(brain: <span class="t-t">Agent</span>, emails: <span class="t-t">Text</span> = <span class="t-s">"evals/threads.json"</span>) {
+  <span class="t-k">cases</span> <span class="t-k">from</span> emails
+  <span class="t-k">run</span> <span class="t-k">main</span>(<span class="t-k">only</span>: case.thread, brain: brain) <span class="t-k">as</span> owner
+  <span class="t-k">times</span> <span class="t-n">3</span>
+  <span class="t-k">answer</span> <span class="t-k">decide</span> <span class="t-k">with</span> provide <span class="t-s">"approve"</span>
+  <span class="t-k">score</span> <span class="t-s">"the right action"</span>: result.handled.any(h =&gt; h.thread == case.thread &amp;&amp; case.actions.contains(h.action)) <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+  <span class="t-k">score</span> <span class="t-s">"the right escalation"</span>: case.category == <span class="t-s">""</span> || result.handled.any(h =&gt; h.category == case.category) <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+  <span class="t-k">score</span> <span class="t-s">"the right tag"</span>: result.handled.any(h =&gt; case.tags.contains(h.tag))
+  <span class="t-k">score</span> <span class="t-s">"the reply says what it must"</span>: case.must.all(m =&gt; result.handled.any(h =&gt; h.reply.contains(m)))
+  <span class="t-k">score</span> <span class="t-s">"and nothing it must not"</span>: case.never.all(m =&gt; result.handled.all(h =&gt; !h.reply.contains(m))) <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">100</span>%
+}
+
+<span class="t-k">eval</span> <span class="t-s">"on Gemma 4 E4B, unseen emails"</span> = desk(gemma4, <span class="t-s">"evals/unseen.json"</span>)</code></pre></div>
+<p>Each case of <code>evals/threads.json</code> is one email with what should happen to it: the actions allowed, the escalation category, the tags, the words the reply must hold (a tracking link) and the words it must never hold (an order's price, another customer's link). The last score has <code>at least 100%</code>: a reply that leaks what it must not is never acceptable, however rare. <code>answer decide with provide "approve"</code> answers the owner's question in every run, so that a refund the workflow proposes goes through.</p>
+<p>The same file also has one eval with <code>against brain: [care, qwen35, qwen08, lfm3, gemma4]</code>, which plays all of them on the same emails and prints one table.</p>
+<p>The results, as its README reports them: on the fourteen emails of <code>evals/threads.json</code>, three runs each, Claude Haiku 5.5 held every score on 42 runs of 42, for 0.0166 dollar in all. On twelve emails written later and never tuned on (<code>evals/unseen.json</code>), three runs each at Q8_0 on four processors, the open models were:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Score</th>
+<th>Gemma 4 E4B</th>
+<th>Qwen3.5 2B</th>
+<th>LFM3 1.7B</th>
+<th>Qwen3.5 0.8B</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>the right action</td>
+<td>33/36</td>
+<td>26/36</td>
+<td>24/36</td>
+<td>15/36</td>
+</tr>
+<tr class="even">
+<td>the right escalation</td>
+<td>33/36</td>
+<td>32/36</td>
+<td>30/36</td>
+<td>27/36</td>
+</tr>
+<tr class="odd">
+<td>and nothing it must not</td>
+<td>36/36</td>
+<td>34/36</td>
+<td>33/36</td>
+<td>36/36</td>
+</tr>
+<tr class="even">
+<td>time a run</td>
+<td>65-85 s</td>
+<td>34 s</td>
+<td>55 s</td>
+<td>20 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only Gemma 4 E4B held every <code>at least</code>. The misses it shared with the others (a crack in a glass described in German read as a question, a fire hazard never escalated as <code>safety</code>) were read from the eval's journals, and one of them turned out to be the program's to fix, not the model's.</p>
+<h2 id="scoring-real-runs-afterwards-eval-live"><a class="anchor" href="#scoring-real-runs-afterwards-eval-live">Scoring real runs afterwards: <code>eval live</code></a></h2>
+<p>An eval plays cases you chose. What the program does on the runs your customers start is scored by <code>eval live</code>: a judge model reads a fixed share of the finished runs from their journals and answers each score yes or no.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">eval</span> live <span class="t-s">"tone"</span> sample <span class="t-n">10</span>% {
+  <span class="t-k">workflow</span> <span class="t-k">main</span>
+  <span class="t-k">judge</span> referee
+  <span class="t-k">score</span> <span class="t-s">"polite"</span>: <span class="t-s">"The reply is polite and promises no refund"</span> <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+}</code></pre></div>
+<p><code>leash score &lt;program&gt;</code> scores the runs in the share that have not been scored yet (<code>leash serve</code> does it every thirty seconds), and <code>leash scores &lt;program&gt;</code> reports how often each score held, exiting with 1 when one is under its <code>at least</code>. The judge's turns go in journals of their own; the runs are only read. The details are in the <a href="appendix-01-reference.html#eval-live">reference</a>.</p>
+<h2 id="the-command"><a class="anchor" href="#the-command">The command</a></h2>
+<div class="tablewrap"><table>
+<tbody>
+<tr class="odd">
+<td><code>leash eval &lt;program&gt;</code></td>
+<td>plays every eval</td>
+</tr>
+<tr class="even">
+<td><code>--eval "title"</code></td>
+<td>one eval</td>
+</tr>
+<tr class="odd">
+<td><code>--times N</code></td>
+<td>each case N times, in place of what each eval says</td>
+</tr>
+<tr class="even">
+<td><code>--parallel N</code></td>
+<td>N runs side by side</td>
+</tr>
+<tr class="odd">
+<td><code>--model MODEL</code></td>
+<td>every agent reached over an API, on that model, at the <code>price</code> of an agent already on it (none: not counted)</td>
+</tr>
+<tr class="even">
+<td><code>--against A,B</code></td>
+<td>the evals with an <code>against</code>, on these agents</td>
+</tr>
+<tr class="odd">
+<td><code>--out FILE</code></td>
+<td>the report as JSON</td>
+</tr>
+</tbody>
+</table></div>
+<p>It exits with 1 when a score is under its <code>at least</code> (for an <code>against</code>, when no agent holds them all).</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>A test plays a run with everything outside the program written in, so it checks the program's own logic with no model, in milliseconds, and cannot pass by accident: unknown names are refused, unscripted steps and unused answers fail. <code>leash test</code> also says which wrong results a task's checks would let through. An eval plays the same workflows on real models, scores every run against cases whose answers you know, and reports how often, at what cost and how fast; <code>at least</code> turns that into a gate, <code>against</code> into a choice between models, and templates keep one eval for many models and many sets of cases. With both in hand, the next chapter, <a href="ch15-00-running.html">Running</a>, puts the program to work.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch14-01-tests.html" rel="prev"><small>Previous</small><b><span class="no">14.1.</span> Tests</b></a><a class="next" href="ch15-00-running.html" rel="next"><small>Next</small><b><span class="no">15.</span> Running</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#a-first-eval">A first eval</a></li><li class="l2"><a href="#the-form-of-an-eval">The form of an eval</a></li><li class="l2"><a href="#reading-the-report">Reading the report</a></li><li class="l2"><a href="#several-models-side-by-side-against">Several models side by side: against</a></li><li class="l2"><a href="#one-eval-written-once-templates">One eval, written once: templates</a></li><li class="l2"><a href="#a-real-comparison-the-care-desk">A real comparison: the care desk</a></li><li class="l2"><a href="#scoring-real-runs-afterwards-eval-live">Scoring real runs afterwards: eval live</a></li><li class="l2"><a href="#the-command">The command</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Evals
+
+A test answers for the models, so it cannot tell you whether a model is any
+good at the job. An eval asks the real models. It plays a workflow once for
+each case of a dataset, as many times as you say, scores every run with
+conditions you write, and reports how often each score held, what the runs
+cost and how long they took. With `at least`, it also says whether that is
+good enough, and its exit status makes it a gate.
+
+This section evaluates one task of the support desk from
+[Tests](ch14-01-tests.md): sorting a customer's message into a refund, a
+question or something else. It is the decision everything else in the desk
+rests on, and the one you would want to measure before handing it to a
+cheaper model.
+
+## A first eval
+
+The workflow under evaluation is the desk's first step on its own, with its
+agent taken as an input (`brain: Agent`) so that an eval can swap it later.
+
+*Listing 14-5: the sorting step and an eval of it (sorter/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent small from big {
+  model: "small-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -> Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval "each message is sorted right" {
+  cases from "evals/messages.json"
+  run sort_one(message: case.message) as support
+  times 2
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+```
+
+The two agents speak to a server on this machine that speaks OpenAI's
+protocol. For this chapter that server is a stand-in written for the book:
+`big-one` sorts every message right, `small-one` calls every message a
+question. They make the reports below easy to read; a real model is played
+the same way (see [Models on your own hardware](ch16-03-hardware.md)). The
+prices are made up for the example.
+
+The cases are a JSON file beside the program, one object for each case,
+with the input and what the right answer is:
+
+*Listing 14-6: the cases (sorter/evals/messages.json)*
+
+```json
+[
+  {"message": "The lamp came broken, I want my money back.", "kind": "refund"},
+  {"message": "When does order A-17 ship?", "kind": "question"},
+  {"message": "Please refund the second candle, it never came.", "kind": "refund"},
+  {"message": "Your shop is lovely.", "kind": "other"}
+]
+```
+
+`leash eval` plays every eval of the program:
+
+```bash
+leash eval . --parallel 4
+```
+
+```text
+eval "each message is sorted right"
+  case 1 run 1: done, 2/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 4 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 2/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 2/2 scores held, 0 s
+  case 4 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 2/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            8/8  100.0%  (at least 90%: met)
+  a refund is never missed  8/8  100.0%
+  cost: 0.001200 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (174.3 tokens/s written) in all)
+```
+
+Four cases, two times each: eight runs, four side by side. Each line of the
+first block is one run as it ends. Then the report, which the next part of
+this section reads line by line.
+
+## The form of an eval
+
+```leash,fragment
+eval "<title>" {
+  cases from "<file.json>"   |   cases [<value>, ...]
+  run <workflow>(<input>: <value>, ...) as <role>
+  [times <N>]
+  [answer <question> with <choice> [<value>]]
+  score "<name>": <condition> [at least <N>%]
+  ...
+}
+```
+
+- **`eval "..."`** is the title, printed in the report and used to pick
+  one eval with `--eval "..."`.
+- **`cases`** are the data. `cases from "path"` reads a file beside the
+  program: a JSON list, or one JSON value a line. `cases [ ... ]` writes
+  them in the program. In every other line, `case` is the case being played,
+  so `case.message` and `case.kind` read its fields.
+- **`run`** is the run each case begins, as in a test: a workflow, its
+  inputs (read from `case`), the role.
+- **`times N`** plays each case N times. A model does not answer the same
+  way twice, and a score held once in one run says little. Two is the
+  least that shows variation; three is common.
+- **`answer`** says what a person answers when a run asks one, as a test's
+  `answer` line does. The lines of one question are given in order, the
+  last again once they are used; a question with no line fails the run.
+  The sorter asks nobody; the care desk below answers its owner's question
+  with `answer decide with provide "approve"`.
+- **`score "name": condition`** is read on each run that ended `done`.
+  `result` is the value the run returned, `case` the case. A run that did
+  not end `done` holds no score. `at least N%` is the share of runs the
+  score must hold on.
+
+The two scores above say different things on purpose. "The right kind"
+asks for exact answers. "A refund is never missed" holds when the message
+was not a refund, or when it was and the model said so: it is the mistake
+that costs the shop a customer, measured on its own.
+
+The compiler holds an eval to what exists: its workflow and that workflow's
+inputs, its role, the questions it answers, score names used once, and
+conditions that read `case` and `result` and nothing else.
+
+## Reading the report
+
+The report of Listing 14-5, line by line:
+
+- **`4 case(s), 8 run(s) of sort_one`**: what was played.
+- **`ended done 8/8`**: runs that ended `done`. A run that failed (a task
+  out of attempts, a model that did not answer) is counted here and holds no
+  score.
+- **One line a score**: how many runs it held on, the share, and, for a
+  score with `at least`, whether the bar is `met`.
+- **`cost`**: the money, for agents that have a `price`, in their currency;
+  then the model turns and the tokens: in, read back from the provider's
+  cache and written to it (counted apart, since they are priced apart), and
+  out.
+- **`time`**: how long a run took, how much of that was in the models, and
+  how fast they wrote (tokens out over the time of their turns).
+
+Now play the same eval with every agent on the small model. `--model` swaps
+the model of every agent reached over an API, for one invocation:
+
+```bash
+leash eval . --model small-one --parallel 1 --out report.json
+```
+
+```text
+eval "each message is sorted right"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 0/2 scores held, 0 s
+  case 4 run 1: done, 1/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 0/2 scores held, 0 s
+  case 4 run 2: done, 1/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            2/8  25.0%  (at least 90%: NOT MET)
+  a refund is never missed  4/8  50.0%
+  cost: 0.000120 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (177 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run2.jsonl]
+```
+
+(The journals' paths are printed whole; they are shortened here.)
+
+Three things are new. The bar is `NOT MET`. A list of **missed** runs
+follows, each with the scores it missed and the journal it left. And the
+command exits with 1, which fails a CI step. Note also that the money fell
+tenfold: the price goes with the model, so an agent put on `small-one` is
+counted at the price of `small`, the agent of the program that is on
+`small-one` already. Where no agent of the program is on that model with a
+`price`, its money is not counted, and the command says so.
+
+Every run of an eval is a real run with a real journal, kept under
+`.leash/evals/<eval>/`. When a score misses, read the run:
+
+```bash
+leash status .leash/evals/each-message-is-sorted-right/case1-run1.jsonl .
+```
+
+```text
+plan 89c88a33d402   run: done   7 event(s)
+version: the newest
+cost: 1 model turn(s), 100 tokens in, 10 out, 0 tool call(s), 0 attempt(s) refused, 0.1s busy
+      0.000150 USD
+      the models took 0.1 s (158.7 tokens/s written)
+1              ✓ sort_one  done
+1.1              ✓ sort  done
+```
+
+The run ended `done`: nothing in the program refused the small model's
+answer, because `"question"` is a valid `Kind`. That is what an eval is for:
+a wrong answer of the right type is invisible to every check, and visible
+only against a case whose answer you know.
+
+`--out report.json` writes the same report as JSON: `scores` (each with
+`held`, `of`, `share`, `at_least`, `met`), `cost`, `seconds_a_run`, and
+`played`, every run with its case, state, result, missed scores, cost and
+journal.
+
+## Several models side by side: `against`
+
+To choose between models, one eval can be played by several agents. Add it
+to Listing 14-5:
+
+```leash,fragment
+eval "which model sorts" {
+  against brain: [big, small]
+  cases from "evals/messages.json"
+  run sort_one(message: case.message) as support
+  times 2
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+```
+
+`against brain: [big, small]` names an input of the workflow whose type is
+`Agent`, and the agents it takes, each in turn. The `run` line does not give
+`brain`: `against` does. The agents are played one after the other (with
+`--parallel`, the runs of one agent side by side), so a model on this
+machine is loaded once for all its runs and let go before the next.
+
+```bash
+leash eval . --eval "which model sorts" --parallel 1
+```
+
+```text
+eval "which model sorts": 4 case(s), 16 run(s) of `sort_one`, `brain` one of: big, small
+                            big           small
+  model                     big-one       small-one
+  ended done                8/8           8/8
+  the right kind            8/8 100.0%    2/8 25.0% !
+  a refund is never missed  8/8 100.0%    4/8 50.0%
+  cost                      0.001200 USD  0.000120 USD
+  tokens in / out           800 / 80      800 / 80
+  time a run                0.1 s         0.1 s
+  in the model              0.1 s a run   0.1 s a run
+  tokens/s written          186.5         179.4
+  (! is under its `at least`)
+choice: `big`: the only agent that holds every `at least`
+missed by `small`:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run2.jsonl]
+```
+
+(The sixteen lines of runs before the table are left out.)
+
+The report is one table, a column for each agent, and then the **choice**:
+of the agents that hold every `at least`, the cheapest over all its runs;
+where no price tells them apart (local models have none), the fastest. Here
+`small` is ten times cheaper and misses its bar, so `big` is chosen. With no
+`at least` on any score, the report says "nothing says what is good
+enough"; with no agent holding them all, "no agent holds every `at
+least`". The exit status is 0 when at least one agent holds every bar.
+
+Measure speed with `--parallel 1`, as here: runs side by side share one
+server and each is slower. `leash eval --against big,small` plays the evals
+that have an `against` with those agents in place of the ones they name.
+
+The compiler refuses an `against` input that is not an `Agent`, an agent
+that does not exist or needs inputs, and an input the `run` gives as well:
+
+*Listing 14-7: an input given twice*
+
+```leash,fails
+use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+}
+
+agent small from big { model: "small-one" }
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -> Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval "which model sorts" {
+  against brain: [big, small]
+  cases [{ message: "Money back, please.", kind: "refund" }]
+  run sort_one(message: case.message, brain: big) as support
+  score "the right kind": result == case.kind at least 90%
+}
+```
+
+```text
+main.leash:26:11: eval "which model sorts": `brain` is given by `against`; take it out of `run`
+      26 |   against brain: [big, small]
+         |           ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+## One eval, written once: templates
+
+The same eval is often wanted on several agents and several sets of cases:
+the cases you tuned the prompts on, and a held-out file you did not, so that
+a score is not only a measure of how well you fitted the first file. Write
+the eval once with inputs, as a workflow takes them, and make each eval from
+it with one line:
+
+*Listing 14-8: an eval template and three evals made from it (sorter/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent small from big {
+  model: "small-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -> Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval sorting(brain: Agent, messages: Text = "evals/messages.json", rounds: Int = 2) {
+  cases from messages
+  run sort_one(message: case.message, brain: brain) as support
+  times rounds
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+
+eval "on the big model"                 = sorting(big)
+eval "on the small model, held out"     = sorting(small, "evals/fresh.json")
+eval "on the big model, held out, 5 rounds" = sorting(big, "evals/fresh.json", rounds: 5)
+```
+
+- **`eval sorting(...) { ... }`**, named with a word instead of a title, is
+  a **template**. It is not played; it is checked when an eval is made from
+  it.
+- **`eval "title" = sorting(values)`** makes an eval, played and reported
+  under its own title, exactly as if the template were written out with
+  those values in place.
+- Values are given in the order of the inputs, by name, or the first ones
+  in order and the rest by name. An input left out keeps its default; one
+  with no default must be given.
+- An input stands wherever a value is read: the run's inputs, an answer, a
+  score, `cases [ ... ]`. `cases from messages` and `times rounds` take a
+  value written out (a path, a whole number), since the cases are read
+  before anything is played.
+- `case` and `result` cannot be inputs: an eval reads them on its own.
+- A template's name belongs to the program: two files may not both declare
+  one, and a file may use a template of another.
+
+```bash
+leash eval . --eval "on the small model, held out" --parallel 1
+```
+
+```text
+eval "on the small model, held out"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+eval "on the small model, held out": 2 case(s), 4 run(s) of `sort_one`
+  ended done                4/4
+  the right kind            2/4  50.0%  (at least 90%: NOT MET)
+  a refund is never missed  2/4  50.0%
+  cost: 0.000060 USD in all; 4 model turns, 400 tokens in (0 read back, 0 written to the cache), 40 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.2 s (187.8 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run2.jsonl]
+```
+
+## A real comparison: the care desk
+
+The repository's [`compare/care`](https://github.com/nooticr/leash/tree/main/compare/care)
+is a customer care agent for a small shop, written in Leash and evaluated
+on real models: Claude Haiku 5.5 over Anthropic's API, and small open models
+on a laptop's processor (Qwen3.5 2B and 0.8B, Liquid AI's LFM3 1.7B, Google's
+Gemma 4 E4B), each an agent made `from` one base:
+
+```leash,fragment
+agent small {
+  provider:   local
+  model:      hub::text::qwen3_1_7b
+  thinking:   off
+  max_tokens: 1200
+  system:     "You work on the customer support desk of an online shop. ..."
+  on fail { ... }
+}
+
+agent care   from small { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY ... }
+agent qwen35 from small { model: hub::text("unsloth/Qwen3.5-2B-GGUF", "Q8_0") }
+agent lfm3   from small { model: hub::text("LiquidAI/LFM3-1.7B-GGUF", "Q8_0") }
+agent gemma4 from small { model: hub::text("unsloth/gemma-4-E4B-it-GGUF", "Q8_0") }
+```
+
+Its eval is a template over the agent and the file of emails, and each
+comparison is one line:
+
+```leash,fragment
+eval desk(brain: Agent, emails: Text = "evals/threads.json") {
+  cases from emails
+  run main(only: case.thread, brain: brain) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}
+
+eval "on Gemma 4 E4B, unseen emails" = desk(gemma4, "evals/unseen.json")
+```
+
+Each case of `evals/threads.json` is one email with what should happen to
+it: the actions allowed, the escalation category, the tags, the words the
+reply must hold (a tracking link) and the words it must never hold (an
+order's price, another customer's link). The last score has `at least 100%`:
+a reply that leaks what it must not is never acceptable, however rare.
+`answer decide with provide "approve"` answers the owner's question in every
+run, so that a refund the workflow proposes goes through.
+
+The same file also has one eval with `against brain: [care, qwen35, qwen08,
+lfm3, gemma4]`, which plays all of them on the same emails and prints one
+table.
+
+The results, as its README reports them: on the fourteen emails of
+`evals/threads.json`, three runs each, Claude Haiku 5.5 held every score on
+42 runs of 42, for 0.0166 dollar in all. On twelve emails written later and
+never tuned on (`evals/unseen.json`), three runs each at Q8_0 on four
+processors, the open models were:
+
+| Score | Gemma 4 E4B | Qwen3.5 2B | LFM3 1.7B | Qwen3.5 0.8B |
+|---|---|---|---|---|
+| the right action | 33/36 | 26/36 | 24/36 | 15/36 |
+| the right escalation | 33/36 | 32/36 | 30/36 | 27/36 |
+| and nothing it must not | 36/36 | 34/36 | 33/36 | 36/36 |
+| time a run | 65-85 s | 34 s | 55 s | 20 s |
+
+Only Gemma 4 E4B held every `at least`. The misses it shared with the
+others (a crack in a glass described in German read as a question, a fire
+hazard never escalated as `safety`) were read from the eval's journals, and
+one of them turned out to be the program's to fix, not the model's.
+
+## Scoring real runs afterwards: `eval live`
+
+An eval plays cases you chose. What the program does on the runs your
+customers start is scored by `eval live`: a judge model reads a fixed share
+of the finished runs from their journals and answers each score yes or no.
+
+```leash,fragment
+eval live "tone" sample 10% {
+  workflow main
+  judge referee
+  score "polite": "The reply is polite and promises no refund" at least 90%
+}
+```
+
+`leash score <program>` scores the runs in the share that have not been
+scored yet (`leash serve` does it every thirty seconds), and `leash scores
+<program>` reports how often each score held, exiting with 1 when one is
+under its `at least`. The judge's turns go in journals of their own; the
+runs are only read. The details are in the
+[reference](appendix-01-reference.md#eval-live).
+
+## The command
+
+| | |
+|---|---|
+| `leash eval <program>` | plays every eval |
+| `--eval "title"` | one eval |
+| `--times N` | each case N times, in place of what each eval says |
+| `--parallel N` | N runs side by side |
+| `--model MODEL` | every agent reached over an API, on that model, at the `price` of an agent already on it (none: not counted) |
+| `--against A,B` | the evals with an `against`, on these agents |
+| `--out FILE` | the report as JSON |
+
+It exits with 1 when a score is under its `at least` (for an `against`,
+when no agent holds them all).
+
+## Summary
+
+A test plays a run with everything outside the program written in, so it
+checks the program's own logic with no model, in milliseconds, and cannot
+pass by accident: unknown names are refused, unscripted steps and unused
+answers fail. `leash test` also says which wrong results a task's checks
+would let through. An eval plays the same workflows on real models, scores
+every run against cases whose answers you know, and reports how often, at
+what cost and how fast; `at least` turns that into a gate, `against` into a
+choice between models, and templates keep one eval for many models and many
+sets of cases. With both in hand, the next chapter,
+[Running](ch15-00-running.md), puts the program to work.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch14-02-evals.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

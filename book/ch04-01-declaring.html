@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Declaring a workflow - The Leash book</title>
+<meta name="description" content="A workflow names a piece of work, says what it takes and what it hands back, and lists its steps in the order they run.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch current"><div class="sb-row"><a href="ch04-01-declaring.html" aria-current="page"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 4 &middot; Workflows</div><h1>Declaring a workflow</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch04-01-declaring.md">ch04-01-declaring.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#the-smallest-workflow">The smallest workflow</a></li><li class="l2"><a href="#the-form">The form</a></li><li class="l2"><a href="#totalling-an-order">Totalling an order</a></li><li class="l2"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#main">main</a></li><li class="l2"><a href="#say-return-and-yield">say, return and yield</a></li><li class="l2"><a href="#workflow-settings">Workflow settings</a></li><li class="l2"><a href="#what-you-have-so-far">What you have so far</a></li></ol></details><p>A workflow names a piece of work, says what it takes and what it hands back, and lists its steps in the order they run. This section builds one, an order desk that totals a customer's order, and adds to it one construct at a time. No listing here asks a model, so you can run each of them as it is.</p>
+<h2 id="the-smallest-workflow"><a class="anchor" href="#the-smallest-workflow">The smallest workflow</a></h2>
+<p>Make a folder <code>desk</code> and put this in <code>desk/main.leash</code>:</p>
+<figure class="listing"><figcaption>Listing 4-1: a workflow with one input (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">workflow</span> <span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"world"</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">let</span> greeting = <span class="t-s">"Hello, {name}!"</span>
+  <span class="t-k">say</span> greeting
+  <span class="t-k">return</span> greeting
+}</code></pre></div></figure>
+<p>Read it from the top:</p>
+<ul>
+<li><code>workflow main</code> declares a workflow named <code>main</code>. <code>leash run</code> plays the workflow named <code>main</code> when you name no other.</li>
+<li><code>(name: Text = "world")</code> is the list of its <strong>inputs</strong>. Each has a name and a type, and may have a default after <code>=</code>. An input with no default must be given by whoever starts the workflow.</li>
+<li><code>-&gt; Text</code> is the type of its <strong>result</strong>. Every workflow says what it hands back, so that whoever calls it, a person or another workflow, knows what they will get.</li>
+<li>The braces hold the <strong>steps</strong>. <code>let</code> names a value. <code>say</code> writes a line for whoever watches the run. <code>return</code> ends the workflow with its result, which must be of the type after <code>-&gt;</code>.</li>
+</ul>
+<p>Run it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk --view lines name=Ana</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan c308b7fffe15…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, Ana!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, Ana!
+-- done
+"Hello, Ana!"</code></pre></div>
+<p>Each line is one <strong>event</strong> of the run, in the order the engine wrote it. The second column is the <strong>address</strong> of the step it is about: <code>1</code> is the workflow, <code>1.1</code> its first step that does something. The <a href="ch04-02-the-plan.html">next section</a> explains where those addresses come from. In a terminal, <code>leash run</code> draws the run as a tree instead; <code>--view lines</code> asks for one line an event, which is what a log or a pipe gets anyway.</p>
+<p>Inputs come from the command line as <code>name=value</code>. The value is read as the type the input declares, so <code>discount=500</code> is an <code>Int</code> and <code>name=Ana</code> a <code>Text</code>. A value that is not of the type stops the run before any step is played.</p>
+<h2 id="the-form"><a class="anchor" href="#the-form">The form</a></h2>
+<figure class="listing"><figcaption>Listing 4-2: the form of a workflow</figcaption><div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">workflow</span> &lt;name&gt;(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt; [untrusted] [= &lt;default&gt;], ...) -&gt; &lt;<span class="t-k">type</span>&gt; {
+  &lt;settings and hooks&gt;
+  &lt;steps&gt;
+  <span class="t-k">return</span> &lt;value&gt;
+}</code></pre></div></figure>
+<ul>
+<li><code>&lt;name&gt;</code> is lowercase, with <code>_</code> between words: <code>order_total</code>, not <code>OrderTotal</code>.</li>
+<li>Each <code>&lt;input&gt;</code> is a name and a type. <code>untrusted</code> marks an input that someone outside the program wrote, such as a customer's email; the compiler then follows that text and keeps it away from tools that act. See <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>.</li>
+<li><code>-&gt; &lt;type&gt;</code> is the result. It may be any type: <code>Text</code>, <code>Int</code>, <code>Bool</code>, a list, a record or choice type of the program.</li>
+<li><strong>Settings</strong> (<code>agent:</code>, <code>on fail</code>, <code>budget</code> and the like, below) may stand anywhere among the steps. By custom they come first.</li>
+<li><strong>Steps</strong> run in the order written. A step after <code>return</code> could never run, and the compiler refuses it.</li>
+</ul>
+<h2 id="totalling-an-order"><a class="anchor" href="#totalling-an-order">Totalling an order</a></h2>
+<p>Now make the desk do some work. An order is a list of lines, each with an item and a price in cents. Leash has no floating-point numbers: amounts are whole numbers of the smallest unit, so nothing is ever a cent short.</p>
+<figure class="listing"><figcaption>Listing 4-3: an order total, with a discount (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { item: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Line</span>&gt;, discount: <span class="t-t">Int</span> = <span class="t-n">0</span>) -&gt; <span class="t-t">Int</span> {
+  <span class="t-k">let</span> sum = lines.map(l =&gt; l.cents).sum
+  <span class="t-k">say</span> <span class="t-s">"{lines.len} line(s), {sum} cents"</span>
+  <span class="t-k">ensure</span> sum &gt;= discount   <span class="t-k">else</span> <span class="t-s">"the discount is larger than the order"</span>
+  <span class="t-k">return</span> sum - discount
+}</code></pre></div></figure>
+<p>What changed:</p>
+<ul>
+<li><code>type Line { ... }</code> declares a record with two fields. Records are the subject of <a href="ch07-01-records.html">Records</a>; here you only need to know that <code>l.cents</code> reads a field.</li>
+<li>The workflow now takes a <code>List&lt;Line&gt;</code> with no default, and returns an <code>Int</code>.</li>
+<li><code>lines.map(l =&gt; l.cents).sum</code> adds the prices. <code>.sum</code> of an empty list is <code>0</code>.</li>
+<li><code>ensure</code> is a condition the workflow must meet. Written among a workflow's steps, it is checked where it stands; if it does not hold, the workflow fails with the words after <code>else</code>. Inside a task, the same keyword holds a model's result to a condition, and is the subject of <a href="ch06-02-ensure.html"><code>ensure</code>: what done means</a>.</li>
+</ul>
+<p>A list of records is given on the command line as JSON:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk --view lines <span class="t-s">'lines=[{"item": "mug", "cents": 1800}, {"item": "teapot", "cents": 4200}]'</span> discount=500</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 16ca578d3c81…
+#2    1             main             workflow.started    
+#3    1.1           say              said                2 line(s), 6000 cents
+#4    1             main             ensure.passed       sum &gt;= discount
+#5    1             main             workflow.done       
+#6    1             main             run.done            5500
+-- done
+5500</code></pre></div>
+<p><code>name=@file</code> reads the value from a file, which is easier for anything long. With <code>order.json</code> holding one line of 1800 cents, a discount larger than the order fails the <code>ensure</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk --view lines lines=@order.json discount=5000</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 16ca578d3c81…
+#2    1             main             workflow.started    
+#3    1.1           say              said                1 line(s), 1800 cents
+#4    1             main             ensure.failed       sum &gt;= discount
+#5    1             main             workflow.failed     ensure failed: sum &gt;= discount: the discount is larger than the order
+#6    1             main             run.failed          ensure failed: sum &gt;= discount: the discount is larger than the order
+-- failed: ensure failed: sum &gt;= discount: the discount is larger than the order</code></pre></div>
+<p>The exit code says how a run ended: <code>0</code> done, <code>1</code> failed, <code>2</code> waiting for a person, <code>3</code> cancelled. <code>--quiet yes</code> prints only what the program says and its result, which is what a script usually wants:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk --quiet yes lines=@order.json</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>1 line(s), 1800 cents
+1800</code></pre></div>
+<h2 id="what-the-compiler-refuses"><a class="anchor" href="#what-the-compiler-refuses">What the compiler refuses</a></h2>
+<p>A workflow is checked before it runs. Four mistakes are worth meeting now, because the messages tell you what to write instead.</p>
+<p>A workflow that does not say what it returns:</p>
+<figure class="listing"><figcaption>Listing 4-4: no result type</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">workflow</span> greet(name: <span class="t-t">Text</span>) {
+  <span class="t-k">return</span> <span class="t-s">"Hello, {name}!"</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">run</span> greet(<span class="t-s">"Ana"</span>) -&gt; g
+  <span class="t-k">return</span> g
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:1:10: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -&gt; Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns</code></pre></div>
+<p>A result of the wrong type:</p>
+<figure class="listing"><figcaption>Listing 4-5: a Text where an Int is promised</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">workflow</span> count(name: <span class="t-t">Text</span>) -&gt; <span class="t-t">Int</span> {
+  <span class="t-k">return</span> <span class="t-s">"Hello, {name}!"</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">run</span> count(<span class="t-s">"Ana"</span>) -&gt; n
+  <span class="t-k">return</span> <span class="t-s">"{n}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:3: what `count` returns is a Text, where an Int is expected</code></pre></div>
+<p>A step that can never run:</p>
+<figure class="listing"><figcaption>Listing 4-6: a step after return</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">return</span> <span class="t-s">"Hello, {name}!"</span>
+  <span class="t-k">say</span> <span class="t-s">"done"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:3: `return` ends the workflow: the steps after it would never be played</code></pre></div>
+<p>A name read before any step gives it a value:</p>
+<figure class="listing"><figcaption>Listing 4-7: a name read too early</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">say</span> greeting
+  <span class="t-k">let</span> greeting = <span class="t-s">"Hello, {name}!"</span>
+  <span class="t-k">return</span> greeting
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:7: `greeting` is read before anything produces it</code></pre></div>
+<p>A name is also given once per workflow: a second <code>let greeting</code> is refused with <code>main.leash:3:7: `greeting` is already defined in this workflow</code>. Inside a loop, each item gives its names again; that is not a second definition.</p>
+<h2 id="main"><a class="anchor" href="#main"><code>main</code></a></h2>
+<p>Listings 4-4 to 4-7 used a shorter form. <code>main</code> is <code>workflow main</code>, the workflow <code>leash run</code> plays by default, and it may leave things out:</p>
+<figure class="listing"><figcaption>Listing 4-8: the forms of main</figcaption><div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> { &lt;steps&gt; }
+<span class="t-k">main</span>(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt; [= &lt;default&gt;], ...) { &lt;steps&gt; }
+<span class="t-k">main</span>(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt;, ...) -&gt; &lt;<span class="t-k">type</span>&gt; { &lt;steps&gt; }</code></pre></div></figure>
+<p>Without <code>-&gt;</code>, <code>main</code> returns a <code>Text</code>: what its <code>return</code> gives, or an empty text when it has none. Only <code>main</code> may leave out its result type. Every other workflow is called by something that needs to know the type, and Listing 4-4 showed the refusal.</p>
+<h2 id="say-return-and-yield"><a class="anchor" href="#say-return-and-yield"><code>say</code>, <code>return</code> and <code>yield</code></a></h2>
+<p>Three steps hand values out, each to a different reader.</p>
+<p><strong><code>say</code></strong> is for whoever follows the run. It takes a text with <code>{values}</code> in it, or any value. A <code>say</code> is on the journal like every step, and is said once: a run resumed after a crash does not say it twice. With <code>--quiet yes</code> these lines are all <code>leash run</code> prints besides the result, and a workflow served over HTTP gives them to its caller as <code>said</code>.</p>
+<p><strong><code>return</code></strong> ends the workflow and hands its result to whoever started it. Its value must have the workflow's type.</p>
+<p><strong><code>yield</code></strong> is what a block hands out. A <code>for</code> loop is a value: the list of what each item yields. An <code>if</code> or a <code>match</code> that holds steps is a value too: what its branch yields. Loops and branches are covered in <a href="ch03-05-control-flow.html">Control flow</a>; here is how <code>yield</code> serves a workflow:</p>
+<figure class="listing"><figcaption>Listing 4-9: yield in a loop and in a branch (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { item: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Line</span>&gt;, discount: <span class="t-t">Int</span> = <span class="t-n">0</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">let</span> sum = lines.map(l =&gt; l.cents).sum
+  <span class="t-k">ensure</span> sum &gt;= discount   <span class="t-k">else</span> <span class="t-s">"the discount is larger than the order"</span>
+
+  rows = <span class="t-k">for</span> l <span class="t-k">in</span> lines {
+    <span class="t-k">let</span> flag = <span class="t-k">if</span> l.cents &gt;= <span class="t-n">4000</span> {
+      <span class="t-k">yield</span> <span class="t-s">" (large)"</span>
+    } <span class="t-k">else</span> {
+      <span class="t-k">yield</span> <span class="t-s">""</span>
+    }
+    <span class="t-k">yield</span> <span class="t-s">"{l.item}: {l.cents}{flag}"</span>
+  }
+
+  <span class="t-k">say</span> <span class="t-s">"{lines.len} line(s), {sum} cents"</span>
+  <span class="t-k">return</span> <span class="t-s">"{rows.join("</span>\n<span class="t-s">")}\ntotal: {sum - discount}"</span>
+}</code></pre></div></figure>
+<p><code>rows = for l in lines { ... }</code> names the list the loop makes: one text per line of the order. Inside, the <code>if</code> yields one of two texts, and the loop's body yields the row. <code>return</code> then joins the rows.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk --view lines lines=<span class="t-s">'[{"item": "mug", "cents": 1800}, {"item": "teapot", "cents": 4200}]'</span> discount=500</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 73732a99ac4c…
+#2    1             main             workflow.started    
+#3    1             main             ensure.passed       sum &gt;= discount
+#4    1             main             loop.expanded       2 x l
+#5    1[0]          main             branch.taken        l.cents &gt;= 4000  (else branch)
+#6    1[1]          main             branch.taken        l.cents &gt;= 4000  (then branch)
+#7    1.1           say              said                2 line(s), 6000 cents
+#8    1             main             workflow.done       
+#9    1             main             run.done            mug: 1800
+teapot: 4200 (large)
+total: 5500
+-- done
+"mug: 1800\nteapot: 4200 (large)\ntotal: 5500"</code></pre></div>
+<p>The journal records which branch each item took (<code>branch.taken</code>), under the address of the item: <code>1[0]</code> is the first, <code>1[1]</code> the second. A run played again reads those decisions back rather than deciding again.</p>
+<h2 id="workflow-settings"><a class="anchor" href="#workflow-settings">Workflow settings</a></h2>
+<p>A workflow that asks a model carries a few settings: who does its tasks, what happens when one fails, how much it may spend. Here is the desk with every common setting, and one task that asks a model for a sentence:</p>
+<figure class="listing"><figcaption>Listing 4-10: a workflow with its settings (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, clerk }
+
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">type</span> <span class="t-t">Line</span> { item: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Line</span>&gt;, discount: <span class="t-t">Int</span> = <span class="t-n">0</span>) -&gt; <span class="t-t">Text</span> {
+  label:    <span class="t-s">"Order desk"</span>
+  <span class="t-k">agent</span>:    writer
+  system:   <span class="t-s">"You write for the customers of a small pottery shop."</span>
+  <span class="t-k">autonomy</span>: <span class="t-k">notify</span>
+  budget { credits: <span class="t-n">10</span>  time: <span class="t-n">5m</span> }
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [owner, clerk]  <span class="t-k">watch</span>: [owner, clerk]  <span class="t-k">decide</span>: [owner] }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No note for an order"</span>  <span class="t-k">abort</span> }
+
+  <span class="t-k">let</span> sum = lines.map(l =&gt; l.cents).sum
+  <span class="t-k">ensure</span> sum &gt;= discount   <span class="t-k">else</span> <span class="t-s">"the discount is larger than the order"</span>
+  <span class="t-k">let</span> <span class="t-k">note</span> = <span class="t-k">task</span> <span class="t-s">"One friendly sentence thanking the customer for an order of {lines.len} item(s)"</span>
+  <span class="t-k">say</span> <span class="t-s">"{lines.len} line(s), {sum} cents"</span>
+  <span class="t-k">return</span> <span class="t-s">"{note}\ntotal: {sum - discount}"</span>
+}</code></pre></div></figure>
+<p><code>use roles { owner, clerk }</code> declares the kinds of people the program knows; <a href="ch09-01-ask.html">Roles and <code>ask</code></a> covers them. The <code>agent</code> block declares a model on this machine; <a href="ch05-01-declaring.html">Declaring an agent</a> covers it. The settings, one by one:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Setting</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>label: "..."</code></td>
+<td>The name shown to people in the run's view and on the server. Fixed text: no <code>{values}</code>.</td>
+</tr>
+<tr class="even">
+<td><code>agent: &lt;agent&gt;</code></td>
+<td>The agent that does every task inside this workflow, and inside the workflows it contains, unless a task names another with <code>by:</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>agents: [a, b]</code></td>
+<td>Several agents: the first does every task that names none, the others are reached by <code>by:</code> or <code>escalate to</code>. See <a href="ch05-03-variants.html">Variants, fallbacks and agent values</a>.</td>
+</tr>
+<tr class="even">
+<td><code>system: "..."</code></td>
+<td>Added to the system prompt of every task inside. A task's prompt is its agent's <code>system</code>, then each workflow's around it, outermost first, then its own.</td>
+</tr>
+<tr class="odd">
+<td><code>autonomy: auto | notify | ask</code></td>
+<td>Whether a person is told, or asked, before each task runs. See <a href="ch09-03-autonomy.html">Autonomy rules</a>.</td>
+</tr>
+<tr class="even">
+<td><code>budget { credits: N  time: D }</code></td>
+<td>A ceiling for this workflow: <code>credits</code> counts model turns, <code>time</code> the time spent in turns and tool calls.</td>
+</tr>
+<tr class="odd">
+<td><code>access { run: ...  watch: ...  decide: ... }</code></td>
+<td>Which roles may start the workflow, follow it, and answer its questions. See <a href="ch09-01-ask.html">Roles and <code>ask</code></a>.</td>
+</tr>
+<tr class="even">
+<td><code>on fail { ... }</code></td>
+<td>What happens when a task inside runs out of attempts: here, one more try, then the owner is told and the run stops. See <a href="ch10-01-on-fail.html"><code>on fail</code></a>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A few more settings make a workflow start on its own or keep things between runs: <code>schedule</code>, <code>expose</code>, <code>notes</code>, <code>on signal</code> and <code>on ready</code>. They belong to later chapters (<a href="ch11-01-signals.html">Signals</a>, <a href="ch15-02-serving.html">Serving</a>, <a href="ch12-03-notes.html">Notes and carried work</a>).</p>
+<p>Two of these settings can also be left out. A program with exactly one agent that takes no inputs need not name it: every task is that agent's. And a workflow with no <code>on fail</code>, whose tasks and agents have none either, still has one: each task is tried three times, then the run fails and whoever started it is told. <code>leash explain --unsaid yes</code> prints what the engine fills in for a program, which is the quickest way to see these defaults:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain desk --unsaid yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>what this program leaves to the engine: no line of it says these
+
+  every task
+      the model is sent the task's goal, the values the goal names, the checks in words
+      and the shape of what to hand in (below, word for word, as the tests play it)
+      an answer is refused when it is not of the task's type (another shape, a value its
+      type does not list, a text with nothing in it) or when an `ensure` does not hold
+      a refused answer is said back to the model with the reason, and that attempt is over
+  
+  workflow main
+    note
+        no `ensure` written: any text is accepted, provided something is handed in
+        a run says at its end that no check read it (`unchecked: ok` to mean it)
+        when it fails, its workflow's `on fail`: 2 attempts in all, then `owner` is told, then the run fails</code></pre></div>
+<p>The last line reads the workflow's <code>on fail</code> back to you: <code>retry 1</code> means two attempts in all.</p>
+<p>For the exhaustive list of settings and the exact rules of each, see <a href="appendix-01-reference.html#workflow-settings">Workflow settings</a> and <a href="appendix-01-reference.html#workflow">workflow</a> in the reference.</p>
+<h2 id="what-you-have-so-far"><a class="anchor" href="#what-you-have-so-far">What you have so far</a></h2>
+<p>A workflow is <code>workflow name(inputs) -&gt; Type { steps }</code>: typed inputs, a typed result, and steps run in the order written. <code>main</code> is the one <code>leash run</code> plays, and may leave out its type. <code>say</code> speaks to whoever watches, <code>return</code> ends the workflow with its result, and <code>yield</code> is what a loop or a branch hands out. Settings name the workflow's agent, its failure policy, its budget and who may do what. The <a href="ch04-02-the-plan.html">next section</a> shows what the compiler makes of all this before the first step runs.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch04-00-workflows.html" rel="prev"><small>Previous</small><b><span class="no">4.</span> Workflows</b></a><a class="next" href="ch04-02-the-plan.html" rel="next"><small>Next</small><b><span class="no">4.2.</span> The plan</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#the-smallest-workflow">The smallest workflow</a></li><li class="l2"><a href="#the-form">The form</a></li><li class="l2"><a href="#totalling-an-order">Totalling an order</a></li><li class="l2"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#main">main</a></li><li class="l2"><a href="#say-return-and-yield">say, return and yield</a></li><li class="l2"><a href="#workflow-settings">Workflow settings</a></li><li class="l2"><a href="#what-you-have-so-far">What you have so far</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Declaring a workflow
+
+A workflow names a piece of work, says what it takes and what it hands back,
+and lists its steps in the order they run. This section builds one, an order
+desk that totals a customer's order, and adds to it one construct at a time.
+No listing here asks a model, so you can run each of them as it is.
+
+## The smallest workflow
+
+Make a folder `desk` and put this in `desk/main.leash`:
+
+*Listing 4-1: a workflow with one input (desk/main.leash)*
+
+```leash
+workflow main(name: Text = "world") -> Text {
+  let greeting = "Hello, {name}!"
+  say greeting
+  return greeting
+}
+```
+
+Read it from the top:
+
+- `workflow main` declares a workflow named `main`. `leash run` plays the
+  workflow named `main` when you name no other.
+- `(name: Text = "world")` is the list of its **inputs**. Each has a name and
+  a type, and may have a default after `=`. An input with no default must be
+  given by whoever starts the workflow.
+- `-> Text` is the type of its **result**. Every workflow says what it hands
+  back, so that whoever calls it, a person or another workflow, knows what
+  they will get.
+- The braces hold the **steps**. `let` names a value. `say` writes a line for
+  whoever watches the run. `return` ends the workflow with its result, which
+  must be of the type after `->`.
+
+Run it:
+
+```bash
+leash run desk --view lines name=Ana
+```
+
+```text
+#1    1             main             run.started         main  plan c308b7fffe15…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, Ana!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, Ana!
+-- done
+"Hello, Ana!"
+```
+
+Each line is one **event** of the run, in the order the engine wrote it. The
+second column is the **address** of the step it is about: `1` is the workflow,
+`1.1` its first step that does something. The [next section](ch04-02-the-plan.md)
+explains where those addresses come from. In a terminal, `leash run` draws the
+run as a tree instead; `--view lines` asks for one line an event, which is
+what a log or a pipe gets anyway.
+
+Inputs come from the command line as `name=value`. The value is read as the
+type the input declares, so `discount=500` is an `Int` and `name=Ana` a `Text`. A
+value that is not of the type stops the run before any step is played.
+
+## The form
+
+*Listing 4-2: the form of a workflow*
+
+```leash,fragment
+workflow <name>(<input>: <type> [untrusted] [= <default>], ...) -> <type> {
+  <settings and hooks>
+  <steps>
+  return <value>
+}
+```
+
+- `<name>` is lowercase, with `_` between words: `order_total`, not
+  `OrderTotal`.
+- Each `<input>` is a name and a type. `untrusted` marks an input that
+  someone outside the program wrote, such as a customer's email; the compiler
+  then follows that text and keeps it away from tools that act. See
+  [Untrusted text and acting tools](ch08-02-untrusted.md).
+- `-> <type>` is the result. It may be any type: `Text`, `Int`, `Bool`, a
+  list, a record or choice type of the program.
+- **Settings** (`agent:`, `on fail`, `budget` and the like, below) may stand
+  anywhere among the steps. By custom they come first.
+- **Steps** run in the order written. A step after `return` could never run,
+  and the compiler refuses it.
+
+## Totalling an order
+
+Now make the desk do some work. An order is a list of lines, each with an item
+and a price in cents. Leash has no floating-point numbers: amounts are whole
+numbers of the smallest unit, so nothing is ever a cent short.
+
+*Listing 4-3: an order total, with a discount (desk/main.leash)*
+
+```leash
+type Line { item: Text, cents: Int }
+
+workflow main(lines: List<Line>, discount: Int = 0) -> Int {
+  let sum = lines.map(l => l.cents).sum
+  say "{lines.len} line(s), {sum} cents"
+  ensure sum >= discount   else "the discount is larger than the order"
+  return sum - discount
+}
+```
+
+What changed:
+
+- `type Line { ... }` declares a record with two fields. Records are the
+  subject of [Records](ch07-01-records.md); here you only need to know that
+  `l.cents` reads a field.
+- The workflow now takes a `List<Line>` with no default, and returns an `Int`.
+- `lines.map(l => l.cents).sum` adds the prices. `.sum` of an empty list is
+  `0`.
+- `ensure` is a condition the workflow must meet. Written among a workflow's
+  steps, it is checked where it stands; if it does not hold, the workflow
+  fails with the words after `else`. Inside a task, the same keyword holds a
+  model's result to a condition, and is the subject of
+  [`ensure`: what done means](ch06-02-ensure.md).
+
+A list of records is given on the command line as JSON:
+
+```bash
+leash run desk --view lines 'lines=[{"item": "mug", "cents": 1800}, {"item": "teapot", "cents": 4200}]' discount=500
+```
+
+```text
+#1    1             main             run.started         main  plan 16ca578d3c81…
+#2    1             main             workflow.started    
+#3    1.1           say              said                2 line(s), 6000 cents
+#4    1             main             ensure.passed       sum >= discount
+#5    1             main             workflow.done       
+#6    1             main             run.done            5500
+-- done
+5500
+```
+
+`name=@file` reads the value from a file, which is easier for anything long.
+With `order.json` holding one line of 1800 cents, a discount larger than the
+order fails the `ensure`:
+
+```bash
+leash run desk --view lines lines=@order.json discount=5000
+```
+
+```text
+#1    1             main             run.started         main  plan 16ca578d3c81…
+#2    1             main             workflow.started    
+#3    1.1           say              said                1 line(s), 1800 cents
+#4    1             main             ensure.failed       sum >= discount
+#5    1             main             workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
+#6    1             main             run.failed          ensure failed: sum >= discount: the discount is larger than the order
+-- failed: ensure failed: sum >= discount: the discount is larger than the order
+```
+
+The exit code says how a run ended: `0` done, `1` failed, `2` waiting for a
+person, `3` cancelled. `--quiet yes` prints only what the program says and
+its result, which is what a script usually wants:
+
+```bash
+leash run desk --quiet yes lines=@order.json
+```
+
+```text
+1 line(s), 1800 cents
+1800
+```
+
+## What the compiler refuses
+
+A workflow is checked before it runs. Four mistakes are worth meeting now,
+because the messages tell you what to write instead.
+
+A workflow that does not say what it returns:
+
+*Listing 4-4: no result type*
+
+```leash,fails
+workflow greet(name: Text) {
+  return "Hello, {name}!"
+}
+
+main {
+  run greet("Ana") -> g
+  return g
+}
+```
+
+```text
+main.leash:1:10: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -> Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns
+```
+
+A result of the wrong type:
+
+*Listing 4-5: a Text where an Int is promised*
+
+```leash,fails
+workflow count(name: Text) -> Int {
+  return "Hello, {name}!"
+}
+
+main {
+  run count("Ana") -> n
+  return "{n}"
+}
+```
+
+```text
+main.leash:2:3: what `count` returns is a Text, where an Int is expected
+```
+
+A step that can never run:
+
+*Listing 4-6: a step after return*
+
+```leash,fails
+main(name: Text = "Ana") {
+  return "Hello, {name}!"
+  say "done"
+}
+```
+
+```text
+main.leash:2:3: `return` ends the workflow: the steps after it would never be played
+```
+
+A name read before any step gives it a value:
+
+*Listing 4-7: a name read too early*
+
+```leash,fails
+main(name: Text = "Ana") {
+  say greeting
+  let greeting = "Hello, {name}!"
+  return greeting
+}
+```
+
+```text
+main.leash:2:7: `greeting` is read before anything produces it
+```
+
+A name is also given once per workflow: a second `let greeting` is refused
+with ``main.leash:3:7: `greeting` is already defined in this workflow``. Inside
+a loop, each item gives its names again; that is not a second definition.
+
+## `main`
+
+Listings 4-4 to 4-7 used a shorter form. `main` is `workflow main`, the
+workflow `leash run` plays by default, and it may leave things out:
+
+*Listing 4-8: the forms of main*
+
+```leash,fragment
+main { <steps> }
+main(<input>: <type> [= <default>], ...) { <steps> }
+main(<input>: <type>, ...) -> <type> { <steps> }
+```
+
+Without `->`, `main` returns a `Text`: what its `return` gives, or an empty
+text when it has none. Only `main` may leave out its result type. Every other
+workflow is called by something that needs to know the type, and Listing 4-4
+showed the refusal.
+
+## `say`, `return` and `yield`
+
+Three steps hand values out, each to a different reader.
+
+**`say`** is for whoever follows the run. It takes a text with `{values}` in
+it, or any value. A `say` is on the journal like every step, and is said once:
+a run resumed after a crash does not say it twice. With `--quiet yes` these
+lines are all `leash run` prints besides the result, and a workflow served
+over HTTP gives them to its caller as `said`.
+
+**`return`** ends the workflow and hands its result to whoever started it.
+Its value must have the workflow's type.
+
+**`yield`** is what a block hands out. A `for` loop is a value: the list of
+what each item yields. An `if` or a `match` that holds steps is a value too:
+what its branch yields. Loops and branches are covered in
+[Control flow](ch03-05-control-flow.md); here is how `yield` serves a
+workflow:
+
+*Listing 4-9: yield in a loop and in a branch (desk/main.leash)*
+
+```leash
+type Line { item: Text, cents: Int }
+
+workflow main(lines: List<Line>, discount: Int = 0) -> Text {
+  let sum = lines.map(l => l.cents).sum
+  ensure sum >= discount   else "the discount is larger than the order"
+
+  rows = for l in lines {
+    let flag = if l.cents >= 4000 {
+      yield " (large)"
+    } else {
+      yield ""
+    }
+    yield "{l.item}: {l.cents}{flag}"
+  }
+
+  say "{lines.len} line(s), {sum} cents"
+  return "{rows.join("\n")}\ntotal: {sum - discount}"
+}
+```
+
+`rows = for l in lines { ... }` names the list the loop makes: one text per
+line of the order. Inside, the `if` yields one of two texts, and the loop's
+body yields the row. `return` then joins the rows.
+
+```bash
+leash run desk --view lines lines='[{"item": "mug", "cents": 1800}, {"item": "teapot", "cents": 4200}]' discount=500
+```
+
+```text
+#1    1             main             run.started         main  plan 73732a99ac4c…
+#2    1             main             workflow.started    
+#3    1             main             ensure.passed       sum >= discount
+#4    1             main             loop.expanded       2 x l
+#5    1[0]          main             branch.taken        l.cents >= 4000  (else branch)
+#6    1[1]          main             branch.taken        l.cents >= 4000  (then branch)
+#7    1.1           say              said                2 line(s), 6000 cents
+#8    1             main             workflow.done       
+#9    1             main             run.done            mug: 1800
+teapot: 4200 (large)
+total: 5500
+-- done
+"mug: 1800\nteapot: 4200 (large)\ntotal: 5500"
+```
+
+The journal records which branch each item took (`branch.taken`), under the
+address of the item: `1[0]` is the first, `1[1]` the second. A run played
+again reads those decisions back rather than deciding again.
+
+## Workflow settings
+
+A workflow that asks a model carries a few settings: who does its tasks, what
+happens when one fails, how much it may spend. Here is the desk with every
+common setting, and one task that asks a model for a sentence:
+
+*Listing 4-10: a workflow with its settings (desk/main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+type Line { item: Text, cents: Int }
+
+workflow main(lines: List<Line>, discount: Int = 0) -> Text {
+  label:    "Order desk"
+  agent:    writer
+  system:   "You write for the customers of a small pottery shop."
+  autonomy: notify
+  budget { credits: 10  time: 5m }
+  access { run: [owner, clerk]  watch: [owner, clerk]  decide: [owner] }
+  on fail { retry 1  notify owner "No note for an order"  abort }
+
+  let sum = lines.map(l => l.cents).sum
+  ensure sum >= discount   else "the discount is larger than the order"
+  let note = task "One friendly sentence thanking the customer for an order of {lines.len} item(s)"
+  say "{lines.len} line(s), {sum} cents"
+  return "{note}\ntotal: {sum - discount}"
+}
+```
+
+`use roles { owner, clerk }` declares the kinds of people the program knows;
+[Roles and `ask`](ch09-01-ask.md) covers them. The `agent` block declares a
+model on this machine; [Declaring an agent](ch05-01-declaring.md) covers it.
+The settings, one by one:
+
+| Setting | What it does |
+|---|---|
+| `label: "..."` | The name shown to people in the run's view and on the server. Fixed text: no `{values}`. |
+| `agent: <agent>` | The agent that does every task inside this workflow, and inside the workflows it contains, unless a task names another with `by:`. |
+| `agents: [a, b]` | Several agents: the first does every task that names none, the others are reached by `by:` or `escalate to`. See [Variants, fallbacks and agent values](ch05-03-variants.md). |
+| `system: "..."` | Added to the system prompt of every task inside. A task's prompt is its agent's `system`, then each workflow's around it, outermost first, then its own. |
+| `autonomy: auto \| notify \| ask` | Whether a person is told, or asked, before each task runs. See [Autonomy rules](ch09-03-autonomy.md). |
+| `budget { credits: N  time: D }` | A ceiling for this workflow: `credits` counts model turns, `time` the time spent in turns and tool calls. |
+| `access { run: ...  watch: ...  decide: ... }` | Which roles may start the workflow, follow it, and answer its questions. See [Roles and `ask`](ch09-01-ask.md). |
+| `on fail { ... }` | What happens when a task inside runs out of attempts: here, one more try, then the owner is told and the run stops. See [`on fail`](ch10-01-on-fail.md). |
+
+A few more settings make a workflow start on its own or keep things between
+runs: `schedule`, `expose`, `notes`, `on signal` and `on ready`. They belong
+to later chapters ([Signals](ch11-01-signals.md),
+[Serving](ch15-02-serving.md), [Notes and carried work](ch12-03-notes.md)).
+
+Two of these settings can also be left out. A program with exactly one agent
+that takes no inputs need not name it: every task is that agent's. And a
+workflow with no `on fail`, whose tasks and agents have none either, still has
+one: each task is tried three times, then the run fails and whoever started
+it is told. `leash explain --unsaid yes` prints what the engine fills in for
+a program, which is the quickest way to see these defaults:
+
+```bash
+leash explain desk --unsaid yes
+```
+
+```text
+what this program leaves to the engine: no line of it says these
+
+  every task
+      the model is sent the task's goal, the values the goal names, the checks in words
+      and the shape of what to hand in (below, word for word, as the tests play it)
+      an answer is refused when it is not of the task's type (another shape, a value its
+      type does not list, a text with nothing in it) or when an `ensure` does not hold
+      a refused answer is said back to the model with the reason, and that attempt is over
+  
+  workflow main
+    note
+        no `ensure` written: any text is accepted, provided something is handed in
+        a run says at its end that no check read it (`unchecked: ok` to mean it)
+        when it fails, its workflow's `on fail`: 2 attempts in all, then `owner` is told, then the run fails
+```
+
+The last line reads the workflow's `on fail` back to you: `retry 1` means two
+attempts in all.
+
+For the exhaustive list of settings and the exact rules of each, see
+[Workflow settings](appendix-01-reference.md#workflow-settings) and
+[workflow](appendix-01-reference.md#workflow) in the reference.
+
+## What you have so far
+
+A workflow is `workflow name(inputs) -> Type { steps }`: typed inputs, a typed
+result, and steps run in the order written. `main` is the one `leash run`
+plays, and may leave out its type. `say` speaks to whoever watches, `return`
+ends the workflow with its result, and `yield` is what a loop or a branch
+hands out. Settings name the workflow's agent, its failure policy, its budget
+and who may do what. The [next section](ch04-02-the-plan.md) shows what the
+compiler makes of all this before the first step runs.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch04-01-declaring.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

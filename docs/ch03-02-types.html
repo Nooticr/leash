@@ -1,0 +1,645 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Types - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch03-02-types.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="types"><a class="header" href="#types">Types</a></h1>
+<p>Every value in Leash has a type, and the compiler checks every type before
+anything runs. In most languages that is a matter of catching mistakes
+early. In Leash it does a second job, which is the reason types matter so
+much here: <strong>a type is also what a model is held to.</strong> A task whose result is
+an <code>Int</code> is refused if the model hands in <code>"about forty"</code>; a task whose
+result is <code>"refund" | "question"</code> is refused if the model hands in
+<code>"Refund"</code>. The type you write is part of what "done" means.</p>
+<p>This section goes through the types Leash has: the simple ones (<code>Text</code>,
+<code>Int</code>, <code>Bool</code>, <code>Url</code>), lists, values that may be missing, tuples, records,
+and choice types. Each has a page in the <a href="std/index.html">standard library</a>
+with every method; here we look at what each is for and how it behaves.</p>
+<h2 id="the-simple-types"><a class="header" href="#the-simple-types">The simple types</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Type</th><th>Holds</th><th>Written</th></tr></thead><tbody>
+<tr><td><code>Text</code></td><td>a text, of any length, in any alphabet</td><td><code>"Ana"</code></td></tr>
+<tr><td><code>Int</code></td><td>a whole number, 64 bits</td><td><code>42</code>, <code>-7</code></td></tr>
+<tr><td><code>Bool</code></td><td><code>true</code> or <code>false</code></td><td><code>true</code></td></tr>
+<tr><td><code>Url</code></td><td>an address, read as a text</td><td><code>"https://shop.example"</code>, where a <code>Url</code> is expected</td></tr>
+</tbody></table>
+</div>
+<h3 id="text"><a class="header" href="#text">Text</a></h3>
+<p><code>Text</code> is the type you will use most: messages, goals, answers, names. Its
+methods are called with a dot, and those that take nothing may be written
+with or without brackets (<code>message.trim</code> or <code>message.trim()</code>):</p>
+<p><em>Listing 3-13: a few methods of <code>Text</code> (text/main.leash)</em></p>
+<pre><code class="language-leash">main(message: Text = "  Where is my parcel? Order A-17.  ") {
+  let clean = message.trim
+  say "{clean.len} characters, {clean.words} words"
+  say "{clean.upper}"
+  say "mentions an order: {clean.contains("Order")}"
+  say "the words: {clean.split(" ")}"
+  return clean
+}
+</code></pre>
+<pre><code class="language-text">31 characters, 6 words
+WHERE IS MY PARCEL? ORDER A-17.
+mentions an order: true
+the words: ["Where","is","my","parcel?","Order","A-17."]
+Where is my parcel? Order A-17.
+</code></pre>
+<p><code>.trim</code> removes the spaces at both ends, <code>.len</code> counts characters, <code>.words</code>
+counts words, <code>.upper</code> writes it in capitals, <code>.contains(x)</code> asks whether
+<code>x</code> is in it (capital letters included), and <code>.split(sep)</code> cuts it into a
+list of texts. Methods chain, from left to right.</p>
+<p>These are the methods you will write most in the checks of a task:
+<code>answer.words &lt;= 60</code>, <code>note.contains(name)</code>, <code>reply.lower.contains("refund")</code>.
+There are many more: for dates (<code>.to_date</code>, <code>.add_days(n)</code>), for amounts
+written in a text (<code>.to_cents</code>), for the language a text is in
+(<code>.language</code>), for the sections of a long Markdown text (<code>.section("Risks")</code>).
+They are all listed, with examples, in <a href="std/text.html">Text</a>.</p>
+<h3 id="numbers-are-whole"><a class="header" href="#numbers-are-whole">Numbers are whole</a></h3>
+<p><code>Int</code> is a whole number of 64 bits, from about minus nine billion billion
+to plus nine billion billion. It is the only kind of number in Leash: there
+is no floating-point type, and the compiler refuses a number with a decimal
+point:</p>
+<p><em>Listing 3-14: a price written with decimals (price/main.leash)</em></p>
+<pre><code class="language-leash fails">main {
+  let price = 12.50
+  return "{price}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:15: `12.50`: decimal numbers are not part of the language: use whole numbers
+       2 |   let price = 12.50
+         |               ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>The reason is money. Most numbers a workflow handles are amounts, and a
+floating-point number cannot hold 0.10 exactly: add ten of them and you do
+not get 1.00. So Leash holds amounts as whole numbers of the smallest unit,
+cents, where every sum is exact, and gives you the methods to read amounts
+from texts and write them back:</p>
+<p><em>Listing 3-15: amounts held in cents (cents/main.leash)</em></p>
+<pre><code class="language-leash">main(quantity: Int = 3, unit_cents: Int = 1250, paid: Text = "EUR 37.50") {
+  let total = quantity * unit_cents
+  let paid_cents = paid.to_cents ?? 0
+  say "total {total.to_money}, paid {paid_cents.to_money}"
+  say "half each: {total / 2} cents, rounded: {div_round(total, 7)}"
+  say "as a decimal: {decimal(total, 2)}"
+  return "{total == paid_cents}"
+}
+</code></pre>
+<pre><code class="language-text">total 37.50, paid 37.50
+half each: 1875 cents, rounded: 536
+as a decimal: 37.50
+true
+</code></pre>
+<ul>
+<li><code>paid.to_cents</code> reads the amount a text writes, as cents. A text may hold
+no amount at all, so it gives an optional <code>Int?</code>; <code>?? 0</code> says what to use
+then. (<a href="#optional-values">Optional values</a> are below.)</li>
+<li><code>total.to_money</code> writes cents as an amount: <code>37.50</code>, with a comma between
+thousands.</li>
+<li><code>/</code> is whole division; the built-in function <code>div_round(a, b)</code> divides and
+rounds to the nearest whole number, a half away from zero.</li>
+<li><code>decimal(n, places)</code> writes a whole number with a decimal point placed
+<code>places</code> digits from the right.</li>
+</ul>
+<p>A model asked for an <code>Int</code> must hand in a whole number, and is told so. If
+you need a model to read a price, ask it for the cents (<code>total_cents: Int</code>),
+or for the text as printed and read it with <code>.to_cents</code>. The other methods
+and functions of numbers are in <a href="std/numbers.html">Int</a> and
+<a href="std/functions.html">Built-in functions</a>.</p>
+<p>An arithmetic result too large for 64 bits is not wrapped round to a
+negative number: the run fails at that step and says so, as a division by
+zero does (<a href="ch03-01-values.html#when-a-value-cannot-be-worked-out">When a value cannot be worked out</a>).</p>
+<h3 id="bool"><a class="header" href="#bool">Bool</a></h3>
+<p><code>Bool</code> is <code>true</code> or <code>false</code>. Comparisons give one, and <code>!</code>, <code>&amp;&amp;</code> and <code>||</code>
+combine them. Conditions in Leash (<code>if</code>, <code>ensure</code>, <code>repeat ... until</code>)
+must be a <code>Bool</code>: a number or a text is never taken as true or false.
+<a href="std/bool.html">Bool</a> has its few methods.</p>
+<h3 id="url-and-the-types-the-engine-gives"><a class="header" href="#url-and-the-types-the-engine-gives">Url, and the types the engine gives</a></h3>
+<p><code>Url</code> is an address. It reads as a text everywhere, and <code>.host</code> gives its
+host. It is worth writing where an input or a tool's argument is an address,
+because a value given for it must be one:</p>
+<p><em>Listing 3-16: a <code>Url</code> and a <code>Bool</code> (url/main.leash)</em></p>
+<pre><code class="language-leash">main(site: Url = "https://shop.example/orders/17", sure: Bool = true) {
+  say "{site.host} {!sure} {sure &amp;&amp; site.host.ends_with(".example")}"
+  return site
+}
+</code></pre>
+<pre><code class="language-text">shop.example false true
+https://shop.example/orders/17
+</code></pre>
+<p>A few more types are given by the engine for its own purposes: <code>Approval</code>, a
+person's yes or no from an <code>ask</code> (<a href="ch09-00-people.html">Chapter 9</a>); <code>Agent</code>,
+an agent held as a value (<a href="ch05-03-variants.html">Chapter 5</a>); <code>Audio</code> and
+<code>Image</code>, the path of a recording or a picture, for models that hear and
+draw. <a href="std/builtin-types.html">Approval and other built-in types</a> describes
+them.</p>
+<h2 id="lists"><a class="header" href="#lists">Lists</a></h2>
+<p>A <code>List&lt;T&gt;</code> is a list of values of the type <code>T</code>: <code>List&lt;Text&gt;</code>,
+<code>List&lt;Int&gt;</code>, <code>List&lt;Line&gt;</code>. It is written between square brackets:</p>
+<p><em>Listing 3-17: a list of prices (prices/main.leash)</em></p>
+<pre><code class="language-leash">main(prices: List&lt;Int&gt; = [1250, 800, 2400]) {
+  let none_yet: List&lt;Text&gt; = []
+  let cheap = prices.filter(p =&gt; p &lt; 1000)
+  let doubled = prices.map(p =&gt; p * 2)
+  say "{prices.len} prices, the first is {prices.at(1)}, the largest {prices.max ?? 0}"
+  say "cheap: {cheap}, doubled: {doubled}, sum: {prices.sum}"
+  say "{none_yet.is_empty} {(prices + [100]).len} {prices.contains(800)}"
+  return prices.map(p =&gt; p.to_money).join(", ")
+}
+</code></pre>
+<pre><code class="language-text">3 prices, the first is 1250, the largest 2400
+cheap: [800], doubled: [2500,1600,4800], sum: 4450
+true 4 true
+12.50, 8.00, 24.00
+</code></pre>
+<p>What to notice:</p>
+<ul>
+<li><strong>An empty list says its type.</strong> <code>[]</code> alone does not say what it will
+hold, so write <code>let none_yet: List&lt;Text&gt; = []</code>.</li>
+<li><strong>Lists count from 1.</strong> <code>prices.at(1)</code> is the first item. This is unlike
+Rust and most languages, and like the way people count; <code>.enumerate</code> and
+<code>.position</code> count from 1 too. <code>.at(n)</code> past the end fails the
+run, as a division by zero does. (The addresses of a loop's steps in a
+plan and a journal, such as <code>1.1[0]</code>, are positions of the engine's own,
+and count from 0.)</li>
+<li><strong><code>.first</code>, <code>.last</code>, <code>.min</code>, <code>.max</code></strong> have no value on an empty list: they
+are optional (<code>Int?</code> for a <code>List&lt;Int&gt;</code>), so write what stands in for none
+after them: <code>prices.max ?? 0</code>. <code>.sum</code> of an empty list is 0.</li>
+<li><strong><code>filter</code> and <code>map</code> take a lambda</strong>, a small function written in place:
+<code>p =&gt; p &lt; 1000</code> takes an item <code>p</code> and gives a value. Lambdas are only
+written as the argument of a list's method.</li>
+<li><strong><code>+</code> joins two lists</strong>, end to end.</li>
+<li>A list is written into a text as JSON: <code>[800]</code>. <code>.join(", ")</code> writes it
+your way.</li>
+</ul>
+<p>A list's values all have one type; for values of several types side by side,
+use a tuple or a record (below). Lists have the methods you would expect,
+<code>sort_by</code>, <code>group_by</code>, <code>partition</code>, <code>enumerate</code>, <code>zip</code>, <code>chunks</code> and
+more: <a href="std/list.html">List</a> has them all.</p>
+<h3 id="keys-and-values"><a class="header" href="#keys-and-values">Keys and values</a></h3>
+<p>Leash has no dictionary or map type. What another language would keep in a
+map is, in Leash, one of three things:</p>
+<ul>
+<li>a <strong>record type</strong> when the keys are known in advance:
+<code>type Prices { mug: Int, teapot: Int }</code>, read as <code>prices.mug</code>;</li>
+<li>a <strong>list of tuples</strong> when they are not: <code>[("mug", 1250), ("teapot", 2400)]</code>, searched with <code>.find((name, _) =&gt; name == "mug")</code>;</li>
+<li>a <strong>list of records</strong>, grouped by a field with <code>.group_by(l =&gt; l.item)</code>,
+which gives a list of <code>(key, List&lt;T&gt;)</code> pairs.</li>
+</ul>
+<p>The <a href="std/map.html">Map</a> page of the library shows each of them at work.</p>
+<h2 id="optional-values"><a class="header" href="#optional-values">Optional values</a></h2>
+<p>A value that may be missing has a type followed by <code>?</code>: a <code>Text?</code> is a
+<code>Text</code>, or <code>none</code>. Everywhere else, a value is always there. The compiler
+keeps the two apart, so a missing value is never read by accident:</p>
+<p><em>Listing 3-18: a value that may not be there, read before asking (order/main.leash)</em></p>
+<pre><code class="language-leash fails">main(order: Text? = none) {
+  let code = order.upper
+  return code
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
+       2 |   let code = order.upper
+         |                   ^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The message gives the three ways through, and here they are at work:</p>
+<p><em>Listing 3-19: three ways to read an optional value (order/main.leash)</em></p>
+<pre><code class="language-leash">main(customer: Text = "Ana", order: Text? = none) {
+  let shown = order ?? "no order given"
+  let length = order?.len ?? 0
+  say "{customer}: {shown} ({length} characters)"
+  if order != none {
+    say "order {order.upper} found"
+  }
+  return shown
+}
+</code></pre>
+<pre><code class="language-bash">leash run order --quiet yes
+leash run order order=a-17 --quiet yes
+</code></pre>
+<pre><code class="language-text">Ana: no order given (0 characters)
+no order given
+Ana: a-17 (4 characters)
+order A-17 found
+a-17
+</code></pre>
+<ul>
+<li><strong><code>x ?? y</code></strong> is <code>x</code> when it is there, and <code>y</code> when it is none. The result
+is a plain <code>Text</code>.</li>
+<li><strong><code>x?.f</code></strong> reads a field or calls a method when <code>x</code> is there, and gives
+none when it is not. So <code>order?.len</code> is an <code>Int?</code>, and <code>?? 0</code> makes it an
+<code>Int</code>.</li>
+<li><strong><code>x != none</code></strong> asks. Inside <code>if order != none { ... }</code>, the compiler
+knows <code>order</code> is there, and reads it as a plain <code>Text</code>: <code>order.upper</code> is
+accepted. The same holds after <code>ensure order != none</code>, after
+<code>if order == none { fail "..." }</code>, and to the right of <code>order != none &amp;&amp;</code>.</li>
+<li>A <code>match</code> can take it apart too, with an arm for <code>none</code>; see
+<a href="ch03-05-control-flow.html#match">Control flow</a>.</li>
+</ul>
+<p>The compiler also refuses the opposite mistake, a question asked of a value
+that is never missing, since it is usually a sign that you have the wrong
+value in mind:</p>
+<p><em>Listing 3-20: <code>??</code> on a value that is never none (order/main.leash)</em></p>
+<pre><code class="language-leash fails">main(order: Text = "A-17") {
+  let code = order ?? "none"
+  return code
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:20: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+       2 |   let code = order ?? "none"
+         |                    ^^
+1 error(s): nothing was run
+</code></pre>
+<p>An optional value written into a text shows as <code>none</code>. The full rules, and
+the methods every value has for this (<code>.exists</code>, <code>.or(x)</code>), are in
+<a href="std/optional.html">Optional values</a>.</p>
+<h2 id="tuples"><a class="header" href="#tuples">Tuples</a></h2>
+<p>A <strong>tuple</strong> holds two values or more side by side, each of its own type,
+with no names: <code>(Text, Int)</code> is a text and a number. It is the type to use
+when a function gives back two values at once, or for pairs in a list:</p>
+<p><em>Listing 3-21: tuples, read by place and taken apart (tuples/main.leash)</em></p>
+<pre><code class="language-leash">main {
+  let line = ("blue mug", 3, 1250)
+  let (item, quantity, _) = line
+  say "{item} x{quantity}, {line.2} cents each"
+  let lines = [("blue mug", 3), ("teapot", 1)]
+  for (name, count) in lines {
+    say "{count} {name}"
+  }
+  return item
+}
+</code></pre>
+<pre><code class="language-text">blue mug x3, 1250 cents each
+3 blue mug
+1 teapot
+blue mug
+</code></pre>
+<p>A part is read by its place, counted from 0 as in Rust: <code>line.2</code> is the
+third. (Tuples count from 0 because their parts are positions in a type, not
+items of a list.) <code>let (item, quantity, _) = line</code> takes the tuple apart
+into names, and <code>_</code> skips a part. A <code>for</code> over a list of tuples, a lambda
+<code>(name, count) =&gt; ...</code> and a <code>match</code> arm can take tuples apart the same way.
+A place the tuple does not have is refused, with the places it has.</p>
+<p>When the parts deserve names, use a record instead.</p>
+<h2 id="records"><a class="header" href="#records">Records</a></h2>
+<p>A <strong>record</strong> is a value with named fields. Its type is declared at the top
+of the file with <code>type</code>:</p>
+<p><em>Listing 3-22: a record type (line/main.leash)</em></p>
+<pre><code class="language-leash">type Line { item: Text, quantity: Int, unit_cents: Int, note: Text? }
+
+main {
+  let line = Line { item: "blue mug", quantity: 3, unit_cents: 1250 }
+  let gift = Line { ...line, note: "wrap it, please" }
+  say "{line.quantity} x {line.item}: {(line.quantity * line.unit_cents).to_money}"
+  say "note: {line.note ?? "-"} / {gift.note ?? "-"}"
+  return line.item
+}
+</code></pre>
+<pre><code class="language-text">3 x blue mug: 37.50
+note: - / wrap it, please
+blue mug
+</code></pre>
+<p>A value is built with the type's name and its fields. A field whose type
+ends in <code>?</code> may be left out, and is then <code>none</code>; every other field must be
+given, and a field missing is refused (<code>this Line is missing: unit_cents</code>).
+<code>{ ...line, note: "..." }</code> copies every field of <code>line</code>, then sets the ones
+written after it. A field is read with a dot, and a field the type does not
+have is refused, with the list of those it has:</p>
+<p><em>Listing 3-23: a field the type does not have (line/main.leash)</em></p>
+<pre><code class="language-leash fails">type Line { item: Text, quantity: Int, unit_cents: Int, note: Text? }
+
+main {
+  let line = Line { item: "blue mug", quantity: 3, unit_cents: 1250 }
+  return line.price
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:15: Line has no field `price` (it has: item, quantity, unit_cents, note)
+       5 |   return line.price
+         |               ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>Records are how a task asks a model for several values at once: a task whose
+result is a <code>Line</code> gets back a whole line, each field held to its type.
+<a href="ch07-01-records.html">Records</a> covers them in full, along with <code>enum</code>, a type
+that is one of several shapes.</p>
+<h2 id="choice-types"><a class="header" href="#choice-types">Choice types</a></h2>
+<p>The last kind of type is the one that matters most when a model makes
+decisions. A <strong>choice type</strong> is a text that is one of a few words and
+nothing else:</p>
+<pre><code class="language-leash fragment">type &lt;Name&gt; = "&lt;word&gt;" | "&lt;word&gt;" | ...
+</code></pre>
+<p><em>Listing 3-24: a choice type (kind/main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "refund") {
+  let urgent = kind == "complaint"
+  say "{kind.upper} (urgent: {urgent})"
+  return kind
+}
+</code></pre>
+<pre><code class="language-bash">leash run kind kind=question --quiet yes
+leash run kind kind=praise --quiet yes
+</code></pre>
+<pre><code class="language-text">QUESTION (urgent: false)
+question
+-- failed: input `kind`: expected a Kind, one of "refund", "question", "complaint", got praise
+</code></pre>
+<p>A <code>Kind</code> reads as a text everywhere: it can be written into a text, compared
+with a text, and has the methods of <code>Text</code> (<code>kind.upper</code>). But a value of it
+is always one of the three words. An input given another word is refused
+before the run begins, as above. A model asked for a <code>Kind</code> is shown the
+three words, and an answer that is none of them is refused and asked for
+again, which is what made the support desk of
+<a href="ch02-00-support-desk.html">Chapter 2</a> safe to branch on.</p>
+<p>The compiler knows the words, so a typo in a comparison is caught before
+anything runs:</p>
+<p><em>Listing 3-25: a word that is not one of the choices (kind/main.leash)</em></p>
+<pre><code class="language-leash fails">type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "refund") {
+  if kind == "refnud" { say "money back" }
+  return kind
+}
+</code></pre>
+<pre><code class="language-text">main.leash:4:3: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
+       4 |   if kind == "refnud" { say "money back" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>A <code>match</code> on a choice type must have an arm for each word, so adding a word
+to the type makes the compiler show you every place that must now handle it
+(<a href="ch03-05-control-flow.html#match">Control flow</a>).</p>
+<p>Any other text becomes a choice only through something that checks it: a
+task, an <code>ask</code>, a tool's answer, an input, or a <code>let</code> that says the type.
+The <code>let</code> is accepted by the compiler, and checked when the run gets there:</p>
+<p><em>Listing 3-26: a text turned into a choice at run time (sorted/main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "refund" | "question" | "complaint"
+
+main(word: Text = "question") {
+  let kind: Kind = word
+  return "sorted as {kind}"
+}
+</code></pre>
+<pre><code class="language-bash">leash run sorted --quiet yes
+leash run sorted word=praise --quiet yes
+</code></pre>
+<pre><code class="language-text">sorted as question
+-- failed: `kind` is not Kind: expected a Kind, one of "refund", "question", "complaint", got praise
+</code></pre>
+<p>Choice types appear again with tasks in <a href="ch06-01-tasks.html">Chapter 6</a> and
+next to <code>enum</code> in <a href="ch07-02-enums.html">Choices and <code>enum</code></a>.</p>
+<h2 id="where-types-are-written"><a class="header" href="#where-types-are-written">Where types are written</a></h2>
+<p>The compiler works out the type of most values, so most of a program names
+no type at all. You write one:</p>
+<ul>
+<li>on the inputs of a workflow and the result after <code>-&gt;</code>;</li>
+<li>on the result of a task, which is what the model is held to;</li>
+<li>on the inputs and result of a function;</li>
+<li>on the fields of a record type;</li>
+<li>on a <code>let</code>, when the value alone does not say (<code>[]</code>, <code>none</code>), or to turn a
+text into a choice.</li>
+</ul>
+<p>Types can also take types, as <code>List&lt;T&gt;</code> does: <code>type Page&lt;T&gt; { items: List&lt;T&gt; }</code> is a record that holds a list of anything, and a function can be
+written once for every type. That is the subject of
+<a href="ch07-04-traits.html">Generics, traits and methods</a>. The full list of
+types, with the rules for each, is in the
+<a href="appendix-01-reference.html#types">Reference</a>.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p><code>Text</code>, <code>Int</code>, <code>Bool</code> and <code>Url</code> are the simple types; numbers are whole, and
+money is held in cents. <code>List&lt;T&gt;</code> holds values of one type, counted from 1;
+a tuple holds a few of different types, counted from 0; a record holds
+named fields. <code>T?</code> is a value that may be none, and the compiler refuses to
+read it until you say what stands for none. A choice type is a text that is
+one of a few words, which the compiler and the engine both hold it to. Next,
+<a href="ch03-03-functions.html">Functions</a> name a computation, as <code>let</code> names a value.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch03-01-values.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch03-03-functions.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch03-01-values.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch03-03-functions.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

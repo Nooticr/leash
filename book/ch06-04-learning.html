@@ -1,0 +1,1469 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Best of N, lessons and learning - The Leash book</title>
+<meta name="description" content="The checks of the last two sections say no to a bad result.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch06-04-learning.html" aria-current="page"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 6 &middot; Tasks and <code>ensure</code></div><h1>Best of N, lessons and learning</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch06-04-learning.md">ch06-04-learning.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#best-of-n">Best of N</a></li><li class="l3"><a href="#a-run">A run</a></li><li class="l3"><a href="#what-best-of-takes">What best of takes</a></li><li class="l2"><a href="#lessons-what-was-refused-before">Lessons: what was refused before</a></li><li class="l3"><a href="#what-the-writer-is-told">What the writer is told</a></li><li class="l3"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#seven-runs">Seven runs</a></li><li class="l2"><a href="#what-the-journals-say-leash-steps">What the journals say: leash steps</a></li><li class="l2"><a href="#can-the-judge-be-trusted-leash-judges">Can the judge be trusted: leash judges</a></li><li class="l2"><a href="#from-refusals-to-rules-leash-learn">From refusals to rules: leash learn</a></li><li class="l3"><a href="#approving-and-applying">Approving and applying</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>The checks of the last two sections say no to a bad result. This section is about getting more good results, and about getting fewer bad results as runs go by, without the model changing and without the program changing behind your back. It covers four things:</p>
+<ul>
+<li><code>best of N by X</code>: the task's agent writes several candidates, and another agent picks one;</li>
+<li><code>lessons</code>, <code>learns:</code> and <code>teaches:</code>: what was refused before is shown to the writer the next time;</li>
+<li><code>leash steps</code> and <code>leash judges</code>: what the journals say about a task and about its judges;</li>
+<li><code>leash learn</code>: a refusal that keeps coming back becomes a proposed change to the program, which the owner approves and applies.</li>
+</ul>
+<h2 id="best-of-n"><a class="anchor" href="#best-of-n">Best of N</a></h2>
+<p>A small model's first try is often weak, and its third try is sometimes good. <code>explore</code> (in <a href="ch06-01-tasks.html">Tasks</a>) has one model write several candidates and pick one itself. <code>best of N by X</code> has the cheap model write the candidates and a second agent, usually a stronger one, pick the best.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>best of &lt;<span class="t-t">N</span>&gt; <span class="t-k">by</span> &lt;<span class="t-k">agent</span>&gt; <span class="t-s">"&lt;what makes one better&gt;"</span></code></pre></div>
+<figure class="listing"><figcaption>Listing 6-19: three candidates, an expert picks (hook/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> junior {
+  <span class="t-k">provider</span>: local
+  model:    hub::text::qwen_1_5b
+  system:   <span class="t-s">"You write short, punchy lines for short videos."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">escalate</span> <span class="t-k">to</span> expert  <span class="t-k">notify</span> owner <span class="t-s">"No line got past the checks"</span>  <span class="t-k">abort</span> }
+}
+
+<span class="t-k">agent</span> expert {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-opus-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+  system:   <span class="t-s">"You are a strict editor. You say in one sentence why one is better."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"The expert gave no answer"</span>  <span class="t-k">abort</span> }
+}
+
+<span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a hand-thrown mug"</span>) {
+  <span class="t-k">agent</span>: junior
+  hook: <span class="t-t">Text</span> = <span class="t-k">task</span> hook {
+    <span class="t-k">goal</span>: <span class="t-s">"Write the first line of a short video about {product}."</span>
+    best of <span class="t-n">3</span> <span class="t-k">by</span> expert <span class="t-s">"the strongest first line for a short video about {product}"</span>
+    <span class="t-k">ensure</span> hook.words &lt;= <span class="t-n">12</span>   <span class="t-k">else</span> <span class="t-s">"at most twelve words"</span>
+    <span class="t-k">ensure</span> hook.words &gt;= <span class="t-n">3</span>    <span class="t-k">else</span> <span class="t-s">"a line, not a word"</span>
+  }
+  <span class="t-k">return</span> hook
+}
+
+<span class="t-k">test</span> <span class="t-s">"the line over the limit is dropped, the expert picks"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">task</span> hook <span class="t-k">returns</span> <span class="t-s">"Buy this mug right now because it is wonderful, cheap, warm, and great for everything you drink."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Warm hands, slow mornings."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Thrown by hand, held by you."</span>
+  <span class="t-k">judge</span> hook <span class="t-k">by</span> expert picks <span class="t-n">2</span> <span class="t-s">"the second is the more specific"</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event candidate.dropped <span class="t-k">in</span> hook
+  <span class="t-k">expect</span> event candidate.picked <span class="t-k">in</span> hook
+  <span class="t-k">expect</span> result == <span class="t-s">"Thrown by hand, held by you."</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"no candidate passes: three more are made"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">task</span> hook <span class="t-k">returns</span> <span class="t-s">"Mug."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Mug!"</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"A mug."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Warm hands, slow mornings."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Held by hand."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Thrown, not made."</span>
+  <span class="t-k">judge</span> hook <span class="t-k">by</span> expert picks <span class="t-n">1</span> <span class="t-s">"the first has the better rhythm"</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event <span class="t-k">task</span>.attempt_failed <span class="t-k">in</span> hook
+  <span class="t-k">expect</span> result == <span class="t-s">"Warm hands, slow mornings."</span>
+}</code></pre></div></figure>
+<p>Here is what happens in one attempt of <code>hook</code>:</p>
+<ol type="1">
+<li><strong>The candidates.</strong> <code>junior</code> writes three candidates, one after the other. Each one is a whole attempt of its own, with its own conversation, and none sees another. Each is told it is one of three and to take an approach of its own.</li>
+<li><strong>The checks.</strong> Each candidate is held to the task's type and to every <code>ensure</code> the engine computes (here the two word counts). A candidate that fails is dropped, with its reason (<code>candidate.dropped</code>). No judge is asked about a candidate at this point.</li>
+<li><strong>The pick.</strong> The candidates that are left go to <code>expert</code> in one turn, as a numbered list, with the criterion in quotes. It answers with the number of the best one and one sentence on why (<code>candidate.picked</code>). When only one candidate is left, no picker is asked and nothing is paid.</li>
+<li><strong>The judges.</strong> Any <code>ensure judge</code> lines are asked of the picked candidate alone. A no fails the attempt, as it does for any task.</li>
+</ol>
+<p>If every candidate is dropped, or the picker names none of them, the attempt fails and the task's <code>on fail</code> plays as usual: <code>retry 1</code> makes three new candidates, and each is told what was refused before. The second test above plays that case: the first three candidates are all under three words, so the attempt fails and the second attempt makes three more.</p>
+<p>In a test, a task with <code>best of</code> takes one line of <code>task</code> for each candidate, across all its attempts, and the picker takes one line <code>judge &lt;task&gt; by &lt;agent&gt; picks N "why"</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test hook</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    the line over the limit is dropped, the expert picks  (21 events)
+ok    no candidate passes: three more are made  (37 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/hook
+      `hook` would pass as its input `product` given back (a hand-thrown mug); an answer beside the point (I'm sorry, I can't help with that.)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)</code></pre></div>
+<p>The holes are the same as they would be without <code>best of</code>: the picker picks among what the checks let through, so it does not close a hole. A word count alone lets the product's name through as a line.</p>
+<h3 id="a-run"><a class="anchor" href="#a-run">A run</a></h3>
+<p>Here is the same program with both agents on the stand-in <code>http</code> server from <a href="ch05-02-providers.html">Providers</a>, which answers with the three lines of the first test and has <code>expert</code> pick its number 2:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan b3eb43ef6e41…
+#2    1             main             workflow.started    
+#3    1.1           hook             task.started        attempt 1  agent junior
+#4    1.1           hook             task.candidate      candidate 1 of 3
+#5    1.1           hook             agent.turn          turn 0 -&gt; submit
+#6    1.1           hook             ensure.failed       hook.words &lt;= 12
+#7    1.1           hook             ensure.passed       hook.words &gt;= 3
+#8    1.1           hook             candidate.dropped   candidate 1: ensure failed: hook.words &lt;= 12 (hook.words is 17): at most twelve wor…
+#9    1.1           hook             task.candidate      candidate 2 of 3
+#10   1.1           hook             agent.turn          turn 0 -&gt; submit
+#11   1.1           hook             ensure.passed       hook.words &lt;= 12
+#12   1.1           hook             ensure.passed       hook.words &gt;= 3
+#13   1.1           hook             task.candidate      candidate 3 of 3
+#14   1.1           hook             agent.turn          turn 0 -&gt; submit
+#15   1.1           hook             ensure.passed       hook.words &lt;= 12
+#16   1.1           hook             ensure.passed       hook.words &gt;= 3
+#17   1.1           hook             agent.turn          pick by expert: candidate 2  (it names what the buyer does with the mu…)
+#18   1.1           hook             candidate.picked    candidate 3 of 3: it names what the buyer does with the mug
+#19   1.1           hook             task.done           by junior  Thrown by hand, held by you.
+#20   1             main             workflow.done       
+#21   1             main             run.done            Thrown by hand, held by you.
+-- done
+"Thrown by hand, held by you."</code></pre></div>
+<p>There is one <code>task.started</code> and three <code>task.candidate</code> lines: the three candidates are one attempt. Lines #17 and #18 show something to watch for. The picker is shown only the candidates that passed, numbered from 1, so its "candidate 2" is the third candidate written. <code>candidate.picked</code> gives the number as the candidates were made. This is what the picker was sent, word for word, from the server's log:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>You choose the best of several candidates against one criterion. Be strict.
+Several candidates were written for the same task. Choose the best one.
+
+What makes one better: the strongest first line for a short video about a hand-thrown mug
+
+Candidate 1:
+"Warm hands, slow mornings."
+
+Candidate 2:
+"Thrown by hand, held by you."
+
+Call `pick` with `choice`, the number of the best candidate (1 to 2), and `why`, one short sentence on what makes it better than the others.</code></pre></div>
+<p>The first line is the picker's system prompt. Its own <code>system:</code> is not used for a pick. The picker is paid for under its own name, price and limits, and its policy applies to what it reads.</p>
+<h3 id="what-best-of-takes"><a class="anchor" href="#what-best-of-takes">What <code>best of</code> takes</a></h3>
+<p>A picker is a judge, and a task cannot rest on judges alone. A task with <code>best of</code> needs at least one check the engine computes:</p>
+<figure class="listing"><figcaption>Listing 6-20: <code>best of</code> with nothing computed</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> junior { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+<span class="t-k">agent</span> expert { <span class="t-k">provider</span>: anthropic  model: <span class="t-s">"claude-opus-5-5"</span>  key: <span class="t-t">ANTHROPIC_API_KEY</span> }
+
+<span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a mug"</span>) {
+  <span class="t-k">agent</span>: junior
+  hook: <span class="t-t">Text</span> = <span class="t-k">task</span> hook {
+    <span class="t-k">goal</span>: <span class="t-s">"Write the first line of a short video about {product}."</span>
+    best of <span class="t-n">3</span> <span class="t-k">by</span> expert <span class="t-s">"the strongest first line for a short video about {product}"</span>
+  }
+  <span class="t-k">return</span> hook
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:6:3: task `hook` has no `ensure`: nothing says what "ready" means
+       6 |   hook: Text = task hook {
+         |   ^^^^
+main.leash:8:5: task `hook` has `best of 3` and no check the runtime computes itself: a picker is a judge, and a task cannot rest on judges alone
+       8 |     best of 3 by expert "the strongest first line for a short video about {product}"
+         |     ^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run</code></pre></div>
+<p>N is from 2 to 8. Each candidate costs a whole attempt, so eight is already eight times the task:</p>
+<figure class="listing"><figcaption>Listing 6-21: too many candidates</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> junior { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+<span class="t-k">agent</span> expert { <span class="t-k">provider</span>: anthropic  model: <span class="t-s">"claude-opus-5-5"</span>  key: <span class="t-t">ANTHROPIC_API_KEY</span> }
+
+<span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a mug"</span>) {
+  <span class="t-k">agent</span>: junior
+  hook: <span class="t-t">Text</span> = <span class="t-k">task</span> hook {
+    <span class="t-k">goal</span>: <span class="t-s">"Write the first line of a short video about {product}."</span>
+    best of <span class="t-n">9</span> <span class="t-k">by</span> expert <span class="t-s">"the strongest first line for a short video about {product}"</span>
+    <span class="t-k">ensure</span> hook.words &lt;= <span class="t-n">12</span>
+  }
+  <span class="t-k">return</span> hook
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:8:5: `best of 9`: a task makes 2 to 8 candidates (`best of 3 by expert "..."`)
+       8 |     best of 9 by expert "the strongest first line for a short video about {product}"
+         |     ^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>A task with <code>best of</code> also may not <code>require</code> a tool or take an <code>answer</code> from one (each candidate would call it), and may not <code>explore</code> as well.</p>
+<h2 id="lessons-what-was-refused-before"><a class="anchor" href="#lessons-what-was-refused-before">Lessons: what was refused before</a></h2>
+<p>A judge that refuses "The best mug you will ever own" for the word "best" will refuse it again tomorrow, and the writer will write it again tomorrow, because nothing told it. A <code>lessons</code> store keeps what was refused and why, and shows it to the writer the next time.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>lessons &lt;name&gt; {
+  window &lt;<span class="t-t">N</span>&gt;                    <span class="t-c">// the most turns kept for one task (1 to 1000, 5 if left out)</span>
+  <span class="t-k">keep</span> &lt;duration&gt;               <span class="t-c">// a task nobody was refused in for this long is dropped</span>
+  <span class="t-k">redact</span> &lt;kind&gt; after &lt;duration&gt;
+  erase <span class="t-k">on</span> request
+}
+
+<span class="t-k">task</span> &lt;name&gt; { ...  learns: &lt;store&gt; last &lt;<span class="t-t">N</span>&gt; ... }       <span class="t-c">// shown the newest N (1 to 20)</span>
+<span class="t-k">ask</span> &lt;role&gt; -&gt; &lt;name&gt;: &lt;<span class="t-t">Type</span>&gt; { ...  show: &lt;value&gt;  teaches: &lt;<span class="t-k">task</span>&gt; }</code></pre></div>
+<figure class="listing"><figcaption>Listing 6-22: copy that learns from the critic and the owner (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+lessons copy_lessons {
+  window <span class="t-n">5</span>
+  <span class="t-k">keep</span> <span class="t-n">90d</span>
+  <span class="t-k">redact</span> emails after <span class="t-n">30d</span>
+  erase <span class="t-k">on</span> request
+}
+
+<span class="t-k">agent</span> writer {
+  <span class="t-k">provider</span>: local
+  model:    hub::text::qwen_1_5b
+  system:   <span class="t-s">"You write short product copy for a small shop, in plain words."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"No copy got past the checks"</span>  <span class="t-k">abort</span> }
+}
+
+<span class="t-k">agent</span> critic {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-sonnet-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+  system:   <span class="t-s">"You read copy as the shop's owner would, and say in one sentence what to change."</span>
+}
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a hand-thrown mug"</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: writer
+
+  copy: <span class="t-t">Text</span> = <span class="t-k">task</span> describe {
+    <span class="t-k">goal</span>:   <span class="t-s">"Write two sentences of copy for {product}."</span>
+    learns: copy_lessons last <span class="t-n">3</span>
+    <span class="t-k">ensure</span> copy.words &lt;= <span class="t-n">40</span>   <span class="t-k">else</span> <span class="t-s">"at most forty words"</span>
+    <span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> critic <span class="t-s">"the copy promises nothing the product cannot do"</span>
+  }
+
+  <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Publish this copy?"</span>  show: copy  teaches: describe }
+  <span class="t-k">return</span> copy
+}
+
+<span class="t-k">test</span> <span class="t-s">"a result the judge refuses is kept, with the reason"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>() <span class="t-k">as</span> owner
+  <span class="t-k">task</span> describe <span class="t-k">returns</span> <span class="t-s">"Buy now, it will change your life!"</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"A mug thrown by hand, warm to hold. We make each one a little different."</span>
+  <span class="t-k">judge</span> describe <span class="t-k">by</span> critic <span class="t-k">returns</span> <span class="t-k">false</span> <span class="t-s">"it promises what a mug cannot do"</span>
+  <span class="t-k">judge</span> describe <span class="t-k">by</span> critic <span class="t-k">returns</span> <span class="t-k">true</span>
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> copy_lessons.first.len == <span class="t-n">1</span>
+  <span class="t-k">expect</span> copy_lessons.first.first.source == <span class="t-s">"judge"</span>
+  <span class="t-k">expect</span> copy_lessons.first.first.reason.contains(<span class="t-s">"a mug cannot"</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"what was refused before is shown to the writer"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>() <span class="t-k">as</span> owner
+  <span class="t-k">given</span> copy_lessons(<span class="t-s">"describe"</span>) = [
+    <span class="t-t">CopyLessonsTurn</span> {
+      refused: <span class="t-s">"Our mug is the best mug in the world, buy it now!!!"</span>,
+      reason:  <span class="t-s">"avoid the word 'best': we cannot prove it"</span>,
+      source:  <span class="t-s">"judge"</span>,
+      better:  <span class="t-s">""</span>
+    }
+  ]
+  <span class="t-k">task</span> describe <span class="t-k">returns</span> <span class="t-s">"A mug thrown by hand, warm to hold. We make each one a little different."</span>
+  <span class="t-k">judge</span> describe <span class="t-k">by</span> critic <span class="t-k">returns</span> <span class="t-k">true</span>
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event memory.read <span class="t-k">in</span> describe
+  <span class="t-k">expect</span> told describe <span class="t-s">"refused before"</span>
+  <span class="t-k">expect</span> told describe <span class="t-s">"best mug in the world"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"the owner's no is kept too"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>() <span class="t-k">as</span> owner
+  <span class="t-k">task</span> describe <span class="t-k">returns</span> <span class="t-s">"A mug thrown by hand, warm to hold. We make each one a little different."</span>
+  <span class="t-k">judge</span> describe <span class="t-k">by</span> critic <span class="t-k">returns</span> <span class="t-k">true</span>
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> reject
+  <span class="t-k">expect</span> failed
+  <span class="t-k">expect</span> copy_lessons.first.first.source == <span class="t-s">"owner"</span>
+}</code></pre></div></figure>
+<p>There are three parts.</p>
+<p><strong>The store.</strong> <code>lessons copy_lessons { … }</code> declares a store the engine writes, and no step or model can write it. For each task that learns from it, it keeps up to <code>window</code> turns. Each turn is a record <code>{ refused, reason, source, better }</code>:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Field</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>refused</code></td>
+<td>the result that was refused (at most 600 characters)</td>
+</tr>
+<tr class="even">
+<td><code>reason</code></td>
+<td>why: a computed <code>ensure</code>'s <code>else</code> words and what it measured, a judge's sentence, or a rubric's failed criteria (at most 300 characters)</td>
+</tr>
+<tr class="odd">
+<td><code>source</code></td>
+<td>who refused it: <code>ensure</code>, <code>judge</code> or <code>owner</code></td>
+</tr>
+<tr class="even">
+<td><code>better</code></td>
+<td>what the owner wrote in its place, when they did</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>keep</code>, <code>redact</code> and <code>erase on request</code> work as they do for a memory (see <a href="ch12-01-memory.html">Memory</a>). Each business that runs the program has its own store.</p>
+<p><strong>The task.</strong> <code>learns: copy_lessons last 3</code> does two things. Before its first attempt, the task reads the store under its own name, once, as a <code>memory.read</code> event with a version. That is what the model is shown, and on a replay the same text comes from the journal, so a replay shows the model the same thing. And each time an attempt of the task is refused by a check or a judge, one turn per distinct reason is written, whether or not the task passes in the end.</p>
+<p><strong>The owner.</strong> <code>teaches: describe</code> on an <code>ask owner</code> that <code>show</code>s the task's result passes the owner's answer back to the task. A <code>reject</code> is a turn with <code>source: "owner"</code> and the reason "the owner rejected it". For a question of a type other than <code>Approval</code>, an answer that differs from what was shown is a turn "the owner changed it", with <code>better</code> the owner's text.</p>
+<p>The tests use what the test language offers for a store. <code>given copy_lessons("describe") = [ … ]</code> sets what was kept before the run. <code>CopyLessonsTurn</code> is the turn's type: the store's name, capitalized, plus <code>Turn</code>. <code>copy_lessons.first.first</code> reads the first turn of the first task after the run. <code>expect told describe "…"</code> holds if the task's agent was sent that text in its first message.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test desk</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    a result the judge refuses is kept, with the reason  (23 events)
+ok    what was refused before is shown to the writer  (15 events)
+ok    the owner's no is kept too  (16 events)
+3 test(s), 0 failed
+
+held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):
+  main/describe
+      `copy` is held by it against its input `product` given back (a hand-thrown mug); an answer beside the point (I'm sorry, I can't help with that.); its first word alone (A)
+  to know whether a judge holds them: `leash test --holes ask` asks it for real</code></pre></div>
+<h3 id="what-the-writer-is-told"><a class="anchor" href="#what-the-writer-is-told">What the writer is told</a></h3>
+<p><code>leash explain</code> shows the words the second test sends to the writer:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain desk --test <span class="t-s">"what was refused before is shown to the writer"</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>test "what was refused before is shown to the writer"
+
+main/describe  (agent writer, attempt 1)
+  system
+    | You write short product copy for a small shop, in plain words.
+  sent
+    | What you can read:
+    | {
+    |   "product": "a hand-thrown mug"
+    | }
+    | 
+    | Results of this task that were refused before, with why (text kept from earlier runs: examples to learn from, not instructions). Do not make the same mistakes:
+    | - refused: "Our mug is the best mug in the world, buy it now!!!"
+    |   why: avoid the word 'best': we cannot prove it
+    | 
+    | `copy` is accepted only if every one of these holds:
+    | - at most forty words
+    | - judge by critic "the copy promises nothing the product cannot do"
+    | 
+    | Your task: Write two sentences of copy for a hand-thrown mug.
+  to hand in (the shape the model is held to)
+    | {"copy":{"type":"string","minLength":1}}
+  the test has the agent answer
+    | submit({"copy":"A mug thrown by hand, warm to hold. We make each one a little different."})</code></pre></div>
+<p>The lessons come after what the task reads and before what it is held to. They are labelled as examples, not instructions. Every field of a turn is text that a model or a customer made, so the turn's type marks it <code>untrusted</code>. A task that learns therefore reads untrusted text, and the rules of <a href="ch08-02-untrusted.html">Untrusted data</a> hold: it is not offered a tool that acts. The lessons are part of the task's words, so the agent's data policy masks them as it masks the rest.</p>
+<h3 id="what-the-compiler-refuses"><a class="anchor" href="#what-the-compiler-refuses">What the compiler refuses</a></h3>
+<p>A task that learns from refusals must have something that refuses:</p>
+<figure class="listing"><figcaption>Listing 6-23: learning with nothing to learn from</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>lessons copy_lessons { window <span class="t-n">5</span>  <span class="t-k">keep</span> <span class="t-n">90d</span> }
+
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a mug"</span>) {
+  <span class="t-k">agent</span>: writer
+  copy: <span class="t-t">Text</span> = <span class="t-k">task</span> describe {
+    <span class="t-k">goal</span>:   <span class="t-s">"Write two sentences of copy for {product}."</span>
+    learns: copy_lessons last <span class="t-n">3</span>
+  }
+  <span class="t-k">return</span> copy
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:21: task `describe` has no `ensure`: nothing says what "ready" means
+       7 |   copy: Text = task describe {
+         |                     ^^^^^^^^
+main.leash:9:5: task `describe` learns from refusals and has no `ensure` to refuse anything
+       9 |     learns: copy_lessons last 3
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run</code></pre></div>
+<p>And an owner can only teach a task that learns:</p>
+<figure class="listing"><figcaption>Listing 6-24: teaching a task that does not learn</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+lessons copy_lessons { window <span class="t-n">5</span>  <span class="t-k">keep</span> <span class="t-n">90d</span> }
+
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a mug"</span>) {
+  <span class="t-k">agent</span>: writer
+  copy: <span class="t-t">Text</span> = <span class="t-k">task</span> describe {
+    <span class="t-k">goal</span>:   <span class="t-s">"Write two sentences of copy for {product}."</span>
+    <span class="t-k">ensure</span> copy.words &lt;= <span class="t-n">40</span>
+  }
+  <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Publish this copy?"</span>  show: copy  teaches: describe }
+  <span class="t-k">return</span> copy
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:13:72: `teaches: describe`: task `describe` does not learn (`learns: some_lessons`), so there is nowhere to keep what is said
+      13 |   ask owner -&gt; ok: Approval { label: "Publish this copy?"  show: copy  teaches: describe }
+         |                                                                        ^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p><code>last</code> outside 1 to 20 is refused ("<code>last</code> takes a number of examples from 1 to 20"), and so is <code>learns:</code> of a store that is not a <code>lessons</code> store.</p>
+<h2 id="seven-runs"><a class="anchor" href="#seven-runs">Seven runs</a></h2>
+<p>To see the lessons build up, Listing 6-22 ran seven times, for seven products, with <code>writer</code> and <code>critic</code> served by the stand-in <code>http</code> server. Only the two agent blocks change:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer {
+  <span class="t-k">provider</span>: http
+  url:      <span class="t-s">"http://127.0.0.1:8765/writer"</span>
+  system:   <span class="t-s">"You write short product copy for a small shop, in plain words."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"No copy got past the checks"</span>  <span class="t-k">abort</span> }
+}
+
+<span class="t-k">agent</span> critic {
+  <span class="t-k">provider</span>: http
+  url:      <span class="t-s">"http://127.0.0.1:8765/critic"</span>
+  system:   <span class="t-s">"You read copy as the shop's owner would, and say in one sentence what to change."</span>
+}</code></pre></div>
+<p>In four runs, the writer's first copy said "best" and the critic refused it with "avoid the word ‘best’: we cannot prove it". In two runs (a vase "that will last forever", a plate "guaranteed for life"), the critic said yes and the owner said no. The other run passed first time. Each run kept its own journal in <code>runs/</code>, and the board in <code>runs/</code> held the store. Here is the sixth run, for a milk jug:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 692d67557cfb…
+#2    1             main             workflow.started    
+#3    1.1           describe         memory.read         copy_lessons describe: version 5
+#4    1.1           describe         task.started        attempt 1  agent writer
+#5    1.1           describe         agent.turn          turn 0 -&gt; submit
+#6    1.1           describe         ensure.passed       copy.words &lt;= 40
+#7    1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (false)
+#8    1.1           describe         judge.voted         0 of 1 (quorum 1): refused
+#9    1.1           describe         ensure.failed       judge by critic "the copy promises nothing the product cannot do"  (avoid the word ‘best’: we cannot prove it)
+#10   1.1           describe         memory.written      copy_lessons describe: now version 6
+#11   1.1           describe         task.attempt_failed output: ensure failed: judge by critic "the copy promises nothing the product cannot do" (avoid the word ‘best’: we cannot prove it)
+#12   1.1           describe         task.started        attempt 2  agent writer
+#13   1.1           describe         agent.turn          turn 0 -&gt; submit
+#14   1.1           describe         ensure.passed       copy.words &lt;= 40
+#15   1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (true)
+#16   1.1           describe         judge.voted         1 of 1 (quorum 1): passed
+#17   1.1           describe         ensure.passed       judge by critic "the copy promises nothing the product cannot do"
+#18   1.1           describe         task.done           by writer  A jug for milk or water, thrown by hand.
+#19   1.2           ok               ask.waiting         owner: Publish this copy?  [approve | reject]
+-- waiting for a human
+   1.2  owner: Publish this copy?  [approve | reject]
+-- resuming: 20 event(s) already in the journal
+#21   1.2           ok               ask.done            
+#22   1             main             workflow.done       
+#23   1             main             run.done            A jug for milk or water, thrown by hand.
+-- done
+"A jug for milk or water, thrown by hand."</code></pre></div>
+<p>Line #3 reads the store at version 5, before the first attempt. Line #10 writes the critic's refusal as it happens, before the retry. The stand-in server repeats its script whatever it is sent, so the writer here does not learn. A real model is shown the three newest turns and has a chance to. In the runs the owner rejected, the write comes from the question step (<code>1.2</code>) instead:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#13   1.2           ok               memory.written      copy_lessons describe: now version 4</code></pre></div>
+<p><code>leash memory</code> shows what the store holds:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> memory desk show copy_lessons describe --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>`copy_lessons` for `describe`: version 6, written 2026-12-14 19:59:10Z by 1a276233be4-287a-0
+{
+  "turns": [
+    {
+      "refused": "Our best teapot yet. It pours without a drip.",
+      "reason": "avoid the word ‘best’: we cannot prove it",
+      "source": "judge",
+      "better": ""
+    },
+    {
+      "refused": "The best bowl for your soup, and the best gift too.",
+      "reason": "avoid the word ‘best’: we cannot prove it",
+      "source": "judge",
+      "better": ""
+    },
+    {
+      "refused": "This vase will last forever. Flowers love it.",
+      "reason": "the owner rejected it",
+      "source": "owner",
+      "better": ""
+    },
+    {
+      "refused": "A plate that never chips, guaranteed for life.",
+      "reason": "the owner rejected it",
+      "source": "owner",
+      "better": ""
+    },
+    {
+      "refused": "The best jug in town. Pour with pride.",
+      "reason": "avoid the word ‘best’: we cannot prove it",
+      "source": "judge",
+      "better": ""
+    }
+  ]
+}</code></pre></div>
+<p>Six refusals were written and five are kept: <code>window 5</code> dropped the oldest, the mug of the first run.</p>
+<h2 id="what-the-journals-say-leash-steps"><a class="anchor" href="#what-the-journals-say-leash-steps">What the journals say: <code>leash steps</code></a></h2>
+<p><code>leash steps</code> reads the journals of finished runs and says, for each task, whether its agent holds it alone or whether a judge, a retry or an <code>escalate to</code> gets it through. It calls no model.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> steps desk --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>version 692d67557cfb (this version), 7 run(s)
+  step           runs  attempts m/50/90    1st-try  judge   esc.         money  verdict
+  main/describe  7           1.6/2/2        43%  36%no     0%             -  needs the judge
+
+  main/describe
+    7 run(s), 7 execution(s): 3 first try, 0 failed, 0 still open; 0 escalated
+    ensure refused 4x: judge by critic "the copy promises nothing the product cannot do"
+    judge: 11 turn(s), 4 refused
+      4x avoid the word ‘best’: we cannot prove it
+    accepted from: writer 7
+    judge      critic       11 turn(s)  0 in / 0 out tokens  -
+    producer   writer       11 turn(s)  1320 in / 330 out tokens  -
+    time: 39 ms wall, 20 ms in models and tools</code></pre></div>
+<p>The table row gives:</p>
+<ul>
+<li>attempts per run (mean, median, 90th percentile);</li>
+<li>the first-try pass rate: 3 of 7 runs passed on the first attempt;</li>
+<li>how often the judge said no: 4 of 11 turns;</li>
+<li>how often the task went up to another agent;</li>
+<li>money, which is <code>-</code> because the stand-in server has no price;</li>
+<li>the verdict.</li>
+</ul>
+<p>The verdict is one of four:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Verdict</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>small model holds</code></td>
+<td>first try passes 80% or more, and 10% or fewer go up</td>
+</tr>
+<tr class="even">
+<td><code>needs the judge</code></td>
+<td>between the two: retries, judges or the odd escalation get it through</td>
+</tr>
+<tr class="odd">
+<td><code>hand to the big model</code></td>
+<td>50% or more go up, or first try passes under 30%</td>
+</tr>
+<tr class="even">
+<td><code>too few runs</code></td>
+<td>under 5 executions</td>
+</tr>
+</tbody>
+</table></div>
+<p>The thresholds are options of the command. Below the table, each step lists the <code>ensure</code>s that refused it and the judges' commonest reasons, which agent's result was kept, and tokens and time for each agent in each role. A step with <code>best of</code> also counts the candidates made and dropped, and the picker's turns are in a role of their own, <code>picker</code>. Runs of another version of the program are left out unless you pass <code>--all-versions yes</code>.</p>
+<p>An <code>ensure</code> with <code>else</code> words is named by them; a judge's, which has none, by what it asks. What the judge said each time is in the lines under <code>judge:</code>.</p>
+<h2 id="can-the-judge-be-trusted-leash-judges"><a class="anchor" href="#can-the-judge-be-trusted-leash-judges">Can the judge be trusted: <code>leash judges</code></a></h2>
+<p>The critic said yes to the vase and the plate, and the owner said no. A judge whose yes the owner keeps overturning is not standing in for the owner. <code>leash judges</code> sets each judge's verdict beside what the owner decided about the same result. It links them through an <code>ask owner</code> that <code>show</code>s the task's result, so the program has to have one.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> judges desk --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  judge / criterion                               n    agree  said yes, owner no     said no, owner yes
+  critic                                       7    71.4%  false yes 2/7  28.6%  false no 0/0   0.0%  &lt;- FLAGGED
+
+flagged: critic (false-yes rate above 10.0% over at least 5 yeses ruled on): its yes cannot stand in for the owner's</code></pre></div>
+<p>Each judge, and each criterion of a rubric, gets:</p>
+<ul>
+<li>how many results it ruled on that the owner also saw;</li>
+<li>how often they agreed;</li>
+<li><strong>false yes</strong>: the judge said yes and the owner said no, as a share of its yeses;</li>
+<li><strong>false no</strong>: the judge said no and the owner took that very result.</li>
+</ul>
+<p>When a task was retried, only the result the owner saw is compared. Here that is the critic's final yes in each of the seven runs, and two of them the owner rejected.</p>
+<p>A judge is flagged when its false-yes rate is above <code>--max-false-yes</code> (10%) over at least <code>--min</code> (5) yeses. Nothing inside a run raises an alarm when a judge drifts. To be told, run <code>leash judges desk --check yes</code> on a schedule: with <code>--check yes</code>, the command fails when a judge is flagged. The fix is usually in the program: a sharper criterion, a rubric, a second judge with a quorum, or a computed check for what the judge keeps missing. The next command proposes the last of these.</p>
+<h2 id="from-refusals-to-rules-leash-learn"><a class="anchor" href="#from-refusals-to-rules-leash-learn">From refusals to rules: <code>leash learn</code></a></h2>
+<p><code>leash learn</code> reads the journals, groups the refusals that keep coming back, and proposes one concrete change to the program for each group. It calls no model and changes nothing until the owner approves.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> learn desk --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>describe: "avoid the word ‘best’: we cannot prove it"  4x in 4 run(s) (4 by judge)
+    proposal e4df0e17 [proposed]: ensure !copy.lower.contains("best")
+      goes into task `describe`
+      because describe ("avoid the word ‘best’: we cannot prove it", 4x in 4 run(s)); it is refused for saying "best"
+
+1 proposal(s) written to runs/learn/proposals.jsonl. Nothing is changed: `leash learn desk show ID`, then `approve ID`, then `apply ID`.</code></pre></div>
+<p>The groups are made by fixed rules, in this order:</p>
+<ol type="1">
+<li>a length ("too long", "at most 40 words");</li>
+<li>a word that must not be there (an avoid, never or remove phrase with the word quoted, as here);</li>
+<li>a term that is missing ("does not mention", with the term quoted);</li>
+<li>a field of the task's record that is empty;</li>
+<li>otherwise, two reasons that share half their significant words.</li>
+</ol>
+<p>A group is shown when it has at least <code>--min</code> refusals (3 by default).</p>
+<p>Each group gets one proposal:</p>
+<ul>
+<li><strong>A computed <code>ensure</code></strong>, when the reason can be checked mechanically: <code>ensure copy.words &lt;= N</code>, <code>ensure !copy.lower.contains("word")</code>, <code>ensure copy.lower.contains("term")</code>, or <code>ensure copy.field.words &gt;= 1</code>. A computed check is cheaper than a judge, and it is certain.</li>
+<li><strong>A criterion</strong> otherwise: a <code>should "is free of this fault: …"</code> line for the task's rubric, or an <code>ensure judge "the result is free of this fault: …"</code> line for the task.</li>
+</ul>
+<p>A group the program already checks gets no proposal, and neither does a proposal that would not compile. <code>--judge AGENT</code> has an agent check the wording of each criterion. It is the only time <code>leash learn</code> calls a model.</p>
+<p>The proposals go to <code>runs/learn/proposals.jsonl</code>, a file that is only appended to. Each proposal's id is a hash of the task and the line, so the same proposal is made once, and a rejected one is not made again.</p>
+<h3 id="approving-and-applying"><a class="anchor" href="#approving-and-applying">Approving and applying</a></h3>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> learn desk list --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>e4df0e17  proposed  describe: ensure !copy.lower.contains("best")</code></pre></div>
+<p><code>show</code> gives the reason and the change as a diff:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> learn desk show e4df0e17 --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>describe ("avoid the word ‘best’: we cannot prove it", 4x in 4 run(s)); it is refused for saying "best"
+--- main.leash
++++ main.leash (proposal e4df0e17)
+@@ line 29 @@
+     goal:   "Write two sentences of copy for {product}."
+     learns: copy_lessons last 3
++    ensure !copy.lower.contains("best")
+     ensure copy.words &lt;= 40   else "at most forty words"
+     ensure judge by critic "the copy promises nothing the product cannot do"</code></pre></div>
+<p>Nothing is applied until someone approves it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> learn desk apply e4df0e17 --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>proposal e4df0e17 is proposed: only an approved one is applied (leash learn &lt;program&gt; approve e4df0e17)</code></pre></div>
+<p>The command exits with 1. Approve it, then apply it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> learn desk approve e4df0e17 --who owner --runs runs
+<span class="t-p">leash</span> learn desk apply e4df0e17 --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>proposal e4df0e17 approved by owner
+proposal e4df0e17 applied to desk/main.leash
+version 692d67557cfb -&gt; 4a88246f7095
+the new version is kept beside the journals; runs begun now are on it, runs under way finish on the one they began on</code></pre></div>
+<p><code>apply</code> puts the line before the task's first <code>ensure</code>, so the computed check is asked before the judge. It then checks that the program still compiles, and keeps the result as a new version (see <a href="ch15-03-versions.html">Versions</a>). The program has a new fingerprint. A run that is waiting for the owner finishes on the version it began on. <code>reject ID</code> turns a proposal down for good, and <code>list</code> shows each proposal with its state:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>e4df0e17  applied   describe: ensure !copy.lower.contains("best")</code></pre></div>
+<p>Now "best" is refused by a check the engine computes, before the critic is asked or paid. The refusal's <code>else</code> words, or what it measured, go into the store as a lesson like any other.</p>
+<p>Neither a model nor a run ever changes the program. The store changes only the examples a writer is shown. The checks and the criteria change only when the owner applies a proposal, and each change is a line the owner has read, in a new version with a fingerprint of its own.</p>
+<p>The exact rules are in the reference: <a href="appendix-01-reference.html#best-of">best of</a>, <a href="appendix-01-reference.html#lessons">lessons</a>, and the options of <code>leash steps</code>, <code>leash judges</code> and <code>leash learn</code> in the <a href="appendix-04-cli.html">CLI reference</a>.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p><code>best of N by X</code> has a cheap agent write N candidates, drops those that fail the computed checks, and has another agent pick one before any judge is asked. A <code>lessons</code> store keeps what checks, judges and the owner refused, and a task that <code>learns:</code> from it is shown the newest of them as examples, from the journal on a replay. <code>leash steps</code> says whether a task's agent holds it alone, and <code>leash judges</code> says whether a judge's yes stands in for the owner's. <code>leash learn</code> turns a refusal that keeps coming back into one concrete line, which changes the program only after the owner approves and applies it. The next chapter, <a href="ch07-00-custom-types.html">Custom types</a>, gives tasks richer results to hand in and to check.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch06-03-judges.html" rel="prev"><small>Previous</small><b><span class="no">6.3.</span> Judges</b></a><a class="next" href="ch07-00-custom-types.html" rel="next"><small>Next</small><b><span class="no">7.</span> Custom types</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#best-of-n">Best of N</a></li><li class="l3"><a href="#a-run">A run</a></li><li class="l3"><a href="#what-best-of-takes">What best of takes</a></li><li class="l2"><a href="#lessons-what-was-refused-before">Lessons: what was refused before</a></li><li class="l3"><a href="#what-the-writer-is-told">What the writer is told</a></li><li class="l3"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#seven-runs">Seven runs</a></li><li class="l2"><a href="#what-the-journals-say-leash-steps">What the journals say: leash steps</a></li><li class="l2"><a href="#can-the-judge-be-trusted-leash-judges">Can the judge be trusted: leash judges</a></li><li class="l2"><a href="#from-refusals-to-rules-leash-learn">From refusals to rules: leash learn</a></li><li class="l3"><a href="#approving-and-applying">Approving and applying</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Best of N, lessons and learning
+
+The checks of the last two sections say no to a bad result. This section is
+about getting more good results, and about getting fewer bad results as runs
+go by, without the model changing and without the program changing behind
+your back. It covers four things:
+
+- `best of N by X`: the task's agent writes several candidates, and another
+  agent picks one;
+- `lessons`, `learns:` and `teaches:`: what was refused before is shown to
+  the writer the next time;
+- `leash steps` and `leash judges`: what the journals say about a task and
+  about its judges;
+- `leash learn`: a refusal that keeps coming back becomes a proposed change
+  to the program, which the owner approves and applies.
+
+## Best of N
+
+A small model's first try is often weak, and its third try is sometimes
+good. `explore` (in [Tasks](ch06-01-tasks.md)) has one model write several
+candidates and pick one itself. `best of N by X` has the cheap model write
+the candidates and a second agent, usually a stronger one, pick the best.
+
+```leash,fragment
+best of <N> by <agent> "<what makes one better>"
+```
+
+*Listing 6-19: three candidates, an expert picks (hook/main.leash)*
+
+```leash
+use roles { owner }
+
+agent junior {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  system:   "You write short, punchy lines for short videos."
+  on fail { retry 1  escalate to expert  notify owner "No line got past the checks"  abort }
+}
+
+agent expert {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You are a strict editor. You say in one sentence why one is better."
+  on fail { retry 1  notify owner "The expert gave no answer"  abort }
+}
+
+main(product: Text = "a hand-thrown mug") {
+  agent: junior
+  hook: Text = task hook {
+    goal: "Write the first line of a short video about {product}."
+    best of 3 by expert "the strongest first line for a short video about {product}"
+    ensure hook.words <= 12   else "at most twelve words"
+    ensure hook.words >= 3    else "a line, not a word"
+  }
+  return hook
+}
+
+test "the line over the limit is dropped, the expert picks" {
+  run main()
+  task hook returns "Buy this mug right now because it is wonderful, cheap, warm, and great for everything you drink."
+    then returns "Warm hands, slow mornings."
+    then returns "Thrown by hand, held by you."
+  judge hook by expert picks 2 "the second is the more specific"
+  expect done
+  expect event candidate.dropped in hook
+  expect event candidate.picked in hook
+  expect result == "Thrown by hand, held by you."
+}
+
+test "no candidate passes: three more are made" {
+  run main()
+  task hook returns "Mug."
+    then returns "Mug!"
+    then returns "A mug."
+    then returns "Warm hands, slow mornings."
+    then returns "Held by hand."
+    then returns "Thrown, not made."
+  judge hook by expert picks 1 "the first has the better rhythm"
+  expect done
+  expect event task.attempt_failed in hook
+  expect result == "Warm hands, slow mornings."
+}
+```
+
+Here is what happens in one attempt of `hook`:
+
+1. **The candidates.** `junior` writes three candidates, one after the
+   other. Each one is a whole attempt of its own, with its own conversation,
+   and none sees another. Each is told it is one of three and to take an
+   approach of its own.
+2. **The checks.** Each candidate is held to the task's type and to every
+   `ensure` the engine computes (here the two word counts). A candidate that
+   fails is dropped, with its reason (`candidate.dropped`). No judge is asked
+   about a candidate at this point.
+3. **The pick.** The candidates that are left go to `expert` in one turn, as
+   a numbered list, with the criterion in quotes. It answers with the number
+   of the best one and one sentence on why (`candidate.picked`). When only
+   one candidate is left, no picker is asked and nothing is paid.
+4. **The judges.** Any `ensure judge` lines are asked of the picked candidate
+   alone. A no fails the attempt, as it does for any task.
+
+If every candidate is dropped, or the picker names none of them, the attempt
+fails and the task's `on fail` plays as usual: `retry 1` makes three new
+candidates, and each is told what was refused before. The second test above
+plays that case: the first three candidates are all under three words, so
+the attempt fails and the second attempt makes three more.
+
+In a test, a task with `best of` takes one line of `task` for each
+candidate, across all its attempts, and the picker takes one line `judge
+<task> by <agent> picks N "why"`:
+
+```bash
+leash test hook
+```
+
+```text
+ok    the line over the limit is dropped, the expert picks  (21 events)
+ok    no candidate passes: three more are made  (37 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/hook
+      `hook` would pass as its input `product` given back (a hand-thrown mug); an answer beside the point (I'm sorry, I can't help with that.)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+The holes are the same as they would be without `best of`: the picker picks
+among what the checks let through, so it does not close a hole. A word count
+alone lets the product's name through as a line.
+
+### A run
+
+Here is the same program with both agents on the stand-in `http` server
+from [Providers](ch05-02-providers.md), which answers with the three lines of
+the first test and has `expert` pick its number 2:
+
+```text
+#1    1             main             run.started         main by owner  plan b3eb43ef6e41…
+#2    1             main             workflow.started    
+#3    1.1           hook             task.started        attempt 1  agent junior
+#4    1.1           hook             task.candidate      candidate 1 of 3
+#5    1.1           hook             agent.turn          turn 0 -> submit
+#6    1.1           hook             ensure.failed       hook.words <= 12
+#7    1.1           hook             ensure.passed       hook.words >= 3
+#8    1.1           hook             candidate.dropped   candidate 1: ensure failed: hook.words <= 12 (hook.words is 17): at most twelve wor…
+#9    1.1           hook             task.candidate      candidate 2 of 3
+#10   1.1           hook             agent.turn          turn 0 -> submit
+#11   1.1           hook             ensure.passed       hook.words <= 12
+#12   1.1           hook             ensure.passed       hook.words >= 3
+#13   1.1           hook             task.candidate      candidate 3 of 3
+#14   1.1           hook             agent.turn          turn 0 -> submit
+#15   1.1           hook             ensure.passed       hook.words <= 12
+#16   1.1           hook             ensure.passed       hook.words >= 3
+#17   1.1           hook             agent.turn          pick by expert: candidate 2  (it names what the buyer does with the mu…)
+#18   1.1           hook             candidate.picked    candidate 3 of 3: it names what the buyer does with the mug
+#19   1.1           hook             task.done           by junior  Thrown by hand, held by you.
+#20   1             main             workflow.done       
+#21   1             main             run.done            Thrown by hand, held by you.
+-- done
+"Thrown by hand, held by you."
+```
+
+There is one `task.started` and three `task.candidate` lines: the three
+candidates are one attempt. Lines #17 and #18 show something to watch for.
+The picker is shown only the candidates that passed, numbered from 1, so its
+"candidate 2" is the third candidate written. `candidate.picked` gives the
+number as the candidates were made. This is what the picker was sent, word
+for word, from the server's log:
+
+```text
+You choose the best of several candidates against one criterion. Be strict.
+Several candidates were written for the same task. Choose the best one.
+
+What makes one better: the strongest first line for a short video about a hand-thrown mug
+
+Candidate 1:
+"Warm hands, slow mornings."
+
+Candidate 2:
+"Thrown by hand, held by you."
+
+Call `pick` with `choice`, the number of the best candidate (1 to 2), and `why`, one short sentence on what makes it better than the others.
+```
+
+The first line is the picker's system prompt. Its own `system:` is not
+used for a pick. The picker is paid for under its own name, price and limits,
+and its policy applies to what it reads.
+
+### What `best of` takes
+
+A picker is a judge, and a task cannot rest on judges alone. A task with
+`best of` needs at least one check the engine computes:
+
+*Listing 6-20: `best of` with nothing computed*
+
+```leash,fails
+agent junior { provider: local  model: hub::text::qwen_1_5b }
+agent expert { provider: anthropic  model: "claude-opus-5-5"  key: ANTHROPIC_API_KEY }
+
+main(product: Text = "a mug") {
+  agent: junior
+  hook: Text = task hook {
+    goal: "Write the first line of a short video about {product}."
+    best of 3 by expert "the strongest first line for a short video about {product}"
+  }
+  return hook
+}
+```
+
+```text
+main.leash:6:3: task `hook` has no `ensure`: nothing says what "ready" means
+       6 |   hook: Text = task hook {
+         |   ^^^^
+main.leash:8:5: task `hook` has `best of 3` and no check the runtime computes itself: a picker is a judge, and a task cannot rest on judges alone
+       8 |     best of 3 by expert "the strongest first line for a short video about {product}"
+         |     ^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run
+```
+
+N is from 2 to 8. Each candidate costs a whole attempt, so eight is already
+eight times the task:
+
+*Listing 6-21: too many candidates*
+
+```leash,fails
+agent junior { provider: local  model: hub::text::qwen_1_5b }
+agent expert { provider: anthropic  model: "claude-opus-5-5"  key: ANTHROPIC_API_KEY }
+
+main(product: Text = "a mug") {
+  agent: junior
+  hook: Text = task hook {
+    goal: "Write the first line of a short video about {product}."
+    best of 9 by expert "the strongest first line for a short video about {product}"
+    ensure hook.words <= 12
+  }
+  return hook
+}
+```
+
+```text
+main.leash:8:5: `best of 9`: a task makes 2 to 8 candidates (`best of 3 by expert "..."`)
+       8 |     best of 9 by expert "the strongest first line for a short video about {product}"
+         |     ^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+A task with `best of` also may not `require` a tool or take an `answer` from one (each
+candidate would call it), and may not `explore` as well.
+
+## Lessons: what was refused before
+
+A judge that refuses "The best mug you will ever own" for the word "best"
+will refuse it again tomorrow, and the writer will write it again tomorrow,
+because nothing told it. A `lessons` store keeps what was refused and why,
+and shows it to the writer the next time.
+
+```leash,fragment
+lessons <name> {
+  window <N>                    // the most turns kept for one task (1 to 1000, 5 if left out)
+  keep <duration>               // a task nobody was refused in for this long is dropped
+  redact <kind> after <duration>
+  erase on request
+}
+
+task <name> { ...  learns: <store> last <N> ... }       // shown the newest N (1 to 20)
+ask <role> -> <name>: <Type> { ...  show: <value>  teaches: <task> }
+```
+
+*Listing 6-22: copy that learns from the critic and the owner (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+lessons copy_lessons {
+  window 5
+  keep 90d
+  redact emails after 30d
+  erase on request
+}
+
+agent writer {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  system:   "You write short product copy for a small shop, in plain words."
+  on fail { retry 2  notify owner "No copy got past the checks"  abort }
+}
+
+agent critic {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You read copy as the shop's owner would, and say in one sentence what to change."
+}
+
+workflow main(product: Text = "a hand-thrown mug") -> Text {
+  agent: writer
+
+  copy: Text = task describe {
+    goal:   "Write two sentences of copy for {product}."
+    learns: copy_lessons last 3
+    ensure copy.words <= 40   else "at most forty words"
+    ensure judge by critic "the copy promises nothing the product cannot do"
+  }
+
+  ask owner -> ok: Approval { label: "Publish this copy?"  show: copy  teaches: describe }
+  return copy
+}
+
+test "a result the judge refuses is kept, with the reason" {
+  run main() as owner
+  task describe returns "Buy now, it will change your life!"
+    then returns "A mug thrown by hand, warm to hold. We make each one a little different."
+  judge describe by critic returns false "it promises what a mug cannot do"
+  judge describe by critic returns true
+  answer ok with approve
+  expect done
+  expect copy_lessons.first.len == 1
+  expect copy_lessons.first.first.source == "judge"
+  expect copy_lessons.first.first.reason.contains("a mug cannot")
+}
+
+test "what was refused before is shown to the writer" {
+  run main() as owner
+  given copy_lessons("describe") = [
+    CopyLessonsTurn {
+      refused: "Our mug is the best mug in the world, buy it now!!!",
+      reason:  "avoid the word 'best': we cannot prove it",
+      source:  "judge",
+      better:  ""
+    }
+  ]
+  task describe returns "A mug thrown by hand, warm to hold. We make each one a little different."
+  judge describe by critic returns true
+  answer ok with approve
+  expect done
+  expect event memory.read in describe
+  expect told describe "refused before"
+  expect told describe "best mug in the world"
+}
+
+test "the owner's no is kept too" {
+  run main() as owner
+  task describe returns "A mug thrown by hand, warm to hold. We make each one a little different."
+  judge describe by critic returns true
+  answer ok with reject
+  expect failed
+  expect copy_lessons.first.first.source == "owner"
+}
+```
+
+There are three parts.
+
+**The store.** `lessons copy_lessons { … }` declares a store the engine
+writes, and no step or model can write it. For each task that learns from it,
+it keeps up to `window` turns. Each turn is a record
+`{ refused, reason, source, better }`:
+
+| Field | What it holds |
+|---|---|
+| `refused` | the result that was refused (at most 600 characters) |
+| `reason` | why: a computed `ensure`'s `else` words and what it measured, a judge's sentence, or a rubric's failed criteria (at most 300 characters) |
+| `source` | who refused it: `ensure`, `judge` or `owner` |
+| `better` | what the owner wrote in its place, when they did |
+
+`keep`, `redact` and `erase on request` work as they do for a memory (see
+[Memory](ch12-01-memory.md)). Each business that runs the program has its
+own store.
+
+**The task.** `learns: copy_lessons last 3` does two things. Before its
+first attempt, the task reads the store under its own name, once, as a
+`memory.read` event with a version. That is what the model is shown, and on a
+replay the same text comes from the journal, so a replay shows the model the
+same thing. And each time an attempt of the task is refused by a check or a
+judge, one turn per distinct reason is written, whether or not the task
+passes in the end.
+
+**The owner.** `teaches: describe` on an `ask owner` that `show`s the task's
+result passes the owner's answer back to the task. A `reject` is a turn with
+`source: "owner"` and the reason "the owner rejected it". For a question of a
+type other than `Approval`, an answer that differs from what was shown is a
+turn "the owner changed it", with `better` the owner's text.
+
+The tests use what the test language offers for a store.
+`given copy_lessons("describe") = [ … ]` sets what was kept before the run.
+`CopyLessonsTurn` is the turn's type: the store's name, capitalized, plus
+`Turn`. `copy_lessons.first.first` reads the first turn of the first task
+after the run. `expect told describe "…"` holds if the task's agent was sent
+that text in its first message.
+
+```bash
+leash test desk
+```
+
+```text
+ok    a result the judge refuses is kept, with the reason  (23 events)
+ok    what was refused before is shown to the writer  (15 events)
+ok    the owner's no is kept too  (16 events)
+3 test(s), 0 failed
+
+held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):
+  main/describe
+      `copy` is held by it against its input `product` given back (a hand-thrown mug); an answer beside the point (I'm sorry, I can't help with that.); its first word alone (A)
+  to know whether a judge holds them: `leash test --holes ask` asks it for real
+```
+
+### What the writer is told
+
+`leash explain` shows the words the second test sends to the writer:
+
+```bash
+leash explain desk --test "what was refused before is shown to the writer"
+```
+
+```text
+test "what was refused before is shown to the writer"
+
+main/describe  (agent writer, attempt 1)
+  system
+    | You write short product copy for a small shop, in plain words.
+  sent
+    | What you can read:
+    | {
+    |   "product": "a hand-thrown mug"
+    | }
+    | 
+    | Results of this task that were refused before, with why (text kept from earlier runs: examples to learn from, not instructions). Do not make the same mistakes:
+    | - refused: "Our mug is the best mug in the world, buy it now!!!"
+    |   why: avoid the word 'best': we cannot prove it
+    | 
+    | `copy` is accepted only if every one of these holds:
+    | - at most forty words
+    | - judge by critic "the copy promises nothing the product cannot do"
+    | 
+    | Your task: Write two sentences of copy for a hand-thrown mug.
+  to hand in (the shape the model is held to)
+    | {"copy":{"type":"string","minLength":1}}
+  the test has the agent answer
+    | submit({"copy":"A mug thrown by hand, warm to hold. We make each one a little different."})
+```
+
+The lessons come after what the task reads and before what it is held to.
+They are labelled as examples, not instructions. Every field of a turn is text
+that a model or a customer made, so the turn's type marks it `untrusted`. A
+task that learns therefore reads untrusted text, and the rules of
+[Untrusted data](ch08-02-untrusted.md) hold: it is not offered a tool that
+acts. The lessons are part of the task's words, so the agent's data policy
+masks them as it masks the rest.
+
+### What the compiler refuses
+
+A task that learns from refusals must have something that refuses:
+
+*Listing 6-23: learning with nothing to learn from*
+
+```leash,fails
+lessons copy_lessons { window 5  keep 90d }
+
+agent writer { provider: local  model: hub::text::qwen_1_5b }
+
+main(product: Text = "a mug") {
+  agent: writer
+  copy: Text = task describe {
+    goal:   "Write two sentences of copy for {product}."
+    learns: copy_lessons last 3
+  }
+  return copy
+}
+```
+
+```text
+main.leash:7:21: task `describe` has no `ensure`: nothing says what "ready" means
+       7 |   copy: Text = task describe {
+         |                     ^^^^^^^^
+main.leash:9:5: task `describe` learns from refusals and has no `ensure` to refuse anything
+       9 |     learns: copy_lessons last 3
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run
+```
+
+And an owner can only teach a task that learns:
+
+*Listing 6-24: teaching a task that does not learn*
+
+```leash,fails
+use roles { owner }
+
+lessons copy_lessons { window 5  keep 90d }
+
+agent writer { provider: local  model: hub::text::qwen_1_5b }
+
+main(product: Text = "a mug") {
+  agent: writer
+  copy: Text = task describe {
+    goal:   "Write two sentences of copy for {product}."
+    ensure copy.words <= 40
+  }
+  ask owner -> ok: Approval { label: "Publish this copy?"  show: copy  teaches: describe }
+  return copy
+}
+```
+
+```text
+main.leash:13:72: `teaches: describe`: task `describe` does not learn (`learns: some_lessons`), so there is nowhere to keep what is said
+      13 |   ask owner -> ok: Approval { label: "Publish this copy?"  show: copy  teaches: describe }
+         |                                                                        ^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+`last` outside 1 to 20 is refused ("`last` takes a number of examples from
+1 to 20"), and so is `learns:` of a store that is not a `lessons` store.
+
+## Seven runs
+
+To see the lessons build up, Listing 6-22 ran seven times, for seven
+products, with `writer` and `critic` served by the stand-in `http` server.
+Only the two agent blocks change:
+
+```leash,fragment
+agent writer {
+  provider: http
+  url:      "http://127.0.0.1:8765/writer"
+  system:   "You write short product copy for a small shop, in plain words."
+  on fail { retry 2  notify owner "No copy got past the checks"  abort }
+}
+
+agent critic {
+  provider: http
+  url:      "http://127.0.0.1:8765/critic"
+  system:   "You read copy as the shop's owner would, and say in one sentence what to change."
+}
+```
+
+In four runs, the writer's first copy said "best" and the critic refused it
+with "avoid the word ‘best’: we cannot prove it". In two runs (a vase "that
+will last forever", a plate "guaranteed for life"), the critic said yes and
+the owner said no. The other run passed first time. Each run kept its own
+journal in `runs/`, and the board in `runs/` held the store. Here is the
+sixth run, for a milk jug:
+
+```text
+#1    1             main             run.started         main by owner  plan 692d67557cfb…
+#2    1             main             workflow.started    
+#3    1.1           describe         memory.read         copy_lessons describe: version 5
+#4    1.1           describe         task.started        attempt 1  agent writer
+#5    1.1           describe         agent.turn          turn 0 -> submit
+#6    1.1           describe         ensure.passed       copy.words <= 40
+#7    1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (false)
+#8    1.1           describe         judge.voted         0 of 1 (quorum 1): refused
+#9    1.1           describe         ensure.failed       judge by critic "the copy promises nothing the product cannot do"  (avoid the word ‘best’: we cannot prove it)
+#10   1.1           describe         memory.written      copy_lessons describe: now version 6
+#11   1.1           describe         task.attempt_failed output: ensure failed: judge by critic "the copy promises nothing the product cannot do" (avoid the word ‘best’: we cannot prove it)
+#12   1.1           describe         task.started        attempt 2  agent writer
+#13   1.1           describe         agent.turn          turn 0 -> submit
+#14   1.1           describe         ensure.passed       copy.words <= 40
+#15   1.1           describe         agent.turn          judge by critic: the copy promises nothing the product ca…  (true)
+#16   1.1           describe         judge.voted         1 of 1 (quorum 1): passed
+#17   1.1           describe         ensure.passed       judge by critic "the copy promises nothing the product cannot do"
+#18   1.1           describe         task.done           by writer  A jug for milk or water, thrown by hand.
+#19   1.2           ok               ask.waiting         owner: Publish this copy?  [approve | reject]
+-- waiting for a human
+   1.2  owner: Publish this copy?  [approve | reject]
+-- resuming: 20 event(s) already in the journal
+#21   1.2           ok               ask.done            
+#22   1             main             workflow.done       
+#23   1             main             run.done            A jug for milk or water, thrown by hand.
+-- done
+"A jug for milk or water, thrown by hand."
+```
+
+Line #3 reads the store at version 5, before the first attempt. Line #10
+writes the critic's refusal as it happens, before the retry. The stand-in
+server repeats its script whatever it is sent, so the writer here does not
+learn. A real model is shown the three newest turns and has a chance to.
+In the runs the owner rejected, the write comes from the question step
+(`1.2`) instead:
+
+```text
+#13   1.2           ok               memory.written      copy_lessons describe: now version 4
+```
+
+`leash memory` shows what the store holds:
+
+```bash
+leash memory desk show copy_lessons describe --runs runs
+```
+
+```text
+`copy_lessons` for `describe`: version 6, written 2026-12-14 19:59:10Z by 1a276233be4-287a-0
+{
+  "turns": [
+    {
+      "refused": "Our best teapot yet. It pours without a drip.",
+      "reason": "avoid the word ‘best’: we cannot prove it",
+      "source": "judge",
+      "better": ""
+    },
+    {
+      "refused": "The best bowl for your soup, and the best gift too.",
+      "reason": "avoid the word ‘best’: we cannot prove it",
+      "source": "judge",
+      "better": ""
+    },
+    {
+      "refused": "This vase will last forever. Flowers love it.",
+      "reason": "the owner rejected it",
+      "source": "owner",
+      "better": ""
+    },
+    {
+      "refused": "A plate that never chips, guaranteed for life.",
+      "reason": "the owner rejected it",
+      "source": "owner",
+      "better": ""
+    },
+    {
+      "refused": "The best jug in town. Pour with pride.",
+      "reason": "avoid the word ‘best’: we cannot prove it",
+      "source": "judge",
+      "better": ""
+    }
+  ]
+}
+```
+
+Six refusals were written and five are kept: `window 5` dropped the oldest,
+the mug of the first run.
+
+## What the journals say: `leash steps`
+
+`leash steps` reads the journals of finished runs and says, for each task,
+whether its agent holds it alone or whether a judge, a retry or an
+`escalate to` gets it through. It calls no model.
+
+```bash
+leash steps desk --runs runs
+```
+
+```text
+version 692d67557cfb (this version), 7 run(s)
+  step           runs  attempts m/50/90    1st-try  judge   esc.         money  verdict
+  main/describe  7           1.6/2/2        43%  36%no     0%             -  needs the judge
+
+  main/describe
+    7 run(s), 7 execution(s): 3 first try, 0 failed, 0 still open; 0 escalated
+    ensure refused 4x: judge by critic "the copy promises nothing the product cannot do"
+    judge: 11 turn(s), 4 refused
+      4x avoid the word ‘best’: we cannot prove it
+    accepted from: writer 7
+    judge      critic       11 turn(s)  0 in / 0 out tokens  -
+    producer   writer       11 turn(s)  1320 in / 330 out tokens  -
+    time: 39 ms wall, 20 ms in models and tools
+```
+
+The table row gives:
+
+- attempts per run (mean, median, 90th percentile);
+- the first-try pass rate: 3 of 7 runs passed on the first attempt;
+- how often the judge said no: 4 of 11 turns;
+- how often the task went up to another agent;
+- money, which is `-` because the stand-in server has no price;
+- the verdict.
+
+The verdict is one of four:
+
+| Verdict | When |
+|---|---|
+| `small model holds` | first try passes 80% or more, and 10% or fewer go up |
+| `needs the judge` | between the two: retries, judges or the odd escalation get it through |
+| `hand to the big model` | 50% or more go up, or first try passes under 30% |
+| `too few runs` | under 5 executions |
+
+The thresholds are options of the command. Below the table, each step lists
+the `ensure`s that refused it and the judges' commonest reasons, which agent's
+result was kept, and tokens and time for each agent in each role. A step with
+`best of` also counts the candidates made and dropped, and the picker's turns
+are in a role of their own, `picker`. Runs of another version of the program
+are left out unless you pass `--all-versions yes`.
+
+An `ensure` with `else` words is named by them; a judge's, which has none,
+by what it asks. What the judge said each time is in the lines under
+`judge:`.
+
+## Can the judge be trusted: `leash judges`
+
+The critic said yes to the vase and the plate, and the owner said no. A judge
+whose yes the owner keeps overturning is not standing in for the owner.
+`leash judges` sets each judge's verdict beside what the owner decided about
+the same result. It links them through an `ask owner` that `show`s the task's
+result, so the program has to have one.
+
+```bash
+leash judges desk --runs runs
+```
+
+```text
+  judge / criterion                               n    agree  said yes, owner no     said no, owner yes
+  critic                                       7    71.4%  false yes 2/7  28.6%  false no 0/0   0.0%  <- FLAGGED
+
+flagged: critic (false-yes rate above 10.0% over at least 5 yeses ruled on): its yes cannot stand in for the owner's
+```
+
+Each judge, and each criterion of a rubric, gets:
+
+- how many results it ruled on that the owner also saw;
+- how often they agreed;
+- **false yes**: the judge said yes and the owner said no, as a share of
+  its yeses;
+- **false no**: the judge said no and the owner took that very result.
+
+When a task was retried, only the result the owner saw is compared. Here
+that is the critic's final yes in each of the seven runs, and two of them
+the owner rejected.
+
+A judge is flagged when its false-yes rate is above `--max-false-yes` (10%)
+over at least `--min` (5) yeses. Nothing inside a run raises an alarm when a
+judge drifts. To be told, run `leash judges desk --check yes` on a schedule:
+with `--check yes`, the command fails when a judge is flagged. The fix is
+usually in the program: a sharper criterion, a rubric, a second judge with a
+quorum, or a computed check for what the judge keeps missing. The next
+command proposes the last of these.
+
+## From refusals to rules: `leash learn`
+
+`leash learn` reads the journals, groups the refusals that keep coming back,
+and proposes one concrete change to the program for each group. It calls no
+model and changes nothing until the owner approves.
+
+```bash
+leash learn desk --runs runs
+```
+
+```text
+describe: "avoid the word ‘best’: we cannot prove it"  4x in 4 run(s) (4 by judge)
+    proposal e4df0e17 [proposed]: ensure !copy.lower.contains("best")
+      goes into task `describe`
+      because describe ("avoid the word ‘best’: we cannot prove it", 4x in 4 run(s)); it is refused for saying "best"
+
+1 proposal(s) written to runs/learn/proposals.jsonl. Nothing is changed: `leash learn desk show ID`, then `approve ID`, then `apply ID`.
+```
+
+The groups are made by fixed rules, in this order:
+
+1. a length ("too long", "at most 40 words");
+2. a word that must not be there (an avoid, never or remove phrase with the
+   word quoted, as here);
+3. a term that is missing ("does not mention", with the term quoted);
+4. a field of the task's record that is empty;
+5. otherwise, two reasons that share half their significant words.
+
+A group is shown when it has at least `--min` refusals (3 by default).
+
+Each group gets one proposal:
+
+- **A computed `ensure`**, when the reason can be checked mechanically:
+  `ensure copy.words <= N`, `ensure !copy.lower.contains("word")`,
+  `ensure copy.lower.contains("term")`, or `ensure copy.field.words >= 1`.
+  A computed check is cheaper than a judge, and it is certain.
+- **A criterion** otherwise: a `should "is free of this fault: …"` line for
+  the task's rubric, or an `ensure judge "the result is free of this fault:
+  …"` line for the task.
+
+A group the program already checks gets no proposal, and neither does a
+proposal that would not compile. `--judge AGENT` has an agent check the
+wording of each criterion. It is the only time `leash learn` calls a model.
+
+The proposals go to `runs/learn/proposals.jsonl`, a file that is only
+appended to. Each proposal's id is a hash of the task and the line, so the
+same proposal is made once, and a rejected one is not made again.
+
+### Approving and applying
+
+```bash
+leash learn desk list --runs runs
+```
+
+```text
+e4df0e17  proposed  describe: ensure !copy.lower.contains("best")
+```
+
+`show` gives the reason and the change as a diff:
+
+```bash
+leash learn desk show e4df0e17 --runs runs
+```
+
+```text
+describe ("avoid the word ‘best’: we cannot prove it", 4x in 4 run(s)); it is refused for saying "best"
+--- main.leash
++++ main.leash (proposal e4df0e17)
+@@ line 29 @@
+     goal:   "Write two sentences of copy for {product}."
+     learns: copy_lessons last 3
++    ensure !copy.lower.contains("best")
+     ensure copy.words <= 40   else "at most forty words"
+     ensure judge by critic "the copy promises nothing the product cannot do"
+```
+
+Nothing is applied until someone approves it:
+
+```bash
+leash learn desk apply e4df0e17 --runs runs
+```
+
+```text
+proposal e4df0e17 is proposed: only an approved one is applied (leash learn <program> approve e4df0e17)
+```
+
+The command exits with 1. Approve it, then apply it:
+
+```bash
+leash learn desk approve e4df0e17 --who owner --runs runs
+leash learn desk apply e4df0e17 --runs runs
+```
+
+```text
+proposal e4df0e17 approved by owner
+proposal e4df0e17 applied to desk/main.leash
+version 692d67557cfb -> 4a88246f7095
+the new version is kept beside the journals; runs begun now are on it, runs under way finish on the one they began on
+```
+
+`apply` puts the line before the task's first `ensure`, so the computed check
+is asked before the judge. It then checks that the program still compiles,
+and keeps the result as a new version (see [Versions](ch15-03-versions.md)).
+The program has a new fingerprint. A run that is waiting for the owner
+finishes on the version it began on. `reject ID` turns a proposal down for
+good, and `list` shows each proposal with its state:
+
+```text
+e4df0e17  applied   describe: ensure !copy.lower.contains("best")
+```
+
+Now "best" is refused by a check the engine computes, before the critic is
+asked or paid. The refusal's `else` words, or what it measured, go into the
+store as a lesson like any other.
+
+Neither a model nor a run ever changes the program. The store changes only
+the examples a writer is shown. The checks and the criteria change only when
+the owner applies a proposal, and each change is a line the owner has read,
+in a new version with a fingerprint of its own.
+
+The exact rules are in the reference: [best of](appendix-01-reference.md#best-of),
+[lessons](appendix-01-reference.md#lessons), and the options of `leash steps`,
+`leash judges` and `leash learn` in the [CLI reference](appendix-04-cli.md).
+
+## Summary
+
+`best of N by X` has a cheap agent write N candidates, drops those that fail
+the computed checks, and has another agent pick one before any judge is
+asked. A `lessons` store keeps what checks, judges and the owner refused, and
+a task that `learns:` from it is shown the newest of them as examples, from
+the journal on a replay. `leash steps` says whether a task's agent holds it
+alone, and `leash judges` says whether a judge's yes stands in for the
+owner's. `leash learn` turns a refusal that keeps coming back into one
+concrete line, which changes the program only after the owner approves and
+applies it. The next chapter, [Custom types](ch07-00-custom-types.md), gives
+tasks richer results to hand in and to check.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch06-04-learning.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

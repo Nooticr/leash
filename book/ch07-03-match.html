@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>match and patterns - The Leash book</title>
+<meta name="description" content="A choice or an enum says what a value can be.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch07-03-match.html" aria-current="page"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 7 &middot; Custom types</div><h1><code>match</code> and patterns</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch07-03-match.md">ch07-03-match.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#a-match-that-gives-a-value">A match that gives a value</a></li><li class="l2"><a href="#every-value-has-an-arm">Every value has an arm</a></li><li class="l2"><a href="#_-names--and-guards">_, names, | and guards</a></li><li class="l2"><a href="#taking-an-enum-apart">Taking an enum apart</a></li><li class="l2"><a href="#optional-values-and-tuples">Optional values and tuples</a></li><li class="l2"><a href="#a-match-as-a-step">A match as a step</a></li></ol></details><p>A choice or an enum says what a value <em>can</em> be. <code>match</code> is how a program does something different for each case. It compares a value against a list of <strong>patterns</strong>, one per <strong>arm</strong>, and plays the first arm whose pattern takes the value. It is Rust's <code>match</code>, with the same promise: the compiler refuses a <code>match</code> that leaves a case out, so adding a shape to an enum shows you every place that must now handle it.</p>
+<p><code>match</code> comes in two kinds, like <code>if</code>. As a <strong>value</strong>, each arm gives a value, and the <code>match</code> is that value. As a <strong>step</strong>, each arm holds steps of the workflow (a <code>task</code>, an <code>ask</code>), and is a branch of the plan. This section starts with values and ends with the desk's decision played as a step.</p>
+<h2 id="a-match-that-gives-a-value"><a class="anchor" href="#a-match-that-gives-a-value">A <code>match</code> that gives a value</a></h2>
+<p>The desk answers a bug within eight hours, a billing question within four and any other question within a day. Listing 7-22 says so with a <code>match</code>:</p>
+<figure class="listing"><figcaption>Listing 7-22: a <code>match</code> on a choice type (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">fn</span> hours(kind: <span class="t-t">Kind</span>, urgent: <span class="t-t">Bool</span>) -&gt; <span class="t-t">Int</span> {
+  <span class="t-k">let</span> usual = <span class="t-k">match</span> kind {
+    <span class="t-s">"billing"</span> =&gt; <span class="t-n">4</span>
+    <span class="t-s">"bug"</span> =&gt; <span class="t-n">8</span>
+    <span class="t-s">"question"</span> =&gt; <span class="t-n">24</span>
+  }
+  <span class="t-k">if</span> urgent { usual / <span class="t-n">2</span> } <span class="t-k">else</span> { usual }
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">say</span> <span class="t-s">"{hours("</span>bug<span class="t-s">", false)} {hours("</span>bug<span class="t-s">", true)} {hours("</span>question<span class="t-s">", false)}"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>8 4 24</code></pre></div>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">match</span> &lt;value&gt; {
+  &lt;pattern&gt; =&gt; &lt;value&gt;
+  &lt;pattern&gt; <span class="t-k">if</span> &lt;condition&gt; =&gt; &lt;value&gt;
+  ...
+}</code></pre></div>
+<ul>
+<li><code>match</code> is followed by the value to look at, here <code>kind</code>.</li>
+<li>Each arm is a pattern, <code>=&gt;</code>, and the value the arm gives. Arms are written one a line. On one line, separate them with commas: <code>match kind { "bug" =&gt; 8, _ =&gt; 24 }</code>.</li>
+<li>Arms are tried from the top. The first whose pattern takes the value is played, and the others are not.</li>
+<li>Every arm gives a value of the same type. A <code>match</code> whose arms give an <code>Int</code> and a <code>Text</code> is refused: <code>the arms of the match give an Int and a Text: a value has one type</code>.</li>
+</ul>
+<p>The pattern <code>"billing"</code> is a <strong>literal</strong>: it takes the value <code>"billing"</code> and nothing else. Literals are texts, whole numbers (negative too), <code>true</code>, <code>false</code> and <code>none</code>.</p>
+<h2 id="every-value-has-an-arm"><a class="anchor" href="#every-value-has-an-arm">Every value has an arm</a></h2>
+<p>The compiler knows the three words of a <code>Kind</code>. Forget one, and the <code>match</code> is refused, with the word it lacks:</p>
+<figure class="listing"><figcaption>Listing 7-23: a <code>match</code> that leaves a word out</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"bug"</span>) {
+  <span class="t-k">let</span> hours = <span class="t-k">match</span> kind {
+    <span class="t-s">"billing"</span> =&gt; <span class="t-n">4</span>
+    <span class="t-s">"bug"</span> =&gt; <span class="t-n">8</span>
+  }
+  <span class="t-k">say</span> <span class="t-s">"{hours}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:4:15: this `match` on a Kind leaves out "question": give each an arm, or end with `_ =&gt; ...` for the rest
+       4 |   let hours = match kind {
+         |               ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>The compiler knows the end of every finite type: the words of a choice, the shapes of an enum, the two values of a <code>Bool</code>, and that a <code>T?</code> may be <code>none</code>. It also knows that some types have no end. An <code>Int</code> or a free <code>Text</code> can be anything, so a <code>match</code> on one must end with an arm that takes the rest.</p>
+<h2 id="_-names--and-guards"><a class="anchor" href="#_-names--and-guards"><code>_</code>, names, <code>|</code> and guards</a></h2>
+<p>Listing 7-24 sorts the size of the queue, and uses the other patterns:</p>
+<figure class="listing"><figcaption>Listing 7-24: <code>|</code>, a name with a guard, and <code>_</code> (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> size(waiting: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> waiting {
+    <span class="t-n">0</span> =&gt; <span class="t-s">"empty"</span>
+    <span class="t-n">1</span> | <span class="t-n">2</span> | <span class="t-n">3</span> =&gt; <span class="t-s">"a few"</span>
+    n <span class="t-k">if</span> n &lt; <span class="t-n">20</span> =&gt; <span class="t-s">"{n} waiting"</span>
+    _ =&gt; <span class="t-s">"too many"</span>
+  }
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">say</span> <span class="t-s">"{size(0)}, {size(2)}, {size(12)}, {size(40)}"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>empty, a few, 12 waiting, too many</code></pre></div>
+<ul>
+<li><strong><code>a | b</code></strong> takes what either side takes. <code>1 | 2 | 3</code> is one arm for three numbers.</li>
+<li><strong>A name</strong> (<code>n</code>) takes any value and gives it that name inside the arm.</li>
+<li><strong><code>if &lt;condition&gt;</code></strong> after a pattern is a <strong>guard</strong>: the arm is played only when the pattern takes the value <em>and</em> the condition holds. Otherwise the next arm is tried. The condition may read the names the pattern gave.</li>
+<li><strong><code>_</code></strong> takes any value and names nothing. As the last arm, it is "every other value".</li>
+</ul>
+<p>An arm with a guard never counts as covering anything, since its condition may be false. Without the last arm, this <code>match</code> is refused:</p>
+<figure class="listing"><figcaption>Listing 7-25: a guard does not cover the rest</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> size(waiting: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> waiting {
+    <span class="t-n">0</span> =&gt; <span class="t-s">"empty"</span>
+    n <span class="t-k">if</span> n &lt; <span class="t-n">20</span> =&gt; <span class="t-s">"a few"</span>
+  }
+}
+
+<span class="t-k">main</span> { <span class="t-k">say</span> <span class="t-s">"{size(3)}"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:3: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ =&gt; ...` for the rest
+       2 |   match waiting {
+         |   ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>The message points at the line of the <code>match</code>.</p>
+<h2 id="taking-an-enum-apart"><a class="anchor" href="#taking-an-enum-apart">Taking an enum apart</a></h2>
+<p>A pattern for an enum is a shape's name with a pattern for each of its parts. This is the only way to read the parts of a shape (<a href="ch07-02-enums.html">Choices and <code>enum</code></a> showed that <code>v.amount</code> is refused). Listing 7-26 writes one line for the record of each verdict:</p>
+<figure class="listing"><figcaption>Listing 7-26: patterns of an enum (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">fn</span> line(v: <span class="t-t">Verdict</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> v {
+    <span class="t-t">Answer</span>(reply) =&gt; <span class="t-s">"answered in {reply.words} words"</span>
+    <span class="t-t">Refund</span>(amount, order: <span class="t-k">none</span>) =&gt; <span class="t-s">"refund of {amount} EUR"</span>
+    <span class="t-t">Refund</span>(amount, order) =&gt; <span class="t-s">"refund of {amount} EUR on order {order}"</span>
+    <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-k">team</span>) =&gt; <span class="t-s">"sent to {team}"</span>
+  }
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">say</span> line(<span class="t-t">Answer</span>(<span class="t-s">"We open at nine."</span>))
+  <span class="t-k">say</span> line(<span class="t-t">Refund</span>(<span class="t-n">20</span>))
+  <span class="t-k">say</span> line(<span class="t-t">Refund</span>(<span class="t-n">20</span>, <span class="t-s">"A-17"</span>))
+  <span class="t-k">say</span> line(<span class="t-t">Escalate</span>(<span class="t-s">"engineering"</span>, <span class="t-s">"crash on start"</span>))
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>answered in 4 words
+refund of 20 EUR
+refund of 20 EUR on order A-17
+sent to engineering</code></pre></div>
+<ul>
+<li><code>Answer(reply)</code> takes an <code>Answer</code> and names its one part <code>reply</code>. The parts are given in the order the shape declares them, and each is a pattern again: a name, <code>_</code>, a literal, another shape.</li>
+<li><code>Refund(amount, order: none)</code> gives the part <code>order</code> by name, and its pattern is the literal <code>none</code>: this arm takes a refund with no order.</li>
+<li><code>Refund(amount, order)</code> takes every other refund. The arm above took the refunds whose <code>order</code> is <code>none</code> (and any <code>amount</code>), so inside this one <code>order</code> is a plain <code>Text</code>, as it would be inside <code>if order != none</code>. An arm with an <code>if</code> above it would not tell the compiler as much: its condition may be false.</li>
+<li><code>Escalate(to: team)</code> names only the part it reads, and calls it <code>team</code>. The parts not named (<code>why</code>) are left alone.</li>
+</ul>
+<p>The compiler holds the arms of an enum to its shapes as it holds a choice to its words. A shape left out is named:</p>
+<figure class="listing"><figcaption>Listing 7-27: a <code>match</code> that leaves a shape out</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">fn</span> line(v: <span class="t-t">Verdict</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> v {
+    <span class="t-t">Answer</span>(reply) =&gt; <span class="t-s">"answered in {reply.words} words"</span>
+    <span class="t-t">Refund</span>(amount, _) =&gt; <span class="t-s">"refund of {amount} EUR"</span>
+  }
+}
+
+<span class="t-k">main</span> { <span class="t-k">say</span> <span class="t-s">"{line(Answer("</span>hi<span class="t-s">"))}"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:8:3: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ =&gt; ...` for the rest
+       8 |   match v {
+         |   ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>And an arm that can never be played is refused as well, since it is almost always a mistake in the order of the arms. Here the general <code>Refund</code> arm comes before the one for a refund with no order:</p>
+<figure class="listing"><figcaption>Listing 7-28: an arm that no value reaches</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">fn</span> line(v: <span class="t-t">Verdict</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> v {
+    <span class="t-t">Answer</span>(_) =&gt; <span class="t-s">"answered"</span>
+    <span class="t-t">Refund</span>(amount, _) =&gt; <span class="t-s">"refund"</span>
+    <span class="t-t">Refund</span>(amount, order: <span class="t-k">none</span>) =&gt; <span class="t-s">"refund, no order"</span>
+    <span class="t-t">Escalate</span>(<span class="t-k">to</span>, _) =&gt; <span class="t-s">"sent to {to}"</span>
+  }
+}
+
+<span class="t-k">main</span> { <span class="t-k">say</span> <span class="t-s">"{line(Answer("</span>hi<span class="t-s">"))}"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:11:5: this arm is never reached: what it takes is taken by an arm above it
+      11 |     Refund(amount, order: none) =&gt; "refund, no order"
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>The fix is to put the narrower arm first, as Listing 7-26 does.</p>
+<p>A <code>|</code> between two shapes is allowed when both sides give the same names, since the arm reads them whichever side took the value: <code>Answer(_) | Escalate(_, _) =&gt; "no money"</code> is fine, and <code>Answer(r) | Refund(amount, _)</code> is refused.</p>
+<h2 id="optional-values-and-tuples"><a class="anchor" href="#optional-values-and-tuples">Optional values and tuples</a></h2>
+<p>A <code>match</code> takes an optional value apart with <code>none</code> and a name for the rest. Inside the second arm the name has the plain type:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> shown(<span class="t-k">note</span>: <span class="t-t">Text</span>?) -&gt; <span class="t-t">Text</span> = <span class="t-k">match</span> <span class="t-k">note</span> { <span class="t-k">none</span> =&gt; <span class="t-s">"-"</span>, s =&gt; s.upper }</code></pre></div>
+<p>A tuple is matched part by part, and the compiler works out what a set of arms leaves out, even across parts:</p>
+<figure class="listing"><figcaption>Listing 7-29: a <code>match</code> on a tuple that leaves a case out</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> pair(a: <span class="t-t">Bool</span>, b: <span class="t-t">Bool</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> (a, b) {
+    (<span class="t-k">true</span>, _) =&gt; <span class="t-s">"first"</span>
+    (<span class="t-k">false</span>, <span class="t-k">true</span>) =&gt; <span class="t-s">"second"</span>
+  }
+}
+
+<span class="t-k">main</span> { <span class="t-k">say</span> <span class="t-s">"{pair(true, false)}"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:3: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ =&gt; ...` for the rest
+       2 |   match (a, b) {
+         |   ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>The same goes for shapes inside shapes: of a tree whose nodes hold trees, the compiler names the combination left out.</p>
+<h2 id="a-match-as-a-step"><a class="anchor" href="#a-match-as-a-step">A <code>match</code> as a step</a></h2>
+<p>The desk's real decision is not a line of text: a large refund needs the owner's yes before it is sent, and an escalation should be said to whoever follows the run. Those are steps of the workflow, and a <code>match</code> whose arms hold steps is a step itself. Listing 7-30 is the desk of <a href="ch07-02-enums.html">Choices and <code>enum</code></a>, now acting on its verdict:</p>
+<figure class="listing"><figcaption>Listing 7-30: the desk acts on each verdict (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">type</span> <span class="t-t">Sorted</span> { kind: <span class="t-t">Kind</span>, verdict: <span class="t-t">Verdict</span> }
+
+<span class="t-k">main</span>(message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: desk
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [owner, support]  <span class="t-k">decide</span>: [owner] }
+
+  sorted: <span class="t-t">Sorted</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>: <span class="t-s">"Sort this message to the support desk and decide what to do with it:\n{message}"</span>
+    <span class="t-k">ensure</span> sorted.verdict.is != <span class="t-s">"Answer"</span> || sorted.kind == <span class="t-s">"question"</span>   <span class="t-k">else</span> <span class="t-s">"only a question is answered"</span>
+  }
+
+  outcome = <span class="t-k">match</span> sorted.verdict {
+    <span class="t-t">Answer</span>(reply) =&gt; {
+      <span class="t-k">yield</span> <span class="t-s">"replied: {reply}"</span>
+    }
+    <span class="t-t">Refund</span>(amount, _) <span class="t-k">if</span> amount &gt; <span class="t-n">50</span> =&gt; {
+      <span class="t-k">ask</span> owner -&gt; go: <span class="t-t">Approval</span> { label: <span class="t-s">"Grant this refund?"</span>  show: amount }
+      <span class="t-k">yield</span> <span class="t-s">"refund of {amount} EUR granted"</span>
+    }
+    <span class="t-t">Refund</span>(amount, _) =&gt; {
+      <span class="t-k">yield</span> <span class="t-s">"refund of {amount} EUR sent"</span>
+    }
+    <span class="t-t">Escalate</span>(<span class="t-k">to</span>, why) =&gt; {
+      <span class="t-k">say</span> <span class="t-s">"For {to}: {why}"</span>
+      <span class="t-k">yield</span> <span class="t-s">"handed to {to}"</span>
+    }
+  }
+  <span class="t-k">return</span> <span class="t-s">"{sorted.kind}: {outcome}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a small refund goes out by itself"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"Charged twice for order A-17."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> { kind: <span class="t-s">"billing"</span>, verdict: <span class="t-t">Refund</span>(<span class="t-n">20</span>, order: <span class="t-s">"A-17"</span>) }
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"billing: refund of 20 EUR sent"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a large refund waits for the owner"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"Charged twice for the whole year."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> { kind: <span class="t-s">"billing"</span>, verdict: <span class="t-t">Refund</span>(<span class="t-n">400</span>) }
+  <span class="t-k">answer</span> go <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"billing: refund of 400 EUR granted"</span>
+  <span class="t-k">expect</span> event branch.taken
+}
+
+<span class="t-k">test</span> <span class="t-s">"the owner says no"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"Charged twice for the whole year."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> { kind: <span class="t-s">"billing"</span>, verdict: <span class="t-t">Refund</span>(<span class="t-n">400</span>) }
+  <span class="t-k">answer</span> go <span class="t-k">with</span> reject
+  <span class="t-k">expect</span> failed
+}</code></pre></div></figure>
+<p>The form of a <code>match</code> step:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>&lt;name&gt; = <span class="t-k">match</span> &lt;value&gt; {
+  &lt;pattern&gt; =&gt; { &lt;steps&gt;  <span class="t-k">yield</span> &lt;value&gt; }
+  ...
+}</code></pre></div>
+<ul>
+<li>Each arm's body is a block of steps between braces. What a step makes (<code>go</code>, here) stays inside its arm.</li>
+<li><code>yield</code> hands a value out of the arm. Every arm yields a value of one type, and <code>outcome =</code> names it for the steps that follow. A <code>match</code> step that hands nothing out is written without <code>&lt;name&gt; =</code> and without <code>yield</code>.</li>
+<li>The last arm has no guard: as a step, it takes whatever the others left.</li>
+</ul>
+<p>Every arm is part of the plan before the run begins. <code>leash plan</code> shows it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> plan .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan 7f84d4143ad7
+1               main                       workflow  
+1.1               sort                     task      tools=[] ensure x1
+1                 if sorted.verdict is Answer(reply)   
+1                 else                       
+1                   if sorted.verdict is Refund(amount, _) if amount &gt; 50   
+1.2                   go                   ask       owner decides
+1                   else                     
+1                     if sorted.verdict is Refund(amount, _)   
+1                     else                   
+1.3                     say                say</code></pre></div>
+<p>A <code>match</code> step is played as a chain of <code>if</code>s, one per arm, each reading the pattern: <code>1.2 go</code> is the <code>ask</code> of the second arm, <code>1.3 say</code> the <code>say</code> of the last. Arms with no step of their own (<code>yield</code> alone) have no line.</p>
+<p>Which arm a run took is decided by the value and written to the journal as <code>branch.taken</code>. The tests play three runs: a small refund goes out by itself, a large one waits for the owner's <code>approve</code>, and the owner's <code>reject</code> fails the run.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    a small refund goes out by itself  (11 events)
+ok    a large refund waits for the owner  (13 events)
+ok    the owner says no  (13 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/sort
+      nothing computed reads what `sorted.verdict.order` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)</code></pre></div>
+<p>As a step, a guard on the last arm is refused, with the reason:</p>
+<figure class="listing"><figcaption>Listing 7-31: a guard on the last arm of a <code>match</code> step</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"bug"</span>) {
+  <span class="t-k">agent</span>: desk
+  outcome = <span class="t-k">match</span> kind {
+    <span class="t-s">"billing"</span> =&gt; { <span class="t-k">yield</span> <span class="t-s">"billing"</span> }
+    k <span class="t-k">if</span> k == <span class="t-s">"bug"</span> =&gt; { <span class="t-k">yield</span> <span class="t-s">"bug"</span> }
+    _ <span class="t-k">if</span> <span class="t-k">true</span> =&gt; { <span class="t-k">yield</span> <span class="t-s">"other"</span> }
+  }
+  <span class="t-k">return</span> outcome
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:10:7: the last arm of a `match` has no `if`: it takes what the others left
+      10 |     _ if true =&gt; { yield "other" }
+         |       ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>The <code>ask</code> in the second arm, and the people who answer it, are the subject of <a href="ch09-00-people.html">People and approvals</a>. <code>if</code> works the same two ways: <code>if ... { 4 } else { 8 }</code> is a value, and an <code>if</code> whose branches hold steps is a branch of the plan (<a href="ch03-05-control-flow.html">Control flow</a>).</p>
+<p>The table of every pattern is in the Reference under <a href="appendix-01-reference.html#patterns">Patterns</a>, and the rules of the step under <a href="appendix-01-reference.html#match">match</a>.</p>
+<p>The next section, <a href="ch07-04-traits.html">Generics, traits and methods</a>, gives types behaviour of their own.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch07-02-enums.html" rel="prev"><small>Previous</small><b><span class="no">7.2.</span> Choices and <code>enum</code></b></a><a class="next" href="ch07-04-traits.html" rel="next"><small>Next</small><b><span class="no">7.4.</span> Generics, traits and methods</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#a-match-that-gives-a-value">A match that gives a value</a></li><li class="l2"><a href="#every-value-has-an-arm">Every value has an arm</a></li><li class="l2"><a href="#_-names--and-guards">_, names, | and guards</a></li><li class="l2"><a href="#taking-an-enum-apart">Taking an enum apart</a></li><li class="l2"><a href="#optional-values-and-tuples">Optional values and tuples</a></li><li class="l2"><a href="#a-match-as-a-step">A match as a step</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># `match` and patterns
+
+A choice or an enum says what a value *can* be. `match` is how a program
+does something different for each case. It compares a value against a list
+of **patterns**, one per **arm**, and plays the first arm whose pattern
+takes the value. It is Rust's `match`, with the same promise: the compiler
+refuses a `match` that leaves a case out, so adding a shape to an enum shows
+you every place that must now handle it.
+
+`match` comes in two kinds, like `if`. As a **value**, each arm gives a
+value, and the `match` is that value. As a **step**, each arm holds steps
+of the workflow (a `task`, an `ask`), and is a branch of the plan. This
+section starts with values and ends with the desk's decision played as a
+step.
+
+## A `match` that gives a value
+
+The desk answers a bug within eight hours, a billing question within four
+and any other question within a day. Listing 7-22 says so with a `match`:
+
+*Listing 7-22: a `match` on a choice type (main.leash)*
+
+```leash
+type Kind = "billing" | "bug" | "question"
+
+fn hours(kind: Kind, urgent: Bool) -> Int {
+  let usual = match kind {
+    "billing" => 4
+    "bug" => 8
+    "question" => 24
+  }
+  if urgent { usual / 2 } else { usual }
+}
+
+main {
+  say "{hours("bug", false)} {hours("bug", true)} {hours("question", false)}"
+}
+```
+
+```text
+8 4 24
+```
+
+The form:
+
+```leash,fragment
+match <value> {
+  <pattern> => <value>
+  <pattern> if <condition> => <value>
+  ...
+}
+```
+
+- `match` is followed by the value to look at, here `kind`.
+- Each arm is a pattern, `=>`, and the value the arm gives. Arms are
+  written one a line. On one line, separate them with commas:
+  `match kind { "bug" => 8, _ => 24 }`.
+- Arms are tried from the top. The first whose pattern takes the value is
+  played, and the others are not.
+- Every arm gives a value of the same type. A `match` whose arms give an
+  `Int` and a `Text` is refused: `the arms of the match give an Int and a
+  Text: a value has one type`.
+
+The pattern `"billing"` is a **literal**: it takes the value `"billing"` and
+nothing else. Literals are texts, whole numbers (negative too), `true`,
+`false` and `none`.
+
+## Every value has an arm
+
+The compiler knows the three words of a `Kind`. Forget one, and the `match`
+is refused, with the word it lacks:
+
+*Listing 7-23: a `match` that leaves a word out*
+
+```leash,fails
+type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  let hours = match kind {
+    "billing" => 4
+    "bug" => 8
+  }
+  say "{hours}"
+}
+```
+
+```text
+main.leash:4:15: this `match` on a Kind leaves out "question": give each an arm, or end with `_ => ...` for the rest
+       4 |   let hours = match kind {
+         |               ^^^^^
+1 error(s): nothing was run
+```
+
+The compiler knows the end of every finite type: the words of a choice, the
+shapes of an enum, the two values of a `Bool`, and that a `T?` may be
+`none`. It also knows that some types have no end. An `Int` or a free `Text`
+can be anything, so a `match` on one must end with an arm that takes the
+rest.
+
+## `_`, names, `|` and guards
+
+Listing 7-24 sorts the size of the queue, and uses the other patterns:
+
+*Listing 7-24: `|`, a name with a guard, and `_` (main.leash)*
+
+```leash
+fn size(waiting: Int) -> Text {
+  match waiting {
+    0 => "empty"
+    1 | 2 | 3 => "a few"
+    n if n < 20 => "{n} waiting"
+    _ => "too many"
+  }
+}
+
+main {
+  say "{size(0)}, {size(2)}, {size(12)}, {size(40)}"
+}
+```
+
+```text
+empty, a few, 12 waiting, too many
+```
+
+- **`a | b`** takes what either side takes. `1 | 2 | 3` is one arm for
+  three numbers.
+- **A name** (`n`) takes any value and gives it that name inside the arm.
+- **`if <condition>`** after a pattern is a **guard**: the arm is played only
+  when the pattern takes the value *and* the condition holds. Otherwise the
+  next arm is tried. The condition may read the names the pattern gave.
+- **`_`** takes any value and names nothing. As the last arm, it is "every
+  other value".
+
+An arm with a guard never counts as covering anything, since its condition
+may be false. Without the last arm, this `match` is refused:
+
+*Listing 7-25: a guard does not cover the rest*
+
+```leash,fails
+fn size(waiting: Int) -> Text {
+  match waiting {
+    0 => "empty"
+    n if n < 20 => "a few"
+  }
+}
+
+main { say "{size(3)}" }
+```
+
+```text
+main.leash:2:3: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ => ...` for the rest
+       2 |   match waiting {
+         |   ^^^^^
+1 error(s): nothing was run
+```
+
+The message points at the line of the `match`.
+
+## Taking an enum apart
+
+A pattern for an enum is a shape's name with a pattern for each of its
+parts. This is the only way to read the parts of a shape
+([Choices and `enum`](ch07-02-enums.md) showed that `v.amount` is refused).
+Listing 7-26 writes one line for the record of each verdict:
+
+*Listing 7-26: patterns of an enum (main.leash)*
+
+```leash
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+fn line(v: Verdict) -> Text {
+  match v {
+    Answer(reply) => "answered in {reply.words} words"
+    Refund(amount, order: none) => "refund of {amount} EUR"
+    Refund(amount, order) => "refund of {amount} EUR on order {order}"
+    Escalate(to: team) => "sent to {team}"
+  }
+}
+
+main {
+  say line(Answer("We open at nine."))
+  say line(Refund(20))
+  say line(Refund(20, "A-17"))
+  say line(Escalate("engineering", "crash on start"))
+}
+```
+
+```text
+answered in 4 words
+refund of 20 EUR
+refund of 20 EUR on order A-17
+sent to engineering
+```
+
+- `Answer(reply)` takes an `Answer` and names its one part `reply`. The
+  parts are given in the order the shape declares them, and each is a
+  pattern again: a name, `_`, a literal, another shape.
+- `Refund(amount, order: none)` gives the part `order` by name, and its
+  pattern is the literal `none`: this arm takes a refund with no order.
+- `Refund(amount, order)` takes every other refund. The arm above took the
+  refunds whose `order` is `none` (and any `amount`), so inside this one
+  `order` is a plain `Text`, as it would be inside `if order != none`. An
+  arm with an `if` above it would not tell the compiler as much: its
+  condition may be false.
+- `Escalate(to: team)` names only the part it reads, and calls it `team`.
+  The parts not named (`why`) are left alone.
+
+The compiler holds the arms of an enum to its shapes as it holds a choice to
+its words. A shape left out is named:
+
+*Listing 7-27: a `match` that leaves a shape out*
+
+```leash,fails
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+fn line(v: Verdict) -> Text {
+  match v {
+    Answer(reply) => "answered in {reply.words} words"
+    Refund(amount, _) => "refund of {amount} EUR"
+  }
+}
+
+main { say "{line(Answer("hi"))}" }
+```
+
+```text
+main.leash:8:3: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ => ...` for the rest
+       8 |   match v {
+         |   ^^^^^
+1 error(s): nothing was run
+```
+
+And an arm that can never be played is refused as well, since it is almost
+always a mistake in the order of the arms. Here the general `Refund` arm
+comes before the one for a refund with no order:
+
+*Listing 7-28: an arm that no value reaches*
+
+```leash,fails
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+fn line(v: Verdict) -> Text {
+  match v {
+    Answer(_) => "answered"
+    Refund(amount, _) => "refund"
+    Refund(amount, order: none) => "refund, no order"
+    Escalate(to, _) => "sent to {to}"
+  }
+}
+
+main { say "{line(Answer("hi"))}" }
+```
+
+```text
+main.leash:11:5: this arm is never reached: what it takes is taken by an arm above it
+      11 |     Refund(amount, order: none) => "refund, no order"
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+```
+
+The fix is to put the narrower arm first, as Listing 7-26 does.
+
+A `|` between two shapes is allowed when both sides give the same names,
+since the arm reads them whichever side took the value: `Answer(_) |
+Escalate(_, _) => "no money"` is fine, and `Answer(r) | Refund(amount, _)`
+is refused.
+
+## Optional values and tuples
+
+A `match` takes an optional value apart with `none` and a name for the rest.
+Inside the second arm the name has the plain type:
+
+```leash,fragment
+fn shown(note: Text?) -> Text = match note { none => "-", s => s.upper }
+```
+
+A tuple is matched part by part, and the compiler works out what a set of
+arms leaves out, even across parts:
+
+*Listing 7-29: a `match` on a tuple that leaves a case out*
+
+```leash,fails
+fn pair(a: Bool, b: Bool) -> Text {
+  match (a, b) {
+    (true, _) => "first"
+    (false, true) => "second"
+  }
+}
+
+main { say "{pair(true, false)}" }
+```
+
+```text
+main.leash:2:3: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ => ...` for the rest
+       2 |   match (a, b) {
+         |   ^^^^^
+1 error(s): nothing was run
+```
+
+The same goes for shapes inside shapes: of a tree whose nodes hold trees,
+the compiler names the combination left out.
+
+## A `match` as a step
+
+The desk's real decision is not a line of text: a large refund needs the
+owner's yes before it is sent, and an escalation should be said to whoever
+follows the run. Those are steps of the workflow, and a `match` whose arms
+hold steps is a step itself. Listing 7-30 is the desk of
+[Choices and `enum`](ch07-02-enums.md), now acting on its verdict:
+
+*Listing 7-30: the desk acts on each verdict (main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+type Sorted { kind: Kind, verdict: Verdict }
+
+main(message: Text) -> Text {
+  agent: desk
+  access { run: [owner, support]  decide: [owner] }
+
+  sorted: Sorted = task sort {
+    goal: "Sort this message to the support desk and decide what to do with it:\n{message}"
+    ensure sorted.verdict.is != "Answer" || sorted.kind == "question"   else "only a question is answered"
+  }
+
+  outcome = match sorted.verdict {
+    Answer(reply) => {
+      yield "replied: {reply}"
+    }
+    Refund(amount, _) if amount > 50 => {
+      ask owner -> go: Approval { label: "Grant this refund?"  show: amount }
+      yield "refund of {amount} EUR granted"
+    }
+    Refund(amount, _) => {
+      yield "refund of {amount} EUR sent"
+    }
+    Escalate(to, why) => {
+      say "For {to}: {why}"
+      yield "handed to {to}"
+    }
+  }
+  return "{sorted.kind}: {outcome}"
+}
+
+test "a small refund goes out by itself" {
+  run main(message: "Charged twice for order A-17.") as support
+  task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
+  expect done
+  expect result == "billing: refund of 20 EUR sent"
+}
+
+test "a large refund waits for the owner" {
+  run main(message: "Charged twice for the whole year.") as support
+  task sort returns { kind: "billing", verdict: Refund(400) }
+  answer go with approve
+  expect done
+  expect result == "billing: refund of 400 EUR granted"
+  expect event branch.taken
+}
+
+test "the owner says no" {
+  run main(message: "Charged twice for the whole year.") as support
+  task sort returns { kind: "billing", verdict: Refund(400) }
+  answer go with reject
+  expect failed
+}
+```
+
+The form of a `match` step:
+
+```leash,fragment
+<name> = match <value> {
+  <pattern> => { <steps>  yield <value> }
+  ...
+}
+```
+
+- Each arm's body is a block of steps between braces. What a step makes
+  (`go`, here) stays inside its arm.
+- `yield` hands a value out of the arm. Every arm yields a value of one type,
+  and `outcome =` names it for the steps that follow. A `match` step that
+  hands nothing out is written without `<name> =` and without `yield`.
+- The last arm has no guard: as a step, it takes whatever the others left.
+
+Every arm is part of the plan before the run begins. `leash plan` shows it:
+
+```bash
+leash plan .
+```
+
+```text
+plan 7f84d4143ad7
+1               main                       workflow  
+1.1               sort                     task      tools=[] ensure x1
+1                 if sorted.verdict is Answer(reply)   
+1                 else                       
+1                   if sorted.verdict is Refund(amount, _) if amount > 50   
+1.2                   go                   ask       owner decides
+1                   else                     
+1                     if sorted.verdict is Refund(amount, _)   
+1                     else                   
+1.3                     say                say
+```
+
+A `match` step is played as a chain of `if`s, one per arm, each reading the
+pattern: `1.2 go` is the `ask` of the second arm, `1.3 say` the `say` of the
+last. Arms with no step of their own (`yield` alone) have no line.
+
+Which arm a run took is decided by the value and written to the journal as
+`branch.taken`. The tests play three runs: a small refund goes out by
+itself, a large one waits for the owner's `approve`, and the owner's
+`reject` fails the run.
+
+```bash
+leash test .
+```
+
+```text
+ok    a small refund goes out by itself  (11 events)
+ok    a large refund waits for the owner  (13 events)
+ok    the owner says no  (13 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/sort
+      nothing computed reads what `sorted.verdict.order` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+As a step, a guard on the last arm is refused, with the reason:
+
+*Listing 7-31: a guard on the last arm of a `match` step*
+
+```leash,fails
+use roles { owner }
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  agent: desk
+  outcome = match kind {
+    "billing" => { yield "billing" }
+    k if k == "bug" => { yield "bug" }
+    _ if true => { yield "other" }
+  }
+  return outcome
+}
+```
+
+```text
+main.leash:10:7: the last arm of a `match` has no `if`: it takes what the others left
+      10 |     _ if true => { yield "other" }
+         |       ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The `ask` in the second arm, and the people who answer it, are the subject
+of [People and approvals](ch09-00-people.md). `if` works the same two ways:
+`if ... { 4 } else { 8 }` is a value, and an `if` whose branches hold steps
+is a branch of the plan ([Control flow](ch03-05-control-flow.md)).
+
+The table of every pattern is in the Reference under
+[Patterns](appendix-01-reference.md#patterns), and the rules of the step
+under [match](appendix-01-reference.md#match).
+
+The next section, [Generics, traits and methods](ch07-04-traits.md), gives
+types behaviour of their own.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch07-03-match.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

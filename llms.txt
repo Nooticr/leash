@@ -1,0 +1,114 @@
+# Leash
+
+> Leash (Leashlang) is a programming language for agent workflows. The program is the plan: the engine holds the order of the work and decides when a task is done; the agent (a language model) does the work inside each step. Runs are journaled, resumable and auditable.
+
+Everything an agent needs to write correct Leash programs is in [llms-full.txt](https://nooticr.github.io/leash/llms-full.txt): the whole book, then the specification. Each page is also available on its own, as Markdown:
+
+## The book
+
+- [Foreword](https://nooticr.github.io/leash/md/foreword.md): A language model can now write a good letter, sort a pile of messages, read an invoice and fill in a form.
+- [Introduction](https://nooticr.github.io/leash/md/ch00-00-introduction.md): Welcome to The Leash Programming Language, the book that teaches Leash from the first program to a program deployed on several machines.
+
+## Getting started
+
+- [1. Getting started](https://nooticr.github.io/leash/md/ch01-00-getting-started.md): This chapter gets you from nothing to two working programs.
+- [1.1. Installation](https://nooticr.github.io/leash/md/ch01-01-installation.md): Leash is one program, leash.
+- [1.2. Hello, world!](https://nooticr.github.io/leash/md/ch01-02-hello-world.md): The first program asks no model.
+- [1.3. Hello, agent!](https://nooticr.github.io/leash/md/ch01-03-hello-agent.md): The program in the last section computed everything itself.
+- [1.4. Setting up an editor](https://nooticr.github.io/leash/md/ch01-04-editors.md): Leash comes with an analyzer: the compiler's checks and a few more, run as you type.
+- [2. Tutorial: a support desk](https://nooticr.github.io/leash/md/ch02-00-support-desk.md): Let's build a real program together.
+
+## The language
+
+- [3. Common concepts](https://nooticr.github.io/leash/md/ch03-00-common-concepts.md): This chapter covers the part of Leash that every programming language has: values and names, types, functions, comments, branches and loops.
+- [3.1. Values and let](https://nooticr.github.io/leash/md/ch03-01-values.md): Most of a Leash program is about values: the message a task reads, the words a model chose, the number of words in an answer, the price of an order.
+- [3.2. Types](https://nooticr.github.io/leash/md/ch03-02-types.md): Every value in Leash has a type, and the compiler checks every type before anything runs.
+- [3.3. Functions](https://nooticr.github.io/leash/md/ch03-03-functions.md): A let names a value.
+- [3.4. Comments](https://nooticr.github.io/leash/md/ch03-04-comments.md): A program is read by more people than the one who wrote it, and in Leash also by models.
+- [3.5. Control flow](https://nooticr.github.io/leash/md/ch03-05-control-flow.md): A workflow is played from top to bottom, but most real work needs to choose (a refund goes one way, a question another) and to repeat (every line of an order, every message of an inbox, again until a draft is short enough).
+- [4. Workflows](https://nooticr.github.io/leash/md/ch04-00-workflows.md): A program that uses a model has two kinds of decision in it.
+- [4.1. Declaring a workflow](https://nooticr.github.io/leash/md/ch04-01-declaring.md): A workflow names a piece of work, says what it takes and what it hands back, and lists its steps in the order they run.
+- [4.2. The plan](https://nooticr.github.io/leash/md/ch04-02-the-plan.md): Before a run plays its first step, the compiler has already turned the program into a plan: a numbered list of every step it can play, with a fingerprint.
+- [4.3. Calling workflows](https://nooticr.github.io/leash/md/ch04-03-calling.md): One workflow is enough for a small job.
+- [5. Agents and models](https://nooticr.github.io/leash/md/ch05-00-agents.md): Some work a program cannot compute: a friendly reply to a complaint, the gist of a long report, whether a message is a refund request or a question.
+- [5.1. Declaring an agent](https://nooticr.github.io/leash/md/ch05-01-declaring.md): An agent block says, in one place, which model does a program's work and on what terms.
+- [5.2. Providers and models](https://nooticr.github.io/leash/md/ch05-02-providers.md): The provider: of an agent is the door its model is reached through.
+- [5.3. Variants, fallbacks and agent values](https://nooticr.github.io/leash/md/ch05-03-variants.md): A real program rarely has one agent.
+- [6. Tasks and ensure](https://nooticr.github.io/leash/md/ch06-00-tasks.md): A model asked for a sentence may hand back a sentence, a paragraph, an apology, the question it was asked, or nothing at all.
+- [6.1. Tasks](https://nooticr.github.io/leash/md/ch06-01-tasks.md): A task is the step that asks an agent for a piece of work: a goal in words, a result of a declared type, and the conditions that result must meet.
+- [6.2. ensure: what done means](https://nooticr.github.io/leash/md/ch06-02-ensure.md): ensure says when a result is ready.
+- [6.3. Judges](https://nooticr.github.io/leash/md/ch06-03-judges.md): Some conditions cannot be computed.
+- [6.4. Best of N, lessons and learning](https://nooticr.github.io/leash/md/ch06-04-learning.md): The checks of the last two sections say no to a bad result.
+- [7. Custom types](https://nooticr.github.io/leash/md/ch07-00-custom-types.md): A model answers in words.
+- [7.1. Records](https://nooticr.github.io/leash/md/ch07-01-records.md): A record groups values that belong together under one name, each part with a name and a type of its own.
+- [7.2. Choices and enum](https://nooticr.github.io/leash/md/ch07-02-enums.md): A record says that a value has all of its fields.
+- [7.3. match and patterns](https://nooticr.github.io/leash/md/ch07-03-match.md): A choice or an enum says what a value can be.
+- [7.4. Generics, traits and methods](https://nooticr.github.io/leash/md/ch07-04-traits.md): The types so far hold values.
+- [8. Tools](https://nooticr.github.io/leash/md/ch08-00-tools.md): A model on its own can only write text.
+- [8.1. Declaring tools](https://nooticr.github.io/leash/md/ch08-01-declaring.md): A declaration tells the program where a tool lives and what it is: what it takes, what it answers, whether it changes something.
+- [8.2. Untrusted text and acting tools](https://nooticr.github.io/leash/md/ch08-02-untrusted.md): This section is about one danger, and how a Leash program is built so that the compiler can rule it out.
+- [8.3. Protecting data](https://nooticr.github.io/leash/md/ch08-03-data.md): The previous section kept text from outside away from what acts.
+- [9. People and approvals](https://nooticr.github.io/leash/md/ch09-00-people.md): An agent workflow does not run alone.
+- [9.1. Roles and ask](https://nooticr.github.io/leash/md/ch09-01-ask.md): This section brings a person into a workflow: declaring who exists, saying who may do what, asking a question and waiting for the answer, for as long as it takes.
+- [9.2. Approvals and gates](https://nooticr.github.io/leash/md/ch09-02-approvals.md): An ask is written at one place in one workflow.
+- [9.3. Autonomy rules](https://nooticr.github.io/leash/md/ch09-03-autonomy.md): approve puts a person before every call of a tool.
+- [10. Failures](https://nooticr.github.io/leash/md/ch10-00-failures.md): A task can fail.
+- [10.1. on fail](https://nooticr.github.io/leash/md/ch10-01-on-fail.md): on fail is a task's failure policy: what happens once its attempts are refused, or once its model or one of its tools fails.
+- [10.2. Kinds of failure](https://nooticr.github.io/leash/md/ch10-02-kinds.md): Failures differ, and so do the cures.
+- [11. Teams, signals and waiting](https://nooticr.github.io/leash/md/ch11-00-teams.md): So far each program has had one job, done in one run: a ticket arrives, it is answered, the run ends.
+- [11.1. Signals](https://nooticr.github.io/leash/md/ch11-01-signals.md): A signal says that something happened: sign-ups spiked, an order was paid, a customer replied.
+- [11.2. Waiting](https://nooticr.github.io/leash/md/ch11-02-waiting.md): Some work has to wait: three days for a customer to answer, a week before a reminder, until the bank says a refund is paid.
+- [11.3. Watchers and follow-ups](https://nooticr.github.io/leash/md/ch11-03-watchers.md): Some work begins on the clock rather than because someone asked: a digest every weekday morning, a look at the review site every ten minutes.
+- [11.4. Shared figures and team rules](https://nooticr.github.io/leash/md/ch11-04-figures.md): Signals say what happened.
+- [12. What outlives a run](https://nooticr.github.io/leash/md/ch12-00-outlive.md): A run is a closed thing.
+- [12.1. Memory and sessions](https://nooticr.github.io/leash/md/ch12-01-memory.md): A memory is what a program learns about one subject (one customer, one order, one repository) and needs the next time it meets that subject.
+- [12.2. Knowledge](https://nooticr.github.io/leash/md/ch12-02-knowledge.md): A support desk must answer from the shop's policies, not from what a model thinks a shop's policy usually is.
+- [12.3. Notes and carried work](https://nooticr.github.io/leash/md/ch12-03-notes.md): A memory is about a subject: a customer, an order.
+- [13. Modules and workspaces](https://nooticr.github.io/leash/md/ch13-00-modules.md): Every program in this book so far has fitted in one file.
+- [13.1. Files and modules](https://nooticr.github.io/leash/md/ch13-01-files.md): A program is a folder.
+- [13.2. Workspaces and the organisation](https://nooticr.github.io/leash/md/ch13-02-workspaces.md): A team is the workflows of one program: they share its agents, roles, policy and board.
+
+## Shipping
+
+- [14. Tests and evals](https://nooticr.github.io/leash/md/ch14-00-testing.md): A Leash program has two kinds of parts.
+- [14.1. Tests](https://nooticr.github.io/leash/md/ch14-01-tests.md): A test says that a workflow does what it is written to do: which steps it plays, in which order, what it asks of people, which tools it calls with which values, and how it ends.
+- [14.2. Evals](https://nooticr.github.io/leash/md/ch14-02-evals.md): A test answers for the models, so it cannot tell you whether a model is any good at the job.
+- [15. Running](https://nooticr.github.io/leash/md/ch15-00-running.md): A workflow that calls models and waits for people does not run the way a script does.
+- [15.1. Runs and journals](https://nooticr.github.io/leash/md/ch15-01-runs.md): A run is one playing of a workflow, from its inputs to its end.
+- [15.2. Serving](https://nooticr.github.io/leash/md/ch15-02-serving.md): The command line plays one run at a time, and someone has to be there to type leash answer.
+- [15.3. Versions and migration](https://nooticr.github.io/leash/md/ch15-03-versions.md): A run can wait for days: for a person, for a wait 90d, for a signal.
+- [15.4. Tenants](https://nooticr.github.io/leash/md/ch15-04-tenants.md): The same program often works for many businesses.
+- [16. Deploying](https://nooticr.github.io/leash/md/ch16-00-deploying.md): leash serve on your laptop is a deployment of one machine.
+- [16.1. Containers and deploy.toml](https://nooticr.github.io/leash/md/ch16-01-deploy.md): A program runs in production as a container: an image that holds the engine and the program, started with its keys, a disk for its runs, and a port.
+- [16.2. NATS and several machines](https://nooticr.github.io/leash/md/ch16-02-nats.md): A workspace is several programs, its members, that talk only through signals (Workspaces and the organisation).
+- [16.3. Models on your own hardware](https://nooticr.github.io/leash/md/ch16-03-hardware.md): An agent's model does not have to be a provider's API.
+
+## Library
+
+- [Standard library](https://nooticr.github.io/leash/md/std/index.md): The standard library is what every Leash program has without declaring it: the built-in types, the methods on their values, and a few functions.
+- [Text](https://nooticr.github.io/leash/md/std/text.md): Text is the type of every piece of writing a program handles: a name typed by a person, the answer a model hands in, the body of an email a tool fetched, the line a say prints.
+- [Int](https://nooticr.github.io/leash/md/std/numbers.md): Int is Leash's one kind of number: a whole number, signed, 64 bits wide, from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807.
+- [Bool](https://nooticr.github.io/leash/md/std/bool.md): Bool is the type of a yes or a no: true or false.
+- [List](https://nooticr.github.io/leash/md/std/list.md): List<T> holds any number of values of one type T, in order.
+- [Keys and values](https://nooticr.github.io/leash/md/std/map.md): Many languages have a map (a dictionary, a hash): values found by a key, with keys added and removed as the program runs.
+- [Optional values](https://nooticr.github.io/leash/md/std/optional.md): A value that may not be there has a type written with a ?
+- [Time and durations](https://nooticr.github.io/leash/md/std/time.md): A workflow deals with time in two ways.
+- [Approval and other built-in types](https://nooticr.github.io/leash/md/std/builtin-types.md): Besides Text, Int, Bool, List<T> and optional values, Leash has a few types that exist for what a workflow does: a person's approval, an agent handed around as a value, a web address, a recording, a picture, and a few values side by side.
+- [Built-in functions](https://nooticr.github.io/leash/md/std/functions.md): A few things a program needs are not asked of one value, so they are not methods: a list of numbers from one to another, a value written as JSON, a file of the program's directory, the rows of a CSV.
+
+## Appendix
+
+- [A. Reference](https://nooticr.github.io/leash/md/appendix-01-reference.md): This page lists every construct of Leash: what you write, what it means, and one small example.
+- [B. Keywords](https://nooticr.github.io/leash/md/appendix-02-keywords.md): This appendix lists the words of the Leash language.
+- [C. Operators](https://nooticr.github.io/leash/md/appendix-03-operators.md): This appendix lists every operator and symbol of Leash: first the operators of expressions, with how tightly each binds and the types it takes, then the symbols that are part of the language's forms (=>, ->, ...
+- [D. Command line](https://nooticr.github.io/leash/md/appendix-04-cli.md): leash help prints this.
+- [E. What the engine guarantees](https://nooticr.github.io/leash/md/appendix-05-guarantees.md): The engine runs where keys are, and its journals hold customers' words (SPEC §3, What the engine fetches, sends and keeps).
+- [F. Status and limits](https://nooticr.github.io/leash/md/appendix-06-status.md): Real models, a real MCP server and injected faults, all recorded in stress/README.md with the way to run it again.
+
+## Specification
+
+- [SPEC.md](https://nooticr.github.io/leash/spec.md): the full specification of the language
+
+## Optional
+
+- [Source and examples](https://github.com/nooticr/leash): the repository; `examples/` holds complete programs

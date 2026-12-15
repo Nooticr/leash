@@ -1,0 +1,616 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Int - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/numbers.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="int"><a class="header" href="#int">Int</a></h1>
+<p><code>Int</code> is Leash's one kind of number: a whole number, signed, 64 bits wide,
+from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807. It counts
+things (words, items, days, attempts) and holds amounts of money in their
+smallest unit: 18.50 euros is the <code>Int</code> 1850.</p>
+<h2 id="there-is-no-float"><a class="header" href="#there-is-no-float">There is no Float</a></h2>
+<p>Leash has no <code>Float</code> and no decimal numbers at all. A program that handles
+money, quantities and due dates needs its sums to be exact, and a binary
+floating-point number is not: <code>4.35 * 100</code> is <code>434.99999999999994</code> in most
+languages. So a decimal written in code is refused:</p>
+<pre><code class="language-leash fails">main {
+  let price = 18.50
+  say "{price}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:15: `18.50`: decimal numbers are not part of the language: use whole numbers
+</code></pre>
+<p>The fix is to say what unit the number counts. An amount in euros becomes a
+number of cents (<code>1850</code>); a rate of 12.5% becomes a number of tenths of a
+percent (<code>125</code>), or of basis points. The methods below then do what a
+decimal would have done, exactly:</p>
+<ul>
+<li><a href="text.html#to_centsself---int"><code>to_cents</code></a> and
+<a href="text.html#to_scaledself-places-int---int"><code>to_scaled</code></a> read a decimal
+written in a text into a whole number;</li>
+<li><a href="#div_roundself-b-int---int"><code>div_round</code></a> divides and rounds as accounts
+round;</li>
+<li><a href="#to_decimalself-places-int---text"><code>to_decimal</code></a>,
+<a href="#to_groupedself-places-int---text"><code>to_grouped</code></a> and
+<a href="#to_moneyself---text"><code>to_money</code></a> write the whole number back with its
+decimals.</li>
+</ul>
+<p>Listing N-1 does a whole computation this way: a price read from a text, a
+VAT rate in tenths of a percent, the tax rounded to the cent, and the total
+written back.</p>
+<p><em>Listing N-1: VAT on a price, without a decimal (main.leash)</em></p>
+<pre><code class="language-leash">fn with_vat(price_cents: Int, rate_tenths: Int) -&gt; Int {
+  let tax = (price_cents * rate_tenths).div_round(1000)
+  price_cents + tax
+}
+
+main(price: Text = "€18.50", rate_tenths: Int = 200) {
+  let cents = price.to_cents ?? 0
+  say "total {with_vat(cents, rate_tenths).to_money}"
+}
+
+test "20% of 18.50 is 3.70" {
+  run main()
+  expect with_vat(1850, 200) == 2220
+  expect with_vat(1850, 200).to_money == "22.20"
+  expect with_vat(999, 55) == 1054
+}
+</code></pre>
+<pre><code class="language-bash">$ leash run . --quiet yes
+total 22.20
+</code></pre>
+<p><code>with_vat(999, 55)</code>: 5.5% of 9.99 is 0.54945, which rounds to 0.55, so the
+total is 10.54, held as 1054.</p>
+<p>A decimal still appears in two places of a program, both outside
+expressions: an agent's <code>price</code> and a policy's money limit (<code>limit money "2.00" USD</code>). They are written as texts. The engine's <code>calc</code> tool, which a
+model uses for its own arithmetic, also works in exact fractions; see
+<a href="functions.html#the-engines-tools">Built-in functions</a>.</p>
+<h2 id="making-an-int"><a class="header" href="#making-an-int">Making an Int</a></h2>
+<p>A whole number is written with its digits: <code>42</code>, <code>-7</code>, <code>0</code>. There is no <code>_</code>
+between digits and no hexadecimal. A text becomes a number through
+<a href="text.html#to_intself---int"><code>to_int</code></a> (a whole number) or
+<a href="text.html#to_centsself---int"><code>to_cents</code></a> (an amount), each of which may give
+<code>none</code>. A model's answer of type <code>Int</code> is held to being a whole number by
+the engine before any <code>ensure</code> reads it.</p>
+<h2 id="operators"><a class="header" href="#operators">Operators</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Written</th><th>Gives</th><th>Notes</th></tr></thead><tbody>
+<tr><td><code>a + b</code>, <code>a - b</code>, <code>a * b</code></td><td><code>Int</code></td><td>a result past the limits stops the run: <code>… is too large a number</code></td></tr>
+<tr><td><code>a / b</code></td><td><code>Int</code></td><td>whole division, towards zero: <code>7 / 2</code> is 3, <code>-7 / 2</code> is −3</td></tr>
+<tr><td><code>a % b</code></td><td><code>Int</code></td><td>what is left, with the sign of <code>a</code>: <code>-7 % 2</code> is −1, <code>7 % -2</code> is 1</td></tr>
+<tr><td><code>-a</code></td><td><code>Int</code></td><td>minus</td></tr>
+<tr><td><code>a == b</code>, <code>a != b</code></td><td><code>Bool</code></td><td></td></tr>
+<tr><td><code>a &lt; b</code>, <code>a &lt;= b</code>, <code>a &gt; b</code>, <code>a &gt;= b</code></td><td><code>Bool</code></td><td>only numbers are ordered; one comparison per expression</td></tr>
+</tbody></table>
+</div>
+<p>Division by zero, with <code>/</code>, <code>%</code> or <code>div_round</code>, stops the run with
+<code>nothing can be divided by zero</code>. An operation never wraps around and never
+loses a digit: it gives the exact answer or stops. See
+<a href="../appendix-03-operators.html">Operators</a> for how they bind.</p>
+<pre><code class="language-leash">main(a: Int = 7, b: Int = 2) {
+  say "{a / b} {a % b} {-a / b} {-a % b}"
+}
+
+test "whole division goes towards zero" {
+  run main()
+  expect 7 / 2 == 3
+  expect -7 / 2 == -3
+  expect -7 % 2 == -1
+  expect 7 % -2 == 1
+}
+</code></pre>
+<p>One thing to know about <code>-</code> in front of a method: a method binds tighter
+than a minus, so <code>-cents.abs</code> is <code>-(cents.abs)</code>, never above 0. A number
+written with its sign is one value: <code>-5.abs</code> is <code>(-5).abs</code>, which is 5.</p>
+<h2 id="how-methods-are-written"><a class="header" href="#how-methods-are-written">How methods are written</a></h2>
+<p>A method is written after the number: <code>n.abs</code>, <code>cents.to_money</code>. One that
+takes nothing is written without brackets, or with empty ones
+(<code>n.abs()</code>, <code>n.int()</code>). A literal takes
+methods too: <code>7.padded(3)</code>. In the headings, <code>self</code> is the number the method
+is asked of.</p>
+<hr />
+<h2 id="sign-and-parity"><a class="header" href="#sign-and-parity">Sign and parity</a></h2>
+<h3 id="absself---int"><a class="header" href="#absself---int"><code>abs(self) -&gt; Int</code></a></h3>
+<p>The number without its sign. The smallest <code>Int</code>, which has no positive
+counterpart, stops the run (<code>the number is too large</code>). The function
+<a href="functions.html#absn-int---int"><code>abs(n)</code></a> is the same.</p>
+<pre><code class="language-leash">main(change: Int = -350) {
+  say "{change.abs}"
+}
+
+test "abs" {
+  run main()
+  expect (-350).abs == 350
+  expect 0.abs == 0
+}
+</code></pre>
+<h3 id="signumself---int"><a class="header" href="#signumself---int"><code>signum(self) -&gt; Int</code></a></h3>
+<p>−1 for a number below zero, 0 for zero, 1 above.</p>
+<pre><code class="language-leash">main(balance: Int = -12) {
+  let word = match balance.signum {
+    -1 =&gt; "owed"
+    0 =&gt; "settled"
+    _ =&gt; "in credit"
+  }
+  say word
+}
+
+test "signum" {
+  run main()
+  expect (-12).signum == -1
+  expect 0.signum == 0
+  expect 40.signum == 1
+}
+</code></pre>
+<h3 id="is_zeroself---bool"><a class="header" href="#is_zeroself---bool"><code>is_zero(self) -&gt; Bool</code></a></h3>
+<p>Whether the number is 0.</p>
+<pre><code class="language-leash">main(left: Int = 0) {
+  say "{left.is_zero}"
+}
+
+test "is_zero" {
+  run main()
+  expect 0.is_zero
+  expect !1.is_zero
+}
+</code></pre>
+<h3 id="is_positiveself---bool"><a class="header" href="#is_positiveself---bool"><code>is_positive(self) -&gt; Bool</code></a></h3>
+<p>Whether the number is above zero. Zero is not positive.</p>
+<pre><code class="language-leash">main(stock: Int = 3) {
+  say "{stock.is_positive}"
+}
+
+test "is_positive" {
+  run main()
+  expect 3.is_positive
+  expect !0.is_positive
+}
+</code></pre>
+<h3 id="is_negativeself---bool"><a class="header" href="#is_negativeself---bool"><code>is_negative(self) -&gt; Bool</code></a></h3>
+<p>Whether the number is below zero. Zero is not negative.</p>
+<pre><code class="language-leash">main(balance: Int = -1) {
+  say "{balance.is_negative}"
+}
+
+test "is_negative" {
+  run main()
+  expect (-1).is_negative
+  expect !0.is_negative
+}
+</code></pre>
+<h3 id="is_evenself---bool"><a class="header" href="#is_evenself---bool"><code>is_even(self) -&gt; Bool</code></a></h3>
+<p>Whether the number divides by 2. Zero is even, and so is −4.</p>
+<pre><code class="language-leash">main(row: Int = 4) {
+  say "{row.is_even}"
+}
+
+test "is_even" {
+  run main()
+  expect 4.is_even
+  expect 0.is_even
+  expect (-4).is_even
+  expect !3.is_even
+}
+</code></pre>
+<h3 id="is_oddself---bool"><a class="header" href="#is_oddself---bool"><code>is_odd(self) -&gt; Bool</code></a></h3>
+<p>Whether the number does not divide by 2. −3 is odd.</p>
+<pre><code class="language-leash">main(row: Int = 3) {
+  say "{row.is_odd}"
+}
+
+test "is_odd" {
+  run main()
+  expect 3.is_odd
+  expect (-3).is_odd
+  expect !0.is_odd
+}
+</code></pre>
+<hr />
+<h2 id="arithmetic"><a class="header" href="#arithmetic">Arithmetic</a></h2>
+<h3 id="powself-exponent-int---int"><a class="header" href="#powself-exponent-int---int"><code>pow(self, exponent: Int) -&gt; Int</code></a></h3>
+<p>The number multiplied by itself <code>exponent</code> times. Anything to the power 0 is
+1, <code>0.pow(0)</code> included. An exponent below zero stops the run (there is no
+fraction to give), and so does a result too large. The function
+<a href="functions.html#pown-int-exponent-int---int"><code>pow(n, exponent)</code></a> is the same.</p>
+<pre><code class="language-leash">main(places: Int = 3) {
+  say "{10.pow(places)}"
+}
+
+test "pow" {
+  run main()
+  expect 10.pow(3) == 1000
+  expect 2.pow(0) == 1
+  expect 0.pow(0) == 1
+}
+</code></pre>
+<h3 id="div_roundself-b-int---int"><a class="header" href="#div_roundself-b-int---int"><code>div_round(self, b: Int) -&gt; Int</code></a></h3>
+<p>The number divided by <code>b</code>, rounded to the nearest whole number, a half away
+from zero, as accounts round: <code>7.div_round(2)</code> is 4 and <code>(-7).div_round(2)</code>
+is −4. Where <code>/</code> drops what is left, <code>div_round</code> rounds it. Dividing by zero
+stops the run. The function
+<a href="functions.html#div_rounda-int-b-int---int"><code>div_round(a, b)</code></a> is the same.</p>
+<pre><code class="language-leash">fn share(total_cents: Int, people: Int) -&gt; Int {
+  total_cents.div_round(people)
+}
+
+main(total: Int = 1000, people: Int = 3) {
+  say share(total, people).to_money
+}
+
+test "div_round rounds a half away from zero" {
+  run main()
+  expect share(1000, 3) == 333
+  expect 7.div_round(2) == 4
+  expect (-7).div_round(2) == -4
+  expect 5.div_round(3) == 2
+  expect 7 / 2 == 3
+}
+</code></pre>
+<h3 id="minself-other-int---int"><a class="header" href="#minself-other-int---int"><code>min(self, other: Int) -&gt; Int</code></a></h3>
+<p>The smaller of the number and <code>other</code>. The function
+<a href="functions.html#mina-int-b-int---int"><code>min(a, b)</code></a> is the same. On a list,
+<a href="list.html#minself---int"><code>min</code></a> is the smallest item.</p>
+<pre><code class="language-leash">main(asked: Int = 120) {
+  say "{asked.min(100)}"
+}
+
+test "min" {
+  run main()
+  expect 120.min(100) == 100
+  expect 3.min(9) == 3
+}
+</code></pre>
+<h3 id="maxself-other-int---int"><a class="header" href="#maxself-other-int---int"><code>max(self, other: Int) -&gt; Int</code></a></h3>
+<p>The larger of the number and <code>other</code>. The function
+<a href="functions.html#maxa-int-b-int---int"><code>max(a, b)</code></a> is the same.</p>
+<pre><code class="language-leash">main(left: Int = -5) {
+  say "{left.max(0)}"
+}
+
+test "max" {
+  run main()
+  expect (-5).max(0) == 0
+  expect 3.max(9) == 9
+}
+</code></pre>
+<h3 id="clampself-least-int-most-int---int"><a class="header" href="#clampself-least-int-most-int---int"><code>clamp(self, least: Int, most: Int) -&gt; Int</code></a></h3>
+<p>The number held between <code>least</code> and <code>most</code>: <code>least</code> when it is below,
+<code>most</code> when it is above, itself otherwise. <code>least</code> above <code>most</code> stops the
+run (<code>.clamp(10, 0)`: the least is above the most</code>).</p>
+<pre><code class="language-leash">main(score: Int = 140) {
+  say "{score.clamp(0, 100)}"
+}
+
+test "clamp" {
+  run main()
+  expect 140.clamp(0, 100) == 100
+  expect (-3).clamp(0, 100) == 0
+  expect 50.clamp(0, 100) == 50
+  expect 4.clamp(4, 4) == 4
+}
+</code></pre>
+<h3 id="intself---int"><a class="header" href="#intself---int"><code>int(self) -&gt; Int</code></a></h3>
+<p>The number itself. It exists so that <code>x.int</code> reads the same whether <code>x</code> is a
+number or a text that spells one; see <a href="text.html#intself---int"><code>Text.int</code></a>.</p>
+<pre><code class="language-leash">main {
+  say "{7.int}"
+}
+
+test "int of a number is the number" {
+  run main()
+  expect 7.int == 7
+}
+</code></pre>
+<hr />
+<h2 id="writing-a-number"><a class="header" href="#writing-a-number">Writing a number</a></h2>
+<h3 id="to_decimalself-places-int---text"><a class="header" href="#to_decimalself-places-int---text"><code>to_decimal(self, places: Int) -&gt; Text</code></a></h3>
+<p>The number written with <code>places</code> decimals, the last <code>places</code> digits after a
+dot: <code>106050.to_decimal(2)</code> is <code>"1060.50"</code>. It is how a whole number of cents
+is written as euros. Zeros are added in front where needed (<code>5</code> with two
+places is <code>"0.05"</code>), the sign is kept, and <code>places</code> of 0 writes the number as
+it is. <code>places</code> must be 0 to 12. The function
+<a href="functions.html#decimaln-int-places-int---text"><code>decimal(n, places)</code></a> is the
+same.</p>
+<pre><code class="language-leash">main(cents: Int = 106050) {
+  say cents.to_decimal(2)
+}
+
+test "to_decimal" {
+  run main()
+  expect 106050.to_decimal(2) == "1060.50"
+  expect 5.to_decimal(2) == "0.05"
+  expect (-5).to_decimal(2) == "-0.05"
+  expect 1234.to_decimal(0) == "1234"
+}
+</code></pre>
+<h3 id="to_groupedself-places-int---text"><a class="header" href="#to_groupedself-places-int---text"><code>to_grouped(self, places: Int) -&gt; Text</code></a></h3>
+<p>The same as <code>to_decimal</code>, with a comma between thousands:
+<code>106050.to_grouped(2)</code> is <code>"1,060.50"</code>. The function
+<a href="functions.html#groupedn-int-places-int---text"><code>grouped(n, places)</code></a> is the
+same.</p>
+<pre><code class="language-leash">main(people: Int = 1234567) {
+  say people.to_grouped(0)
+}
+
+test "to_grouped" {
+  run main()
+  expect 1234567.to_grouped(0) == "1,234,567"
+  expect 106050.to_grouped(2) == "1,060.50"
+  expect (-123456).to_grouped(2) == "-1,234.56"
+}
+</code></pre>
+<h3 id="to_moneyself---text"><a class="header" href="#to_moneyself---text"><code>to_money(self) -&gt; Text</code></a></h3>
+<p>A number of hundredths written as an amount: <code>to_grouped(2)</code>.
+<code>492009.to_money</code> is <code>"4,920.09"</code>. It writes no currency: put the code or
+sign beside it.</p>
+<pre><code class="language-leash">main(cents: Int = 492009) {
+  say "EUR {cents.to_money}"
+}
+
+test "to_money" {
+  run main()
+  expect 492009.to_money == "4,920.09"
+  expect 0.to_money == "0.00"
+  expect (-492009).to_money == "-4,920.09"
+}
+</code></pre>
+<h3 id="paddedself-width-int---text"><a class="header" href="#paddedself-width-int---text"><code>padded(self, width: Int) -&gt; Text</code></a></h3>
+<p>The number written with zeros in front up to <code>width</code> characters:
+<code>7.padded(3)</code> is <code>"007"</code>. A minus counts in the width (<code>(-7).padded(3)</code> is
+<code>"-07"</code>). A number already as wide or wider is written as it is. <code>width</code>
+must be 0 to 40. The function
+<a href="functions.html#paddedn-int-width-int---text"><code>padded(n, width)</code></a> is the same.</p>
+<pre><code class="language-leash">main(number: Int = 42) {
+  say "INV-{number.padded(5)}"
+}
+
+test "padded" {
+  run main()
+  expect 42.padded(5) == "00042"
+  expect (-7).padded(3) == "-07"
+  expect 12345.padded(3) == "12345"
+}
+</code></pre>
+<hr />
+<h2 id="methods-every-value-has"><a class="header" href="#methods-every-value-has">Methods every value has</a></h2>
+<p>A number also has <code>exists</code> (always true for a number, zero included),
+<code>or</code>, <code>to_text</code> (<code>7.to_text</code> is <code>"7"</code>), <code>to_json</code> and <code>vouch</code>. They are
+described in <a href="index.html#methods-on-every-value">the standard library's index</a>.</p>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="text.html#reading-numbers-and-amounts">Text</a> for reading numbers and amounts
+out of a text.</li>
+<li><a href="list.html">List</a> for <code>sum</code>, <code>min</code>, <code>max</code> and <code>sum_by</code> over many numbers.</li>
+<li><a href="functions.html">Built-in functions</a> for <code>range</code>, <code>min</code>, <code>max</code>, <code>abs</code>,
+<code>pow</code>, <code>div_round</code>, <code>scaled</code>, <code>decimal</code>, <code>grouped</code> and <code>padded</code>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../std/text.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../std/bool.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../std/text.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../std/bool.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

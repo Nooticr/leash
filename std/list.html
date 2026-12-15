@@ -1,0 +1,1411 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>List - The Leash book</title>
+<meta name="description" content="List&lt;T&gt; holds any number of values of one type T, in order.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="../book/foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="list.html" aria-current="page"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Standard library</div><h1>List</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/std/list.md">std/list.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#making-a-list">Making a list</a></li><li class="l2"><a href="#lambdas">Lambdas</a></li><li class="l2"><a href="#how-methods-are-written">How methods are written</a></li><li class="l2"><a href="#size">Size</a></li><li class="l3"><a href="#lenself---int">len(self) -&gt; Int</a></li><li class="l3"><a href="#is_emptyself---bool">is_empty(self) -&gt; Bool</a></li><li class="l3"><a href="#existsself---bool">exists(self) -&gt; Bool</a></li><li class="l2"><a href="#reading-items">Reading items</a></li><li class="l3"><a href="#firstself---t">first(self) -&gt; T?</a></li><li class="l3"><a href="#lastself---t">last(self) -&gt; T?</a></li><li class="l3"><a href="#atself-n-int---t">at(self, n: Int) -&gt; T</a></li><li class="l3"><a href="#containsself-item-t---bool">contains(self, item: T) -&gt; Bool</a></li><li class="l3"><a href="#findself-f-t--bool---t">find(self, f: T =&gt; Bool) -&gt; T?</a></li><li class="l3"><a href="#positionself-f-t--bool---int">position(self, f: T =&gt; Bool) -&gt; Int?</a></li><li class="l2"><a href="#numbers-in-a-list">Numbers in a list</a></li><li class="l3"><a href="#sumself---int">sum(self) -&gt; Int</a></li><li class="l3"><a href="#minself---int">min(self) -&gt; Int?</a></li><li class="l3"><a href="#maxself---int">max(self) -&gt; Int?</a></li><li class="l3"><a href="#sum_byself-f-t--int---int">sum_by(self, f: T =&gt; Int) -&gt; Int</a></li><li class="l3"><a href="#countself-f-t--bool---int">count(self, f: T =&gt; Bool) -&gt; Int</a></li><li class="l3"><a href="#max_byself-f-t--u---t">max_by(self, f: T =&gt; U) -&gt; T?</a></li><li class="l3"><a href="#min_byself-f-t--u---t">min_by(self, f: T =&gt; U) -&gt; T?</a></li><li class="l2"><a href="#all-any">All, any</a></li><li class="l3"><a href="#allself-f-t--bool---bool">all(self, f: T =&gt; Bool) -&gt; Bool</a></li><li class="l3"><a href="#anyself-f-t--bool---bool">any(self, f: T =&gt; Bool) -&gt; Bool</a></li><li class="l2"><a href="#making-a-list-from-another">Making a list from another</a></li><li class="l3"><a href="#mapself-f-t--u---listu">map(self, f: T =&gt; U) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#filterself-f-t--bool---listt">filter(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#filter_mapself-f-t--u---listu">filter_map(self, f: T =&gt; U?) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#flat_mapself-f-t--listu---listu">flat_map(self, f: T =&gt; List&lt;U&gt;) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#flattenself---listu">flatten(self) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#enumerateself---listint-t">enumerate(self) -&gt; List&lt;(Int, T)&gt;</a></li><li class="l3"><a href="#zipself-other-listu---listt-u">zip(self, other: List&lt;U&gt;) -&gt; List&lt;(T, U)&gt;</a></li><li class="l2"><a href="#order">Order</a></li><li class="l3"><a href="#sortself---listt">sort(self) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#sort_byself-f-t--u---listt">sort_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#reverseself---listt">reverse(self) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#uniqueself---listt">unique(self) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#unique_byself-f-t--u---listt">unique_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</a></li><li class="l2"><a href="#parts-of-a-list">Parts of a list</a></li><li class="l3"><a href="#takeself-n-int---listt">take(self, n: Int) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#skipself-n-int---listt">skip(self, n: Int) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#take_whileself-f-t--bool---listt">take_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#skip_whileself-f-t--bool---listt">skip_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#chunksself-n-int---listlistt">chunks(self, n: Int) -&gt; List&lt;List&lt;T&gt;&gt;</a></li><li class="l3"><a href="#partitionself-f-t--bool---listt-listt">partition(self, f: T =&gt; Bool) -&gt; (List&lt;T&gt;, List&lt;T&gt;)</a></li><li class="l3"><a href="#group_byself-f-t--k---listk-listt">group_by(self, f: T =&gt; K) -&gt; List&lt;(K, List&lt;T&gt;)&gt;</a></li><li class="l2"><a href="#writing-a-list">Writing a list</a></li><li class="l3"><a href="#joinself-sep-text---text">join(self, sep: Text) -&gt; Text</a></li><li class="l3"><a href="#to_textself---text">to_text(self) -&gt; Text</a></li><li class="l3"><a href="#to_jsonself---text">to_json(self) -&gt; Text</a></li><li class="l2"><a href="#methods-every-value-has">Methods every value has</a></li><li class="l2"><a href="#see-also">See also</a></li></ol></details><p><code>List&lt;T&gt;</code> holds any number of values of one type <code>T</code>, in order. It is what a workflow goes through with <code>for</code>, what a tool hands back when it finds several things, what a task hands in when it is asked for several, and what a <code>for</code> loop gives when each round <code>yield</code>s a value. Its methods are the way a program works on many values at once without a loop: keep some, change each, count, add up, sort, group.</p>
+<p>Lists count from <strong>1</strong>: the first item is <code>.at(1)</code>, <code>enumerate</code> numbers the items 1, 2, 3, and <code>position</code> and <code>find</code> say where something stands in the same way. This is how a person counts, and how a model counts in its answers.</p>
+<h2 id="making-a-list"><a class="anchor" href="#making-a-list">Making a list</a></h2>
+<p>A list is written between square brackets, its items separated by commas (or by line breaks). Its type is written <code>List&lt;T&gt;</code>: <code>List&lt;Text&gt;</code>, <code>List&lt;Int&gt;</code>, <code>List&lt;Lead&gt;</code>, <code>List&lt;(Text, Int)&gt;</code>. The empty list is <code>[]</code>; where nothing says what it holds, give the type (<code>let tags: List&lt;Text&gt; = []</code>). <code>+</code> puts two lists of the same type end to end.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { name: <span class="t-t">Text</span>, size: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> names = [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>]
+  <span class="t-k">let</span> more = names + [<span class="t-s">"Mia"</span>]
+  <span class="t-k">let</span> none_yet: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = []
+  <span class="t-k">let</span> leads = [
+    <span class="t-t">Lead</span> { name: <span class="t-s">"Nord"</span>, size: <span class="t-n">40</span> }
+    <span class="t-t">Lead</span> { name: <span class="t-s">"Sud"</span>, size: <span class="t-n">3</span> }
+  ]
+  <span class="t-k">say</span> <span class="t-s">"{more.len} {none_yet.len} {leads.len}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"lists are written in brackets"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>] + [<span class="t-s">"Mia"</span>] == [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>, <span class="t-s">"Mia"</span>]
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>] != [<span class="t-n">2</span>, <span class="t-n">1</span>]
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">3</span>) == [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>]
+}</code></pre></div>
+<p>Two lists are equal when they hold equal items in the same order. A list of numbers from one to another is made by <a href="functions.html#rangefrom-int-to-int---listint"><code>range</code></a>. A list is never changed in place: every method gives a new one.</p>
+<h2 id="lambdas"><a class="anchor" href="#lambdas">Lambdas</a></h2>
+<p>Many methods take a <strong>lambda</strong>: a small function written in the call, <code>x =&gt; &lt;expression&gt;</code>. It is worked out once for each item, with the item named <code>x</code> (any name will do). <code>(a, b) =&gt; …</code> takes apart a list of tuples. The body may be a block: its <code>let</code>s, then the value on its last line.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { qty: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> lines = [<span class="t-t">Line</span> { qty: <span class="t-n">2</span>, unit_cents: <span class="t-n">150</span> }, <span class="t-t">Line</span> { qty: <span class="t-n">1</span>, unit_cents: <span class="t-n">999</span> }]
+  <span class="t-k">let</span> totals = lines.map(l =&gt; {
+    <span class="t-k">let</span> cents = l.qty * l.unit_cents
+    cents.to_money
+  })
+  <span class="t-k">let</span> shown = [(<span class="t-s">"Nord"</span>, <span class="t-n">40</span>), (<span class="t-s">"Sud"</span>, <span class="t-n">3</span>)].map((name, size) =&gt; <span class="t-s">"{name}: {size}"</span>)
+  <span class="t-k">say</span> <span class="t-s">"{totals.join("</span>, <span class="t-s">")} / {shown.join("</span>, <span class="t-s">")}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a lambda is worked out for each item"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>].map(x =&gt; x * <span class="t-n">10</span>) == [<span class="t-n">10</span>, <span class="t-n">20</span>, <span class="t-n">30</span>]
+  <span class="t-k">expect</span> [(<span class="t-s">"Nord"</span>, <span class="t-n">40</span>)].map((name, size) =&gt; <span class="t-s">"{name}: {size}"</span>) == [<span class="t-s">"Nord: 40"</span>]
+}</code></pre></div>
+<p>A lambda is written only as the argument of one of the list methods below; a program's own <code>fn</code> and methods do not take lambdas. See <a href="../book/ch03-03-functions.html">Functions</a> and the <a href="../book/appendix-01-reference.html#lambdas">Reference</a>.</p>
+<h2 id="how-methods-are-written"><a class="anchor" href="#how-methods-are-written">How methods are written</a></h2>
+<p>A method is written after the list: <code>leads.len</code>, <code>leads.filter(l =&gt; l.size &gt; 10)</code>. One that takes nothing is written with empty brackets or without: <code>list.len</code> and <code>list.len()</code> are the same. Methods chain from left to right. In the headings, <code>self</code> is the list, <code>T</code> the type of its items, and <code>f: T =&gt; U</code> a lambda that takes an item and gives a <code>U</code>.</p>
+<hr />
+<h2 id="size"><a class="anchor" href="#size">Size</a></h2>
+<h3 id="lenself---int"><a class="anchor" href="#lenself---int"><code>len(self) -&gt; Int</code></a></h3>
+<p>How many items the list holds. <code>[].len</code> is 0.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(tags: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"billing"</span>, <span class="t-s">"urgent"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{tags.len} tags"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"len"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"billing"</span>, <span class="t-s">"urgent"</span>].len == <span class="t-n">2</span>
+  <span class="t-k">expect</span> [[<span class="t-n">1</span>, <span class="t-n">2</span>]].len == <span class="t-n">1</span>
+}</code></pre></div>
+<h3 id="is_emptyself---bool"><a class="anchor" href="#is_emptyself---bool"><code>is_empty(self) -&gt; Bool</code></a></h3>
+<p>Whether the list holds no item.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(found: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = []) {
+  <span class="t-k">let</span> shown = <span class="t-k">if</span> found.is_empty { <span class="t-s">"nothing found"</span> } <span class="t-k">else</span> { found.join(<span class="t-s">", "</span>) }
+  <span class="t-k">say</span> shown
+}
+
+<span class="t-k">test</span> <span class="t-s">"is_empty"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>].is_empty == <span class="t-k">false</span>
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).is_empty
+}</code></pre></div>
+<h3 id="existsself---bool"><a class="anchor" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p>On a list, whether it holds at least one item: the opposite of <code>is_empty</code>. See <a href="index.html#methods-on-every-value">Methods on every value</a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(found: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">3</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{found.exists}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"exists on a list"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">3</span>].exists
+  <span class="t-k">expect</span> !range(<span class="t-n">1</span>, <span class="t-n">0</span>).exists
+}</code></pre></div>
+<hr />
+<h2 id="reading-items"><a class="anchor" href="#reading-items">Reading items</a></h2>
+<h3 id="firstself---t"><a class="anchor" href="#firstself---t"><code>first(self) -&gt; T?</code></a></h3>
+<p>The first item, or <code>none</code> when the list is empty: a <code>T?</code>, so the compiler holds it like any value that may be none. Follow it with <code>??</code> to say what stands for none (<code>names.first ?? "nobody"</code>), read it with <code>?.</code> (<code>names.first?.len</code>), or ask <code>names.first != none</code> first. <code>names.first.len</code> is refused.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(<span class="t-k">queue</span>: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = []) {
+  <span class="t-k">say</span> <span class="t-k">queue</span>.first ?? <span class="t-s">"nobody waiting"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"first, or what stands for none"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>].first == <span class="t-s">"Ana"</span>
+  <span class="t-k">expect</span> (range(<span class="t-n">1</span>, <span class="t-n">0</span>).first ?? <span class="t-n">0</span>) == <span class="t-n">0</span>
+}</code></pre></div>
+<h3 id="lastself---t"><a class="anchor" href="#lastself---t"><code>last(self) -&gt; T?</code></a></h3>
+<p>The last item, or <code>none</code> when the list is empty: a <code>T?</code>, as <a href="#firstself---t"><code>first</code></a> is.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(steps: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"drafted"</span>, <span class="t-s">"checked"</span>, <span class="t-s">"sent"</span>]) {
+  <span class="t-k">say</span> steps.last ?? <span class="t-s">"not started"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"last"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"drafted"</span>, <span class="t-s">"checked"</span>, <span class="t-s">"sent"</span>].last == <span class="t-s">"sent"</span>
+  <span class="t-k">expect</span> (range(<span class="t-n">1</span>, <span class="t-n">0</span>).last ?? -<span class="t-n">1</span>) == -<span class="t-n">1</span>
+}</code></pre></div>
+<h3 id="atself-n-int---t"><a class="anchor" href="#atself-n-int---t"><code>at(self, n: Int) -&gt; T</code></a></h3>
+<p>The item at place <code>n</code>, counting from 1: a <code>T</code>, never none. A place below 1 or past the end stops the run: <code>.at(3)`: the list has 2 item(s), numbered from 1</code>. Check <code>n &lt;= list.len</code> first when it may be out of range, or use <a href="#takeself-n-int---listt"><code>take</code></a> and <a href="#skipself-n-int---listt"><code>skip</code></a>, which never stop.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(podium: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>, <span class="t-s">"Mia"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"second: {podium.at(2)}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"at counts from 1"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>, <span class="t-s">"Mia"</span>].<span class="t-k">at</span>(<span class="t-n">1</span>) == <span class="t-s">"Ana"</span>
+  <span class="t-k">expect</span> [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>, <span class="t-s">"Mia"</span>].<span class="t-k">at</span>(<span class="t-n">3</span>) == <span class="t-s">"Mia"</span>
+}</code></pre></div>
+<h3 id="containsself-item-t---bool"><a class="anchor" href="#containsself-item-t---bool"><code>contains(self, item: T) -&gt; Bool</code></a></h3>
+<p>Whether an item equal to <code>item</code> is in the list. Records and lists are equal when all they hold is.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"bug"</span>) {
+  <span class="t-k">let</span> mine: <span class="t-t">List</span>&lt;<span class="t-t">Kind</span>&gt; = [<span class="t-s">"bug"</span>, <span class="t-s">"question"</span>]
+  <span class="t-k">say</span> <span class="t-s">"{mine.contains(kind)}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"contains"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"bug"</span>, <span class="t-s">"question"</span>].contains(<span class="t-s">"bug"</span>)
+  <span class="t-k">expect</span> ![<span class="t-n">1</span>, <span class="t-n">2</span>].contains(<span class="t-n">3</span>)
+}</code></pre></div>
+<h3 id="findself-f-t--bool---t"><a class="anchor" href="#findself-f-t--bool---t"><code>find(self, f: T =&gt; Bool) -&gt; T?</code></a></h3>
+<p>The first item for which <code>f</code> is true, or <code>none</code>. It stops at the first.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { name: <span class="t-t">Text</span>, size: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> leads = [<span class="t-t">Lead</span> { name: <span class="t-s">"Nord"</span>, size: <span class="t-n">40</span> }, <span class="t-t">Lead</span> { name: <span class="t-s">"Sud"</span>, size: <span class="t-n">3</span> }]
+  <span class="t-k">say</span> leads.find(l =&gt; l.size &lt; <span class="t-n">10</span>)?.name ?? <span class="t-s">"no small lead"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"find"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>].find(x =&gt; x &gt; <span class="t-n">1</span>) == <span class="t-n">2</span>
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>].find(x =&gt; x &gt; <span class="t-n">5</span>) == <span class="t-k">none</span>
+}</code></pre></div>
+<h3 id="positionself-f-t--bool---int"><a class="anchor" href="#positionself-f-t--bool---int"><code>position(self, f: T =&gt; Bool) -&gt; Int?</code></a></h3>
+<p>Where the first item for which <code>f</code> is true stands, counting from 1, or <code>none</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(steps: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"drafted"</span>, <span class="t-s">"checked"</span>, <span class="t-s">"sent"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{steps.position(s =&gt; s == "</span>checked<span class="t-s">") ?? 0}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"position counts from 1"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"drafted"</span>, <span class="t-s">"checked"</span>, <span class="t-s">"sent"</span>].position(s =&gt; s == <span class="t-s">"checked"</span>) == <span class="t-n">2</span>
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].position(x =&gt; x &gt; <span class="t-n">5</span>) == <span class="t-k">none</span>
+}</code></pre></div>
+<hr />
+<h2 id="numbers-in-a-list"><a class="anchor" href="#numbers-in-a-list">Numbers in a list</a></h2>
+<h3 id="sumself---int"><a class="anchor" href="#sumself---int"><code>sum(self) -&gt; Int</code></a></h3>
+<p>The items of a <code>List&lt;Int&gt;</code> added up. The empty list sums to 0, and a sum too large for an <code>Int</code> stops the run, as <code>+</code> does: it is a plain <code>Int</code>, never <code>none</code>. Asked only of a list of numbers.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(cents: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">1250</span>, <span class="t-n">899</span>, <span class="t-n">40</span>]) {
+  <span class="t-k">say</span> cents.sum.to_money
+}
+
+<span class="t-k">test</span> <span class="t-s">"sum"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1250</span>, <span class="t-n">899</span>, <span class="t-n">40</span>].sum == <span class="t-n">2189</span>
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).sum == <span class="t-n">0</span>
+}</code></pre></div>
+<h3 id="minself---int"><a class="anchor" href="#minself---int"><code>min(self) -&gt; Int?</code></a></h3>
+<p>The smallest item of a <code>List&lt;Int&gt;</code>, or <code>none</code> when it is empty. Asked of any other list, it is refused: <code>.min` is asked of a list of numbers</code>. For the item that gives the least, use <a href="#min_byself-f-t--u---t"><code>min_by</code></a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(quotes: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">1200</span>, <span class="t-n">990</span>, <span class="t-n">1100</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{quotes.min ?? 0}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"min"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1200</span>, <span class="t-n">990</span>, <span class="t-n">1100</span>].min == <span class="t-n">990</span>
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).min == <span class="t-k">none</span>
+}</code></pre></div>
+<h3 id="maxself---int"><a class="anchor" href="#maxself---int"><code>max(self) -&gt; Int?</code></a></h3>
+<p>The largest item of a <code>List&lt;Int&gt;</code>, or <code>none</code> when it is empty.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(waits: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">3</span>, <span class="t-n">12</span>, <span class="t-n">7</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{waits.max ?? 0} days at most"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"max"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">3</span>, <span class="t-n">12</span>, <span class="t-n">7</span>].max == <span class="t-n">12</span>
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).max == <span class="t-k">none</span>
+}</code></pre></div>
+<h3 id="sum_byself-f-t--int---int"><a class="anchor" href="#sum_byself-f-t--int---int"><code>sum_by(self, f: T =&gt; Int) -&gt; Int</code></a></h3>
+<p>What <code>f</code> gives for each item, added up. 0 for the empty list. A sum too large stops the run.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { qty: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> lines = [<span class="t-t">Line</span> { qty: <span class="t-n">2</span>, unit_cents: <span class="t-n">150</span> }, <span class="t-t">Line</span> { qty: <span class="t-n">1</span>, unit_cents: <span class="t-n">999</span> }]
+  <span class="t-k">say</span> lines.sum_by(l =&gt; l.qty * l.unit_cents).to_money
+}
+
+<span class="t-k">test</span> <span class="t-s">"sum_by"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-t">Line</span> { qty: <span class="t-n">2</span>, unit_cents: <span class="t-n">150</span> }, <span class="t-t">Line</span> { qty: <span class="t-n">1</span>, unit_cents: <span class="t-n">999</span> }].sum_by(l =&gt; l.qty * l.unit_cents) == <span class="t-n">1299</span>
+}</code></pre></div>
+<h3 id="countself-f-t--bool---int"><a class="anchor" href="#countself-f-t--bool---int"><code>count(self, f: T =&gt; Bool) -&gt; Int</code></a></h3>
+<p>How many items <code>f</code> is true for. For all of them, use <a href="#lenself---int"><code>len</code></a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(scores: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">4</span>, <span class="t-n">9</span>, <span class="t-n">2</span>, <span class="t-n">8</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{scores.count(s =&gt; s &gt;= 8)} passed"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"count"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">4</span>, <span class="t-n">9</span>, <span class="t-n">2</span>, <span class="t-n">8</span>].count(s =&gt; s &gt;= <span class="t-n">8</span>) == <span class="t-n">2</span>
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).count(s =&gt; <span class="t-k">true</span>) == <span class="t-n">0</span>
+}</code></pre></div>
+<h3 id="max_byself-f-t--u---t"><a class="anchor" href="#max_byself-f-t--u---t"><code>max_by(self, f: T =&gt; U) -&gt; T?</code></a></h3>
+<p>The item for which <code>f</code> gives the most, or <code>none</code> for the empty list. <code>f</code> gives a number or a text (texts are compared character by character, by their Unicode order). Of several items that give the most, the first wins.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { name: <span class="t-t">Text</span>, size: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> leads = [<span class="t-t">Lead</span> { name: <span class="t-s">"Nord"</span>, size: <span class="t-n">40</span> }, <span class="t-t">Lead</span> { name: <span class="t-s">"Sud"</span>, size: <span class="t-n">3</span> }]
+  <span class="t-k">say</span> leads.max_by(l =&gt; l.size)?.name ?? <span class="t-s">"nobody"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"max_by"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"aa"</span>, <span class="t-s">"b"</span>, <span class="t-s">"ccc"</span>].max_by(t =&gt; t.len) == <span class="t-s">"ccc"</span>
+  <span class="t-k">expect</span> [<span class="t-s">"a"</span>, <span class="t-s">"b"</span>].max_by(t =&gt; <span class="t-n">1</span>) == <span class="t-s">"a"</span>
+}</code></pre></div>
+<h3 id="min_byself-f-t--u---t"><a class="anchor" href="#min_byself-f-t--u---t"><code>min_by(self, f: T =&gt; U) -&gt; T?</code></a></h3>
+<p>The item for which <code>f</code> gives the least, or <code>none</code> for the empty list. Of several, the first wins.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(offers: <span class="t-t">List</span>&lt;(<span class="t-t">Text</span>, <span class="t-t">Int</span>)&gt; = [(<span class="t-s">"Nord"</span>, <span class="t-n">1200</span>), (<span class="t-s">"Sud"</span>, <span class="t-n">990</span>)]) {
+  <span class="t-k">say</span> offers.min_by(o =&gt; o.<span class="t-n">1</span>)?.<span class="t-n">0</span> ?? <span class="t-s">"none"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"min_by"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"aa"</span>, <span class="t-s">"b"</span>, <span class="t-s">"ccc"</span>].min_by(t =&gt; t.len) == <span class="t-s">"b"</span>
+}</code></pre></div>
+<hr />
+<h2 id="all-any"><a class="anchor" href="#all-any">All, any</a></h2>
+<h3 id="allself-f-t--bool---bool"><a class="anchor" href="#allself-f-t--bool---bool"><code>all(self, f: T =&gt; Bool) -&gt; Bool</code></a></h3>
+<p>Whether <code>f</code> is true for every item. True for the empty list. It stops at the first item that fails.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"- one"</span>, <span class="t-s">"- two"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{lines.all(l =&gt; l.starts_with("</span>- <span class="t-s">"))}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"all"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"- one"</span>, <span class="t-s">"- two"</span>].all(l =&gt; l.starts_with(<span class="t-s">"- "</span>))
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).all(x =&gt; x &gt; <span class="t-n">100</span>)
+}</code></pre></div>
+<h3 id="anyself-f-t--bool---bool"><a class="anchor" href="#anyself-f-t--bool---bool"><code>any(self, f: T =&gt; Bool) -&gt; Bool</code></a></h3>
+<p>Whether <code>f</code> is true for at least one item. False for the empty list. It stops at the first item that passes.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(words: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"fine"</span>, <span class="t-s">"URGENT"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{words.any(w =&gt; w.is_upper)}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"any"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"fine"</span>, <span class="t-s">"URGENT"</span>].any(w =&gt; w.is_upper)
+  <span class="t-k">expect</span> !range(<span class="t-n">1</span>, <span class="t-n">0</span>).any(x =&gt; <span class="t-k">true</span>)
+}</code></pre></div>
+<hr />
+<h2 id="making-a-list-from-another"><a class="anchor" href="#making-a-list-from-another">Making a list from another</a></h2>
+<h3 id="mapself-f-t--u---listu"><a class="anchor" href="#mapself-f-t--u---listu"><code>map(self, f: T =&gt; U) -&gt; List&lt;U&gt;</code></a></h3>
+<p>What <code>f</code> gives for each item, in order.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"ana"</span>, <span class="t-s">"louis"</span>]) {
+  <span class="t-k">say</span> names.map(n =&gt; n.upper).join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"map"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"ana"</span>, <span class="t-s">"louis"</span>].map(n =&gt; n.upper) == [<span class="t-s">"ANA"</span>, <span class="t-s">"LOUIS"</span>]
+  <span class="t-k">expect</span> [<span class="t-s">"a"</span>, <span class="t-s">"bb"</span>].map(t =&gt; t.len) == [<span class="t-n">1</span>, <span class="t-n">2</span>]
+}</code></pre></div>
+<h3 id="filterself-f-t--bool---listt"><a class="anchor" href="#filterself-f-t--bool---listt"><code>filter(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items for which <code>f</code> is true, in order.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(sizes: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">40</span>, <span class="t-n">3</span>, <span class="t-n">12</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{sizes.filter(s =&gt; s &gt;= 10)}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"filter"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">40</span>, <span class="t-n">3</span>, <span class="t-n">12</span>].filter(s =&gt; s &gt;= <span class="t-n">10</span>) == [<span class="t-n">40</span>, <span class="t-n">12</span>]
+}</code></pre></div>
+<h3 id="filter_mapself-f-t--u---listu"><a class="anchor" href="#filter_mapself-f-t--u---listu"><code>filter_map(self, f: T =&gt; U?) -&gt; List&lt;U&gt;</code></a></h3>
+<p>What <code>f</code> gives for each item, the <code>none</code>s left out. It turns a list of texts into the numbers some of them spell, in one step.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(cells: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"12"</span>, <span class="t-s">"n/a"</span>, <span class="t-s">"7"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{cells.filter_map(c =&gt; c.to_int).sum}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"filter_map drops the nones"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"12"</span>, <span class="t-s">"n/a"</span>, <span class="t-s">"7"</span>].filter_map(c =&gt; c.to_int) == [<span class="t-n">12</span>, <span class="t-n">7</span>]
+}</code></pre></div>
+<h3 id="flat_mapself-f-t--listu---listu"><a class="anchor" href="#flat_mapself-f-t--listu---listu"><code>flat_map(self, f: T =&gt; List&lt;U&gt;) -&gt; List&lt;U&gt;</code></a></h3>
+<p>The lists <code>f</code> gives for each item, end to end.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"a b"</span>, <span class="t-s">"c"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{lines.flat_map(l =&gt; l.to_words).len} words"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"flat_map"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"a b"</span>, <span class="t-s">"c"</span>].flat_map(l =&gt; l.to_words) == [<span class="t-s">"a"</span>, <span class="t-s">"b"</span>, <span class="t-s">"c"</span>]
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].flat_map(x =&gt; [x, x]) == [<span class="t-n">1</span>, <span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">2</span>]
+}</code></pre></div>
+<h3 id="flattenself---listu"><a class="anchor" href="#flattenself---listu"><code>flatten(self) -&gt; List&lt;U&gt;</code></a></h3>
+<p>Asked of a <code>List&lt;List&lt;U&gt;&gt;</code>: its lists, end to end. <code>[[1], [2, 3]].flatten</code> is <code>[1, 2, 3]</code>. Asked of a list that does not hold lists, it is refused.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> pages = [[<span class="t-s">"a"</span>, <span class="t-s">"b"</span>], [<span class="t-s">"c"</span>]]
+  <span class="t-k">say</span> pages.flatten.join(<span class="t-s">""</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"flatten"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [[<span class="t-n">1</span>], [<span class="t-n">2</span>, <span class="t-n">3</span>]].flatten == [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>]
+}</code></pre></div>
+<h3 id="enumerateself---listint-t"><a class="anchor" href="#enumerateself---listint-t"><code>enumerate(self) -&gt; List&lt;(Int, T)&gt;</code></a></h3>
+<p>Each item with its place, from 1, as a tuple. Take it apart in a <code>for</code>: <code>for (i, item) in list.enumerate</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>]) {
+  <span class="t-k">for</span> (i, name) <span class="t-k">in</span> names.enumerate {
+    <span class="t-k">say</span> <span class="t-s">"{i}. {name}"</span>
+  }
+}
+
+<span class="t-k">test</span> <span class="t-s">"enumerate counts from 1"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>].enumerate == [(<span class="t-n">1</span>, <span class="t-s">"Ana"</span>), (<span class="t-n">2</span>, <span class="t-s">"Louis"</span>)]
+}</code></pre></div>
+<h3 id="zipself-other-listu---listt-u"><a class="anchor" href="#zipself-other-listu---listt-u"><code>zip(self, other: List&lt;U&gt;) -&gt; List&lt;(T, U)&gt;</code></a></h3>
+<p>The two lists side by side, as pairs, as far as the shorter goes.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>], scores: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">9</span>, <span class="t-n">7</span>, <span class="t-n">5</span>]) {
+  <span class="t-k">say</span> names.zip(scores).map((n, s) =&gt; <span class="t-s">"{n}={s}"</span>).join(<span class="t-s">" "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"zip stops at the shorter"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>].zip([<span class="t-s">"a"</span>, <span class="t-s">"b"</span>]) == [(<span class="t-n">1</span>, <span class="t-s">"a"</span>), (<span class="t-n">2</span>, <span class="t-s">"b"</span>)]
+}</code></pre></div>
+<hr />
+<h2 id="order"><a class="anchor" href="#order">Order</a></h2>
+<h3 id="sortself---listt"><a class="anchor" href="#sortself---listt"><code>sort(self) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items in order: numbers from the smallest, texts by the Unicode order of their characters, so capitals come before small letters and <code>"é"</code> after <code>"z"</code>. A list of anything else (records, lists, <code>Bool</code>s) has no order of its own, and <code>.sort</code> of it is refused (<code>`.sort` puts numbers or texts in order, and this is a list of Bool: say by what with `.sort_by(x =&gt; ...)`</code>): sort those with <a href="#sort_byself-f-t--u---listt"><code>sort_by</code></a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"louis"</span>, <span class="t-s">"Ana"</span>, <span class="t-s">"mia"</span>]) {
+  <span class="t-k">say</span> names.sort.join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"sort"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">3</span>, <span class="t-n">1</span>, <span class="t-n">2</span>].sort == [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>]
+  <span class="t-k">expect</span> [<span class="t-s">"b"</span>, <span class="t-s">"B"</span>, <span class="t-s">"a"</span>].sort == [<span class="t-s">"B"</span>, <span class="t-s">"a"</span>, <span class="t-s">"b"</span>]
+  <span class="t-k">expect</span> [<span class="t-s">"louis"</span>, <span class="t-s">"Ana"</span>, <span class="t-s">"mia"</span>].map(n =&gt; n.lower).sort == [<span class="t-s">"ana"</span>, <span class="t-s">"louis"</span>, <span class="t-s">"mia"</span>]
+}</code></pre></div>
+<h3 id="sort_byself-f-t--u---listt"><a class="anchor" href="#sort_byself-f-t--u---listt"><code>sort_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items in the order of what <code>f</code> gives for each: a number (smallest first) or a text. Items that give the same keep their order. For the largest first, give the opposite number (<code>l =&gt; -l.size</code>) or <a href="#reverseself---listt"><code>reverse</code></a> the result.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { name: <span class="t-t">Text</span>, size: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> leads = [<span class="t-t">Lead</span> { name: <span class="t-s">"Sud"</span>, size: <span class="t-n">3</span> }, <span class="t-t">Lead</span> { name: <span class="t-s">"Nord"</span>, size: <span class="t-n">40</span> }]
+  <span class="t-k">say</span> leads.sort_by(l =&gt; -l.size).map(l =&gt; l.name).join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"sort_by"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"aa"</span>, <span class="t-s">"b"</span>, <span class="t-s">"ccc"</span>].sort_by(t =&gt; t.len) == [<span class="t-s">"b"</span>, <span class="t-s">"aa"</span>, <span class="t-s">"ccc"</span>]
+  <span class="t-k">expect</span> [<span class="t-s">"bb"</span>, <span class="t-s">"a"</span>, <span class="t-s">"cc"</span>].sort_by(t =&gt; t.len) == [<span class="t-s">"a"</span>, <span class="t-s">"bb"</span>, <span class="t-s">"cc"</span>]
+}</code></pre></div>
+<h3 id="reverseself---listt"><a class="anchor" href="#reverseself---listt"><code>reverse(self) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items in the opposite order.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(steps: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"drafted"</span>, <span class="t-s">"checked"</span>, <span class="t-s">"sent"</span>]) {
+  <span class="t-k">say</span> steps.reverse.join(<span class="t-s">" &lt; "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"reverse"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">3</span>, <span class="t-n">1</span>, <span class="t-n">2</span>].reverse == [<span class="t-n">2</span>, <span class="t-n">1</span>, <span class="t-n">3</span>]
+}</code></pre></div>
+<h3 id="uniqueself---listt"><a class="anchor" href="#uniqueself---listt"><code>unique(self) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items without repeats, each kept where it first appears.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(tags: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"bug"</span>, <span class="t-s">"vip"</span>, <span class="t-s">"bug"</span>]) {
+  <span class="t-k">say</span> tags.unique.join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"unique keeps the first"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">1</span>].unique == [<span class="t-n">1</span>, <span class="t-n">2</span>]
+}</code></pre></div>
+<h3 id="unique_byself-f-t--u---listt"><a class="anchor" href="#unique_byself-f-t--u---listt"><code>unique_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items without those for which <code>f</code> gives what it gave for an item before; each first one is kept.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(emails: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"Ana@Nord.example"</span>, <span class="t-s">"ana@nord.example"</span>, <span class="t-s">"mia@sud.example"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{emails.unique_by(e =&gt; e.lower).len} people"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"unique_by"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"Ana@x.io"</span>, <span class="t-s">"ana@x.io"</span>, <span class="t-s">"mia@x.io"</span>].unique_by(e =&gt; e.lower) == [<span class="t-s">"Ana@x.io"</span>, <span class="t-s">"mia@x.io"</span>]
+}</code></pre></div>
+<hr />
+<h2 id="parts-of-a-list"><a class="anchor" href="#parts-of-a-list">Parts of a list</a></h2>
+<h3 id="takeself-n-int---listt"><a class="anchor" href="#takeself-n-int---listt"><code>take(self, n: Int) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The first <code>n</code> items; the whole list when it has fewer; none for <code>n</code> of 0 or below. It never stops the run.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(results: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"a"</span>, <span class="t-s">"b"</span>, <span class="t-s">"c"</span>, <span class="t-s">"d"</span>]) {
+  <span class="t-k">say</span> results.take(<span class="t-n">3</span>).join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"take"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">4</span>].take(<span class="t-n">2</span>) == [<span class="t-n">1</span>, <span class="t-n">2</span>]
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].take(<span class="t-n">9</span>) == [<span class="t-n">1</span>, <span class="t-n">2</span>]
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].take(-<span class="t-n">1</span>) == []
+}</code></pre></div>
+<h3 id="skipself-n-int---listt"><a class="anchor" href="#skipself-n-int---listt"><code>skip(self, n: Int) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items after the first <code>n</code>; the empty list when it has <code>n</code> or fewer; the whole list for <code>n</code> of 0 or below.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(rows: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"header"</span>, <span class="t-s">"a"</span>, <span class="t-s">"b"</span>]) {
+  <span class="t-k">say</span> rows.<span class="t-k">skip</span>(<span class="t-n">1</span>).join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"skip"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">4</span>].<span class="t-k">skip</span>(<span class="t-n">3</span>) == [<span class="t-n">4</span>]
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].<span class="t-k">skip</span>(<span class="t-n">5</span>) == []
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].<span class="t-k">skip</span>(-<span class="t-n">1</span>) == [<span class="t-n">1</span>, <span class="t-n">2</span>]
+}</code></pre></div>
+<h3 id="take_whileself-f-t--bool---listt"><a class="anchor" href="#take_whileself-f-t--bool---listt"><code>take_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items from the start, as long as <code>f</code> is true for them; it stops at the first for which it is false.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"# title"</span>, <span class="t-s">"# more"</span>, <span class="t-s">"body"</span>, <span class="t-s">"# late"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{lines.take_while(l =&gt; l.starts_with("</span>#<span class="t-s">")).len}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"take_while"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">1</span>].take_while(x =&gt; x &lt; <span class="t-n">3</span>) == [<span class="t-n">1</span>, <span class="t-n">2</span>]
+}</code></pre></div>
+<h3 id="skip_whileself-f-t--bool---listt"><a class="anchor" href="#skip_whileself-f-t--bool---listt"><code>skip_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items from the first for which <code>f</code> is false, to the end.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">""</span>, <span class="t-s">""</span>, <span class="t-s">"Dear Ana,"</span>, <span class="t-s">""</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{lines.skip_while(l =&gt; l.is_blank).len}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"skip_while"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">1</span>].skip_while(x =&gt; x &lt; <span class="t-n">3</span>) == [<span class="t-n">3</span>, <span class="t-n">1</span>]
+}</code></pre></div>
+<h3 id="chunksself-n-int---listlistt"><a class="anchor" href="#chunksself-n-int---listlistt"><code>chunks(self, n: Int) -&gt; List&lt;List&lt;T&gt;&gt;</code></a></h3>
+<p>The list cut into lists of <code>n</code> items; the last may hold fewer. <code>n</code> below 1 stops the run.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(ids: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">4</span>, <span class="t-n">5</span>]) {
+  <span class="t-k">for</span> batch <span class="t-k">in</span> ids.chunks(<span class="t-n">2</span>) {
+    <span class="t-k">say</span> <span class="t-s">"{batch}"</span>
+  }
+}
+
+<span class="t-k">test</span> <span class="t-s">"chunks"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">4</span>, <span class="t-n">5</span>].chunks(<span class="t-n">2</span>) == [[<span class="t-n">1</span>, <span class="t-n">2</span>], [<span class="t-n">3</span>, <span class="t-n">4</span>], [<span class="t-n">5</span>]]
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].chunks(<span class="t-n">5</span>) == [[<span class="t-n">1</span>, <span class="t-n">2</span>]]
+}</code></pre></div>
+<h3 id="partitionself-f-t--bool---listt-listt"><a class="anchor" href="#partitionself-f-t--bool---listt-listt"><code>partition(self, f: T =&gt; Bool) -&gt; (List&lt;T&gt;, List&lt;T&gt;)</code></a></h3>
+<p>Two lists: the items for which <code>f</code> is true, and the others, each in order. Take the tuple apart with <code>let (kept, left) = …</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(sizes: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">40</span>, <span class="t-n">3</span>, <span class="t-n">12</span>, <span class="t-n">1</span>]) {
+  <span class="t-k">let</span> (big, small) = sizes.partition(s =&gt; s &gt;= <span class="t-n">10</span>)
+  <span class="t-k">say</span> <span class="t-s">"{big.len} big, {small.len} small"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"partition"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>, <span class="t-n">4</span>].partition(x =&gt; x % <span class="t-n">2</span> == <span class="t-n">0</span>) == ([<span class="t-n">2</span>, <span class="t-n">4</span>], [<span class="t-n">1</span>, <span class="t-n">3</span>])
+}</code></pre></div>
+<h3 id="group_byself-f-t--k---listk-listt"><a class="anchor" href="#group_byself-f-t--k---listk-listt"><code>group_by(self, f: T =&gt; K) -&gt; List&lt;(K, List&lt;T&gt;)&gt;</code></a></h3>
+<p>The items grouped by what <code>f</code> gives: one pair for each key, with the items that gave it, in the order the keys first appear. This is Leash's way of building what other languages hold in a map; see <a href="map.html">Map</a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Ticket</span> { id: <span class="t-t">Text</span>, kind: <span class="t-t">Text</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> tickets = [
+    <span class="t-t">Ticket</span> { id: <span class="t-s">"1"</span>, kind: <span class="t-s">"bug"</span> }
+    <span class="t-t">Ticket</span> { id: <span class="t-s">"2"</span>, kind: <span class="t-s">"billing"</span> }
+    <span class="t-t">Ticket</span> { id: <span class="t-s">"3"</span>, kind: <span class="t-s">"bug"</span> }
+  ]
+  <span class="t-k">for</span> (kind, group) <span class="t-k">in</span> tickets.group_by(t =&gt; t.kind) {
+    <span class="t-k">say</span> <span class="t-s">"{kind}: {group.len}"</span>
+  }
+}
+
+<span class="t-k">test</span> <span class="t-s">"group_by keeps the order keys come in"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"ab"</span>, <span class="t-s">"ac"</span>, <span class="t-s">"b"</span>].group_by(t =&gt; t.len) == [(<span class="t-n">2</span>, [<span class="t-s">"ab"</span>, <span class="t-s">"ac"</span>]), (<span class="t-n">1</span>, [<span class="t-s">"b"</span>])]
+}</code></pre></div>
+<hr />
+<h2 id="writing-a-list"><a class="anchor" href="#writing-a-list">Writing a list</a></h2>
+<h3 id="joinself-sep-text---text"><a class="anchor" href="#joinself-sep-text---text"><code>join(self, sep: Text) -&gt; Text</code></a></h3>
+<p>The items written as text, <code>sep</code> between each. Numbers and other values are written as <code>"{x}"</code> would write them. The empty list gives <code>""</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>, <span class="t-s">"Mia"</span>]) {
+  <span class="t-k">say</span> names.join(<span class="t-s">", "</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"join"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"Ana"</span>, <span class="t-s">"Louis"</span>, <span class="t-s">"Mia"</span>].join(<span class="t-s">", "</span>) == <span class="t-s">"Ana, Louis, Mia"</span>
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>, <span class="t-n">3</span>].join(<span class="t-s">"-"</span>) == <span class="t-s">"1-2-3"</span>
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).join(<span class="t-s">", "</span>) == <span class="t-s">""</span>
+}</code></pre></div>
+<p>A list written into a text with braces is written as JSON: <code>"{[1, 2]}"</code> is <code>"[1,2]"</code>. Use <code>join</code> to write it for a person.</p>
+<h3 id="to_textself---text"><a class="anchor" href="#to_textself---text"><code>to_text(self) -&gt; Text</code></a></h3>
+<p>The list as <code>"{list}"</code> writes it: JSON on one line.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(ids: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">1</span>, <span class="t-n">2</span>]) {
+  <span class="t-k">say</span> ids.to_text
+}
+
+<span class="t-k">test</span> <span class="t-s">"to_text"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].to_text == <span class="t-s">"[1,2]"</span>
+  <span class="t-k">expect</span> [<span class="t-s">"a"</span>].to_text == <span class="t-s">"[\"a\"]"</span>
+}</code></pre></div>
+<h3 id="to_jsonself---text"><a class="anchor" href="#to_jsonself---text"><code>to_json(self) -&gt; Text</code></a></h3>
+<p>The list as JSON, laid out over several lines with an indent, as the built-in <a href="functions.html#jsonvalue-t---text"><code>json</code></a> writes it.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(ids: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = []) {
+  <span class="t-k">say</span> ids.to_json
+}
+
+<span class="t-k">test</span> <span class="t-s">"to_json"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> range(<span class="t-n">1</span>, <span class="t-n">0</span>).to_json == <span class="t-s">"[]"</span>
+  <span class="t-k">expect</span> [<span class="t-n">1</span>].to_json.contains(<span class="t-s">"1"</span>)
+}</code></pre></div>
+<hr />
+<h2 id="methods-every-value-has"><a class="anchor" href="#methods-every-value-has">Methods every value has</a></h2>
+<p>A list also has <code>or</code> and <code>vouch</code>, described in <a href="index.html#methods-on-every-value">the standard library's index</a>. <code>.or(other)</code> on a list stands in for <code>none</code> and for the empty list, as <code>.exists</code> says neither is there: <code>range(1, 0).or([1])</code> is <code>[1]</code>.</p>
+<h2 id="see-also"><a class="anchor" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../book/ch03-05-control-flow.html">Control flow</a> for <code>for</code>, <code>for … parallel</code> and loops that <code>yield</code> a list.</li>
+<li><a href="map.html">Map</a> for looking items up by a key.</li>
+<li><a href="../book/appendix-01-reference.html#methods-on-lists">Reference: Methods on lists</a>.</li>
+</ul>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="bool.html" rel="prev"><small>Previous</small><b>Bool</b></a><a class="next" href="map.html" rel="next"><small>Next</small><b>Keys and values</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#making-a-list">Making a list</a></li><li class="l2"><a href="#lambdas">Lambdas</a></li><li class="l2"><a href="#how-methods-are-written">How methods are written</a></li><li class="l2"><a href="#size">Size</a></li><li class="l3"><a href="#lenself---int">len(self) -&gt; Int</a></li><li class="l3"><a href="#is_emptyself---bool">is_empty(self) -&gt; Bool</a></li><li class="l3"><a href="#existsself---bool">exists(self) -&gt; Bool</a></li><li class="l2"><a href="#reading-items">Reading items</a></li><li class="l3"><a href="#firstself---t">first(self) -&gt; T?</a></li><li class="l3"><a href="#lastself---t">last(self) -&gt; T?</a></li><li class="l3"><a href="#atself-n-int---t">at(self, n: Int) -&gt; T</a></li><li class="l3"><a href="#containsself-item-t---bool">contains(self, item: T) -&gt; Bool</a></li><li class="l3"><a href="#findself-f-t--bool---t">find(self, f: T =&gt; Bool) -&gt; T?</a></li><li class="l3"><a href="#positionself-f-t--bool---int">position(self, f: T =&gt; Bool) -&gt; Int?</a></li><li class="l2"><a href="#numbers-in-a-list">Numbers in a list</a></li><li class="l3"><a href="#sumself---int">sum(self) -&gt; Int</a></li><li class="l3"><a href="#minself---int">min(self) -&gt; Int?</a></li><li class="l3"><a href="#maxself---int">max(self) -&gt; Int?</a></li><li class="l3"><a href="#sum_byself-f-t--int---int">sum_by(self, f: T =&gt; Int) -&gt; Int</a></li><li class="l3"><a href="#countself-f-t--bool---int">count(self, f: T =&gt; Bool) -&gt; Int</a></li><li class="l3"><a href="#max_byself-f-t--u---t">max_by(self, f: T =&gt; U) -&gt; T?</a></li><li class="l3"><a href="#min_byself-f-t--u---t">min_by(self, f: T =&gt; U) -&gt; T?</a></li><li class="l2"><a href="#all-any">All, any</a></li><li class="l3"><a href="#allself-f-t--bool---bool">all(self, f: T =&gt; Bool) -&gt; Bool</a></li><li class="l3"><a href="#anyself-f-t--bool---bool">any(self, f: T =&gt; Bool) -&gt; Bool</a></li><li class="l2"><a href="#making-a-list-from-another">Making a list from another</a></li><li class="l3"><a href="#mapself-f-t--u---listu">map(self, f: T =&gt; U) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#filterself-f-t--bool---listt">filter(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#filter_mapself-f-t--u---listu">filter_map(self, f: T =&gt; U?) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#flat_mapself-f-t--listu---listu">flat_map(self, f: T =&gt; List&lt;U&gt;) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#flattenself---listu">flatten(self) -&gt; List&lt;U&gt;</a></li><li class="l3"><a href="#enumerateself---listint-t">enumerate(self) -&gt; List&lt;(Int, T)&gt;</a></li><li class="l3"><a href="#zipself-other-listu---listt-u">zip(self, other: List&lt;U&gt;) -&gt; List&lt;(T, U)&gt;</a></li><li class="l2"><a href="#order">Order</a></li><li class="l3"><a href="#sortself---listt">sort(self) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#sort_byself-f-t--u---listt">sort_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#reverseself---listt">reverse(self) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#uniqueself---listt">unique(self) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#unique_byself-f-t--u---listt">unique_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</a></li><li class="l2"><a href="#parts-of-a-list">Parts of a list</a></li><li class="l3"><a href="#takeself-n-int---listt">take(self, n: Int) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#skipself-n-int---listt">skip(self, n: Int) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#take_whileself-f-t--bool---listt">take_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#skip_whileself-f-t--bool---listt">skip_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</a></li><li class="l3"><a href="#chunksself-n-int---listlistt">chunks(self, n: Int) -&gt; List&lt;List&lt;T&gt;&gt;</a></li><li class="l3"><a href="#partitionself-f-t--bool---listt-listt">partition(self, f: T =&gt; Bool) -&gt; (List&lt;T&gt;, List&lt;T&gt;)</a></li><li class="l3"><a href="#group_byself-f-t--k---listk-listt">group_by(self, f: T =&gt; K) -&gt; List&lt;(K, List&lt;T&gt;)&gt;</a></li><li class="l2"><a href="#writing-a-list">Writing a list</a></li><li class="l3"><a href="#joinself-sep-text---text">join(self, sep: Text) -&gt; Text</a></li><li class="l3"><a href="#to_textself---text">to_text(self) -&gt; Text</a></li><li class="l3"><a href="#to_jsonself---text">to_json(self) -&gt; Text</a></li><li class="l2"><a href="#methods-every-value-has">Methods every value has</a></li><li class="l2"><a href="#see-also">See also</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># List
+
+`List<T>` holds any number of values of one type `T`, in order. It is what
+a workflow goes through with `for`, what a tool hands back when it finds
+several things, what a task hands in when it is asked for several, and what a
+`for` loop gives when each round `yield`s a value. Its methods are the way a
+program works on many values at once without a loop: keep some, change each,
+count, add up, sort, group.
+
+Lists count from **1**: the first item is `.at(1)`, `enumerate` numbers the
+items 1, 2, 3, and `position` and `find` say where something stands in the
+same way. This is how a person counts, and how a model counts in its answers.
+
+## Making a list
+
+A list is written between square brackets, its items separated by commas
+(or by line breaks). Its type is written `List<T>`: `List<Text>`,
+`List<Int>`, `List<Lead>`, `List<(Text, Int)>`. The empty list is `[]`; where
+nothing says what it holds, give the type (`let tags: List<Text> = []`).
+`+` puts two lists of the same type end to end.
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let names = ["Ana", "Louis"]
+  let more = names + ["Mia"]
+  let none_yet: List<Text> = []
+  let leads = [
+    Lead { name: "Nord", size: 40 }
+    Lead { name: "Sud", size: 3 }
+  ]
+  say "{more.len} {none_yet.len} {leads.len}"
+}
+
+test "lists are written in brackets" {
+  run main()
+  expect ["Ana", "Louis"] + ["Mia"] == ["Ana", "Louis", "Mia"]
+  expect [1, 2] != [2, 1]
+  expect range(1, 3) == [1, 2, 3]
+}
+```
+
+Two lists are equal when they hold equal items in the same order. A list of
+numbers from one to another is made by [`range`](functions.md#rangefrom-int-to-int---listint).
+A list is never changed in place: every method gives a new one.
+
+## Lambdas
+
+Many methods take a **lambda**: a small function written in the call,
+`x => <expression>`. It is worked out once for each item, with the item
+named `x` (any name will do). `(a, b) => …` takes apart a list of tuples.
+The body may be a block: its `let`s, then the value on its last line.
+
+```leash
+type Line { qty: Int, unit_cents: Int }
+
+main {
+  let lines = [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }]
+  let totals = lines.map(l => {
+    let cents = l.qty * l.unit_cents
+    cents.to_money
+  })
+  let shown = [("Nord", 40), ("Sud", 3)].map((name, size) => "{name}: {size}")
+  say "{totals.join(", ")} / {shown.join(", ")}"
+}
+
+test "a lambda is worked out for each item" {
+  run main()
+  expect [1, 2, 3].map(x => x * 10) == [10, 20, 30]
+  expect [("Nord", 40)].map((name, size) => "{name}: {size}") == ["Nord: 40"]
+}
+```
+
+A lambda is written only as the argument of one of the list methods below; a
+program's own `fn` and methods do not take lambdas. See
+[Functions](../ch03-03-functions.md) and the
+[Reference](../appendix-01-reference.md#lambdas).
+
+## How methods are written
+
+A method is written after the list: `leads.len`, `leads.filter(l => l.size > 10)`.
+One that takes nothing is written with empty brackets or without:
+`list.len` and `list.len()` are the same. Methods
+chain from left to right. In the headings, `self` is the list, `T` the type
+of its items, and `f: T => U` a lambda that takes an item and gives a `U`.
+
+---
+
+## Size
+
+### `len(self) -> Int`
+
+How many items the list holds. `[].len` is 0.
+
+```leash
+main(tags: List<Text> = ["billing", "urgent"]) {
+  say "{tags.len} tags"
+}
+
+test "len" {
+  run main()
+  expect ["billing", "urgent"].len == 2
+  expect [[1, 2]].len == 1
+}
+```
+
+### `is_empty(self) -> Bool`
+
+Whether the list holds no item.
+
+```leash
+main(found: List<Text> = []) {
+  let shown = if found.is_empty { "nothing found" } else { found.join(", ") }
+  say shown
+}
+
+test "is_empty" {
+  run main()
+  expect [1].is_empty == false
+  expect range(1, 0).is_empty
+}
+```
+
+### `exists(self) -> Bool`
+
+On a list, whether it holds at least one item: the opposite of `is_empty`.
+See [Methods on every value](index.md#methods-on-every-value).
+
+```leash
+main(found: List<Int> = [3]) {
+  say "{found.exists}"
+}
+
+test "exists on a list" {
+  run main()
+  expect [3].exists
+  expect !range(1, 0).exists
+}
+```
+
+---
+
+## Reading items
+
+### `first(self) -> T?`
+
+The first item, or `none` when the list is empty: a `T?`, so the compiler
+holds it like any value that may be none. Follow it with `??` to say what
+stands for none (`names.first ?? "nobody"`), read it with `?.`
+(`names.first?.len`), or ask `names.first != none` first. `names.first.len`
+is refused.
+
+```leash
+main(queue: List<Text> = []) {
+  say queue.first ?? "nobody waiting"
+}
+
+test "first, or what stands for none" {
+  run main()
+  expect ["Ana", "Louis"].first == "Ana"
+  expect (range(1, 0).first ?? 0) == 0
+}
+```
+
+### `last(self) -> T?`
+
+The last item, or `none` when the list is empty: a `T?`, as
+[`first`](#firstself---t) is.
+
+```leash
+main(steps: List<Text> = ["drafted", "checked", "sent"]) {
+  say steps.last ?? "not started"
+}
+
+test "last" {
+  run main()
+  expect ["drafted", "checked", "sent"].last == "sent"
+  expect (range(1, 0).last ?? -1) == -1
+}
+```
+
+### `at(self, n: Int) -> T`
+
+The item at place `n`, counting from 1: a `T`, never none. A place below 1 or
+past the end stops the run: ``.at(3)`: the list has 2 item(s), numbered from 1``. Check
+`n <= list.len` first when it may be out of range, or use
+[`take`](#takeself-n-int---listt) and [`skip`](#skipself-n-int---listt), which
+never stop.
+
+```leash
+main(podium: List<Text> = ["Ana", "Louis", "Mia"]) {
+  say "second: {podium.at(2)}"
+}
+
+test "at counts from 1" {
+  run main()
+  expect ["Ana", "Louis", "Mia"].at(1) == "Ana"
+  expect ["Ana", "Louis", "Mia"].at(3) == "Mia"
+}
+```
+
+### `contains(self, item: T) -> Bool`
+
+Whether an item equal to `item` is in the list. Records and lists are equal
+when all they hold is.
+
+```leash
+type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  let mine: List<Kind> = ["bug", "question"]
+  say "{mine.contains(kind)}"
+}
+
+test "contains" {
+  run main()
+  expect ["bug", "question"].contains("bug")
+  expect ![1, 2].contains(3)
+}
+```
+
+### `find(self, f: T => Bool) -> T?`
+
+The first item for which `f` is true, or `none`. It stops at the first.
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Nord", size: 40 }, Lead { name: "Sud", size: 3 }]
+  say leads.find(l => l.size < 10)?.name ?? "no small lead"
+}
+
+test "find" {
+  run main()
+  expect [1, 2, 3].find(x => x > 1) == 2
+  expect [1, 2, 3].find(x => x > 5) == none
+}
+```
+
+### `position(self, f: T => Bool) -> Int?`
+
+Where the first item for which `f` is true stands, counting from 1, or
+`none`.
+
+```leash
+main(steps: List<Text> = ["drafted", "checked", "sent"]) {
+  say "{steps.position(s => s == "checked") ?? 0}"
+}
+
+test "position counts from 1" {
+  run main()
+  expect ["drafted", "checked", "sent"].position(s => s == "checked") == 2
+  expect [1, 2].position(x => x > 5) == none
+}
+```
+
+---
+
+## Numbers in a list
+
+### `sum(self) -> Int`
+
+The items of a `List<Int>` added up. The empty list sums to 0, and a sum too
+large for an `Int` stops the run, as `+` does: it is a plain `Int`, never
+`none`. Asked only of a list of numbers.
+
+```leash
+main(cents: List<Int> = [1250, 899, 40]) {
+  say cents.sum.to_money
+}
+
+test "sum" {
+  run main()
+  expect [1250, 899, 40].sum == 2189
+  expect range(1, 0).sum == 0
+}
+```
+
+### `min(self) -> Int?`
+
+The smallest item of a `List<Int>`, or `none` when it is empty. Asked of
+any other list, it is refused: ``.min` is asked of a list of numbers``. For
+the item that gives the least, use [`min_by`](#min_byself-f-t--u---t).
+
+```leash
+main(quotes: List<Int> = [1200, 990, 1100]) {
+  say "{quotes.min ?? 0}"
+}
+
+test "min" {
+  run main()
+  expect [1200, 990, 1100].min == 990
+  expect range(1, 0).min == none
+}
+```
+
+### `max(self) -> Int?`
+
+The largest item of a `List<Int>`, or `none` when it is empty.
+
+```leash
+main(waits: List<Int> = [3, 12, 7]) {
+  say "{waits.max ?? 0} days at most"
+}
+
+test "max" {
+  run main()
+  expect [3, 12, 7].max == 12
+  expect range(1, 0).max == none
+}
+```
+
+### `sum_by(self, f: T => Int) -> Int`
+
+What `f` gives for each item, added up. 0 for the empty list. A sum too large
+stops the run.
+
+```leash
+type Line { qty: Int, unit_cents: Int }
+
+main {
+  let lines = [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }]
+  say lines.sum_by(l => l.qty * l.unit_cents).to_money
+}
+
+test "sum_by" {
+  run main()
+  expect [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }].sum_by(l => l.qty * l.unit_cents) == 1299
+}
+```
+
+### `count(self, f: T => Bool) -> Int`
+
+How many items `f` is true for. For all of them, use
+[`len`](#lenself---int).
+
+```leash
+main(scores: List<Int> = [4, 9, 2, 8]) {
+  say "{scores.count(s => s >= 8)} passed"
+}
+
+test "count" {
+  run main()
+  expect [4, 9, 2, 8].count(s => s >= 8) == 2
+  expect range(1, 0).count(s => true) == 0
+}
+```
+
+### `max_by(self, f: T => U) -> T?`
+
+The item for which `f` gives the most, or `none` for the empty list. `f`
+gives a number or a text (texts are compared character by character, by
+their Unicode order). Of several items that give the most, the first wins.
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Nord", size: 40 }, Lead { name: "Sud", size: 3 }]
+  say leads.max_by(l => l.size)?.name ?? "nobody"
+}
+
+test "max_by" {
+  run main()
+  expect ["aa", "b", "ccc"].max_by(t => t.len) == "ccc"
+  expect ["a", "b"].max_by(t => 1) == "a"
+}
+```
+
+### `min_by(self, f: T => U) -> T?`
+
+The item for which `f` gives the least, or `none` for the empty list. Of
+several, the first wins.
+
+```leash
+main(offers: List<(Text, Int)> = [("Nord", 1200), ("Sud", 990)]) {
+  say offers.min_by(o => o.1)?.0 ?? "none"
+}
+
+test "min_by" {
+  run main()
+  expect ["aa", "b", "ccc"].min_by(t => t.len) == "b"
+}
+```
+
+---
+
+## All, any
+
+### `all(self, f: T => Bool) -> Bool`
+
+Whether `f` is true for every item. True for the empty list. It stops at the
+first item that fails.
+
+```leash
+main(lines: List<Text> = ["- one", "- two"]) {
+  say "{lines.all(l => l.starts_with("- "))}"
+}
+
+test "all" {
+  run main()
+  expect ["- one", "- two"].all(l => l.starts_with("- "))
+  expect range(1, 0).all(x => x > 100)
+}
+```
+
+### `any(self, f: T => Bool) -> Bool`
+
+Whether `f` is true for at least one item. False for the empty list. It stops
+at the first item that passes.
+
+```leash
+main(words: List<Text> = ["fine", "URGENT"]) {
+  say "{words.any(w => w.is_upper)}"
+}
+
+test "any" {
+  run main()
+  expect ["fine", "URGENT"].any(w => w.is_upper)
+  expect !range(1, 0).any(x => true)
+}
+```
+
+---
+
+## Making a list from another
+
+### `map(self, f: T => U) -> List<U>`
+
+What `f` gives for each item, in order.
+
+```leash
+main(names: List<Text> = ["ana", "louis"]) {
+  say names.map(n => n.upper).join(", ")
+}
+
+test "map" {
+  run main()
+  expect ["ana", "louis"].map(n => n.upper) == ["ANA", "LOUIS"]
+  expect ["a", "bb"].map(t => t.len) == [1, 2]
+}
+```
+
+### `filter(self, f: T => Bool) -> List<T>`
+
+The items for which `f` is true, in order.
+
+```leash
+main(sizes: List<Int> = [40, 3, 12]) {
+  say "{sizes.filter(s => s >= 10)}"
+}
+
+test "filter" {
+  run main()
+  expect [40, 3, 12].filter(s => s >= 10) == [40, 12]
+}
+```
+
+### `filter_map(self, f: T => U?) -> List<U>`
+
+What `f` gives for each item, the `none`s left out. It turns a list of texts
+into the numbers some of them spell, in one step.
+
+```leash
+main(cells: List<Text> = ["12", "n/a", "7"]) {
+  say "{cells.filter_map(c => c.to_int).sum}"
+}
+
+test "filter_map drops the nones" {
+  run main()
+  expect ["12", "n/a", "7"].filter_map(c => c.to_int) == [12, 7]
+}
+```
+
+### `flat_map(self, f: T => List<U>) -> List<U>`
+
+The lists `f` gives for each item, end to end.
+
+```leash
+main(lines: List<Text> = ["a b", "c"]) {
+  say "{lines.flat_map(l => l.to_words).len} words"
+}
+
+test "flat_map" {
+  run main()
+  expect ["a b", "c"].flat_map(l => l.to_words) == ["a", "b", "c"]
+  expect [1, 2].flat_map(x => [x, x]) == [1, 1, 2, 2]
+}
+```
+
+### `flatten(self) -> List<U>`
+
+Asked of a `List<List<U>>`: its lists, end to end. `[[1], [2, 3]].flatten` is
+`[1, 2, 3]`. Asked of a list that does not hold lists, it is refused.
+
+```leash
+main {
+  let pages = [["a", "b"], ["c"]]
+  say pages.flatten.join("")
+}
+
+test "flatten" {
+  run main()
+  expect [[1], [2, 3]].flatten == [1, 2, 3]
+}
+```
+
+### `enumerate(self) -> List<(Int, T)>`
+
+Each item with its place, from 1, as a tuple. Take it apart in a `for`:
+`for (i, item) in list.enumerate`.
+
+```leash
+main(names: List<Text> = ["Ana", "Louis"]) {
+  for (i, name) in names.enumerate {
+    say "{i}. {name}"
+  }
+}
+
+test "enumerate counts from 1" {
+  run main()
+  expect ["Ana", "Louis"].enumerate == [(1, "Ana"), (2, "Louis")]
+}
+```
+
+### `zip(self, other: List<U>) -> List<(T, U)>`
+
+The two lists side by side, as pairs, as far as the shorter goes.
+
+```leash
+main(names: List<Text> = ["Ana", "Louis"], scores: List<Int> = [9, 7, 5]) {
+  say names.zip(scores).map((n, s) => "{n}={s}").join(" ")
+}
+
+test "zip stops at the shorter" {
+  run main()
+  expect [1, 2, 3].zip(["a", "b"]) == [(1, "a"), (2, "b")]
+}
+```
+
+---
+
+## Order
+
+### `sort(self) -> List<T>`
+
+The items in order: numbers from the smallest, texts by the Unicode order of
+their characters, so capitals come before small letters and `"é"` after
+`"z"`. A list of anything else (records, lists, `Bool`s) has no order of its
+own, and `.sort` of it is refused (`` `.sort` puts numbers or texts in
+order, and this is a list of Bool: say by what with `.sort_by(x => ...)` ``):
+sort those with [`sort_by`](#sort_byself-f-t--u---listt).
+
+```leash
+main(names: List<Text> = ["louis", "Ana", "mia"]) {
+  say names.sort.join(", ")
+}
+
+test "sort" {
+  run main()
+  expect [3, 1, 2].sort == [1, 2, 3]
+  expect ["b", "B", "a"].sort == ["B", "a", "b"]
+  expect ["louis", "Ana", "mia"].map(n => n.lower).sort == ["ana", "louis", "mia"]
+}
+```
+
+### `sort_by(self, f: T => U) -> List<T>`
+
+The items in the order of what `f` gives for each: a number (smallest first)
+or a text. Items that give the same keep their order. For the largest first,
+give the opposite number (`l => -l.size`) or [`reverse`](#reverseself---listt)
+the result.
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Sud", size: 3 }, Lead { name: "Nord", size: 40 }]
+  say leads.sort_by(l => -l.size).map(l => l.name).join(", ")
+}
+
+test "sort_by" {
+  run main()
+  expect ["aa", "b", "ccc"].sort_by(t => t.len) == ["b", "aa", "ccc"]
+  expect ["bb", "a", "cc"].sort_by(t => t.len) == ["a", "bb", "cc"]
+}
+```
+
+### `reverse(self) -> List<T>`
+
+The items in the opposite order.
+
+```leash
+main(steps: List<Text> = ["drafted", "checked", "sent"]) {
+  say steps.reverse.join(" < ")
+}
+
+test "reverse" {
+  run main()
+  expect [3, 1, 2].reverse == [2, 1, 3]
+}
+```
+
+### `unique(self) -> List<T>`
+
+The items without repeats, each kept where it first appears.
+
+```leash
+main(tags: List<Text> = ["bug", "vip", "bug"]) {
+  say tags.unique.join(", ")
+}
+
+test "unique keeps the first" {
+  run main()
+  expect [1, 1, 2, 1].unique == [1, 2]
+}
+```
+
+### `unique_by(self, f: T => U) -> List<T>`
+
+The items without those for which `f` gives what it gave for an item before;
+each first one is kept.
+
+```leash
+main(emails: List<Text> = ["Ana@Nord.example", "ana@nord.example", "mia@sud.example"]) {
+  say "{emails.unique_by(e => e.lower).len} people"
+}
+
+test "unique_by" {
+  run main()
+  expect ["Ana@x.io", "ana@x.io", "mia@x.io"].unique_by(e => e.lower) == ["Ana@x.io", "mia@x.io"]
+}
+```
+
+---
+
+## Parts of a list
+
+### `take(self, n: Int) -> List<T>`
+
+The first `n` items; the whole list when it has fewer; none for `n` of 0 or
+below. It never stops the run.
+
+```leash
+main(results: List<Text> = ["a", "b", "c", "d"]) {
+  say results.take(3).join(", ")
+}
+
+test "take" {
+  run main()
+  expect [1, 2, 3, 4].take(2) == [1, 2]
+  expect [1, 2].take(9) == [1, 2]
+  expect [1, 2].take(-1) == []
+}
+```
+
+### `skip(self, n: Int) -> List<T>`
+
+The items after the first `n`; the empty list when it has `n` or fewer; the
+whole list for `n` of 0 or below.
+
+```leash
+main(rows: List<Text> = ["header", "a", "b"]) {
+  say rows.skip(1).join(", ")
+}
+
+test "skip" {
+  run main()
+  expect [1, 2, 3, 4].skip(3) == [4]
+  expect [1, 2].skip(5) == []
+  expect [1, 2].skip(-1) == [1, 2]
+}
+```
+
+### `take_while(self, f: T => Bool) -> List<T>`
+
+The items from the start, as long as `f` is true for them; it stops at the
+first for which it is false.
+
+```leash
+main(lines: List<Text> = ["# title", "# more", "body", "# late"]) {
+  say "{lines.take_while(l => l.starts_with("#")).len}"
+}
+
+test "take_while" {
+  run main()
+  expect [1, 2, 3, 1].take_while(x => x < 3) == [1, 2]
+}
+```
+
+### `skip_while(self, f: T => Bool) -> List<T>`
+
+The items from the first for which `f` is false, to the end.
+
+```leash
+main(lines: List<Text> = ["", "", "Dear Ana,", ""]) {
+  say "{lines.skip_while(l => l.is_blank).len}"
+}
+
+test "skip_while" {
+  run main()
+  expect [1, 2, 3, 1].skip_while(x => x < 3) == [3, 1]
+}
+```
+
+### `chunks(self, n: Int) -> List<List<T>>`
+
+The list cut into lists of `n` items; the last may hold fewer. `n` below 1
+stops the run.
+
+```leash
+main(ids: List<Int> = [1, 2, 3, 4, 5]) {
+  for batch in ids.chunks(2) {
+    say "{batch}"
+  }
+}
+
+test "chunks" {
+  run main()
+  expect [1, 2, 3, 4, 5].chunks(2) == [[1, 2], [3, 4], [5]]
+  expect [1, 2].chunks(5) == [[1, 2]]
+}
+```
+
+### `partition(self, f: T => Bool) -> (List<T>, List<T>)`
+
+Two lists: the items for which `f` is true, and the others, each in order.
+Take the tuple apart with `let (kept, left) = …`.
+
+```leash
+main(sizes: List<Int> = [40, 3, 12, 1]) {
+  let (big, small) = sizes.partition(s => s >= 10)
+  say "{big.len} big, {small.len} small"
+}
+
+test "partition" {
+  run main()
+  expect [1, 2, 3, 4].partition(x => x % 2 == 0) == ([2, 4], [1, 3])
+}
+```
+
+### `group_by(self, f: T => K) -> List<(K, List<T>)>`
+
+The items grouped by what `f` gives: one pair for each key, with the items
+that gave it, in the order the keys first appear. This is Leash's way of
+building what other languages hold in a map; see [Map](map.md).
+
+```leash
+type Ticket { id: Text, kind: Text }
+
+main {
+  let tickets = [
+    Ticket { id: "1", kind: "bug" }
+    Ticket { id: "2", kind: "billing" }
+    Ticket { id: "3", kind: "bug" }
+  ]
+  for (kind, group) in tickets.group_by(t => t.kind) {
+    say "{kind}: {group.len}"
+  }
+}
+
+test "group_by keeps the order keys come in" {
+  run main()
+  expect ["ab", "ac", "b"].group_by(t => t.len) == [(2, ["ab", "ac"]), (1, ["b"])]
+}
+```
+
+---
+
+## Writing a list
+
+### `join(self, sep: Text) -> Text`
+
+The items written as text, `sep` between each. Numbers and other values are
+written as `"{x}"` would write them. The empty list gives `""`.
+
+```leash
+main(names: List<Text> = ["Ana", "Louis", "Mia"]) {
+  say names.join(", ")
+}
+
+test "join" {
+  run main()
+  expect ["Ana", "Louis", "Mia"].join(", ") == "Ana, Louis, Mia"
+  expect [1, 2, 3].join("-") == "1-2-3"
+  expect range(1, 0).join(", ") == ""
+}
+```
+
+A list written into a text with braces is written as JSON:
+`"{[1, 2]}"` is `"[1,2]"`. Use `join` to write it for a person.
+
+### `to_text(self) -> Text`
+
+The list as `"{list}"` writes it: JSON on one line.
+
+```leash
+main(ids: List<Int> = [1, 2]) {
+  say ids.to_text
+}
+
+test "to_text" {
+  run main()
+  expect [1, 2].to_text == "[1,2]"
+  expect ["a"].to_text == "[\"a\"]"
+}
+```
+
+### `to_json(self) -> Text`
+
+The list as JSON, laid out over several lines with an indent, as the
+built-in [`json`](functions.md#jsonvalue-t---text) writes it.
+
+```leash
+main(ids: List<Int> = []) {
+  say ids.to_json
+}
+
+test "to_json" {
+  run main()
+  expect range(1, 0).to_json == "[]"
+  expect [1].to_json.contains("1")
+}
+```
+
+---
+
+## Methods every value has
+
+A list also has `or` and `vouch`, described in
+[the standard library's index](index.md#methods-on-every-value).
+`.or(other)` on a list stands in for `none` and for the empty list, as
+`.exists` says neither is there: `range(1, 0).or([1])` is `[1]`.
+
+## See also
+
+- [Control flow](../ch03-05-control-flow.md) for `for`, `for … parallel`
+  and loops that `yield` a list.
+- [Map](map.md) for looking items up by a key.
+- [Reference: Methods on lists](../appendix-01-reference.md#methods-on-lists).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/std/list.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

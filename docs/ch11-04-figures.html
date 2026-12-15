@@ -1,0 +1,498 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Shared figures and team rules - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch11-04-figures.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="shared-figures-and-team-rules"><a class="header" href="#shared-figures-and-team-rules">Shared figures and team rules</a></h1>
+<p>Signals say what happened. A team also needs to know where it stands: how
+many people signed up this week, whether an incident is open, how many posts
+went out. In Leash these are <em>figures</em> (the keyword is <code>metric</code>): typed
+values on a board outside the runs, which every workflow reads by name and
+moves with <code>post</code>. With them comes the team's <em>goal</em>, a sentence and the
+<em>targets</em> that say when it is met, which every agent of the team is told.</p>
+<p>This section takes the two workflows of <a href="ch11-01-signals.html">Signals</a>,
+<code>count</code> and <code>celebrate</code>, and makes them a team with a goal.</p>
+<h2 id="the-team-block"><a class="header" href="#the-team-block">The <code>team</code> block</a></h2>
+<p><em>Listing 11-24: a team with a goal, two figures and two targets (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, marketing }
+
+type Spike { day: Text, signups: Int }
+
+signal signup_spike: Spike
+
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups_this_week: Int = 0
+  metric open_incidents:    Int = 0
+  target signups_this_week &gt;= 500
+  target open_incidents == 0
+}
+
+workflow count(day: Text = "Monday", signups: Int = 120) -&gt; Text {
+  post signups_this_week += signups
+  if signups &gt; 100 {
+    emit signup_spike(Spike { day: day, signups: signups })
+  }
+  return "{signups_this_week} this week"
+}
+
+workflow celebrate(spike: Spike) -&gt; Text {
+  on signal signup_spike as marketing
+  if open_incidents &gt; 0 { fail "no celebration while an incident is open" }
+  say "{spike.signups} people joined on {spike.day}"
+  return "celebrated {spike.day}"
+}
+
+test "the week's figure moves" {
+  given signups_this_week = 300
+  run count(day: "Monday", signups: 120) as owner
+  expect done
+  expect signups_this_week == 420
+  expect emitted signup_spike
+}
+
+test "no celebration during an incident" {
+  given open_incidents = 1
+  run celebrate(spike: Spike { day: "Monday", signups: 120 }) as marketing
+  expect failed
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">team {
+  goal: "&lt;what the team works towards&gt;"
+  metric &lt;name&gt;: &lt;Int | Text | Bool&gt; = &lt;start value&gt;
+  target &lt;condition on the metrics&gt;
+}
+</code></pre>
+<ul>
+<li><code>goal</code> is one sentence, for the agents and for the people who read
+<code>leash team</code>.</li>
+<li><code>metric signups_this_week: Int = 0</code> declares a figure: its name, its type
+(an <code>Int</code>, a <code>Text</code> or a <code>Bool</code>) and its value before anyone moves it.</li>
+<li><code>target signups_this_week &gt;= 500</code> is a condition on the figures that says
+when the goal is met. There may be several.</li>
+</ul>
+<p>A program has one <code>team</code> block.</p>
+<h3 id="reading-and-moving-a-figure"><a class="header" href="#reading-and-moving-a-figure">Reading and moving a figure</a></h3>
+<p>A figure is read by its name, like a value of the program: in a goal, an
+<code>ensure</code>, an <code>if</code>, a message, a gate. <code>celebrate</code> reads <code>open_incidents</code> to
+decide whether to go on. It is moved with <code>post</code>:</p>
+<pre><code class="language-leash fragment">post &lt;metric&gt; = &lt;value&gt;      // set it
+post &lt;metric&gt; += &lt;value&gt;     // add to it
+</code></pre>
+<p>The tests set a figure as it stands before the run with <code>given</code>, and read it
+afterwards with <code>expect</code>:</p>
+<pre><code class="language-bash">$ leash test . --holes off
+</code></pre>
+<pre><code class="language-text">ok    the week's figure moves  (7 events)
+ok    no celebration during an incident  (6 events)
+2 test(s), 0 failed
+</code></pre>
+<p>Two real runs of <code>count</code>, kept in one folder:</p>
+<pre><code class="language-bash">$ leash run . count --as owner --journal runs/c1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             count            run.started         count by owner  plan c022f804ce15…
+#2    1             count            workflow.started    
+#3    1.1           signups_this_wee… metric.posted       + 120 -&gt; now 120
+#4    1             count            branch.taken        signups &gt; 100  (then branch)
+#5    1.2           signup_spike     signal.emitted      {"day":"Monday","signups":120}  -&gt; celebrate
+#6    1             count            workflow.done       
+#7    1             count            run.done            120 this week
+-- done
+"120 this week"
+</code></pre>
+<pre><code class="language-bash">$ leash run . count day=Tuesday signups=80 --as owner --journal runs/c2.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             count            run.started         count by owner  plan c022f804ce15…
+#2    1             count            workflow.started    
+#3    1.1           signups_this_wee… metric.posted       + 80 -&gt; now 200
+#4    1             count            branch.taken        signups &gt; 100  (else branch)
+#5    1             count            workflow.done       
+#6    1             count            run.done            200 this week
+-- done
+"200 this week"
+</code></pre>
+<p>The second run started from where the first left the figure: 120, then 200.
+The board is a file beside the journals (for <code>leash run</code> and <code>leash serve</code>),
+not a value inside one run.</p>
+<h3 id="how-figures-behave-when-runs-overlap"><a class="header" href="#how-figures-behave-when-runs-overlap">How figures behave when runs overlap</a></h3>
+<p>Several runs read and move the same figures, at the same time. Three rules
+keep that sound:</p>
+<ul>
+<li><strong>A run reads a figure as it stands at each step</strong>, at the start of each
+attempt and at each gate. What another run posted a moment ago counts for
+this one.</li>
+<li><strong>What a run decided stays decided.</strong> A branch taken, a check passed, a
+result handed in are on the journal; a run played again from its journal
+does not decide them again on today's figures.</li>
+<li><strong>A post is applied once</strong>, whatever is retried, and posts made side by
+side add up exactly: two runs that each <code>post signups_this_week += 50</code> add
+100.</li>
+</ul>
+<p>What the compiler checks is what you would expect: a post of the wrong type,
+a figure that does not exist, a target that is not a condition.</p>
+<p><em>Listing 11-25: posting a text to a number (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups &gt;= 500
+}
+main(count: Text = "12") {
+  post signups += count
+  return count
+}
+</code></pre>
+<pre><code class="language-text">main.leash:8:8: what is posted to `signups` is a Text, where an Int is expected
+</code></pre>
+<p><em>Listing 11-26: a target that is not a condition (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups + 500
+}
+main(count: Int = 12) {
+  post signups += count
+  return "x"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: `target signups + 500` is an Int: it must be true or false
+</code></pre>
+<h2 id="where-the-team-stands-leash-team"><a class="header" href="#where-the-team-stands-leash-team">Where the team stands: <code>leash team</code></a></h2>
+<p><code>leash team</code> shows the goal, the figures as they stand, each target met or
+not, which workflow each signal begins, and every run of the team with what
+began it:</p>
+<pre><code class="language-bash">$ leash team . --runs runs
+</code></pre>
+<pre><code class="language-text">goal: More people signing up, on a platform that stays up
+  signups_this_week    200
+  open_incidents       0
+  not yet  signups_this_week &gt;= 500
+  met      open_incidents == 0
+  signal signup_spike  begins celebrate (as marketing)
+  run done       celebrate          begun by signal signup_spike, from run 1a276180852-6fb9-0 at step 1.2
+  run done       count              begun by a person
+  run done       count              begun by a person
+</code></pre>
+<p>Without <code>--runs</code>, it shows the starting values. A server gives the same at
+<code>GET /team</code>. For one run, <code>leash status</code> says what began it on its
+<code>begun by:</code> line, as <a href="ch11-01-signals.html#listening-on-signal">Signals</a>
+showed.</p>
+<h2 id="team-rules-a-gate-that-reads-the-figures"><a class="header" href="#team-rules-a-gate-that-reads-the-figures">Team rules: a gate that reads the figures</a></h2>
+<p>The program's <code>policy</code> (see <a href="ch09-02-approvals.html">Approvals and gates</a>)
+already stands over every run of every workflow: it is the team's rule book
+as much as each workflow's. A gate in it may read the figures. Here, no post
+goes out on the public accounts while an incident is open:</p>
+<p><em>Listing 11-27: a policy gate on a figure (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, marketing }
+
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric open_incidents:  Int = 0
+  metric posts_published: Int = 0
+}
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools social {
+  url: "https://tools.example/mcp"
+  tool publish_post(text: Text) -&gt; Text once  "Publish a post."
+}
+
+policy {
+  approve tool_call social.publish_post by marketing
+  gate tool_call social.publish_post { require open_incidents == 0 }
+}
+
+main(day: Text = "Monday") {
+  agent: writer
+  on fail { retry 1  notify marketing "The post did not go out"  abort }
+  link: Text = task publish {
+    goal:  "Write and publish, with publish_post, a short post about the people who joined on {day}"
+    tools: [publish_post]
+    ensure link.starts_with("https://")
+  }
+  post posts_published += 1
+  return link
+}
+
+test "no post while an incident is open" {
+  given open_incidents = 1
+  run main(day: "Monday") as owner
+  task publish calls publish_post(text: "Welcome to the 120 people who joined on Monday") returns "https://social.example/p/1"
+  expect failed
+  expect event gate.blocked in publish
+  expect posts_published == 0
+}
+
+test "a post goes out once marketing agrees" {
+  run main(day: "Monday") as owner
+  task publish calls publish_post(text: "Welcome to the 120 people who joined on Monday") returns "https://social.example/p/1"
+  tool publish_post returns "https://social.example/p/1"
+  answer publish with approve
+  expect done
+  expect posts_published == 1
+}
+</code></pre>
+<pre><code class="language-bash">$ leash test . --holes off
+</code></pre>
+<pre><code class="language-text">ok    no post while an incident is open  (10 events)
+ok    a post goes out once marketing agrees  (17 events)
+2 test(s), 0 failed
+</code></pre>
+<p>The gate is read at the moment of the call, not when the run began. A post
+that waited an hour for marketing's yes, and is approved a minute after an
+incident opened in another workflow, is still stopped. A shut gate fails the
+task at once, with no retry and no escalation: another attempt would meet
+the same gate. The <code>on fail</code> then tells marketing, as the chapter on
+<a href="ch10-01-on-fail.html">failures</a> requires.</p>
+<h2 id="the-goal-told-to-every-agent"><a class="header" href="#the-goal-told-to-every-agent">The goal, told to every agent</a></h2>
+<p>Every agent of every workflow of the team is told the team's <code>goal</code>, its
+<code>target</code>s and where the figures stand when its task begins. An agent that
+writes a post knows the platform is meant to stay up; an agent that triages
+an incident knows that sign-ups are the point. This is the only shared
+context the agents have: a goal and figures, typed and on record, never each
+other's words.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>The workflows of one program form a team. They do not talk: a workflow
+<strong>emits</strong> a signal and those that listen begin runs of their own; a run can
+<strong>wait</strong> for a moment or for its own signal, parked on its journal;
+<strong>schedules</strong>, <strong>watchers</strong> and <strong>follow-ups</strong> look at the world on the
+clock without a model; and every run reads and moves the same <strong>figures</strong>,
+under one <strong>policy</strong> that may read them too. Everything that passes between
+the workflows is typed, on record, and in the audit.</p>
+<p>The next chapter, <a href="ch12-00-outlive.html">What outlives a run</a>, turns to what a
+program keeps from one run to the next: what it remembers of each customer,
+the knowledge it answers from, and the work it carries over.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch11-03-watchers.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch12-00-outlive.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch11-03-watchers.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch12-00-outlive.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,843 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Tests - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch14-01-tests.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="tests"><a class="header" href="#tests">Tests</a></h1>
+<p>A test says that a workflow does what it is written to do: which steps it
+plays, in which order, what it asks of people, which tools it calls with
+which values, and how it ends. It does this without a model. Wherever the
+real run would ask a model or a person, the test says what they answer, and
+the engine plays everything else for real.</p>
+<p>This section writes the tests of a small support desk, one at a time, and
+reads what <code>leash test</code> says about each.</p>
+<h2 id="the-desk-and-its-first-test"><a class="header" href="#the-desk-and-its-first-test">The desk and its first test</a></h2>
+<p>The desk takes an order number and a customer's message. A model sorts the
+message (a refund, a question, something else), the engine looks the order
+up in the shop's API, the owner approves any refund before it is made, and a
+model writes the answer to the customer.</p>
+<p><em>Listing 14-1: the support desk and its first test (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+type Order { id: Text, cents: Int, delivered: Bool }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -&gt; Order            get  "/orders/{id}"        "One order, by its number."
+  tool refund(id: Text, cents: Int) -&gt; Text once post "/orders/{id}/refund" "Refund an order."
+}
+
+workflow main(order: Text, message: Text) -&gt; Text {
+  agent: clerk
+  access { run: [support, owner]  decide: [owner] }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+
+  call find_order(id: order) -&gt; o: Order
+
+  if kind == "refund" {
+    ask owner -&gt; ok: Approval { label: "Refund this order?"  show: o }
+    call refund(id: o.id, cents: o.cents) -&gt; receipt: Text
+  }
+
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words &lt;= 60      else "at most sixty words"
+  }
+  return reply
+}
+
+test "a refund is approved, then the customer is answered" {
+  run main(order: "A-17", message: "The lamp came broken, I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  tool refund returns "refunded 4500"
+  task answer returns "Your order A-17 is refunded: 45.00 will be back on your card within a week."
+  expect done
+  expect result.starts_with("Your order A-17")
+}
+</code></pre>
+<p>Everything above the <code>test</code> block is the program, as earlier chapters built
+programs: an agent, two types, an <code>api</code> with two tools, and one workflow.
+The test is the last nine lines. It plays this run:</p>
+<ol>
+<li><code>main</code> is begun with these inputs, as the role <code>support</code>.</li>
+<li>Task <code>sort</code> asks the model what the message is. The test answers for the
+model: <code>"refund"</code>.</li>
+<li><code>call find_order</code> goes to the shop's API. The test answers for the API:
+an <code>Order</code> of 4500 cents, delivered.</li>
+<li>The <code>if</code> takes its first branch, since <code>kind</code> is <code>"refund"</code>, and the run
+asks the owner. The test answers for the owner: approve.</li>
+<li><code>call refund</code> is answered by the test, then task <code>answer</code> is, with a
+reply of sixteen words.</li>
+<li>The run ends. The test expects it ended <code>done</code>, and that its result
+begins as it should.</li>
+</ol>
+<p>Run it with <code>leash test</code>, from the program's folder:</p>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    a refund is approved, then the customer is answered  (22 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/answer
+      `reply` would pass as its input `order` given back (A-17)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<p>The first line is the verdict: the test passed, and the run it played wrote
+22 events to its journal. The block after the count is about the program,
+not the test; it is explained in <a href="#what-the-checks-would-let-through">What the checks would let
+through</a> below, and we will fix what it
+found.</p>
+<p>Notice what did not happen. <code>ANTHROPIC_API_KEY</code> and <code>SHOP_TOKEN</code> are not
+set, and <code>shop.example</code> does not exist: a test needs neither. The plan, the
+branch, the type checks on the order, the <code>ensure</code> checks on the reply and
+the question to the owner were all played by the engine that plays real
+runs.</p>
+<h2 id="the-form-of-a-test"><a class="header" href="#the-form-of-a-test">The form of a test</a></h2>
+<pre><code class="language-leash fragment">test "&lt;what it shows&gt;" {
+  run &lt;workflow&gt;(&lt;input&gt;: &lt;value&gt;, ...) [as &lt;role&gt;]
+  &lt;what the agents, tools and people answer&gt;
+  expect &lt;outcome or condition&gt;
+  ...
+}
+</code></pre>
+<ul>
+<li><strong><code>test "..."</code></strong> names the test. The name is what <code>leash test</code> prints, so
+write it as a sentence that says what the test shows.</li>
+<li><strong><code>run</code></strong> begins the run: the workflow, its inputs by name, and the role
+it is begun as. The role is held to the workflow's <code>access</code> as for a real
+run. A test has exactly one <code>run</code>.</li>
+<li><strong>The scripted lines</strong> say what each outside party answers when the run
+reaches it: <code>task</code> for a model doing a task, <code>tool</code> for a tool, <code>answer</code>
+for a person, <code>judge</code> for a model judging, and a few more below.</li>
+<li><strong><code>expect</code></strong> lines say what must hold once the run has gone as far as it
+can. A test needs at least one.</li>
+</ul>
+<h3 id="scripted-answers"><a class="header" href="#scripted-answers">Scripted answers</a></h3>
+<p><code>task sort returns "refund"</code> says what the agent of task <code>sort</code> hands in.
+The value is held to the task's type exactly as a model's would be: a
+<code>Kind</code> must be one of its three words, an <code>Order</code> must have its three
+fields. A value of the wrong type fails the test where a model's wrong
+answer would fail an attempt.</p>
+<p><code>tool find_order returns Order { ... }</code> says what a tool answers when the
+run calls it, whether the engine calls it (<code>call</code>) or a model does from
+inside a task. No request leaves the machine.</p>
+<p><code>answer ok with approve</code> answers the question named <code>ok</code>, the name after
+<code>-&gt;</code> in the <code>ask</code>. An <code>Approval</code> takes <code>approve</code>, <code>reject</code>, <code>retry</code> or
+<code>abort</code>; a question of another type takes <code>provide</code> and a value
+(<code>answer address with provide "12 rue Haute"</code>).</p>
+<p>Write the lines in the order the plan reaches them, as Listing 14-1 does:
+the test then reads as the story of the run. The engine does not need that
+order across names (a <code>task</code> line is found by its task, a <code>tool</code> line by its
+tool), so moving the <code>tool refund</code> line above <code>task sort</code> changes nothing.
+Order matters among lines of the same name: two <code>answer ok</code> lines answer
+the first and the second question named <code>ok</code>, in the order of the plan.</p>
+<h2 id="a-test-cannot-pass-by-accident"><a class="header" href="#a-test-cannot-pass-by-accident">A test cannot pass by accident</a></h2>
+<p>A test that passes because it checked nothing is worse than no test. Leash
+refuses or fails a test in each of the ways it could pass by accident.</p>
+<p>A test that names something the program does not have is refused before
+anything runs. Here the test speaks of a task <code>reply</code>, but the task is
+called <code>answer</code> (<code>reply</code> is the name of its result):</p>
+<p><em>Listing 14-2: a test that names a task the program does not have</em></p>
+<pre><code class="language-leash fails">use roles { support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+workflow main(order: Text, message: Text) -&gt; Text {
+  agent: clerk
+  access { run: [support] }
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+  }
+  return reply
+}
+
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task reply returns "Order A-17 leaves our workshop tomorrow."
+  expect done
+}
+</code></pre>
+<pre><code class="language-text">main.leash:21:8: test "a question is answered": no task `reply`
+      21 |   task reply returns "Order A-17 leaves our workshop tomorrow."
+         |        ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>The same holds for a tool, an input, a role, a question, a step and an
+event name: <code>expect event ensure.failled</code> is refused with
+<code>`ensure.failled` is not an event a run writes</code>. Rename <code>task reply</code> to
+<code>task answer</code> and the test compiles.</p>
+<p>Three more mistakes compile and then fail. Each is shown here on the desk of
+Listing 14-1, with one test changed.</p>
+<p><strong>A step the test says nothing about.</strong> A test for a question, that forgets
+to say what task <code>answer</code> hands in:</p>
+<pre><code class="language-leash fragment">test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  expect done
+}
+</code></pre>
+<pre><code class="language-text">FAIL  a question is answered
+        ./main.leash: task `answer` ran, but the test does not say what it does
+        ./main.leash:47: expected done, the run is failed (main/answer: agent `clerk`: this test does not say what task `answer` does)
+1 test(s), 1 failed
+</code></pre>
+<p>The engine does not invent an answer for a model. A task that runs with no
+line for it fails, and the test says so.</p>
+<p><strong>An answer nobody asked for.</strong> The same test with an <code>answer ok with approve</code> line, and a <code>task answer</code> line:</p>
+<pre><code class="language-leash fragment">test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  answer ok with approve
+  task answer returns "Order A-17 leaves our workshop tomorrow."
+  expect done
+}
+</code></pre>
+<pre><code class="language-text">FAIL  a question is answered
+        ./main.leash: `answer ok with approve` was never asked for
+1 test(s), 1 failed
+</code></pre>
+<p>The run ended <code>done</code>, as expected, but a question is never asked for a
+question message: the <code>if</code> took no branch. A line that was never used means
+the test's author believed the run went somewhere it did not, so the test
+fails.</p>
+<p><strong>A question left open.</strong> A refund with no <code>answer</code> line:</p>
+<pre><code class="language-leash fragment">test "a refund" {
+  run main(order: "A-17", message: "Broken. Money back please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  tool refund returns "refunded 4500"
+  task answer returns "Your order A-17 is refunded."
+  expect done
+}
+</code></pre>
+<pre><code class="language-text">FAIL  a refund
+        ./main.leash:49: expected done, the run is waiting (waiting on `ok`: Refund this order?)
+1 test(s), 1 failed
+</code></pre>
+<p>With nobody to answer, the run parks at the question, as a real run would,
+and ends the test <code>waiting</code>. Each failure names what was expected, what
+happened, and where.</p>
+<h2 id="several-attempts-then-returns"><a class="header" href="#several-attempts-then-returns">Several attempts: <code>then returns</code></a></h2>
+<p>A task's <code>ensure</code> checks are the heart of a program, and a test should see
+them refuse something. <code>task t returns A then returns B</code> scripts two
+attempts: the first hands in <code>A</code>; if <code>A</code> is refused, the second attempt
+hands in <code>B</code>. With more <code>then returns</code>, each answers the next attempt, and
+the last answers every attempt after.</p>
+<p>The desk's <code>answer</code> task has two checks, and <code>leash test</code> told us above that
+they let a bad reply through: the order number alone, <code>"A-17"</code>, names the
+order and is under sixty words. Listing 14-3 adds the check that closes that
+hole, <code>ensure reply.words &gt;= 8</code>, and a test whose model hands in exactly that
+bad reply first. It also gives the owner's question a timeout, and adds four
+tests for the other ways a run can end.</p>
+<p><em>Listing 14-3: the desk with a closed hole, a reminder, and five tests (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+type Order { id: Text, cents: Int, delivered: Bool }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -&gt; Order            get  "/orders/{id}"        "One order, by its number."
+  tool refund(id: Text, cents: Int) -&gt; Text once post "/orders/{id}/refund" "Refund an order."
+}
+
+workflow main(order: Text, message: Text) -&gt; Text {
+  agent: clerk
+  access { run: [support, owner]  decide: [owner] }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+
+  call find_order(id: order) -&gt; o: Order
+
+  if kind == "refund" {
+    ask owner -&gt; ok: Approval {
+      label: "Refund this order?"
+      show:  o
+      timeout 48h then notify owner "A refund has waited two days for you"
+    }
+    call refund(id: o.id, cents: o.cents) -&gt; receipt: Text
+  }
+
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words &gt;= 8       else "a sentence, not a number"
+    ensure reply.words &lt;= 60      else "at most sixty words"
+  }
+  return reply
+}
+
+test "a refund is approved, then the customer is answered" {
+  run main(order: "A-17", message: "The lamp came broken, I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  tool refund returns "refunded 4500"
+  task answer
+    returns "A-17"
+    then returns "Your order A-17 is refunded: 45.00 will be back on your card within a week."
+  expect done
+  expect result.starts_with("Your order A-17")
+  expect event ensure.failed in answer
+  expect event tool.called
+}
+
+test "a question needs no one's yes" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  task answer returns "Your order A-17 leaves our workshop tomorrow and reaches you on Friday."
+  expect done
+}
+
+test "a refund the owner turns down fails the run" {
+  run main(order: "A-17", message: "I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with reject
+  expect failed
+}
+
+test "two days without an answer: the owner is reminded" {
+  run main(order: "A-17", message: "Money back, please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  later 49h
+  expect waiting
+  expect event notify.sent
+}
+
+test "the customer gives up before the owner answers" {
+  run main(order: "A-17", message: "Money back, now.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  cancel as support "the customer withdrew"
+  expect cancelled
+}
+</code></pre>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    a refund is approved, then the customer is answered  (29 events)
+ok    a question needs no one's yes  (17 events)
+ok    a refund the owner turns down fails the run  (14 events)
+ok    two days without an answer: the owner is reminded  (12 events)
+ok    the customer gives up before the owner answers  (12 events)
+5 test(s), 0 failed
+</code></pre>
+<p>The block about checks is gone: with the new <code>ensure</code>, every wrong result
+<code>leash test</code> tried is refused. In the first test, <code>"A-17"</code> is handed in,
+refused by <code>reply.words &gt;= 8</code>, and the second attempt passes; <code>expect event ensure.failed in answer</code> holds because the refusal is in the journal. The
+run has 29 events now, against 22 before: the refused attempt is on record.</p>
+<p><code>returns … then returns …</code> counts attempts of one execution of the task.
+Inside a <code>for</code> loop, each item begins the count again, so a line that is
+refused once is refused once for each item; inside a <code>repeat</code>, each round
+does.</p>
+<h2 id="how-a-run-can-end"><a class="header" href="#how-a-run-can-end">How a run can end</a></h2>
+<p><code>expect done</code> is one of five outcomes, the same five a real run has:</p>
+<div class="table-wrapper"><table><thead><tr><th>Outcome</th><th>The run</th></tr></thead><tbody>
+<tr><td><code>expect done</code></td><td>returned its result</td></tr>
+<tr><td><code>expect failed</code></td><td>stopped on a failure: a task out of attempts, a no to an <code>Approval</code>, an <code>abort</code></td></tr>
+<tr><td><code>expect waiting</code></td><td>is parked: a question nobody in the test answers, a <code>wait</code> that has not come</td></tr>
+<tr><td><code>expect cancelled</code></td><td>was told to stop (<code>cancel as</code>)</td></tr>
+<tr><td><code>expect refused</code></td><td>was never begun: the role, the inputs or the context were not allowed</td></tr>
+</tbody></table>
+</div>
+<p>The four new tests of Listing 14-3 each end one way:</p>
+<ul>
+<li><strong><code>answer ok with reject</code></strong>: a no to an <code>Approval</code> fails the step, and the
+run with it. The refund is never called, and <code>expect failed</code> holds.</li>
+<li><strong><code>later 49h</code></strong>: time goes by in the test as it would on the server. The
+question's <code>timeout 48h then notify owner ...</code> fires once the 48 hours
+are past; the question stays open, so the run is still <code>waiting</code>, and the
+journal holds a <code>notify.sent</code>. <code>later</code> also lets a <code>wait 3d</code> come, or a
+<code>wait for signal ... timeout</code> run out.</li>
+<li><strong><code>cancel as support "the customer withdrew"</code></strong>: the run is told to stop
+where it waits, as <code>leash cancel</code> would tell it
+(<a href="ch15-01-runs.html">Runs and journals</a>). A role that may not stop the
+workflow is refused at compile time. <code>cancel as</code> is played when the run
+waits on a person and the test has no answer left to give.</li>
+<li>With no <code>answer</code> line at all, a refund ends <code>waiting</code>, as in the
+failure we saw earlier; <code>expect waiting</code> makes that the point of a test.</li>
+</ul>
+<p><code>clock "2026-03-02T10:00:00Z"</code> sets the run's clock where it begins, for a
+workflow that reads the time: <code>started</code> is that moment, and <code>today</code> its
+day, in the run and in the test's <code>expect</code> lines alike.</p>
+<h2 id="what-an-expect-can-say"><a class="header" href="#what-an-expect-can-say">What an <code>expect</code> can say</a></h2>
+<p>An outcome is one kind of expectation. The others read what the run left:</p>
+<div class="table-wrapper"><table><thead><tr><th>Line</th><th>Holds when</th></tr></thead><tbody>
+<tr><td><code>expect result.starts_with("Your order")</code></td><td>the condition holds; <code>result</code> is what the run returned</td></tr>
+<tr><td><code>expect handled == 1</code></td><td>a note, a figure or a queue the run wrote is so</td></tr>
+<tr><td><code>expect event ensure.failed in answer</code></td><td>the journal has that event, in that step if <code>in</code> is given</td></tr>
+<tr><td><code>expect called archive_run</code></td><td>a handler (a function of the application) was called</td></tr>
+<tr><td><code>expect told answer "A-17"</code></td><td>the agent of task <code>answer</code> was sent that text in its first message</td></tr>
+<tr><td><code>expect begun celebrate</code></td><td>a <code>spawn</code> or a signal began that workflow (put on record, not played)</td></tr>
+<tr><td><code>expect emitted order_paid</code></td><td>the run said that signal</td></tr>
+<tr><td><code>expect loaded refunds</code></td><td>the run loaded that skill</td></tr>
+<tr><td><code>expect read refunds "references/windows.md"</code></td><td>the run read that file of the skill</td></tr>
+</tbody></table>
+</div>
+<p>The events are the journal's names: <code>task.done</code>, <code>task.attempt_failed</code>,
+<code>task.failed</code>, <code>ensure.failed</code>, <code>ensure.passed</code>, <code>judge.voted</code>,
+<code>tool.called</code>, <code>tool.denied</code>, <code>gate.blocked</code>, <code>notify.sent</code>,
+<code>branch.taken</code>, <code>memory.read</code>, <code>memory.written</code>, and the others listed in
+the <a href="appendix-01-reference.html#test">reference</a>.</p>
+<h2 id="a-task-in-a-loop-when"><a class="header" href="#a-task-in-a-loop-when">A task in a loop: <code>when</code></a></h2>
+<p>A <code>task</code> line answers every execution of its task. When a task runs once
+for each item of a loop, the items usually need different answers. A line
+with <code>when</code> answers only where its condition holds; the line without one
+answers the rest.</p>
+<p><em>Listing 14-4: one line for each kind of message (inbox/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow inbox(messages: List&lt;Text&gt;) -&gt; List&lt;Text&gt; {
+  agent: clerk
+  kinds = for m in messages {
+    kind: Kind = task sort {
+      goal:      "What does this customer want? {m}"
+      unchecked: ok
+    }
+    yield kind
+  }
+  return kinds
+}
+
+test "each message is sorted on its own" {
+  run inbox(messages: ["Money back, please.", "When does it ship?"]) as support
+  task sort when m.contains("Money") returns "refund"
+  task sort returns "question"
+  expect done
+  expect result == ["refund", "question"]
+}
+</code></pre>
+<pre><code class="language-text">ok    each message is sorted on its own  (11 events)
+1 test(s), 0 failed
+</code></pre>
+<p>The condition reads what stands where the task runs: here <code>m</code>, the loop's
+item; elsewhere <code>round</code> and <code>previous(...)</code> in a <code>repeat</code>, and the values
+earlier steps made. On a <code>tool</code> line, <code>when</code> reads the call's arguments by
+name: <code>tool find_order when id == "B-2" returns ...</code>. The first line whose
+condition holds answers. A <code>when</code> line that never answered fails the test,
+since it was written for a case the run never reached. Write the condition
+as <code>m.contains("money")</code>, lower case, and the first message, which says
+"Money", no longer matches:</p>
+<pre><code class="language-text">FAIL  each message is sorted on its own
+        ./main.leash: the 1st `task sort` line never answered: its `when` held nowhere the task ran
+        ./main.leash:28: expected result == ["refund", "question"], it is false
+1 test(s), 1 failed
+</code></pre>
+<h2 id="judges"><a class="header" href="#judges">Judges</a></h2>
+<p>A task checked by <code>ensure judge "..."</code> asks a model whether the result
+holds. In a test, that model's verdicts are scripted too, with <code>judge</code>
+lines. Add a judge to the desk's <code>answer</code> task:</p>
+<pre><code class="language-leash fragment">  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words &gt;= 8       else "a sentence, not a number"
+    ensure reply.words &lt;= 60      else "at most sixty words"
+    ensure judge "The reply is polite and promises nothing the shop has not done"
+  }
+</code></pre>
+<p>and the test says what the judge answers to each attempt:</p>
+<pre><code class="language-leash fragment">test "the judge turns down a curt reply" {
+  run main(order: "A-17", message: "When does it ship?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  task answer
+    returns "A-17 ships when it ships, stop writing to us."
+    then returns "Your order A-17 leaves our workshop tomorrow; you will get the tracking link by email."
+  judge answer returns false "it is rude"
+  judge answer returns true
+  expect done
+  expect event ensure.failed in answer
+}
+</code></pre>
+<pre><code class="language-text">ok    the judge turns down a curt reply  (27 events)
+1 test(s), 0 failed
+</code></pre>
+<p>Several <code>judge</code> lines for one task are its answers in turn, the last one
+for every question after. <code>judge t returns false "why"</code> gives the reason a
+real judge would give with its no. A task with a judge and no <code>judge</code> line
+fails the test ("no judge answered"), as a task with no <code>task</code> line does.
+Where a task names several judges (<code>ensure judge by critic ...</code>), <code>judge t by critic returns ...</code> answers for that one. The forms for cascades, <code>best of</code> pickers and sampled judges (<code>unsure</code>, <code>picks 2</code>, <code>trusted t since 3</code>)
+are in the <a href="appendix-01-reference.html#test">reference</a>; judges themselves are
+in <a href="ch06-03-judges.html">Judges</a>.</p>
+<h2 id="what-the-run-is-given-given-signal-tenant"><a class="header" href="#what-the-run-is-given-given-signal-tenant">What the run is given: <code>given</code>, <code>signal</code>, <code>tenant</code></a></h2>
+<p>Some runs read more than their inputs:</p>
+<pre><code class="language-leash fragment">test "a note that is too long goes up to the owner" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }                 // a context value, a figure or a note, as the run begins
+  signal customer_replied(Reply { thread: "t-1", text: "Thanks!" })   // arrives while the run waits
+  ...
+}
+</code></pre>
+<ul>
+<li><code>given name = value</code> sets a value of the run's context (<code>use context</code>),
+one of the team's figures, or a note, as it stands when the run begins.</li>
+<li><code>signal s(value)</code> delivers a signal while the run waits for it
+(<a href="ch11-02-waiting.html">Waiting</a>).</li>
+<li><code>rule refunds set auto [as owner] [when cents &lt;= 10000]</code> plays the run
+with one of the <a href="ch09-03-autonomy.html">rules the owner can adjust</a> set as
+the owner would have set it.</li>
+<li><code>tenant acme</code> plays the run for a tenant, its profile read from
+<code>tenants/acme.json</code>; <code>tenant acme = Shop { ... }</code> writes the profile in
+the test (<a href="ch15-04-tenants.html">Tenants</a>).</li>
+</ul>
+<h2 id="what-the-checks-would-let-through"><a class="header" href="#what-the-checks-would-let-through">What the checks would let through</a></h2>
+<p>A passing test shows that the right result is accepted. It does not show
+that a wrong one is refused. After the tests, <code>leash test</code> takes each
+text a test handed in, makes wrong results from it, and plays them against
+the task's checks, with no model:</p>
+<div class="table-wrapper"><table><thead><tr><th>Wrong result</th><th>What is put in place of the text</th></tr></thead><tbody>
+<tr><td>an input given back</td><td>each text the task read, one after the other</td></tr>
+<tr><td>an answer beside the point</td><td>"I'm sorry, I can't help with that."</td></tr>
+<tr><td>its first word alone</td><td>when the right text has four words or more</td></tr>
+<tr><td>the same said over and over</td><td>the right text, repeated to a thousand words</td></tr>
+</tbody></table>
+</div>
+<p>What gets through is said once for each task, as at the start of this
+section: <code>`reply` would pass as its input `order` given back (A-17)</code>.
+The desk's reply had to name the order and stay under sixty words, and
+<code>"A-17"</code> does both. The listing's last line says the four ways to close
+such a hole: say what the text must contain, bound its length, compare it
+with what the task read, or have a model read it. We bounded its length.</p>
+<p>Three flags change what <code>leash test</code> does with holes:</p>
+<div class="table-wrapper"><table><thead><tr><th></th><th></th></tr></thead><tbody>
+<tr><td><code>leash test</code></td><td>says them; the exit status is the tests'</td></tr>
+<tr><td><code>leash test --holes fail</code></td><td>also fails (exit 1) when a hole is open that no <code>judge</code> or <code>check</code> stands behind: for CI</td></tr>
+<tr><td><code>leash test --holes off</code></td><td>says nothing of them</td></tr>
+<tr><td><code>leash test --holes ask</code></td><td>asks each judge, for real, whether it says no to the wrong results; needs the judge's model</td></tr>
+</tbody></table>
+</div>
+<p>On Listing 14-1, <code>leash test . --holes fail</code> prints the same report and
+exits with 1; on Listing 14-3 it exits with 0.</p>
+<p>This search sees the task's type, its <code>ensure</code> checks that are
+computations, and the engine's own refusals (an empty text, the goal handed
+back). It does not see a workflow's own <code>ensure</code>, a <code>check</code> (whose tool is
+not called) or a way of being wrong that is none of the four. A task held
+only by a <code>judge</code> or a <code>check</code> is reported apart, as "held by a <code>judge</code> or a
+<code>check</code> alone".</p>
+<h2 id="seeing-what-a-model-would-be-sent"><a class="header" href="#seeing-what-a-model-would-be-sent">Seeing what a model would be sent</a></h2>
+<p>The scripted answers stand in for a model, but the engine still builds each
+message it would have sent. <code>leash explain</code> plays the tests and prints them:
+the system text, the message word for word, the shape the model must hand
+in, and what a second attempt is told after a refusal.</p>
+<pre><code class="language-bash">leash explain . --test "a refund is approved, then the customer is answered" --task answer
+</code></pre>
+<pre><code class="language-text">test "a refund is approved, then the customer is answered"
+
+main/answer  (agent clerk, attempt 1)
+  system
+    | `reply` is accepted only if every one of these holds:
+    | - reply.contains(order): it names the order
+    | - reply.words &gt;= 8: a sentence, not a number
+    | - reply.words &lt;= 60: at most sixty words
+  sent
+    | Answer the customer about order A-17: The lamp came broken, I want my money back.
+    | 
+    | What you can read:
+    | {
+    |   "order": "A-17",
+    |   "message": "The lamp came broken, I want my money back."
+    | }
+    | 
+    | Hand in `reply` when it is ready, and nothing else.
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  tools it may call: calc
+  the test has the agent answer
+    | submit({"reply":"A-17"})
+
+main/answer  (agent clerk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: reply.words &gt;= 8 (reply.words is 1): a sentence, not a number
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Your order A-17 is refunded: 45.00 will be back on your card within a week."})
+</code></pre>
+<p>The model is told its checks before its first answer, and a second attempt
+is told why the first was refused. That is the way to read the prompts of a program without spending a token.
+<code>leash explain . --unsaid yes</code> lists what the program leaves to the engine
+(who does a task when no agent is named, what happens when no <code>on fail</code>
+says), and needs no test.</p>
+<h2 id="tests-in-a-build"><a class="header" href="#tests-in-a-build">Tests in a build</a></h2>
+<p><code>leash test</code> exits with 0 when every test passed and with 1 otherwise, so it
+is a step of any CI pipeline. The image <code>leash docker</code> writes plays <code>leash check</code> and <code>leash test</code> while it is built, and is not built when one fails
+(<a href="ch16-01-deploy.html">Containers and <code>deploy.toml</code></a>). From Rust,
+<code>leash::build_check("flows")</code> in a <code>build.rs</code> makes <code>cargo build</code> fail on a
+refused program or a failed test.</p>
+<p>The full list of test lines is in the <a href="appendix-01-reference.html#test">reference</a>.
+The next section, <a href="ch14-02-evals.html">Evals</a>, plays the same desk with real
+models.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch14-00-testing.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch14-02-evals.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch14-00-testing.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch14-02-evals.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

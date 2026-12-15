@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waiting - The Leash book</title>
+<meta name="description" content="Some work has to wait: three days for a customer to answer, a week before a reminder, until the bank says a refund is paid.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch11-02-waiting.html" aria-current="page"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 11 &middot; Teams, signals and waiting</div><h1>Waiting</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch11-02-waiting.md">ch11-02-waiting.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#a-fixed-wait-wait">A fixed wait: wait</a></li><li class="l2"><a href="#waiting-for-a-signal">Waiting for a signal</a></li><li class="l3"><a href="#exactly-once">Exactly once</a></li><li class="l3"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#signals-that-do-not-flood-gather-at-most-skip">Signals that do not flood: gather, at most, skip</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>Some work has to wait: three days for a customer to answer, a week before a reminder, until the bank says a refund is paid. A program that waits by keeping a process asleep loses the wait when the machine restarts, and holds memory for days for nothing. In Leash a long wait <strong>parks</strong> the run: the moment it ends, or the signal it waits for, is written on its journal, the process ends, and the run is played on from the journal when the time comes. Nothing is held in memory, and a restart changes nothing.</p>
+<p>This section follows one customer through three forms of waiting: a fixed wait, a wait for their answer, and, on the side of the listeners, the waiting that turns a flood of signals into a few runs.</p>
+<h2 id="a-fixed-wait-wait"><a class="anchor" href="#a-fixed-wait-wait">A fixed wait: <code>wait</code></a></h2>
+<figure class="listing"><figcaption>Listing 11-8: a follow-up three days later (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">main</span>(customer: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">say</span> <span class="t-s">"A note to {customer} about their order"</span>
+  <span class="t-k">wait</span> <span class="t-n">3d</span>
+  <span class="t-k">say</span> <span class="t-s">"A gentle follow-up to {customer}"</span>
+  <span class="t-k">return</span> <span class="t-s">"followed up"</span>
+}</code></pre></div></figure>
+<p>The form is <code>wait &lt;duration&gt;</code>: <code>30s</code>, <code>5m</code>, <code>1h</code>, <code>3d</code>, up to 90 days. A real program would have tasks where the two <code>say</code> steps are; they are left out so that the program runs with no model.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . --journal r.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan cdd351361a56…
+#2    1             main             workflow.started    
+#3    1.1           say              said                A note to Ana about their order
+#4    1.2           wait             wait.started        for 3d
+-- waiting: a `wait` until 2026-12-17 19:45 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal r.jsonl`</code></pre></div>
+<p>The process has ended; the run has not. The journal holds the moment the wait ends (<code>wait.started</code>, with <code>until</code>). Asked where it stands:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> status r.jsonl .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan cdd351361a56   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running</code></pre></div>
+<p>Played again before its moment, the run reads its journal, finds the wait still running, and parks again, asking nobody and calling no model:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . --journal r.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>-- resuming: 4 event(s) already in the journal
+-- waiting: a `wait` until 2026-12-17 19:45 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal r.jsonl`</code></pre></div>
+<p>Three rules complete the picture:</p>
+<ul>
+<li>A wait of an hour or less is slept through by the process; a run killed while it waits waits only what is left.</li>
+<li><code>leash serve</code> looks at its parked runs every thirty seconds and plays on those whose moment has passed. What came before the <code>wait</code> is read back from the journal, not done again.</li>
+<li><code>on finalize</code> and <code>on error</code> do not play while a run is parked: it has not ended.</li>
+</ul>
+<p>A wait is for the run that is already there, with the customer and the order it holds. For something that recurs, every morning or every hour, a <code>schedule</code> begins a new run each time (<a href="ch11-03-watchers.html">Watchers and follow-ups</a>). The compiler says so if you try to wait too long:</p>
+<figure class="listing"><figcaption>Listing 11-9: a wait of four months (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">main</span>(thread: <span class="t-t">Text</span> = <span class="t-s">"t-17"</span>) {
+  <span class="t-k">wait</span> <span class="t-n">120d</span>
+  <span class="t-k">return</span> thread
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`</code></pre></div>
+<h2 id="waiting-for-a-signal"><a class="anchor" href="#waiting-for-a-signal">Waiting for a signal</a></h2>
+<p>A fixed wait follows up whether or not the customer answered. Better: wait for the answer, and follow up only if it does not come.</p>
+<figure class="listing"><figcaption>Listing 11-10: waiting for the customer's reply (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">type</span> <span class="t-t">Reply</span> { thread: <span class="t-t">Text</span>, text: <span class="t-t">Text</span> }
+
+<span class="t-k">signal</span> customer_replied: <span class="t-t">Reply</span>
+
+<span class="t-k">main</span>(thread: <span class="t-t">Text</span> = <span class="t-s">"t-17"</span>) {
+  <span class="t-k">say</span> <span class="t-s">"We wrote to the customer on thread {thread}"</span>
+  <span class="t-k">wait</span> <span class="t-k">for</span> <span class="t-k">signal</span> customer_replied <span class="t-k">where</span> reply.thread == thread <span class="t-k">timeout</span> <span class="t-n">3d</span> -&gt; reply
+  <span class="t-k">let</span> said = reply?.text ?? <span class="t-s">"no reply in three days"</span>
+  <span class="t-k">return</span> said
+}
+
+<span class="t-k">test</span> <span class="t-s">"the customer answers in time"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(thread: <span class="t-s">"t-17"</span>) <span class="t-k">as</span> owner
+  <span class="t-k">signal</span> customer_replied(<span class="t-t">Reply</span> { thread: <span class="t-s">"t-99"</span>, text: <span class="t-s">"not me"</span> })
+  <span class="t-k">signal</span> customer_replied(<span class="t-t">Reply</span> { thread: <span class="t-s">"t-17"</span>, text: <span class="t-s">"Thanks, it arrived."</span> })
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"Thanks, it arrived."</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"the customer never answers"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(thread: <span class="t-s">"t-17"</span>) <span class="t-k">as</span> owner
+  <span class="t-k">later</span> <span class="t-n">3d</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"no reply in three days"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"two days is not three"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(thread: <span class="t-s">"t-17"</span>) <span class="t-k">as</span> owner
+  <span class="t-k">later</span> <span class="t-n">2d</span>
+  <span class="t-k">expect</span> waiting
+}</code></pre></div></figure>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">wait</span> <span class="t-k">for</span> <span class="t-k">signal</span> &lt;<span class="t-k">signal</span>&gt; [<span class="t-k">where</span> &lt;condition&gt;] <span class="t-k">timeout</span> &lt;duration&gt; -&gt; &lt;name&gt;</code></pre></div>
+<ul>
+<li><code>customer_replied</code> is the signal waited for, declared as in <a href="ch11-01-signals.html">the previous section</a>.</li>
+<li><code>where reply.thread == thread</code> says which signals are this run's own. Inside the condition, <code>reply</code> (the name after <code>-&gt;</code>) is the signal's value, and every other name is the run's: here, the workflow's input <code>thread</code>. Many runs may wait on <code>customer_replied</code> at once, each for its own thread.</li>
+<li><code>timeout 3d</code> is required, from 1 second to 90 days: no run is left waiting for ever.</li>
+<li><code>-&gt; reply</code> names the result, a <code>Reply?</code>: the signal's value, or <code>none</code> when the time ran out. The <code>?.</code> and <code>??</code> of the next line read it safely (<a href="../std/optional.html">Optional values</a>).</li>
+</ul>
+<p>The tests show the three ways it can go. <code>signal customer_replied(…)</code> sends a signal while the run waits: the first, for another thread, is not taken; the second is. <code>later 3d</code> lets the time run out. <code>later 2d</code> does not, and the run is still waiting.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> test . --holes off</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    the customer answers in time  (7 events)
+ok    the customer never answers  (7 events)
+ok    two days is not three  (4 events)
+3 test(s), 0 failed</code></pre></div>
+<p>Now for real. Start the run, keeping its journal in a folder:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . --journal runs/r1.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 1a3b8d885de4…
+#2    1             main             workflow.started    
+#3    1.1           say              said                We wrote to the customer on thread t-17
+#4    1.2           reply            signal.waiting      
+-- waiting: waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run &lt;program&gt; --journal runs/r1.jsonl`</code></pre></div>
+<p>The run is parked, as for <code>wait 3d</code>. The line says <code>(thread = t-17)</code>: from the <code>==</code> in the <code>where</code>, the engine wrote a <em>hint</em> on the journal, so that a signal for another thread does not even wake this run. <code>leash status</code> shows the same:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> status runs/r1.jsonl .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan 1a3b8d885de4   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.2              ⏸ reply  waiting
+waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC</code></pre></div>
+<p>The customer answers, and the application says so:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> emit . customer_replied --as owner --value <span class="t-s">'{"thread":"t-17","text":"Thanks, it arrived."}'</span> --runs runs
+woke the run waiting for it: runs/r1.jsonl</code></pre></div>
+<p>The run is played on in a process of its own, whose output goes to <code>runs/r1.wake.log</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>-- resuming: 4 event(s) already in the journal
+#5    1.2           reply            signal.received     
+#6    1             main             workflow.done       
+#7    1             main             run.done            Thanks, it arrived.
+-- done
+"Thanks, it arrived."</code></pre></div>
+<h3 id="exactly-once"><a class="anchor" href="#exactly-once">Exactly once</a></h3>
+<p>A signal can wake a run and begin <code>on signal</code> listeners at the same time: the two are independent. What matters for a waiting run is that it takes a signal <strong>once</strong>, however often it is played:</p>
+<ul>
+<li>Signals are kept in an inbox, the folder <code>signals/</code> beside the journals, for seven days, one file per signal id.</li>
+<li>A run takes a signal by writing <code>signal.received</code>, with the signal whole, on its own journal. That line is the commit. A run killed before it takes the signal when played again; one killed after reads the signal from its journal and never asks the inbox again.</li>
+<li>A signal that arrived after the run began, but before it reached its wait, is kept for it. One that came before the run began is not its own.</li>
+<li>At the timeout, <code>signal.timeout</code> is written and the result is <code>none</code>. A signal that arrives after it is not taken.</li>
+</ul>
+<p><code>leash serve</code> plays a waiting run as soon as a signal fits it, and also looks at waiting runs every thirty seconds, which covers signals that came while the server was down.</p>
+<h3 id="what-the-compiler-refuses"><a class="anchor" href="#what-the-compiler-refuses">What the compiler refuses</a></h3>
+<p>A wait with no end:</p>
+<figure class="listing"><figcaption>Listing 11-11: no timeout (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Reply</span> { thread: <span class="t-t">Text</span>, text: <span class="t-t">Text</span> }
+<span class="t-k">signal</span> customer_replied: <span class="t-t">Reply</span>
+<span class="t-k">main</span>(thread: <span class="t-t">Text</span> = <span class="t-s">"t-17"</span>) {
+  <span class="t-k">wait</span> <span class="t-k">for</span> <span class="t-k">signal</span> customer_replied <span class="t-k">where</span> reply.thread == thread -&gt; reply
+  <span class="t-k">return</span> reply?.text ?? <span class="t-s">"none"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:3: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal customer_replied timeout 3d -&gt; reply`</code></pre></div>
+<p>A condition that is not true or false:</p>
+<figure class="listing"><figcaption>Listing 11-12: a <code>where</code> that is a text (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Reply</span> { thread: <span class="t-t">Text</span>, text: <span class="t-t">Text</span> }
+<span class="t-k">signal</span> customer_replied: <span class="t-t">Reply</span>
+<span class="t-k">main</span>(thread: <span class="t-t">Text</span> = <span class="t-s">"t-17"</span>) {
+  <span class="t-k">wait</span> <span class="t-k">for</span> <span class="t-k">signal</span> customer_replied <span class="t-k">where</span> reply.thread <span class="t-k">timeout</span> <span class="t-n">3d</span> -&gt; reply
+  <span class="t-k">return</span> reply?.text ?? <span class="t-s">"none"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:36: `where reply.thread` is a Text: it must be true or false</code></pre></div>
+<p>And a result read as if it were always there, when the time may have run out:</p>
+<figure class="listing"><figcaption>Listing 11-13: forgetting the timeout's <code>none</code> (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Reply</span> { thread: <span class="t-t">Text</span>, text: <span class="t-t">Text</span> }
+<span class="t-k">signal</span> customer_replied: <span class="t-t">Reply</span>
+<span class="t-k">main</span>(thread: <span class="t-t">Text</span> = <span class="t-s">"t-17"</span>) {
+  <span class="t-k">wait</span> <span class="t-k">for</span> <span class="t-k">signal</span> customer_replied <span class="t-k">where</span> reply.thread == thread <span class="t-k">timeout</span> <span class="t-n">3d</span> -&gt; reply
+  <span class="t-k">return</span> reply.text
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it</code></pre></div>
+<h2 id="signals-that-do-not-flood-gather-at-most-skip"><a class="anchor" href="#signals-that-do-not-flood-gather-at-most-skip">Signals that do not flood: <code>gather</code>, <code>at most</code>, <code>skip</code></a></h2>
+<p>The listener's side has its own kind of waiting. A shop receives reviews one by one. Begin a run with a model for each, and a busy afternoon becomes a large bill, mostly spent on five-star reviews that need no answer. Three words on <code>on signal</code> shape the flow:</p>
+<figure class="listing"><figcaption>Listing 11-14: a listener that gathers, caps and skips (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">type</span> <span class="t-t">Review</span> { id: <span class="t-t">Text</span>, stars: <span class="t-t">Int</span> }
+
+<span class="t-k">signal</span> review_received: <span class="t-t">Review</span>
+
+<span class="t-k">workflow</span> triage(batch: <span class="t-t">List</span>&lt;<span class="t-t">Review</span>&gt;) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">on</span> <span class="t-k">signal</span> review_received <span class="t-k">as</span> owner <span class="t-k">gather</span> <span class="t-n">30s</span> <span class="t-k">at</span> <span class="t-k">most</span> <span class="t-n">6</span> <span class="t-k">per</span> hour <span class="t-k">skip</span> r <span class="t-k">when</span> r.stars &gt;= <span class="t-n">4</span>
+  <span class="t-k">let</span> worst = batch.min_by(r =&gt; r.stars)
+  <span class="t-k">say</span> <span class="t-s">"{batch.len} review(s) to answer; the worst: {worst?.id ?? "</span><span class="t-k">none</span><span class="t-s">"}"</span>
+  <span class="t-k">return</span> <span class="t-s">"{batch.len} reviews"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"three reviews arrive, two are worth a run"</span> {
+  <span class="t-k">run</span> triage(batch: [<span class="t-t">Review</span> { id: <span class="t-s">"r1"</span>, stars: <span class="t-n">1</span> }, <span class="t-t">Review</span> { id: <span class="t-s">"r2"</span>, stars: <span class="t-n">3</span> }]) <span class="t-k">as</span> owner
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"2 reviews"</span>
+}</code></pre></div></figure>
+<p>The full form of <code>on signal</code>:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">on</span> <span class="t-k">signal</span> &lt;<span class="t-k">signal</span>&gt; <span class="t-k">as</span> &lt;role&gt; [<span class="t-k">gather</span> &lt;duration&gt;] [<span class="t-k">at</span> <span class="t-k">most</span> &lt;<span class="t-t">N</span>&gt; <span class="t-k">per</span> hour] [<span class="t-k">skip</span> &lt;name&gt; <span class="t-k">when</span> &lt;condition&gt;]</code></pre></div>
+<ul>
+<li><strong><code>skip r when r.stars &gt;= 4</code></strong> is read first, for each signal, with the signal as <code>r</code>. A signal it holds for begins nothing: no model, tool or person is asked.</li>
+<li><strong><code>gather 30s</code></strong> keeps the signals that arrive. Once the first has waited thirty seconds, one run begins with all of them, so the first input is a <strong>list</strong>: <code>batch: List&lt;Review&gt;</code>.</li>
+<li><strong><code>at most 6 per hour</code></strong> counts the runs begun in the last hour. What arrives over the cap is not lost: it waits, and rides on the next run.</li>
+</ul>
+<p>Three reviews arrive, one of them with five stars:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> emit . review_received --as owner --value <span class="t-s">'{"id":"r1","stars":1}'</span> --runs runs
+triage: kept to be gathered; `<span class="t-p">leash</span> tick` or `<span class="t-p">leash</span> serve` begins the run when its window ends
+$ <span class="t-p">leash</span> emit . review_received --as owner --value <span class="t-s">'{"id":"r2","stars":5}'</span> --runs runs
+triage: skipped, its `skip` holds for this signal
+signal review_received: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it
+$ <span class="t-p">leash</span> emit . review_received --as owner --value <span class="t-s">'{"id":"r3","stars":1}'</span> --runs runs
+triage: kept to be gathered; `<span class="t-p">leash</span> tick` or `<span class="t-p">leash</span> serve` begins the run when its window ends</code></pre></div>
+<p><code>leash tick</code> begins the runs whose window has ended. Asked at once, it has nothing to do:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> tick . --runs runs
+nothing to begin
+triage: 2 signal(s) of review_received waiting for their window or for the hour's cap</code></pre></div>
+<p>Thirty seconds later:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> tick . --runs runs
+began triage as owner: runs/gather-triage-0945c7e322a8c010.jsonl</code></pre></div>
+<p>and the run's own log:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             triage           run.started         triage by owner  plan 55997ab4faf6…
+#2    1             triage           workflow.started    
+#3    1.1           say              said                2 review(s) to answer; the worst: r1
+#4    1             triage           workflow.done       
+#5    1             triage           run.done            2 reviews
+-- done
+"2 reviews"</code></pre></div>
+<p>One run for two reviews, and none for the five-star one. <code>leash serve</code> does the ticking by itself, every five seconds. A batch is written whole, once, before its run begins, and the run's id is made from it: a process that dies between the two leaves a batch the next look begins, and no signal is ever in two batches. A signal waits at most a day to be gathered.</p>
+<p><code>at most</code> needs <code>gather</code>, since what is over the cap must ride on a later run:</p>
+<figure class="listing"><figcaption>Listing 11-15: a cap with nowhere to put the rest (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Review</span> { id: <span class="t-t">Text</span>, stars: <span class="t-t">Int</span> }
+<span class="t-k">signal</span> review_received: <span class="t-t">Review</span>
+<span class="t-k">workflow</span> triage(review: <span class="t-t">Review</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">on</span> <span class="t-k">signal</span> review_received <span class="t-k">as</span> owner <span class="t-k">at</span> <span class="t-k">most</span> <span class="t-n">6</span> <span class="t-k">per</span> hour
+  <span class="t-k">return</span> review.id
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:3: `on signal review_received ... at most N per hour`: what comes over the cap is gathered into the next run, so it needs `gather` (`gather 2m at most 6 per hour`)</code></pre></div>
+<p>And a workflow that gathers takes the list:</p>
+<figure class="listing"><figcaption>Listing 11-16: gathering into a single value (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Review</span> { id: <span class="t-t">Text</span>, stars: <span class="t-t">Int</span> }
+<span class="t-k">signal</span> review_received: <span class="t-t">Review</span>
+<span class="t-k">workflow</span> triage(review: <span class="t-t">Review</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">on</span> <span class="t-k">signal</span> review_received <span class="t-k">as</span> owner <span class="t-k">gather</span> <span class="t-n">2m</span>
+  <span class="t-k">return</span> review.id
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:13: `triage` gathers `review_received`: its first input must be the list of them, a List&lt;Review&gt;</code></pre></div>
+<p><code>skip</code> alone needs nothing else: <code>on signal review_received as owner skip r when r.stars &gt;= 4</code> begins one run per review that is not skipped.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<ul>
+<li><code>wait 3d</code> parks a run until a moment; up to an hour, the process sleeps.</li>
+<li><code>wait for signal … where … timeout … -&gt; name</code> parks it until its own signal comes, or the time runs out, and takes the signal exactly once.</li>
+<li><code>gather</code>, <code>at most</code> and <code>skip</code> let a listener turn many signals into few runs, with no model asked for those it skips.</li>
+</ul>
+<p>The next section, <a href="ch11-03-watchers.html">Watchers and follow-ups</a>, begins runs on the clock, and looks at the outside world without a model.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch11-01-signals.html" rel="prev"><small>Previous</small><b><span class="no">11.1.</span> Signals</b></a><a class="next" href="ch11-03-watchers.html" rel="next"><small>Next</small><b><span class="no">11.3.</span> Watchers and follow-ups</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#a-fixed-wait-wait">A fixed wait: wait</a></li><li class="l2"><a href="#waiting-for-a-signal">Waiting for a signal</a></li><li class="l3"><a href="#exactly-once">Exactly once</a></li><li class="l3"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#signals-that-do-not-flood-gather-at-most-skip">Signals that do not flood: gather, at most, skip</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Waiting
+
+Some work has to wait: three days for a customer to answer, a week before a
+reminder, until the bank says a refund is paid. A program that waits by
+keeping a process asleep loses the wait when the machine restarts, and holds
+memory for days for nothing. In Leash a long wait **parks** the run: the
+moment it ends, or the signal it waits for, is written on its journal, the
+process ends, and the run is played on from the journal when the time comes.
+Nothing is held in memory, and a restart changes nothing.
+
+This section follows one customer through three forms of waiting: a fixed
+wait, a wait for their answer, and, on the side of the listeners, the
+waiting that turns a flood of signals into a few runs.
+
+## A fixed wait: `wait`
+
+*Listing 11-8: a follow-up three days later (main.leash)*
+
+```leash
+use roles { owner }
+
+main(customer: Text = "Ana") {
+  say "A note to {customer} about their order"
+  wait 3d
+  say "A gentle follow-up to {customer}"
+  return "followed up"
+}
+```
+
+The form is `wait <duration>`: `30s`, `5m`, `1h`, `3d`, up to 90 days. A
+real program would have tasks where the two `say` steps are; they are left
+out so that the program runs with no model.
+
+```bash
+$ leash run . --journal r.jsonl
+```
+
+```text
+#1    1             main             run.started         main by owner  plan cdd351361a56…
+#2    1             main             workflow.started    
+#3    1.1           say              said                A note to Ana about their order
+#4    1.2           wait             wait.started        for 3d
+-- waiting: a `wait` until 2026-12-17 19:45 UTC; `leash serve` goes on with it then, or play it again with `leash run <program> --journal r.jsonl`
+```
+
+The process has ended; the run has not. The journal holds the moment the wait
+ends (`wait.started`, with `until`). Asked where it stands:
+
+```bash
+$ leash status r.jsonl .
+```
+
+```text
+plan cdd351361a56   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+```
+
+Played again before its moment, the run reads its journal, finds the wait
+still running, and parks again, asking nobody and calling no model:
+
+```bash
+$ leash run . --journal r.jsonl
+```
+
+```text
+-- resuming: 4 event(s) already in the journal
+-- waiting: a `wait` until 2026-12-17 19:45 UTC; `leash serve` goes on with it then, or play it again with `leash run <program> --journal r.jsonl`
+```
+
+Three rules complete the picture:
+
+- A wait of an hour or less is slept through by the process; a run killed
+  while it waits waits only what is left.
+- `leash serve` looks at its parked runs every thirty seconds and plays on
+  those whose moment has passed. What came before the `wait` is read back
+  from the journal, not done again.
+- `on finalize` and `on error` do not play while a run is parked: it has not
+  ended.
+
+A wait is for the run that is already there, with the customer and the order
+it holds. For something that recurs, every morning or every hour, a
+`schedule` begins a new run each time ([Watchers and
+follow-ups](ch11-03-watchers.md)). The compiler says so if you try to wait
+too long:
+
+*Listing 11-9: a wait of four months (main.leash)*
+
+```leash,fails
+use roles { owner }
+main(thread: Text = "t-17") {
+  wait 120d
+  return thread
+}
+```
+
+```text
+main.leash:3:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`
+```
+
+## Waiting for a signal
+
+A fixed wait follows up whether or not the customer answered. Better: wait
+for the answer, and follow up only if it does not come.
+
+*Listing 11-10: waiting for the customer's reply (main.leash)*
+
+```leash
+use roles { owner }
+
+type Reply { thread: Text, text: Text }
+
+signal customer_replied: Reply
+
+main(thread: Text = "t-17") {
+  say "We wrote to the customer on thread {thread}"
+  wait for signal customer_replied where reply.thread == thread timeout 3d -> reply
+  let said = reply?.text ?? "no reply in three days"
+  return said
+}
+
+test "the customer answers in time" {
+  run main(thread: "t-17") as owner
+  signal customer_replied(Reply { thread: "t-99", text: "not me" })
+  signal customer_replied(Reply { thread: "t-17", text: "Thanks, it arrived." })
+  expect done
+  expect result == "Thanks, it arrived."
+}
+
+test "the customer never answers" {
+  run main(thread: "t-17") as owner
+  later 3d
+  expect done
+  expect result == "no reply in three days"
+}
+
+test "two days is not three" {
+  run main(thread: "t-17") as owner
+  later 2d
+  expect waiting
+}
+```
+
+The form:
+
+```leash,fragment
+wait for signal <signal> [where <condition>] timeout <duration> -> <name>
+```
+
+- `customer_replied` is the signal waited for, declared as in [the previous
+  section](ch11-01-signals.md).
+- `where reply.thread == thread` says which signals are this run's own.
+  Inside the condition, `reply` (the name after `->`) is the signal's value,
+  and every other name is the run's: here, the workflow's input `thread`.
+  Many runs may wait on `customer_replied` at once, each for its own thread.
+- `timeout 3d` is required, from 1 second to 90 days: no run is left waiting
+  for ever.
+- `-> reply` names the result, a `Reply?`: the signal's value, or `none` when
+  the time ran out. The `?.` and `??` of the next line read it safely
+  ([Optional values](std/optional.md)).
+
+The tests show the three ways it can go. `signal customer_replied(…)` sends a
+signal while the run waits: the first, for another thread, is not taken; the
+second is. `later 3d` lets the time run out. `later 2d` does not, and the run
+is still waiting.
+
+```bash
+$ leash test . --holes off
+```
+
+```text
+ok    the customer answers in time  (7 events)
+ok    the customer never answers  (7 events)
+ok    two days is not three  (4 events)
+3 test(s), 0 failed
+```
+
+Now for real. Start the run, keeping its journal in a folder:
+
+```bash
+$ leash run . --journal runs/r1.jsonl
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 1a3b8d885de4…
+#2    1             main             workflow.started    
+#3    1.1           say              said                We wrote to the customer on thread t-17
+#4    1.2           reply            signal.waiting      
+-- waiting: waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal runs/r1.jsonl`
+```
+
+The run is parked, as for `wait 3d`. The line says `(thread = t-17)`: from the
+`==` in the `where`, the engine wrote a *hint* on the journal, so that a
+signal for another thread does not even wake this run. `leash status` shows
+the same:
+
+```bash
+$ leash status runs/r1.jsonl .
+```
+
+```text
+plan 1a3b8d885de4   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.2              ⏸ reply  waiting
+waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC
+```
+
+The customer answers, and the application says so:
+
+```bash
+$ leash emit . customer_replied --as owner --value '{"thread":"t-17","text":"Thanks, it arrived."}' --runs runs
+woke the run waiting for it: runs/r1.jsonl
+```
+
+The run is played on in a process of its own, whose output goes to
+`runs/r1.wake.log`:
+
+```text
+-- resuming: 4 event(s) already in the journal
+#5    1.2           reply            signal.received     
+#6    1             main             workflow.done       
+#7    1             main             run.done            Thanks, it arrived.
+-- done
+"Thanks, it arrived."
+```
+
+### Exactly once
+
+A signal can wake a run and begin `on signal` listeners at the same time:
+the two are independent. What matters for a waiting run is that it takes a
+signal **once**, however often it is played:
+
+- Signals are kept in an inbox, the folder `signals/` beside the journals,
+  for seven days, one file per signal id.
+- A run takes a signal by writing `signal.received`, with the signal whole,
+  on its own journal. That line is the commit. A run killed before it takes
+  the signal when played again; one killed after reads the signal from its
+  journal and never asks the inbox again.
+- A signal that arrived after the run began, but before it reached its wait,
+  is kept for it. One that came before the run began is not its own.
+- At the timeout, `signal.timeout` is written and the result is `none`. A
+  signal that arrives after it is not taken.
+
+`leash serve` plays a waiting run as soon as a signal fits it, and also looks
+at waiting runs every thirty seconds, which covers signals that came while
+the server was down.
+
+### What the compiler refuses
+
+A wait with no end:
+
+*Listing 11-11: no timeout (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+main(thread: Text = "t-17") {
+  wait for signal customer_replied where reply.thread == thread -> reply
+  return reply?.text ?? "none"
+}
+```
+
+```text
+main.leash:5:3: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal customer_replied timeout 3d -> reply`
+```
+
+A condition that is not true or false:
+
+*Listing 11-12: a `where` that is a text (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+main(thread: Text = "t-17") {
+  wait for signal customer_replied where reply.thread timeout 3d -> reply
+  return reply?.text ?? "none"
+}
+```
+
+```text
+main.leash:5:36: `where reply.thread` is a Text: it must be true or false
+```
+
+And a result read as if it were always there, when the time may have run
+out:
+
+*Listing 11-13: forgetting the timeout's `none` (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+main(thread: Text = "t-17") {
+  wait for signal customer_replied where reply.thread == thread timeout 3d -> reply
+  return reply.text
+}
+```
+
+```text
+main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it
+```
+
+## Signals that do not flood: `gather`, `at most`, `skip`
+
+The listener's side has its own kind of waiting. A shop receives reviews one
+by one. Begin a run with a model for each, and a busy afternoon becomes a
+large bill, mostly spent on five-star reviews that need no answer. Three
+words on `on signal` shape the flow:
+
+*Listing 11-14: a listener that gathers, caps and skips (main.leash)*
+
+```leash
+use roles { owner }
+
+type Review { id: Text, stars: Int }
+
+signal review_received: Review
+
+workflow triage(batch: List<Review>) -> Text {
+  on signal review_received as owner gather 30s at most 6 per hour skip r when r.stars >= 4
+  let worst = batch.min_by(r => r.stars)
+  say "{batch.len} review(s) to answer; the worst: {worst?.id ?? "none"}"
+  return "{batch.len} reviews"
+}
+
+test "three reviews arrive, two are worth a run" {
+  run triage(batch: [Review { id: "r1", stars: 1 }, Review { id: "r2", stars: 3 }]) as owner
+  expect done
+  expect result == "2 reviews"
+}
+```
+
+The full form of `on signal`:
+
+```leash,fragment
+on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>]
+```
+
+- **`skip r when r.stars >= 4`** is read first, for each signal, with the
+  signal as `r`. A signal it holds for begins nothing: no model, tool or
+  person is asked.
+- **`gather 30s`** keeps the signals that arrive. Once the first has waited
+  thirty seconds, one run begins with all of them, so the first input is a
+  **list**: `batch: List<Review>`.
+- **`at most 6 per hour`** counts the runs begun in the last hour. What
+  arrives over the cap is not lost: it waits, and rides on the next run.
+
+Three reviews arrive, one of them with five stars:
+
+```bash
+$ leash emit . review_received --as owner --value '{"id":"r1","stars":1}' --runs runs
+triage: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
+$ leash emit . review_received --as owner --value '{"id":"r2","stars":5}' --runs runs
+triage: skipped, its `skip` holds for this signal
+signal review_received: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it
+$ leash emit . review_received --as owner --value '{"id":"r3","stars":1}' --runs runs
+triage: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
+```
+
+`leash tick` begins the runs whose window has ended. Asked at once, it has
+nothing to do:
+
+```bash
+$ leash tick . --runs runs
+nothing to begin
+triage: 2 signal(s) of review_received waiting for their window or for the hour's cap
+```
+
+Thirty seconds later:
+
+```bash
+$ leash tick . --runs runs
+began triage as owner: runs/gather-triage-0945c7e322a8c010.jsonl
+```
+
+and the run's own log:
+
+```text
+#1    1             triage           run.started         triage by owner  plan 55997ab4faf6…
+#2    1             triage           workflow.started    
+#3    1.1           say              said                2 review(s) to answer; the worst: r1
+#4    1             triage           workflow.done       
+#5    1             triage           run.done            2 reviews
+-- done
+"2 reviews"
+```
+
+One run for two reviews, and none for the five-star one. `leash serve` does
+the ticking by itself, every five seconds. A batch is written whole, once,
+before its run begins, and the run's id is made from it: a process that
+dies between the two leaves a batch the next look begins, and no signal is
+ever in two batches. A signal waits at most a day to be gathered.
+
+`at most` needs `gather`, since what is over the cap must ride on a later
+run:
+
+*Listing 11-15: a cap with nowhere to put the rest (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Review { id: Text, stars: Int }
+signal review_received: Review
+workflow triage(review: Review) -> Text {
+  on signal review_received as owner at most 6 per hour
+  return review.id
+}
+```
+
+```text
+main.leash:5:3: `on signal review_received ... at most N per hour`: what comes over the cap is gathered into the next run, so it needs `gather` (`gather 2m at most 6 per hour`)
+```
+
+And a workflow that gathers takes the list:
+
+*Listing 11-16: gathering into a single value (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Review { id: Text, stars: Int }
+signal review_received: Review
+workflow triage(review: Review) -> Text {
+  on signal review_received as owner gather 2m
+  return review.id
+}
+```
+
+```text
+main.leash:5:13: `triage` gathers `review_received`: its first input must be the list of them, a List<Review>
+```
+
+`skip` alone needs nothing else: `on signal review_received as owner skip r
+when r.stars >= 4` begins one run per review that is not skipped.
+
+## Summary
+
+- `wait 3d` parks a run until a moment; up to an hour, the process sleeps.
+- `wait for signal … where … timeout … -> name` parks it until its own signal
+  comes, or the time runs out, and takes the signal exactly once.
+- `gather`, `at most` and `skip` let a listener turn many signals into few
+  runs, with no model asked for those it skips.
+
+The next section, [Watchers and follow-ups](ch11-03-watchers.md), begins
+runs on the clock, and looks at the outside world without a model.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch11-02-waiting.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

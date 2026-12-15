@@ -1,0 +1,426 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Approval and other built-in types - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/builtin-types.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="approval-and-other-built-in-types"><a class="header" href="#approval-and-other-built-in-types">Approval and other built-in types</a></h1>
+<p>Besides <a href="text.html"><code>Text</code></a>, <a href="numbers.html"><code>Int</code></a>, <a href="bool.html"><code>Bool</code></a>,
+<a href="list.html"><code>List&lt;T&gt;</code></a> and <a href="optional.html">optional values</a>, Leash has a few
+types that exist for what a workflow does: a person's approval, an agent
+handed around as a value, a web address, a recording, a picture, and a few
+values side by side. This page describes each. The full list of the
+language's types is:</p>
+<div class="table-wrapper"><table><thead><tr><th>Type</th><th>Holds</th><th>Page</th></tr></thead><tbody>
+<tr><td><code>Text</code></td><td>a text</td><td><a href="text.html">Text</a></td></tr>
+<tr><td><code>Int</code></td><td>a whole number, 64 bits</td><td><a href="numbers.html">Int</a></td></tr>
+<tr><td><code>Bool</code></td><td><code>true</code> or <code>false</code></td><td><a href="bool.html">Bool</a></td></tr>
+<tr><td><code>List&lt;T&gt;</code></td><td>values of one type, in order</td><td><a href="list.html">List</a></td></tr>
+<tr><td><code>T?</code></td><td>a <code>T</code>, or <code>none</code></td><td><a href="optional.html">Optional values</a></td></tr>
+<tr><td><code>Approval</code></td><td>a person's yes, from an <code>ask</code></td><td><a href="#approval">below</a></td></tr>
+<tr><td><code>Agent</code></td><td>an agent, with what it was given</td><td><a href="#agent">below</a></td></tr>
+<tr><td><code>Url</code></td><td>a web address</td><td><a href="#url">below</a></td></tr>
+<tr><td><code>Audio</code>, <code>Image</code></td><td>a recording, a picture, by the path of its file</td><td><a href="#audio-and-image">below</a></td></tr>
+<tr><td><code>(A, B, …)</code></td><td>a tuple: a few values, each of its own type</td><td><a href="#tuples">below</a></td></tr>
+</tbody></table>
+</div>
+<p>Every other type is declared by the program: a record (<code>type Lead { … }</code>), a
+choice of a few texts (<code>type Kind = "bug" | "billing"</code>), an <code>enum</code>. See
+<a href="../ch07-00-custom-types.html">Custom types</a>. There is no <code>Float</code>, no <code>Map</code>
+and no date or duration type: see <a href="numbers.html">Int</a>,
+<a href="map.html">Map</a> and <a href="time.html">Time and durations</a> for why, and what to use.</p>
+<p>The names of the built-in types are taken: a program's own type cannot be
+called <code>Text</code>, <code>Int</code>, <code>Bool</code>, <code>Url</code>, <code>Audio</code>, <code>Image</code>, <code>Approval</code> or <code>List</code>.</p>
+<h2 id="approval"><a class="header" href="#approval">Approval</a></h2>
+<p>An <code>Approval</code> is the answer a person gives to an <code>ask</code> that asks them to say
+yes: a step that waits for a role to approve, then lets the run go on. It is
+what puts a human between a model's work and what that work does.</p>
+<pre><code class="language-leash">use roles { owner }
+
+workflow publish(post: Text) -&gt; Text {
+  ask owner -&gt; ok: Approval {
+    label: "Publish this post?"
+    show: post
+  }
+  return "published: {post}"
+}
+
+test "an approval lets the run go on" {
+  run publish(post: "Spring sale starts Monday.") as owner
+  answer ok with approve
+  expect done
+  expect result == "published: Spring sale starts Monday."
+}
+
+test "a rejection ends the run" {
+  run publish(post: "Spring sale starts Monday.") as owner
+  answer ok with reject
+  expect failed
+}
+</code></pre>
+<p>What the parts do:</p>
+<ul>
+<li><code>ask owner</code> asks a person who has the role <code>owner</code>. The run waits, for
+days if need be, at no cost.</li>
+<li><code>-&gt; ok: Approval</code> names the answer <code>ok</code> and says it is an approval: the
+person is offered <em>approve</em> and <em>reject</em>.</li>
+<li><code>label</code> is the question, fixed text. <code>show</code> is the value the person is
+shown with it, here the post.</li>
+</ul>
+<p>A person who answers <em>reject</em> does not give <code>false</code>: the <code>ask</code> step fails,
+and the run fails with <code>rejected by owner</code>, unless an <code>on fail</code> says what
+happens instead. So once the step is past, <code>ok</code> is always a yes, and a
+condition on it would have a branch never taken: <code>if ok { … } else { … }</code>
+is refused (<code>the condition of the `if` is an Approval, which is always a yes once its `ask` is past</code>), and so is <code>ok</code> in any other condition. An
+approval is a gate, not a choice; to let a person choose between ways
+forward, ask for a value (<code>-&gt; choice: Route</code>, with <code>Route</code> a type of a few
+words).</p>
+<p><code>Approval?</code> is refused: a person's answer is always there once the step is
+past (<code>an Approval is a person's yes or no: there is always one</code>). An
+<code>ask</code> can also have a <code>timeout</code>; see <a href="../ch09-02-approvals.html">Approvals and gates</a>.</p>
+<p>In a test, <code>answer ok with approve</code> or <code>answer ok with reject</code> is the
+person's answer. On the command line, <code>leash answer &lt;RUN.jsonl&gt; &lt;ask-id&gt; approve --as owner</code> gives it to a waiting run.</p>
+<h2 id="agent"><a class="header" href="#agent">Agent</a></h2>
+<p><code>Agent</code> is the type of an agent used as a value: handed to a workflow as an
+input, kept in a list or a record, chosen by an <code>if</code>, a task or a person. An
+agent declared with <code>agent senior { … }</code> is a value written <code>senior</code>, in a
+workflow as in a test, wherever no value bears that name; <code>senior()</code> is the
+same, and <code>senior(&lt;what it takes&gt;)</code> gives it its inputs. Where an
+agent works (<code>agent:</code>, <code>by:</code>, <code>escalate to</code>), an <code>Agent</code> value may be named.</p>
+<pre><code class="language-leash">agent junior { provider: local  model: hub::text::qwen_0_5b }
+agent senior { provider: local  model: hub::text::qwen3_4b }
+
+workflow pick(size: Int) -&gt; Agent {
+  let chosen = if size &gt; 1000 { senior } else { junior }
+  return chosen
+}
+
+workflow describe(who: Agent = junior) -&gt; Text {
+  let same = who == senior
+  return "{who} {same} {who.to_text}"
+}
+
+test "an agent is a value" {
+  run pick(size: 5000)
+  expect result == senior
+}
+
+test "an agent shows as its name" {
+  run describe(who: senior)
+  expect result == "senior true senior"
+}
+</code></pre>
+<p>Two agent values are <code>==</code> when they are the same agent given the same
+inputs. Written into a text, an agent is its name. From the command line, an
+<code>Agent</code> input is given by name: <code>leash run . who=senior</code>. An <code>Agent</code> has no
+methods of its own beyond those of <a href="index.html#methods-on-every-value">every value</a>.
+See <a href="../ch05-03-variants.html">Variants, fallbacks and agent values</a>.</p>
+<h2 id="url"><a class="header" href="#url">Url</a></h2>
+<p>A <code>Url</code> is a web address. It is a text: every <a href="text.html">Text</a> method works
+on it, a text stands where a <code>Url</code> is wanted and the other way round. Saying
+<code>Url</code> tells a reader, a model and a tool contract what the text is. It adds
+one method, also asked of a <code>Text</code>:</p>
+<h3 id="hostself---text"><a class="header" href="#hostself---text"><code>host(self) -&gt; Text</code></a></h3>
+<p>The host of the address: after <code>://</code>, before the first <code>/</code>, <code>?</code> or <code>#</code>,
+without a <code>user@</code> in front or a <code>:port</code> behind.</p>
+<pre><code class="language-leash">main(site: Url = "https://ana@nord.example:8080/about?x=1") {
+  say site.host
+}
+
+test "host" {
+  run main()
+  expect "https://ana@nord.example:8080/about?x=1".host == "nord.example"
+  expect "https://nord.example".is_url
+}
+</code></pre>
+<p>A <code>Url</code> is not checked to be an address when it is made; ask
+<a href="text.html#is_urlself---bool"><code>is_url</code></a> where that matters.</p>
+<h2 id="audio-and-image"><a class="header" href="#audio-and-image">Audio and Image</a></h2>
+<p>An <code>Audio</code> is a recording and an <code>Image</code> a picture, each known by the path of
+its file: <code>"memo.wav"</code>, <code>"out/r1/cover.png"</code>. They are what models that hear,
+speak and draw take and hand in. A model that writes down speech reads the
+<code>Audio</code> its task <code>reads:</code> and hands in a <code>Text</code>; one that speaks hands in an
+<code>Audio</code>; one that draws hands in an <code>Image</code>, written by the engine under
+<code>out/&lt;run&gt;/</code>.</p>
+<p>Both are texts underneath and have every <a href="text.html">Text</a> method (most
+usefully <code>ends_with(".png")</code> and <code>exists</code>). A text stands where either is
+wanted. A recording never stands where a picture is wanted.</p>
+<pre><code class="language-leash">main(memo: Audio = "memo.wav", cover: Image = "cover.png") {
+  say "{memo.ends_with(".wav")} {cover}"
+}
+
+test "a file by its path" {
+  run main()
+  expect "memo.wav".ends_with(".wav")
+}
+</code></pre>
+<p>See <a href="../ch05-02-providers.html">Providers and models</a> for the agents that use
+them.</p>
+<h2 id="tuples"><a class="header" href="#tuples">Tuples</a></h2>
+<p>A tuple holds a few values side by side, each of its own type:
+<code>(Text, Int)</code> is a text and a number. It is written <code>("Nord", 40)</code>, with two
+values or more. Tuples are what <a href="list.html#enumerateself---listint-t"><code>enumerate</code></a>,
+<a href="list.html#zipself-other-listu---listt-u"><code>zip</code></a>,
+<a href="list.html#partitionself-f-t--bool---listt-listt"><code>partition</code></a> and
+<a href="list.html#group_byself-f-t--k---listk-listt"><code>group_by</code></a> give, and how a small
+table is written (see <a href="map.html">Map</a>).</p>
+<p>A tuple's parts are read by place with <code>.0</code>, <code>.1</code>, … <strong>counting from 0</strong>, as
+Rust does. (Lists count from 1; tuples do not.) More often a tuple is taken
+apart by a pattern: in a <code>let</code>, a <code>for</code>, a lambda or a <code>match</code>.</p>
+<pre><code class="language-leash">fn describe(pair: (Text, Int)) -&gt; Text {
+  let (name, size) = pair
+  "{name} has {size} people"
+}
+
+main {
+  let lead = ("Nord", 40)
+  say describe(lead)
+  for (i, name) in ["Ana", "Louis"].enumerate {
+    say "{i}. {name}"
+  }
+}
+
+test "tuples are read by place from 0, or taken apart" {
+  run main()
+  expect ("Nord", 40).0 == "Nord"
+  expect ("Nord", 40).1 == 40
+  expect describe(("Sud", 3)) == "Sud has 3 people"
+}
+</code></pre>
+<p>Two tuples are <code>==</code> when each part is. A tuple has no methods of its own
+beyond those of <a href="index.html#methods-on-every-value">every value</a>.</p>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../ch03-02-types.html">Types</a> for how types are written and checked.</li>
+<li><a href="../appendix-01-reference.html#built-in-types">Reference: Built-in types</a>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../std/time.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../std/functions.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../std/time.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../std/functions.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,517 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Hello, world! - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch01-02-hello-world.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="hello-world"><a class="header" href="#hello-world">Hello, world!</a></h1>
+<p>The first program asks no model. It takes a name, makes a greeting, says it,
+and hands it back. That is enough to see the shape every Leash program has,
+and to try, on something small, the commands you will use on every program:
+check it, look at its plan, run it, test it, and audit the record the run
+left behind.</p>
+<h2 id="creating-a-program"><a class="header" href="#creating-a-program">Creating a program</a></h2>
+<p>A Leash program is a <strong>directory</strong> with a file named <code>main.leash</code> in it.
+<code>leash new</code> writes one to start from. Go to the folder where you keep your
+projects and run:</p>
+<pre><code class="language-bash">leash new hello
+</code></pre>
+<pre><code class="language-text">created hello/main.leash
+  leash test hello                plays its test: no model, no key, no network
+  leash run hello                 runs it
+  leash run hello name=Ana        with an input
+  leash new &lt;dir&gt; --agent anthropic|local   a program that asks a model
+</code></pre>
+<p><code>leash new</code> made the directory <code>hello</code> and wrote one file in it. The lines
+after the first are commands to try next; we will run each of them in this
+section. The last one is for the <a href="ch01-03-hello-agent.html">next section</a>.</p>
+<p>Open <code>hello/main.leash</code>:</p>
+<p><em>Listing 1-1: the program <code>leash new</code> writes (hello/main.leash)</em></p>
+<pre><code class="language-leash">// A Leash program. `leash run` plays the workflow named `main`.
+//
+// This one asks no agent: it computes and says. To hand work to a model,
+// declare an `agent`, give the workflow tasks, and say what "done" means
+// with `ensure` (see SPEC.md).
+
+workflow main(name: Text = "world") -&gt; Text {
+  let greeting = "Hello, {name}!"
+  say greeting
+  return greeting
+}
+
+test "it greets whoever it is given" {
+  run main(name: "Ana")
+  expect done
+  expect result == "Hello, Ana!"
+}
+</code></pre>
+<h2 id="anatomy-of-a-leash-program"><a class="header" href="#anatomy-of-a-leash-program">Anatomy of a Leash program</a></h2>
+<p>Let's read Listing 1-1 from the top.</p>
+<pre><code class="language-leash fragment">// A Leash program. `leash run` plays the workflow named `main`.
+</code></pre>
+<p>Two slashes start a <strong>comment</strong>, which runs to the end of the line. A
+comment is for people. The compiler ignores it, and no model is ever shown
+it. <a href="ch03-04-comments.html">Comments</a> has the details.</p>
+<pre><code class="language-leash fragment">workflow main(name: Text = "world") -&gt; Text {
+</code></pre>
+<p>This line declares a <strong>workflow</strong>, the unit of work in Leash: a list of
+steps, played in the order they are written, that ends with a result. Its
+parts:</p>
+<ul>
+<li><code>workflow</code> is the keyword that declares one.</li>
+<li><code>main</code> is its name. <code>leash run</code> plays the workflow named <code>main</code> when you
+do not name another, as a Rust or C program starts at its <code>main</code>
+function.</li>
+<li><code>(name: Text = "world")</code> is its list of <strong>inputs</strong>. This one has a single
+input, called <code>name</code>, of type <code>Text</code>. The <code>= "world"</code> part is a default:
+when nobody gives a <code>name</code>, it is <code>"world"</code>. An input with no default must
+be given.</li>
+<li><code>-&gt; Text</code> is the type of the result the workflow hands back.</li>
+<li>The braces hold the workflow's <strong>steps</strong>.</li>
+</ul>
+<p><code>main</code> is used so often that it has a short form: <code>main(name: Text = "world") { ... }</code> is the same workflow with the word <code>workflow</code> left out,
+and when the arrow is left out too, <code>main</code> hands back a <code>Text</code>. You will see
+both forms in this book. Every other workflow must say its result type.
+<a href="ch04-00-workflows.html">Chapter 4</a> is all about workflows.</p>
+<pre><code class="language-leash fragment">  let greeting = "Hello, {name}!"
+</code></pre>
+<p>The first step. <code>let</code> gives a value a name, here <code>greeting</code>, for the steps
+that come after it. The value is a text, written between double quotes; the
+braces inside it, <code>{name}</code>, write the value of <code>name</code> into the text. With
+the default input, <code>greeting</code> is <code>"Hello, world!"</code>. Names, values and texts
+are the subject of <a href="ch03-01-values.html">Values and <code>let</code></a>.</p>
+<pre><code class="language-leash fragment">  say greeting
+</code></pre>
+<p><code>say</code> writes a line for whoever follows the run, and keeps it on record. It
+is how a program tells the person watching what it is doing.</p>
+<pre><code class="language-leash fragment">  return greeting
+}
+</code></pre>
+<p><code>return</code> ends the workflow and hands back its result, which must be of the
+type the first line declared, <code>Text</code>. The compiler refuses a step written
+after a <code>return</code>, since it could never be played.</p>
+<p>The last block is a <strong>test</strong>:</p>
+<pre><code class="language-leash fragment">test "it greets whoever it is given" {
+  run main(name: "Ana")
+  expect done
+  expect result == "Hello, Ana!"
+}
+</code></pre>
+<p>A test plays a whole run of the program, on the real engine, and checks
+how it ended. <code>run main(name: "Ana")</code> says which workflow to play and with
+what inputs; <code>expect done</code> says the run must finish successfully; <code>expect result == "Hello, Ana!"</code> says what it must hand back. A test lives in the
+same file as the program it tests. For a program that asks a model, the test
+also says what the model answers, which is how a test plays a program with
+no model at all; you will see that in the <a href="ch01-03-hello-agent.html">next section</a>.</p>
+<h2 id="checking-a-program"><a class="header" href="#checking-a-program">Checking a program</a></h2>
+<p>Before running anything, ask the compiler what it makes of the program.
+<code>leash check</code> takes the program's directory (<code>.</code> is the directory you are
+in):</p>
+<pre><code class="language-bash">cd hello
+leash check .
+</code></pre>
+<pre><code class="language-text">ok: 1 workflow(s), 0 agent(s), 1 test(s) in 1 file(s)
+</code></pre>
+<p><code>leash check</code> reads every <code>.leash</code> file of the program, checks the names and
+the types, and builds the plan, but plays nothing. Every other command makes
+the same checks first, so a program the compiler refuses is never run.</p>
+<p>Let's see a refusal. Misspell the name in the <code>say</code> line, as <code>say greting</code>,
+and check again:</p>
+<pre><code class="language-text">./main.leash:9:7: `greting` is read before anything produces it (did you mean `greeting`?)
+       9 |   say greting
+         |       ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>The compiler names the file, the line and the column, shows the line with
+the mistake marked, and says what is wrong in plain words, with the closest
+name it knows. It says every error it finds, not only the first; the line
+before the count names the checks that wait for these to be fixed. Every
+refusal in Leash has that shape. Put the name back before going on.</p>
+<h2 id="looking-at-the-plan"><a class="header" href="#looking-at-the-plan">Looking at the plan</a></h2>
+<p>The compiler turns the program into a <strong>plan</strong>: every step the run may play,
+each with an address. <code>leash plan</code> prints it:</p>
+<pre><code class="language-bash">leash plan .
+</code></pre>
+<pre><code class="language-text">plan 9ec1a8d2c617
+1               main                       workflow  
+1.1               say                      say       
+</code></pre>
+<p>The first line is the plan's <strong>fingerprint</strong>, a hash of the plan. Then one
+line a step: the workflow <code>main</code> is at address <code>1</code>, and the <code>say</code> inside it
+is <code>1.1</code>, the first step of workflow 1. The <code>let</code> is not on the plan: working
+out a value is not a step anyone needs to see, though it is checked as
+carefully as the rest.</p>
+<p>The plan is fixed before anything runs, and the fingerprint is written at
+the head of every run. A run that stops halfway and is resumed later refuses
+to go on if the program's plan has changed in between. This plan is short;
+the plan of a program with tasks, branches and questions to people is how
+you see, before spending anything, exactly what the run will do.</p>
+<h2 id="running-a-program"><a class="header" href="#running-a-program">Running a program</a></h2>
+<p>Now run it. <code>leash run</code> with no program runs the one in the current
+directory, and plays <code>main</code>:</p>
+<pre><code class="language-bash">leash run
+</code></pre>
+<p>In a terminal, <code>leash run</code> draws the plan as a tree and ticks each step off
+as it is played. When its output goes to a file or a pipe, as here, it
+prints one line an event instead, which is easier to show in a book:</p>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 9ec1a8d2c617…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, world!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, world!
+-- done
+"Hello, world!"
+</code></pre>
+<p>(<code>--view lines</code> asks for this form in a terminal too.) Each line is one
+<strong>event</strong> of the run. Reading across: the event's number, the address of the
+step it belongs to, the step's name, the kind of event, and what it holds.
+The run started (and wrote the plan's fingerprint), the workflow started,
+the <code>say</code> said its line, the workflow finished, and the run finished with
+its result. <code>-- done</code> is how the run ended, and the last line is the result,
+written as JSON.</p>
+<p>A run ends in one of a few states, and <code>leash run</code> exits with a status
+that says which, so a script can tell them apart: <code>0</code> done, <code>1</code> failed (or
+refused), <code>2</code> waiting for a person, <code>3</code> cancelled.</p>
+<h3 id="giving-inputs"><a class="header" href="#giving-inputs">Giving inputs</a></h3>
+<p>Inputs are given on the command line as <code>name=value</code>, after the program:</p>
+<pre><code class="language-bash">leash run . name=Ana
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 9ec1a8d2c617…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, Ana!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, Ana!
+-- done
+"Hello, Ana!"
+</code></pre>
+<p>The value is read as the type the input declares: <code>count=3</code> is a number for
+an <code>Int</code> input, and a list is written as JSON (<code>names='["Ana", "Louis"]'</code>).
+A value of the wrong type stops the run before it begins, with the input's
+name. A value with spaces needs the shell's quotes: <code>'name=Ana Lopez'</code>.
+<code>name=@file.txt</code> gives the text of a file.</p>
+<p>To see only what the program says, and its result, add <code>--quiet yes</code>:</p>
+<pre><code class="language-bash">leash run . name=Ana --quiet yes
+</code></pre>
+<pre><code class="language-text">Hello, Ana!
+Hello, Ana!
+</code></pre>
+<p>The first line is the <code>say</code>; the second is the result.</p>
+<h2 id="testing-a-program"><a class="header" href="#testing-a-program">Testing a program</a></h2>
+<p>The program came with a test. <code>leash test</code> plays every test of a program:</p>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    it greets whoever it is given  (5 events)
+1 test(s), 0 failed
+</code></pre>
+<p>The test played the run with <code>name: "Ana"</code>, five events, and every <code>expect</code>
+held. A test runs on the real engine, so the run it plays is the run
+<code>leash run</code> would play, event for event.</p>
+<p>A test that fails says which <code>expect</code> did not hold, and where. Change the
+last line of the test to expect <code>"Hello, Ana."</code>, with a full stop in place of
+the exclamation mark, and run the tests again:</p>
+<pre><code class="language-text">FAIL  it greets whoever it is given
+        ./main.leash:16: expected result == "Hello, Ana.", it is false
+1 test(s), 1 failed
+</code></pre>
+<p><code>leash test</code> then exits with status 1, which is what makes a test useful in
+continuous integration: a change that breaks the program fails the build.
+Put the <code>!</code> back. <a href="ch14-01-tests.html">Chapter 14</a> covers tests in full.</p>
+<h2 id="the-journal"><a class="header" href="#the-journal">The journal</a></h2>
+<p>Every run writes its events to a <strong>journal</strong>: a file with one line of JSON
+an event, to which lines are only ever added. In a terminal, <code>leash run</code>
+keeps the journal under <code>.leash/runs/</code> in the program's directory and says
+where. You can also name the file yourself with <code>--journal</code>:</p>
+<pre><code class="language-bash">leash run . name=Ana --journal runs/first.jsonl
+</code></pre>
+<p>The run prints the same five events as before, and <code>runs/first.jsonl</code> now
+holds them. Here is its third line, the <code>say</code>, as it is in the file:</p>
+<pre><code class="language-text">{"ts":1797277099418,"plan":"9ec1a8d2c6176393f7e219688901eba651c91b0a54418ba74c6b5b08836e52d5","addr":"1.1","path":"main/say","kind":"said","k":"1.1|said|0|0","data":{"text":"Hello, Ana!","def":3590344173},"prev":"182fe25e2a62f827397e498797ec2a92aafb45b12ec8e6cb371dc38e17ccac7d","h":"43e2bcb11d1611bd530e6a85ddc1bc42b100288fab6a9563ea4f772fb5dd8636"}
+</code></pre>
+<p>You will rarely read a journal by hand, but its fields are worth knowing
+once. <code>ts</code> is the time, in milliseconds. <code>plan</code> is the full fingerprint of
+the plan the run was played on. <code>addr</code> and <code>path</code> say which step the event
+belongs to, and <code>kind</code> what happened. <code>data</code> is what the event holds: here,
+the text that was said. And <code>prev</code> and <code>h</code> make the journal a <strong>chain</strong>:
+<code>h</code> is a hash of this line, and <code>prev</code> is the <code>h</code> of the line before it.</p>
+<p>The journal is what makes a run survive a crash. A run that stops (the
+machine restarts, the run waits three days for a person) is picked up by
+running the same command with the same <code>--journal</code>: the engine walks the
+plan again and skips every step the journal already holds.</p>
+<h3 id="reading-a-journal-back"><a class="header" href="#reading-a-journal-back">Reading a journal back</a></h3>
+<p><code>leash status</code> says where a run stands:</p>
+<pre><code class="language-bash">leash status runs/first.jsonl
+</code></pre>
+<pre><code class="language-text">plan 9ec1a8d2c617   run: done   5 event(s)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ✓ main  done
+</code></pre>
+<p>The run is done, it cost nothing (no model was asked), and its one workflow
+is done.</p>
+<h3 id="auditing-a-run"><a class="header" href="#auditing-a-run">Auditing a run</a></h3>
+<p><code>leash audit</code> reads a journal against the program's plan and answers two
+questions: was every step of the plan played, and is the journal still as
+the run wrote it?</p>
+<pre><code class="language-bash">leash audit . runs/first.jsonl
+</code></pre>
+<pre><code class="language-text">2 of 2 planned step(s) played
+no call to a tool that acts
+chain: intact, 5 line(s) chained; head c3f53cb249904134cb907e4d65100a716a2f9dacb80c2babe354f9badc8c0ead
+</code></pre>
+<p>Both steps of the plan were played. No tool that changes the world (sends a
+mail, moves money) was called. And the chain of hashes holds from the first
+line to the last, whose hash is the <em>head</em>: write the head down somewhere
+else, and you can later prove that nothing was added after it.</p>
+<p>To see the chain at work, copy the journal, change the result in the last
+line of the copy from <code>Hello, Ana!</code> to <code>Hello, Bob!</code>, and audit the copy
+with <code>--verify</code>:</p>
+<pre><code class="language-bash">leash audit . runs/edited.jsonl --verify
+</code></pre>
+<pre><code class="language-text">2 of 2 planned step(s) played
+no call to a tool that acts
+chain: BROKEN at line 5 (event 5, run.done 1): its hash does not match what it says: the line was edited
+  the 4 event(s) before it hold; nothing from it on can be trusted
+</code></pre>
+<p>The edit is found, and its line named, and <code>leash audit</code> exits with status
+1, so a script can refuse a journal that was tampered with (<code>--verify</code> also
+refuses a journal with no chain at all). For a program this small that is a curiosity;
+for a program in which a person approved a refund, it is the proof of who
+approved it. <a href="ch15-01-runs.html">Runs and journals</a> covers journals in full.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>A Leash program is a directory with a <code>main.leash</code>. Its workflows are steps
+played in the order of the text, with typed inputs and a typed result, and
+its tests play whole runs. <code>leash check</code> says what the compiler refuses,
+<code>leash plan</code> shows the fixed plan, <code>leash run</code> plays it, <code>leash test</code> plays
+the tests, and every run leaves a chained journal that <code>leash status</code> and
+<code>leash audit</code> read back. Next, hand some work to a model in
+<a href="ch01-03-hello-agent.html">Hello, agent!</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch01-01-installation.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch01-03-hello-agent.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch01-01-installation.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch01-03-hello-agent.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Types - The Leash book</title>
+<meta name="description" content="Every value in Leash has a type, and the compiler checks every type before anything runs.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch03-02-types.html" aria-current="page"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 3 &middot; Common concepts</div><h1>Types</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch03-02-types.md">ch03-02-types.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#the-simple-types">The simple types</a></li><li class="l3"><a href="#text">Text</a></li><li class="l3"><a href="#numbers-are-whole">Numbers are whole</a></li><li class="l3"><a href="#bool">Bool</a></li><li class="l3"><a href="#url-and-the-types-the-engine-gives">Url, and the types the engine gives</a></li><li class="l2"><a href="#lists">Lists</a></li><li class="l3"><a href="#keys-and-values">Keys and values</a></li><li class="l2"><a href="#optional-values">Optional values</a></li><li class="l2"><a href="#tuples">Tuples</a></li><li class="l2"><a href="#records">Records</a></li><li class="l2"><a href="#choice-types">Choice types</a></li><li class="l2"><a href="#where-types-are-written">Where types are written</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>Every value in Leash has a type, and the compiler checks every type before anything runs. In most languages that is a matter of catching mistakes early. In Leash it does a second job, which is the reason types matter so much here: <strong>a type is also what a model is held to.</strong> A task whose result is an <code>Int</code> is refused if the model hands in <code>"about forty"</code>; a task whose result is <code>"refund" | "question"</code> is refused if the model hands in <code>"Refund"</code>. The type you write is part of what "done" means.</p>
+<p>This section goes through the types Leash has: the simple ones (<code>Text</code>, <code>Int</code>, <code>Bool</code>, <code>Url</code>), lists, values that may be missing, tuples, records, and choice types. Each has a page in the <a href="../std/index.html">standard library</a> with every method; here we look at what each is for and how it behaves.</p>
+<h2 id="the-simple-types"><a class="anchor" href="#the-simple-types">The simple types</a></h2>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Holds</th>
+<th>Written</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Text</code></td>
+<td>a text, of any length, in any alphabet</td>
+<td><code>"Ana"</code></td>
+</tr>
+<tr class="even">
+<td><code>Int</code></td>
+<td>a whole number, 64 bits</td>
+<td><code>42</code>, <code>-7</code></td>
+</tr>
+<tr class="odd">
+<td><code>Bool</code></td>
+<td><code>true</code> or <code>false</code></td>
+<td><code>true</code></td>
+</tr>
+<tr class="even">
+<td><code>Url</code></td>
+<td>an address, read as a text</td>
+<td><code>"https://shop.example"</code>, where a <code>Url</code> is expected</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="text"><a class="anchor" href="#text">Text</a></h3>
+<p><code>Text</code> is the type you will use most: messages, goals, answers, names. Its methods are called with a dot, and those that take nothing may be written with or without brackets (<code>message.trim</code> or <code>message.trim()</code>):</p>
+<figure class="listing"><figcaption>Listing 3-13: a few methods of <code>Text</code> (text/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(message: <span class="t-t">Text</span> = <span class="t-s">"  Where is my parcel? Order A-17.  "</span>) {
+  <span class="t-k">let</span> clean = message.trim
+  <span class="t-k">say</span> <span class="t-s">"{clean.len} characters, {clean.words} words"</span>
+  <span class="t-k">say</span> <span class="t-s">"{clean.upper}"</span>
+  <span class="t-k">say</span> <span class="t-s">"mentions an order: {clean.contains("</span><span class="t-t">Order</span><span class="t-s">")}"</span>
+  <span class="t-k">say</span> <span class="t-s">"the words: {clean.split("</span> <span class="t-s">")}"</span>
+  <span class="t-k">return</span> clean
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>31 characters, 6 words
+WHERE IS MY PARCEL? ORDER A-17.
+mentions an order: true
+the words: ["Where","is","my","parcel?","Order","A-17."]
+Where is my parcel? Order A-17.</code></pre></div>
+<p><code>.trim</code> removes the spaces at both ends, <code>.len</code> counts characters, <code>.words</code> counts words, <code>.upper</code> writes it in capitals, <code>.contains(x)</code> asks whether <code>x</code> is in it (capital letters included), and <code>.split(sep)</code> cuts it into a list of texts. Methods chain, from left to right.</p>
+<p>These are the methods you will write most in the checks of a task: <code>answer.words &lt;= 60</code>, <code>note.contains(name)</code>, <code>reply.lower.contains("refund")</code>. There are many more: for dates (<code>.to_date</code>, <code>.add_days(n)</code>), for amounts written in a text (<code>.to_cents</code>), for the language a text is in (<code>.language</code>), for the sections of a long Markdown text (<code>.section("Risks")</code>). They are all listed, with examples, in <a href="../std/text.html">Text</a>.</p>
+<h3 id="numbers-are-whole"><a class="anchor" href="#numbers-are-whole">Numbers are whole</a></h3>
+<p><code>Int</code> is a whole number of 64 bits, from about minus nine billion billion to plus nine billion billion. It is the only kind of number in Leash: there is no floating-point type, and the compiler refuses a number with a decimal point:</p>
+<figure class="listing"><figcaption>Listing 3-14: a price written with decimals (price/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> price = <span class="t-n">12.50</span>
+  <span class="t-k">return</span> <span class="t-s">"{price}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:15: `12.50`: decimal numbers are not part of the language: use whole numbers
+       2 |   let price = 12.50
+         |               ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>The reason is money. Most numbers a workflow handles are amounts, and a floating-point number cannot hold 0.10 exactly: add ten of them and you do not get 1.00. So Leash holds amounts as whole numbers of the smallest unit, cents, where every sum is exact, and gives you the methods to read amounts from texts and write them back:</p>
+<figure class="listing"><figcaption>Listing 3-15: amounts held in cents (cents/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(quantity: <span class="t-t">Int</span> = <span class="t-n">3</span>, unit_cents: <span class="t-t">Int</span> = <span class="t-n">1250</span>, paid: <span class="t-t">Text</span> = <span class="t-s">"EUR 37.50"</span>) {
+  <span class="t-k">let</span> total = quantity * unit_cents
+  <span class="t-k">let</span> paid_cents = paid.to_cents ?? <span class="t-n">0</span>
+  <span class="t-k">say</span> <span class="t-s">"total {total.to_money}, paid {paid_cents.to_money}"</span>
+  <span class="t-k">say</span> <span class="t-s">"half each: {total / 2} cents, rounded: {div_round(total, 7)}"</span>
+  <span class="t-k">say</span> <span class="t-s">"as a decimal: {decimal(total, 2)}"</span>
+  <span class="t-k">return</span> <span class="t-s">"{total == paid_cents}"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>total 37.50, paid 37.50
+half each: 1875 cents, rounded: 536
+as a decimal: 37.50
+true</code></pre></div>
+<ul>
+<li><code>paid.to_cents</code> reads the amount a text writes, as cents. A text may hold no amount at all, so it gives an optional <code>Int?</code>; <code>?? 0</code> says what to use then. (<a href="#optional-values">Optional values</a> are below.)</li>
+<li><code>total.to_money</code> writes cents as an amount: <code>37.50</code>, with a comma between thousands.</li>
+<li><code>/</code> is whole division; the built-in function <code>div_round(a, b)</code> divides and rounds to the nearest whole number, a half away from zero.</li>
+<li><code>decimal(n, places)</code> writes a whole number with a decimal point placed <code>places</code> digits from the right.</li>
+</ul>
+<p>A model asked for an <code>Int</code> must hand in a whole number, and is told so. If you need a model to read a price, ask it for the cents (<code>total_cents: Int</code>), or for the text as printed and read it with <code>.to_cents</code>. The other methods and functions of numbers are in <a href="../std/numbers.html">Int</a> and <a href="../std/functions.html">Built-in functions</a>.</p>
+<p>An arithmetic result too large for 64 bits is not wrapped round to a negative number: the run fails at that step and says so, as a division by zero does (<a href="ch03-01-values.html#when-a-value-cannot-be-worked-out">When a value cannot be worked out</a>).</p>
+<h3 id="bool"><a class="anchor" href="#bool">Bool</a></h3>
+<p><code>Bool</code> is <code>true</code> or <code>false</code>. Comparisons give one, and <code>!</code>, <code>&amp;&amp;</code> and <code>||</code> combine them. Conditions in Leash (<code>if</code>, <code>ensure</code>, <code>repeat ... until</code>) must be a <code>Bool</code>: a number or a text is never taken as true or false. <a href="../std/bool.html">Bool</a> has its few methods.</p>
+<h3 id="url-and-the-types-the-engine-gives"><a class="anchor" href="#url-and-the-types-the-engine-gives">Url, and the types the engine gives</a></h3>
+<p><code>Url</code> is an address. It reads as a text everywhere, and <code>.host</code> gives its host. It is worth writing where an input or a tool's argument is an address, because a value given for it must be one:</p>
+<figure class="listing"><figcaption>Listing 3-16: a <code>Url</code> and a <code>Bool</code> (url/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(site: <span class="t-t">Url</span> = <span class="t-s">"https://shop.example/orders/17"</span>, sure: <span class="t-t">Bool</span> = <span class="t-k">true</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{site.host} {!sure} {sure &amp;&amp; site.host.ends_with("</span>.<span class="t-k">example</span><span class="t-s">")}"</span>
+  <span class="t-k">return</span> site
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>shop.example false true
+https://shop.example/orders/17</code></pre></div>
+<p>A few more types are given by the engine for its own purposes: <code>Approval</code>, a person's yes or no from an <code>ask</code> (<a href="ch09-00-people.html">Chapter 9</a>); <code>Agent</code>, an agent held as a value (<a href="ch05-03-variants.html">Chapter 5</a>); <code>Audio</code> and <code>Image</code>, the path of a recording or a picture, for models that hear and draw. <a href="../std/builtin-types.html">Approval and other built-in types</a> describes them.</p>
+<h2 id="lists"><a class="anchor" href="#lists">Lists</a></h2>
+<p>A <code>List&lt;T&gt;</code> is a list of values of the type <code>T</code>: <code>List&lt;Text&gt;</code>, <code>List&lt;Int&gt;</code>, <code>List&lt;Line&gt;</code>. It is written between square brackets:</p>
+<figure class="listing"><figcaption>Listing 3-17: a list of prices (prices/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(prices: <span class="t-t">List</span>&lt;<span class="t-t">Int</span>&gt; = [<span class="t-n">1250</span>, <span class="t-n">800</span>, <span class="t-n">2400</span>]) {
+  <span class="t-k">let</span> none_yet: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = []
+  <span class="t-k">let</span> cheap = prices.filter(p =&gt; p &lt; <span class="t-n">1000</span>)
+  <span class="t-k">let</span> doubled = prices.map(p =&gt; p * <span class="t-n">2</span>)
+  <span class="t-k">say</span> <span class="t-s">"{prices.len} prices, the first is {prices.at(1)}, the largest {prices.max ?? 0}"</span>
+  <span class="t-k">say</span> <span class="t-s">"cheap: {cheap}, doubled: {doubled}, sum: {prices.sum}"</span>
+  <span class="t-k">say</span> <span class="t-s">"{none_yet.is_empty} {(prices + [100]).len} {prices.contains(800)}"</span>
+  <span class="t-k">return</span> prices.map(p =&gt; p.to_money).join(<span class="t-s">", "</span>)
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>3 prices, the first is 1250, the largest 2400
+cheap: [800], doubled: [2500,1600,4800], sum: 4450
+true 4 true
+12.50, 8.00, 24.00</code></pre></div>
+<p>What to notice:</p>
+<ul>
+<li><strong>An empty list says its type.</strong> <code>[]</code> alone does not say what it will hold, so write <code>let none_yet: List&lt;Text&gt; = []</code>.</li>
+<li><strong>Lists count from 1.</strong> <code>prices.at(1)</code> is the first item. This is unlike Rust and most languages, and like the way people count; <code>.enumerate</code> and <code>.position</code> count from 1 too. <code>.at(n)</code> past the end fails the run, as a division by zero does. (The addresses of a loop's steps in a plan and a journal, such as <code>1.1[0]</code>, are positions of the engine's own, and count from 0.)</li>
+<li><strong><code>.first</code>, <code>.last</code>, <code>.min</code>, <code>.max</code></strong> have no value on an empty list: they are optional (<code>Int?</code> for a <code>List&lt;Int&gt;</code>), so write what stands in for none after them: <code>prices.max ?? 0</code>. <code>.sum</code> of an empty list is 0.</li>
+<li><strong><code>filter</code> and <code>map</code> take a lambda</strong>, a small function written in place: <code>p =&gt; p &lt; 1000</code> takes an item <code>p</code> and gives a value. Lambdas are only written as the argument of a list's method.</li>
+<li><strong><code>+</code> joins two lists</strong>, end to end.</li>
+<li>A list is written into a text as JSON: <code>[800]</code>. <code>.join(", ")</code> writes it your way.</li>
+</ul>
+<p>A list's values all have one type; for values of several types side by side, use a tuple or a record (below). Lists have the methods you would expect, <code>sort_by</code>, <code>group_by</code>, <code>partition</code>, <code>enumerate</code>, <code>zip</code>, <code>chunks</code> and more: <a href="../std/list.html">List</a> has them all.</p>
+<h3 id="keys-and-values"><a class="anchor" href="#keys-and-values">Keys and values</a></h3>
+<p>Leash has no dictionary or map type. What another language would keep in a map is, in Leash, one of three things:</p>
+<ul>
+<li>a <strong>record type</strong> when the keys are known in advance: <code>type Prices { mug: Int, teapot: Int }</code>, read as <code>prices.mug</code>;</li>
+<li>a <strong>list of tuples</strong> when they are not: <code>[("mug", 1250), ("teapot", 2400)]</code>, searched with <code>.find((name, _) =&gt; name == "mug")</code>;</li>
+<li>a <strong>list of records</strong>, grouped by a field with <code>.group_by(l =&gt; l.item)</code>, which gives a list of <code>(key, List&lt;T&gt;)</code> pairs.</li>
+</ul>
+<p>The <a href="../std/map.html">Map</a> page of the library shows each of them at work.</p>
+<h2 id="optional-values"><a class="anchor" href="#optional-values">Optional values</a></h2>
+<p>A value that may be missing has a type followed by <code>?</code>: a <code>Text?</code> is a <code>Text</code>, or <code>none</code>. Everywhere else, a value is always there. The compiler keeps the two apart, so a missing value is never read by accident:</p>
+<figure class="listing"><figcaption>Listing 3-18: a value that may not be there, read before asking (order/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(order: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">let</span> code = order.upper
+  <span class="t-k">return</span> code
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
+       2 |   let code = order.upper
+         |                   ^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>The message gives the three ways through, and here they are at work:</p>
+<figure class="listing"><figcaption>Listing 3-19: three ways to read an optional value (order/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(customer: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>, order: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">let</span> shown = order ?? <span class="t-s">"no order given"</span>
+  <span class="t-k">let</span> length = order?.len ?? <span class="t-n">0</span>
+  <span class="t-k">say</span> <span class="t-s">"{customer}: {shown} ({length} characters)"</span>
+  <span class="t-k">if</span> order != <span class="t-k">none</span> {
+    <span class="t-k">say</span> <span class="t-s">"order {order.upper} found"</span>
+  }
+  <span class="t-k">return</span> shown
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run order --quiet yes
+<span class="t-p">leash</span> run order order=a-17 --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Ana: no order given (0 characters)
+no order given
+Ana: a-17 (4 characters)
+order A-17 found
+a-17</code></pre></div>
+<ul>
+<li><strong><code>x ?? y</code></strong> is <code>x</code> when it is there, and <code>y</code> when it is none. The result is a plain <code>Text</code>.</li>
+<li><strong><code>x?.f</code></strong> reads a field or calls a method when <code>x</code> is there, and gives none when it is not. So <code>order?.len</code> is an <code>Int?</code>, and <code>?? 0</code> makes it an <code>Int</code>.</li>
+<li><strong><code>x != none</code></strong> asks. Inside <code>if order != none { ... }</code>, the compiler knows <code>order</code> is there, and reads it as a plain <code>Text</code>: <code>order.upper</code> is accepted. The same holds after <code>ensure order != none</code>, after <code>if order == none { fail "..." }</code>, and to the right of <code>order != none &amp;&amp;</code>.</li>
+<li>A <code>match</code> can take it apart too, with an arm for <code>none</code>; see <a href="ch03-05-control-flow.html#match">Control flow</a>.</li>
+</ul>
+<p>The compiler also refuses the opposite mistake, a question asked of a value that is never missing, since it is usually a sign that you have the wrong value in mind:</p>
+<figure class="listing"><figcaption>Listing 3-20: <code>??</code> on a value that is never none (order/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(order: <span class="t-t">Text</span> = <span class="t-s">"A-17"</span>) {
+  <span class="t-k">let</span> code = order ?? <span class="t-s">"none"</span>
+  <span class="t-k">return</span> code
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:20: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+       2 |   let code = order ?? "none"
+         |                    ^^
+1 error(s): nothing was run</code></pre></div>
+<p>An optional value written into a text shows as <code>none</code>. The full rules, and the methods every value has for this (<code>.exists</code>, <code>.or(x)</code>), are in <a href="../std/optional.html">Optional values</a>.</p>
+<h2 id="tuples"><a class="anchor" href="#tuples">Tuples</a></h2>
+<p>A <strong>tuple</strong> holds two values or more side by side, each of its own type, with no names: <code>(Text, Int)</code> is a text and a number. It is the type to use when a function gives back two values at once, or for pairs in a list:</p>
+<figure class="listing"><figcaption>Listing 3-21: tuples, read by place and taken apart (tuples/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span> {
+  <span class="t-k">let</span> line = (<span class="t-s">"blue mug"</span>, <span class="t-n">3</span>, <span class="t-n">1250</span>)
+  <span class="t-k">let</span> (item, quantity, _) = line
+  <span class="t-k">say</span> <span class="t-s">"{item} x{quantity}, {line.2} cents each"</span>
+  <span class="t-k">let</span> lines = [(<span class="t-s">"blue mug"</span>, <span class="t-n">3</span>), (<span class="t-s">"teapot"</span>, <span class="t-n">1</span>)]
+  <span class="t-k">for</span> (name, count) <span class="t-k">in</span> lines {
+    <span class="t-k">say</span> <span class="t-s">"{count} {name}"</span>
+  }
+  <span class="t-k">return</span> item
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>blue mug x3, 1250 cents each
+3 blue mug
+1 teapot
+blue mug</code></pre></div>
+<p>A part is read by its place, counted from 0 as in Rust: <code>line.2</code> is the third. (Tuples count from 0 because their parts are positions in a type, not items of a list.) <code>let (item, quantity, _) = line</code> takes the tuple apart into names, and <code>_</code> skips a part. A <code>for</code> over a list of tuples, a lambda <code>(name, count) =&gt; ...</code> and a <code>match</code> arm can take tuples apart the same way. A place the tuple does not have is refused, with the places it has.</p>
+<p>When the parts deserve names, use a record instead.</p>
+<h2 id="records"><a class="anchor" href="#records">Records</a></h2>
+<p>A <strong>record</strong> is a value with named fields. Its type is declared at the top of the file with <code>type</code>:</p>
+<figure class="listing"><figcaption>Listing 3-22: a record type (line/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { item: <span class="t-t">Text</span>, quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> line = <span class="t-t">Line</span> { item: <span class="t-s">"blue mug"</span>, quantity: <span class="t-n">3</span>, unit_cents: <span class="t-n">1250</span> }
+  <span class="t-k">let</span> gift = <span class="t-t">Line</span> { ...line, <span class="t-k">note</span>: <span class="t-s">"wrap it, please"</span> }
+  <span class="t-k">say</span> <span class="t-s">"{line.quantity} x {line.item}: {(line.quantity * line.unit_cents).to_money}"</span>
+  <span class="t-k">say</span> <span class="t-s">"note: {line.note ?? "</span>-<span class="t-s">"} / {gift.note ?? "</span>-<span class="t-s">"}"</span>
+  <span class="t-k">return</span> line.item
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>3 x blue mug: 37.50
+note: - / wrap it, please
+blue mug</code></pre></div>
+<p>A value is built with the type's name and its fields. A field whose type ends in <code>?</code> may be left out, and is then <code>none</code>; every other field must be given, and a field missing is refused (<code>this Line is missing: unit_cents</code>). <code>{ ...line, note: "..." }</code> copies every field of <code>line</code>, then sets the ones written after it. A field is read with a dot, and a field the type does not have is refused, with the list of those it has:</p>
+<figure class="listing"><figcaption>Listing 3-23: a field the type does not have (line/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { item: <span class="t-t">Text</span>, quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> line = <span class="t-t">Line</span> { item: <span class="t-s">"blue mug"</span>, quantity: <span class="t-n">3</span>, unit_cents: <span class="t-n">1250</span> }
+  <span class="t-k">return</span> line.price
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:15: Line has no field `price` (it has: item, quantity, unit_cents, note)
+       5 |   return line.price
+         |               ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>Records are how a task asks a model for several values at once: a task whose result is a <code>Line</code> gets back a whole line, each field held to its type. <a href="ch07-01-records.html">Records</a> covers them in full, along with <code>enum</code>, a type that is one of several shapes.</p>
+<h2 id="choice-types"><a class="anchor" href="#choice-types">Choice types</a></h2>
+<p>The last kind of type is the one that matters most when a model makes decisions. A <strong>choice type</strong> is a text that is one of a few words and nothing else:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> &lt;<span class="t-t">Name</span>&gt; = <span class="t-s">"&lt;word&gt;"</span> | <span class="t-s">"&lt;word&gt;"</span> | ...</code></pre></div>
+<figure class="listing"><figcaption>Listing 3-24: a choice type (kind/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"refund"</span>) {
+  <span class="t-k">let</span> urgent = kind == <span class="t-s">"complaint"</span>
+  <span class="t-k">say</span> <span class="t-s">"{kind.upper} (urgent: {urgent})"</span>
+  <span class="t-k">return</span> kind
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run kind kind=question --quiet yes
+<span class="t-p">leash</span> run kind kind=praise --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>QUESTION (urgent: false)
+question
+-- failed: input `kind`: expected a Kind, one of "refund", "question", "complaint", got praise</code></pre></div>
+<p>A <code>Kind</code> reads as a text everywhere: it can be written into a text, compared with a text, and has the methods of <code>Text</code> (<code>kind.upper</code>). But a value of it is always one of the three words. An input given another word is refused before the run begins, as above. A model asked for a <code>Kind</code> is shown the three words, and an answer that is none of them is refused and asked for again, which is what made the support desk of <a href="ch02-00-support-desk.html">Chapter 2</a> safe to branch on.</p>
+<p>The compiler knows the words, so a typo in a comparison is caught before anything runs:</p>
+<figure class="listing"><figcaption>Listing 3-25: a word that is not one of the choices (kind/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"refund"</span>) {
+  <span class="t-k">if</span> kind == <span class="t-s">"refnud"</span> { <span class="t-k">say</span> <span class="t-s">"money back"</span> }
+  <span class="t-k">return</span> kind
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:4:3: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
+       4 |   if kind == "refnud" { say "money back" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>A <code>match</code> on a choice type must have an arm for each word, so adding a word to the type makes the compiler show you every place that must now handle it (<a href="ch03-05-control-flow.html#match">Control flow</a>).</p>
+<p>Any other text becomes a choice only through something that checks it: a task, an <code>ask</code>, a tool's answer, an input, or a <code>let</code> that says the type. The <code>let</code> is accepted by the compiler, and checked when the run gets there:</p>
+<figure class="listing"><figcaption>Listing 3-26: a text turned into a choice at run time (sorted/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(word: <span class="t-t">Text</span> = <span class="t-s">"question"</span>) {
+  <span class="t-k">let</span> kind: <span class="t-t">Kind</span> = word
+  <span class="t-k">return</span> <span class="t-s">"sorted as {kind}"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run sorted --quiet yes
+<span class="t-p">leash</span> run sorted word=praise --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>sorted as question
+-- failed: `kind` is not Kind: expected a Kind, one of "refund", "question", "complaint", got praise</code></pre></div>
+<p>Choice types appear again with tasks in <a href="ch06-01-tasks.html">Chapter 6</a> and next to <code>enum</code> in <a href="ch07-02-enums.html">Choices and <code>enum</code></a>.</p>
+<h2 id="where-types-are-written"><a class="anchor" href="#where-types-are-written">Where types are written</a></h2>
+<p>The compiler works out the type of most values, so most of a program names no type at all. You write one:</p>
+<ul>
+<li>on the inputs of a workflow and the result after <code>-&gt;</code>;</li>
+<li>on the result of a task, which is what the model is held to;</li>
+<li>on the inputs and result of a function;</li>
+<li>on the fields of a record type;</li>
+<li>on a <code>let</code>, when the value alone does not say (<code>[]</code>, <code>none</code>), or to turn a text into a choice.</li>
+</ul>
+<p>Types can also take types, as <code>List&lt;T&gt;</code> does: <code>type Page&lt;T&gt; { items: List&lt;T&gt; }</code> is a record that holds a list of anything, and a function can be written once for every type. That is the subject of <a href="ch07-04-traits.html">Generics, traits and methods</a>. The full list of types, with the rules for each, is in the <a href="appendix-01-reference.html#types">Reference</a>.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p><code>Text</code>, <code>Int</code>, <code>Bool</code> and <code>Url</code> are the simple types; numbers are whole, and money is held in cents. <code>List&lt;T&gt;</code> holds values of one type, counted from 1; a tuple holds a few of different types, counted from 0; a record holds named fields. <code>T?</code> is a value that may be none, and the compiler refuses to read it until you say what stands for none. A choice type is a text that is one of a few words, which the compiler and the engine both hold it to. Next, <a href="ch03-03-functions.html">Functions</a> name a computation, as <code>let</code> names a value.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch03-01-values.html" rel="prev"><small>Previous</small><b><span class="no">3.1.</span> Values and <code>let</code></b></a><a class="next" href="ch03-03-functions.html" rel="next"><small>Next</small><b><span class="no">3.3.</span> Functions</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#the-simple-types">The simple types</a></li><li class="l3"><a href="#text">Text</a></li><li class="l3"><a href="#numbers-are-whole">Numbers are whole</a></li><li class="l3"><a href="#bool">Bool</a></li><li class="l3"><a href="#url-and-the-types-the-engine-gives">Url, and the types the engine gives</a></li><li class="l2"><a href="#lists">Lists</a></li><li class="l3"><a href="#keys-and-values">Keys and values</a></li><li class="l2"><a href="#optional-values">Optional values</a></li><li class="l2"><a href="#tuples">Tuples</a></li><li class="l2"><a href="#records">Records</a></li><li class="l2"><a href="#choice-types">Choice types</a></li><li class="l2"><a href="#where-types-are-written">Where types are written</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Types
+
+Every value in Leash has a type, and the compiler checks every type before
+anything runs. In most languages that is a matter of catching mistakes
+early. In Leash it does a second job, which is the reason types matter so
+much here: **a type is also what a model is held to.** A task whose result is
+an `Int` is refused if the model hands in `"about forty"`; a task whose
+result is `"refund" | "question"` is refused if the model hands in
+`"Refund"`. The type you write is part of what "done" means.
+
+This section goes through the types Leash has: the simple ones (`Text`,
+`Int`, `Bool`, `Url`), lists, values that may be missing, tuples, records,
+and choice types. Each has a page in the [standard library](std/index.md)
+with every method; here we look at what each is for and how it behaves.
+
+## The simple types
+
+| Type | Holds | Written |
+|---|---|---|
+| `Text` | a text, of any length, in any alphabet | `"Ana"` |
+| `Int` | a whole number, 64 bits | `42`, `-7` |
+| `Bool` | `true` or `false` | `true` |
+| `Url` | an address, read as a text | `"https://shop.example"`, where a `Url` is expected |
+
+### Text
+
+`Text` is the type you will use most: messages, goals, answers, names. Its
+methods are called with a dot, and those that take nothing may be written
+with or without brackets (`message.trim` or `message.trim()`):
+
+*Listing 3-13: a few methods of `Text` (text/main.leash)*
+
+```leash
+main(message: Text = "  Where is my parcel? Order A-17.  ") {
+  let clean = message.trim
+  say "{clean.len} characters, {clean.words} words"
+  say "{clean.upper}"
+  say "mentions an order: {clean.contains("Order")}"
+  say "the words: {clean.split(" ")}"
+  return clean
+}
+```
+
+```text
+31 characters, 6 words
+WHERE IS MY PARCEL? ORDER A-17.
+mentions an order: true
+the words: ["Where","is","my","parcel?","Order","A-17."]
+Where is my parcel? Order A-17.
+```
+
+`.trim` removes the spaces at both ends, `.len` counts characters, `.words`
+counts words, `.upper` writes it in capitals, `.contains(x)` asks whether
+`x` is in it (capital letters included), and `.split(sep)` cuts it into a
+list of texts. Methods chain, from left to right.
+
+These are the methods you will write most in the checks of a task:
+`answer.words <= 60`, `note.contains(name)`, `reply.lower.contains("refund")`.
+There are many more: for dates (`.to_date`, `.add_days(n)`), for amounts
+written in a text (`.to_cents`), for the language a text is in
+(`.language`), for the sections of a long Markdown text (`.section("Risks")`).
+They are all listed, with examples, in [Text](std/text.md).
+
+### Numbers are whole
+
+`Int` is a whole number of 64 bits, from about minus nine billion billion
+to plus nine billion billion. It is the only kind of number in Leash: there
+is no floating-point type, and the compiler refuses a number with a decimal
+point:
+
+*Listing 3-14: a price written with decimals (price/main.leash)*
+
+```leash,fails
+main {
+  let price = 12.50
+  return "{price}"
+}
+```
+
+```text
+main.leash:2:15: `12.50`: decimal numbers are not part of the language: use whole numbers
+       2 |   let price = 12.50
+         |               ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The reason is money. Most numbers a workflow handles are amounts, and a
+floating-point number cannot hold 0.10 exactly: add ten of them and you do
+not get 1.00. So Leash holds amounts as whole numbers of the smallest unit,
+cents, where every sum is exact, and gives you the methods to read amounts
+from texts and write them back:
+
+*Listing 3-15: amounts held in cents (cents/main.leash)*
+
+```leash
+main(quantity: Int = 3, unit_cents: Int = 1250, paid: Text = "EUR 37.50") {
+  let total = quantity * unit_cents
+  let paid_cents = paid.to_cents ?? 0
+  say "total {total.to_money}, paid {paid_cents.to_money}"
+  say "half each: {total / 2} cents, rounded: {div_round(total, 7)}"
+  say "as a decimal: {decimal(total, 2)}"
+  return "{total == paid_cents}"
+}
+```
+
+```text
+total 37.50, paid 37.50
+half each: 1875 cents, rounded: 536
+as a decimal: 37.50
+true
+```
+
+- `paid.to_cents` reads the amount a text writes, as cents. A text may hold
+  no amount at all, so it gives an optional `Int?`; `?? 0` says what to use
+  then. ([Optional values](#optional-values) are below.)
+- `total.to_money` writes cents as an amount: `37.50`, with a comma between
+  thousands.
+- `/` is whole division; the built-in function `div_round(a, b)` divides and
+  rounds to the nearest whole number, a half away from zero.
+- `decimal(n, places)` writes a whole number with a decimal point placed
+  `places` digits from the right.
+
+A model asked for an `Int` must hand in a whole number, and is told so. If
+you need a model to read a price, ask it for the cents (`total_cents: Int`),
+or for the text as printed and read it with `.to_cents`. The other methods
+and functions of numbers are in [Int](std/numbers.md) and
+[Built-in functions](std/functions.md).
+
+An arithmetic result too large for 64 bits is not wrapped round to a
+negative number: the run fails at that step and says so, as a division by
+zero does ([When a value cannot be worked out](ch03-01-values.md#when-a-value-cannot-be-worked-out)).
+
+### Bool
+
+`Bool` is `true` or `false`. Comparisons give one, and `!`, `&&` and `||`
+combine them. Conditions in Leash (`if`, `ensure`, `repeat ... until`)
+must be a `Bool`: a number or a text is never taken as true or false.
+[Bool](std/bool.md) has its few methods.
+
+### Url, and the types the engine gives
+
+`Url` is an address. It reads as a text everywhere, and `.host` gives its
+host. It is worth writing where an input or a tool's argument is an address,
+because a value given for it must be one:
+
+*Listing 3-16: a `Url` and a `Bool` (url/main.leash)*
+
+```leash
+main(site: Url = "https://shop.example/orders/17", sure: Bool = true) {
+  say "{site.host} {!sure} {sure && site.host.ends_with(".example")}"
+  return site
+}
+```
+
+```text
+shop.example false true
+https://shop.example/orders/17
+```
+
+A few more types are given by the engine for its own purposes: `Approval`, a
+person's yes or no from an `ask` ([Chapter 9](ch09-00-people.md)); `Agent`,
+an agent held as a value ([Chapter 5](ch05-03-variants.md)); `Audio` and
+`Image`, the path of a recording or a picture, for models that hear and
+draw. [Approval and other built-in types](std/builtin-types.md) describes
+them.
+
+## Lists
+
+A `List<T>` is a list of values of the type `T`: `List<Text>`,
+`List<Int>`, `List<Line>`. It is written between square brackets:
+
+*Listing 3-17: a list of prices (prices/main.leash)*
+
+```leash
+main(prices: List<Int> = [1250, 800, 2400]) {
+  let none_yet: List<Text> = []
+  let cheap = prices.filter(p => p < 1000)
+  let doubled = prices.map(p => p * 2)
+  say "{prices.len} prices, the first is {prices.at(1)}, the largest {prices.max ?? 0}"
+  say "cheap: {cheap}, doubled: {doubled}, sum: {prices.sum}"
+  say "{none_yet.is_empty} {(prices + [100]).len} {prices.contains(800)}"
+  return prices.map(p => p.to_money).join(", ")
+}
+```
+
+```text
+3 prices, the first is 1250, the largest 2400
+cheap: [800], doubled: [2500,1600,4800], sum: 4450
+true 4 true
+12.50, 8.00, 24.00
+```
+
+What to notice:
+
+- **An empty list says its type.** `[]` alone does not say what it will
+  hold, so write `let none_yet: List<Text> = []`.
+- **Lists count from 1.** `prices.at(1)` is the first item. This is unlike
+  Rust and most languages, and like the way people count; `.enumerate` and
+  `.position` count from 1 too. `.at(n)` past the end fails the
+  run, as a division by zero does. (The addresses of a loop's steps in a
+  plan and a journal, such as `1.1[0]`, are positions of the engine's own,
+  and count from 0.)
+- **`.first`, `.last`, `.min`, `.max`** have no value on an empty list: they
+  are optional (`Int?` for a `List<Int>`), so write what stands in for none
+  after them: `prices.max ?? 0`. `.sum` of an empty list is 0.
+- **`filter` and `map` take a lambda**, a small function written in place:
+  `p => p < 1000` takes an item `p` and gives a value. Lambdas are only
+  written as the argument of a list's method.
+- **`+` joins two lists**, end to end.
+- A list is written into a text as JSON: `[800]`. `.join(", ")` writes it
+  your way.
+
+A list's values all have one type; for values of several types side by side,
+use a tuple or a record (below). Lists have the methods you would expect,
+`sort_by`, `group_by`, `partition`, `enumerate`, `zip`, `chunks` and
+more: [List](std/list.md) has them all.
+
+### Keys and values
+
+Leash has no dictionary or map type. What another language would keep in a
+map is, in Leash, one of three things:
+
+- a **record type** when the keys are known in advance:
+  `type Prices { mug: Int, teapot: Int }`, read as `prices.mug`;
+- a **list of tuples** when they are not: `[("mug", 1250), ("teapot",
+  2400)]`, searched with `.find((name, _) => name == "mug")`;
+- a **list of records**, grouped by a field with `.group_by(l => l.item)`,
+  which gives a list of `(key, List<T>)` pairs.
+
+The [Map](std/map.md) page of the library shows each of them at work.
+
+## Optional values
+
+A value that may be missing has a type followed by `?`: a `Text?` is a
+`Text`, or `none`. Everywhere else, a value is always there. The compiler
+keeps the two apart, so a missing value is never read by accident:
+
+*Listing 3-18: a value that may not be there, read before asking (order/main.leash)*
+
+```leash,fails
+main(order: Text? = none) {
+  let code = order.upper
+  return code
+}
+```
+
+```text
+main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
+       2 |   let code = order.upper
+         |                   ^^^^^^
+1 error(s): nothing was run
+```
+
+The message gives the three ways through, and here they are at work:
+
+*Listing 3-19: three ways to read an optional value (order/main.leash)*
+
+```leash
+main(customer: Text = "Ana", order: Text? = none) {
+  let shown = order ?? "no order given"
+  let length = order?.len ?? 0
+  say "{customer}: {shown} ({length} characters)"
+  if order != none {
+    say "order {order.upper} found"
+  }
+  return shown
+}
+```
+
+```bash
+leash run order --quiet yes
+leash run order order=a-17 --quiet yes
+```
+
+```text
+Ana: no order given (0 characters)
+no order given
+Ana: a-17 (4 characters)
+order A-17 found
+a-17
+```
+
+- **`x ?? y`** is `x` when it is there, and `y` when it is none. The result
+  is a plain `Text`.
+- **`x?.f`** reads a field or calls a method when `x` is there, and gives
+  none when it is not. So `order?.len` is an `Int?`, and `?? 0` makes it an
+  `Int`.
+- **`x != none`** asks. Inside `if order != none { ... }`, the compiler
+  knows `order` is there, and reads it as a plain `Text`: `order.upper` is
+  accepted. The same holds after `ensure order != none`, after
+  `if order == none { fail "..." }`, and to the right of `order != none &&`.
+- A `match` can take it apart too, with an arm for `none`; see
+  [Control flow](ch03-05-control-flow.md#match).
+
+The compiler also refuses the opposite mistake, a question asked of a value
+that is never missing, since it is usually a sign that you have the wrong
+value in mind:
+
+*Listing 3-20: `??` on a value that is never none (order/main.leash)*
+
+```leash,fails
+main(order: Text = "A-17") {
+  let code = order ?? "none"
+  return code
+}
+```
+
+```text
+main.leash:2:20: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+       2 |   let code = order ?? "none"
+         |                    ^^
+1 error(s): nothing was run
+```
+
+An optional value written into a text shows as `none`. The full rules, and
+the methods every value has for this (`.exists`, `.or(x)`), are in
+[Optional values](std/optional.md).
+
+## Tuples
+
+A **tuple** holds two values or more side by side, each of its own type,
+with no names: `(Text, Int)` is a text and a number. It is the type to use
+when a function gives back two values at once, or for pairs in a list:
+
+*Listing 3-21: tuples, read by place and taken apart (tuples/main.leash)*
+
+```leash
+main {
+  let line = ("blue mug", 3, 1250)
+  let (item, quantity, _) = line
+  say "{item} x{quantity}, {line.2} cents each"
+  let lines = [("blue mug", 3), ("teapot", 1)]
+  for (name, count) in lines {
+    say "{count} {name}"
+  }
+  return item
+}
+```
+
+```text
+blue mug x3, 1250 cents each
+3 blue mug
+1 teapot
+blue mug
+```
+
+A part is read by its place, counted from 0 as in Rust: `line.2` is the
+third. (Tuples count from 0 because their parts are positions in a type, not
+items of a list.) `let (item, quantity, _) = line` takes the tuple apart
+into names, and `_` skips a part. A `for` over a list of tuples, a lambda
+`(name, count) => ...` and a `match` arm can take tuples apart the same way.
+A place the tuple does not have is refused, with the places it has.
+
+When the parts deserve names, use a record instead.
+
+## Records
+
+A **record** is a value with named fields. Its type is declared at the top
+of the file with `type`:
+
+*Listing 3-22: a record type (line/main.leash)*
+
+```leash
+type Line { item: Text, quantity: Int, unit_cents: Int, note: Text? }
+
+main {
+  let line = Line { item: "blue mug", quantity: 3, unit_cents: 1250 }
+  let gift = Line { ...line, note: "wrap it, please" }
+  say "{line.quantity} x {line.item}: {(line.quantity * line.unit_cents).to_money}"
+  say "note: {line.note ?? "-"} / {gift.note ?? "-"}"
+  return line.item
+}
+```
+
+```text
+3 x blue mug: 37.50
+note: - / wrap it, please
+blue mug
+```
+
+A value is built with the type's name and its fields. A field whose type
+ends in `?` may be left out, and is then `none`; every other field must be
+given, and a field missing is refused (`this Line is missing: unit_cents`).
+`{ ...line, note: "..." }` copies every field of `line`, then sets the ones
+written after it. A field is read with a dot, and a field the type does not
+have is refused, with the list of those it has:
+
+*Listing 3-23: a field the type does not have (line/main.leash)*
+
+```leash,fails
+type Line { item: Text, quantity: Int, unit_cents: Int, note: Text? }
+
+main {
+  let line = Line { item: "blue mug", quantity: 3, unit_cents: 1250 }
+  return line.price
+}
+```
+
+```text
+main.leash:5:15: Line has no field `price` (it has: item, quantity, unit_cents, note)
+       5 |   return line.price
+         |               ^^^^^
+1 error(s): nothing was run
+```
+
+Records are how a task asks a model for several values at once: a task whose
+result is a `Line` gets back a whole line, each field held to its type.
+[Records](ch07-01-records.md) covers them in full, along with `enum`, a type
+that is one of several shapes.
+
+## Choice types
+
+The last kind of type is the one that matters most when a model makes
+decisions. A **choice type** is a text that is one of a few words and
+nothing else:
+
+```leash,fragment
+type <Name> = "<word>" | "<word>" | ...
+```
+
+*Listing 3-24: a choice type (kind/main.leash)*
+
+```leash
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "refund") {
+  let urgent = kind == "complaint"
+  say "{kind.upper} (urgent: {urgent})"
+  return kind
+}
+```
+
+```bash
+leash run kind kind=question --quiet yes
+leash run kind kind=praise --quiet yes
+```
+
+```text
+QUESTION (urgent: false)
+question
+-- failed: input `kind`: expected a Kind, one of "refund", "question", "complaint", got praise
+```
+
+A `Kind` reads as a text everywhere: it can be written into a text, compared
+with a text, and has the methods of `Text` (`kind.upper`). But a value of it
+is always one of the three words. An input given another word is refused
+before the run begins, as above. A model asked for a `Kind` is shown the
+three words, and an answer that is none of them is refused and asked for
+again, which is what made the support desk of
+[Chapter 2](ch02-00-support-desk.md) safe to branch on.
+
+The compiler knows the words, so a typo in a comparison is caught before
+anything runs:
+
+*Listing 3-25: a word that is not one of the choices (kind/main.leash)*
+
+```leash,fails
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "refund") {
+  if kind == "refnud" { say "money back" }
+  return kind
+}
+```
+
+```text
+main.leash:4:3: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
+       4 |   if kind == "refnud" { say "money back" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+```
+
+A `match` on a choice type must have an arm for each word, so adding a word
+to the type makes the compiler show you every place that must now handle it
+([Control flow](ch03-05-control-flow.md#match)).
+
+Any other text becomes a choice only through something that checks it: a
+task, an `ask`, a tool's answer, an input, or a `let` that says the type.
+The `let` is accepted by the compiler, and checked when the run gets there:
+
+*Listing 3-26: a text turned into a choice at run time (sorted/main.leash)*
+
+```leash
+type Kind = "refund" | "question" | "complaint"
+
+main(word: Text = "question") {
+  let kind: Kind = word
+  return "sorted as {kind}"
+}
+```
+
+```bash
+leash run sorted --quiet yes
+leash run sorted word=praise --quiet yes
+```
+
+```text
+sorted as question
+-- failed: `kind` is not Kind: expected a Kind, one of "refund", "question", "complaint", got praise
+```
+
+Choice types appear again with tasks in [Chapter 6](ch06-01-tasks.md) and
+next to `enum` in [Choices and `enum`](ch07-02-enums.md).
+
+## Where types are written
+
+The compiler works out the type of most values, so most of a program names
+no type at all. You write one:
+
+- on the inputs of a workflow and the result after `->`;
+- on the result of a task, which is what the model is held to;
+- on the inputs and result of a function;
+- on the fields of a record type;
+- on a `let`, when the value alone does not say (`[]`, `none`), or to turn a
+  text into a choice.
+
+Types can also take types, as `List<T>` does: `type Page<T> { items:
+List<T> }` is a record that holds a list of anything, and a function can be
+written once for every type. That is the subject of
+[Generics, traits and methods](ch07-04-traits.md). The full list of
+types, with the rules for each, is in the
+[Reference](appendix-01-reference.md#types).
+
+## Summary
+
+`Text`, `Int`, `Bool` and `Url` are the simple types; numbers are whole, and
+money is held in cents. `List<T>` holds values of one type, counted from 1;
+a tuple holds a few of different types, counted from 0; a record holds
+named fields. `T?` is a value that may be none, and the compiler refuses to
+read it until you say what stands for none. A choice type is a text that is
+one of a few words, which the compiler and the engine both hold it to. Next,
+[Functions](ch03-03-functions.md) name a computation, as `let` names a value.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch03-02-types.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

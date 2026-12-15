@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setting up an editor - The Leash book</title>
+<meta name="description" content="Leash comes with an analyzer: the compiler&#x27;s checks and a few more, run as you type.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch01-04-editors.html" aria-current="page"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 1 &middot; Getting started</div><h1>Setting up an editor</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch01-04-editors.md">ch01-04-editors.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#visual-studio-code-and-its-relatives">Visual Studio Code and its relatives</a></li><li class="l2"><a href="#vim-and-neovim">Vim and Neovim</a></li><li class="l2"><a href="#emacs">Emacs</a></li><li class="l2"><a href="#helix-zed-and-tree-sitter">Helix, Zed, and tree-sitter</a></li><li class="l2"><a href="#any-other-editor">Any other editor</a></li><li class="l2"><a href="#what-has-been-tested">What has been tested</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>Leash comes with an <em>analyzer</em>: the compiler's checks and a few more, run as you type. It is the <code>leash</code> command itself, started as a language server (<code>leash lsp</code>), so every editor gets the same remarks, in the same places, as <code>leash check</code> and <code>leash analyze</code> print in a terminal. This page sets it up in the editors Leash supports, and says what each one has been tested with.</p>
+<p>What every editor below gets from the analyzer:</p>
+<ul>
+<li>the compiler's errors and the analyzer's warnings under the characters they are about, before the file is saved;</li>
+<li>a quick fix when a remark proposes a name (<code>did you mean </code>words<code>?</code>);</li>
+<li>hover: what a name is, for a declaration and for a local (<code>note: Text</code>, the result of task <code>draft</code>);</li>
+<li>go to definition, find references, and rename across the files of a program;</li>
+<li>the outline of a file, formatting as <code>leash fmt</code> lays it out, and completion that fits the place (after <code>note.</code>, what a <code>Text</code> has).</li>
+</ul>
+<p>Each editor needs the <code>leash</code> command (<a href="ch01-01-installation.html">Installation</a>). The integrations look for it on the <code>PATH</code>, then in <code>~/.leash/bin</code>, where the installer puts it.</p>
+<p>The editor support lives in the repository under <a href="https://github.com/Nooticr/leash/tree/main/editors"><code>editors/</code></a>, one folder per editor, each with its README and its tests.</p>
+<h2 id="visual-studio-code-and-its-relatives"><a class="anchor" href="#visual-studio-code-and-its-relatives">Visual Studio Code and its relatives</a></h2>
+<p>Install the extension <em>Leashlang</em> (publisher <code>nooticr</code>): search for "Leashlang" in the Extensions view, or run</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>code --install-extension nooticr.leashlang</code></pre></div>
+<p>VSCodium, Cursor, Windsurf and the other editors built on VS Code find the same extension on <a href="https://open-vsx.org/extension/nooticr/leashlang">Open VSX</a>. Besides the analyzer, it brings colours, snippets (<code>workflow</code>, <code>agent</code>, <code>task</code>, <code>ensure</code>, <code>ask</code>, <code>test</code> …), the commands <em>Leash: Check this program</em> and <em>Leash: Run this program's tests</em>, and a status bar item that says whether the analyzer runs. When it cannot find <code>leash</code>, it says so and offers to run the installer in a terminal.</p>
+<h2 id="vim-and-neovim"><a class="anchor" href="#vim-and-neovim">Vim and Neovim</a></h2>
+<p>The plugin is the folder <a href="https://github.com/Nooticr/leash/tree/main/editors/vim"><code>editors/vim</code></a>. It works in Vim 8.2 and later and in Neovim 0.9 and later.</p>
+<p>With <strong>vim-plug</strong> (Vim or Neovim):</p>
+<div class="code"><div class="code-bar"><span class="lbl">vim</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Plug 'Nooticr/leash', { 'rtp': 'editors/vim' }</code></pre></div>
+<p>With <strong>lazy.nvim</strong>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">lua</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{
+  "Nooticr/leash",
+  config = function(plugin)
+    vim.opt.rtp:append(plugin.dir .. "/editors/vim")
+    require("leash").setup()
+  end,
+}</code></pre></div>
+<p>The plugin gives <code>.leash</code> files their colours, their indentation (the same as <code>leash fmt</code>), <code>//</code> comments, <code>gq</code> through <code>leash fmt -</code>, and <code>:make</code>, which runs <code>leash check</code> on the file's program and fills the quickfix list with each error's file, line and column. <code>:help leash</code> has the rest.</p>
+<p><strong>The analyzer in Neovim.</strong> <code>require("leash").setup()</code> starts <code>leash lsp</code> for every Leash buffer, one server per program. On Neovim 0.11 and later, <code>vim.lsp.enable("leash")</code> does the same without <code>setup()</code>. Neovim's own keys then work: <code>K</code> for hover, <code>vim.lsp.buf.definition()</code>, <code>.references()</code>, <code>.rename()</code>, <code>.code_action()</code> for the quick fix, <code>.format()</code>.</p>
+<p><strong>The analyzer in Vim.</strong> Vim has no client of its own; the plugin's README has the lines for <a href="https://github.com/dense-analysis/ale">ALE</a> (the plugin brings ALE's linter), <a href="https://github.com/prabirshrestha/vim-lsp">vim-lsp</a> and <a href="https://github.com/neoclide/coc.nvim">coc.nvim</a>, and for nvim-lspconfig.</p>
+<h2 id="emacs"><a class="anchor" href="#emacs">Emacs</a></h2>
+<p>The major mode is <a href="https://github.com/Nooticr/leash/tree/main/editors/emacs"><code>editors/emacs/leash-mode.el</code></a>, for Emacs 27.1 and later. On Emacs 29, from GitHub:</p>
+<div class="code"><div class="code-bar"><span class="lbl">elisp</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>(package-vc-install '(leash-mode :url "https://github.com/Nooticr/leash"
+                                 :lisp-dir "editors/emacs"))</code></pre></div>
+<p>It colours and indents Leash, lists agents, workflows, tasks and tests in Imenu, and has <code>C-c C-c</code> (<code>leash check</code> through <code>compile</code>, so <code>next-error</code> walks the errors), <code>C-c C-t</code> (the program's tests) and <code>C-c C-f</code> (format). For the analyzer, it registers itself with Eglot, built into Emacs 29:</p>
+<div class="code"><div class="code-bar"><span class="lbl">elisp</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>(add-hook 'leash-mode-hook #'eglot-ensure)</code></pre></div>
+<p>Flymake then shows the remarks; <code>xref-find-definitions</code>, <code>eglot-rename</code>, <code>eglot-code-actions</code> and <code>eglot-format-buffer</code> work. The README has the lines for lsp-mode.</p>
+<h2 id="helix-zed-and-tree-sitter"><a class="anchor" href="#helix-zed-and-tree-sitter">Helix, Zed, and tree-sitter</a></h2>
+<p>Helix and Zed colour code with a <em>tree-sitter</em> grammar, and Neovim can too. Leash's is <a href="https://github.com/Nooticr/leash/tree/main/editors/tree-sitter-leash"><code>editors/tree-sitter-leash</code></a>. Its README has the <code>languages.toml</code> lines for <strong>Helix</strong> (grammar, queries, and <code>leash lsp</code> as the language server) and the lines that register it with <strong>nvim-treesitter</strong>. The <strong>Zed</strong> extension is <a href="https://github.com/Nooticr/leash/tree/main/editors/zed"><code>editors/zed</code></a>: install it with <em>zed: install dev extension</em>.</p>
+<h2 id="any-other-editor"><a class="anchor" href="#any-other-editor">Any other editor</a></h2>
+<p>An editor that speaks the Language Server Protocol starts the analyzer with the command <code>leash lsp</code>, on standard input and output. The root of a program is the nearest folder above a file with a <code>main.leash</code>, or with a <code>workspace.leash</code> for a workspace. An editor that reads TextMate grammars (Sublime Text, JetBrains IDEs through their TextMate bundles) can load <a href="https://github.com/Nooticr/leash/tree/main/editors/vscode/syntaxes"><code>editors/vscode/syntaxes/leash.tmLanguage.json</code></a>.</p>
+<h2 id="what-has-been-tested"><a class="anchor" href="#what-has-been-tested">What has been tested</a></h2>
+<p>Every integration is tested in the real editor, by scripts that are in its folder:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Editor</th>
+<th>Versions</th>
+<th>What the tests drive</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>VS Code</td>
+<td>1.150</td>
+<td>the extension as packaged: remarks, quick fix, hover, definition, outline, completion, formatting, rename, snippets, commands, and the extension without <code>leash</code> installed</td>
+</tr>
+<tr class="even">
+<td>Vim</td>
+<td>9.1</td>
+<td>colours, indentation, <code>:make</code>; the analyzer through ALE, vim-lsp and coc.nvim</td>
+</tr>
+<tr class="odd">
+<td>Neovim</td>
+<td>0.9.5, 0.11.5</td>
+<td>the same, and the analyzer through <code>setup()</code>, <code>vim.lsp.enable</code> and nvim-lspconfig</td>
+</tr>
+<tr class="even">
+<td>Emacs</td>
+<td>29.3</td>
+<td>colours, indentation, Imenu, <code>compile</code>, formatting; the analyzer through Eglot and lsp-mode</td>
+</tr>
+<tr class="odd">
+<td>Helix</td>
+<td>25.07.1</td>
+<td>the grammar, its colours, and the analyzer</td>
+</tr>
+</tbody>
+</table></div>
+<p>The tree-sitter grammar reads every <code>.leash</code> file of the repository and every listing of this book that compiles without one error. Zed's extension builds, but has not been run in Zed. Windows and macOS have not been tested.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<ul>
+<li>The analyzer is <code>leash lsp</code>; every editor shows what <code>leash check</code> and <code>leash analyze</code> say, as you type.</li>
+<li>VS Code and its relatives: the <em>Leashlang</em> extension.</li>
+<li>Vim and Neovim: <code>editors/vim</code>; Emacs: <code>leash-mode</code>; Helix and Zed: the tree-sitter grammar and <code>editors/zed</code>.</li>
+<li>Any other editor: <code>leash lsp</code>, and the TextMate grammar.</li>
+</ul>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch01-03-hello-agent.html" rel="prev"><small>Previous</small><b><span class="no">1.3.</span> Hello, agent!</b></a><a class="next" href="ch02-00-support-desk.html" rel="next"><small>Next</small><b><span class="no">2.</span> Tutorial: a support desk</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#visual-studio-code-and-its-relatives">Visual Studio Code and its relatives</a></li><li class="l2"><a href="#vim-and-neovim">Vim and Neovim</a></li><li class="l2"><a href="#emacs">Emacs</a></li><li class="l2"><a href="#helix-zed-and-tree-sitter">Helix, Zed, and tree-sitter</a></li><li class="l2"><a href="#any-other-editor">Any other editor</a></li><li class="l2"><a href="#what-has-been-tested">What has been tested</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Setting up an editor
+
+Leash comes with an *analyzer*: the compiler's checks and a few more, run as
+you type. It is the `leash` command itself, started as a language server
+(`leash lsp`), so every editor gets the same remarks, in the same places, as
+`leash check` and `leash analyze` print in a terminal. This page sets it up
+in the editors Leash supports, and says what each one has been tested with.
+
+What every editor below gets from the analyzer:
+
+- the compiler's errors and the analyzer's warnings under the characters
+  they are about, before the file is saved;
+- a quick fix when a remark proposes a name (`did you mean `words`?`);
+- hover: what a name is, for a declaration and for a local (`note: Text`,
+  the result of task `draft`);
+- go to definition, find references, and rename across the files of a
+  program;
+- the outline of a file, formatting as `leash fmt` lays it out, and
+  completion that fits the place (after `note.`, what a `Text` has).
+
+Each editor needs the `leash` command
+([Installation](ch01-01-installation.md)). The integrations look for it on
+the `PATH`, then in `~/.leash/bin`, where the installer puts it.
+
+The editor support lives in the repository under
+[`editors/`](https://github.com/Nooticr/leash/tree/main/editors), one folder
+per editor, each with its README and its tests.
+
+## Visual Studio Code and its relatives
+
+Install the extension *Leashlang* (publisher `nooticr`): search for
+"Leashlang" in the Extensions view, or run
+
+```bash
+code --install-extension nooticr.leashlang
+```
+
+VSCodium, Cursor, Windsurf and the other editors built on VS Code find the
+same extension on [Open VSX](https://open-vsx.org/extension/nooticr/leashlang).
+Besides the analyzer, it brings colours, snippets (`workflow`, `agent`,
+`task`, `ensure`, `ask`, `test` …), the commands *Leash: Check this
+program* and *Leash: Run this program's tests*, and a status bar item that
+says whether the analyzer runs. When it cannot find `leash`, it says so and
+offers to run the installer in a terminal.
+
+## Vim and Neovim
+
+The plugin is the folder
+[`editors/vim`](https://github.com/Nooticr/leash/tree/main/editors/vim). It
+works in Vim 8.2 and later and in Neovim 0.9 and later.
+
+With **vim-plug** (Vim or Neovim):
+
+```vim
+Plug 'Nooticr/leash', { 'rtp': 'editors/vim' }
+```
+
+With **lazy.nvim**:
+
+```lua
+{
+  "Nooticr/leash",
+  config = function(plugin)
+    vim.opt.rtp:append(plugin.dir .. "/editors/vim")
+    require("leash").setup()
+  end,
+}
+```
+
+The plugin gives `.leash` files their colours, their indentation (the same
+as `leash fmt`), `//` comments, `gq` through `leash fmt -`, and `:make`,
+which runs `leash check` on the file's program and fills the quickfix list
+with each error's file, line and column. `:help leash` has the rest.
+
+**The analyzer in Neovim.** `require("leash").setup()` starts `leash lsp`
+for every Leash buffer, one server per program. On Neovim 0.11 and later,
+`vim.lsp.enable("leash")` does the same without `setup()`. Neovim's own
+keys then work: `K` for hover, `vim.lsp.buf.definition()`, `.references()`,
+`.rename()`, `.code_action()` for the quick fix, `.format()`.
+
+**The analyzer in Vim.** Vim has no client of its own; the plugin's README
+has the lines for [ALE](https://github.com/dense-analysis/ale) (the plugin
+brings ALE's linter), [vim-lsp](https://github.com/prabirshrestha/vim-lsp)
+and [coc.nvim](https://github.com/neoclide/coc.nvim), and for
+nvim-lspconfig.
+
+## Emacs
+
+The major mode is
+[`editors/emacs/leash-mode.el`](https://github.com/Nooticr/leash/tree/main/editors/emacs),
+for Emacs 27.1 and later. On Emacs 29, from GitHub:
+
+```elisp
+(package-vc-install '(leash-mode :url "https://github.com/Nooticr/leash"
+                                 :lisp-dir "editors/emacs"))
+```
+
+It colours and indents Leash, lists agents, workflows, tasks and tests in
+Imenu, and has `C-c C-c` (`leash check` through `compile`, so `next-error`
+walks the errors), `C-c C-t` (the program's tests) and `C-c C-f` (format).
+For the analyzer, it registers itself with Eglot, built into Emacs 29:
+
+```elisp
+(add-hook 'leash-mode-hook #'eglot-ensure)
+```
+
+Flymake then shows the remarks; `xref-find-definitions`, `eglot-rename`,
+`eglot-code-actions` and `eglot-format-buffer` work. The README has the
+lines for lsp-mode.
+
+## Helix, Zed, and tree-sitter
+
+Helix and Zed colour code with a *tree-sitter* grammar, and Neovim can too.
+Leash's is
+[`editors/tree-sitter-leash`](https://github.com/Nooticr/leash/tree/main/editors/tree-sitter-leash).
+Its README has the `languages.toml` lines for **Helix** (grammar, queries,
+and `leash lsp` as the language server) and the lines that register it with
+**nvim-treesitter**. The **Zed** extension is
+[`editors/zed`](https://github.com/Nooticr/leash/tree/main/editors/zed):
+install it with *zed: install dev extension*.
+
+## Any other editor
+
+An editor that speaks the Language Server Protocol starts the analyzer with
+the command `leash lsp`, on standard input and output. The root of a
+program is the nearest folder above a file with a `main.leash`, or with a
+`workspace.leash` for a workspace. An editor that reads TextMate grammars
+(Sublime Text, JetBrains IDEs through their TextMate bundles) can load
+[`editors/vscode/syntaxes/leash.tmLanguage.json`](https://github.com/Nooticr/leash/tree/main/editors/vscode/syntaxes).
+
+## What has been tested
+
+Every integration is tested in the real editor, by scripts that are in its
+folder:
+
+| Editor | Versions | What the tests drive |
+|---|---|---|
+| VS Code | 1.150 | the extension as packaged: remarks, quick fix, hover, definition, outline, completion, formatting, rename, snippets, commands, and the extension without `leash` installed |
+| Vim | 9.1 | colours, indentation, `:make`; the analyzer through ALE, vim-lsp and coc.nvim |
+| Neovim | 0.9.5, 0.11.5 | the same, and the analyzer through `setup()`, `vim.lsp.enable` and nvim-lspconfig |
+| Emacs | 29.3 | colours, indentation, Imenu, `compile`, formatting; the analyzer through Eglot and lsp-mode |
+| Helix | 25.07.1 | the grammar, its colours, and the analyzer |
+
+The tree-sitter grammar reads every `.leash` file of the repository and
+every listing of this book that compiles without one error. Zed's extension
+builds, but has not been run in Zed. Windows and macOS have not been
+tested.
+
+## Summary
+
+- The analyzer is `leash lsp`; every editor shows what `leash check` and
+  `leash analyze` say, as you type.
+- VS Code and its relatives: the *Leashlang* extension.
+- Vim and Neovim: `editors/vim`; Emacs: `leash-mode`; Helix and Zed: the
+  tree-sitter grammar and `editors/zed`.
+- Any other editor: `leash lsp`, and the TextMate grammar.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch01-04-editors.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

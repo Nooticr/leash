@@ -1,0 +1,601 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Choices and enum - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch07-02-enums.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="choices-and-enum"><a class="header" href="#choices-and-enum">Choices and <code>enum</code></a></h1>
+<p>A record says that a value has <em>all</em> of its fields. Many values in a
+workflow are the other way round: they are <em>one of</em> a few things. A message
+is a billing question, a bug or a question. The desk's decision is to
+answer, to refund an amount, or to hand the message to another team with a
+reason. Leash has two types for this. A <strong>choice type</strong> is a text that can
+only be one of a few words. An <strong>enum</strong> is a value that can only be one of a
+few <em>shapes</em>, and each shape carries the parts it needs. Both matter more in
+Leash than in most languages, because they are how a model's free answer
+becomes something a program can act on safely.</p>
+<h2 id="one-of-a-few-words"><a class="header" href="#one-of-a-few-words">One of a few words</a></h2>
+<p><em>Listing 7-13: a choice type in a record (main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "billing" | "bug" | "question"
+type Ticket { id: Text, subject: Text, kind: Kind }
+
+fn hours(kind: Kind) -&gt; Int = if kind == "bug" { 8 } else if kind == "billing" { 4 } else { 24 }
+
+main {
+  let t = Ticket { id: "T-2", subject: "Crash on start", kind: "bug" }
+  say "{t.id} is a {t.kind.upper}, answered within {hours(t.kind)}h"
+}
+</code></pre>
+<pre><code class="language-text">T-2 is a BUG, answered within 8h
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">type &lt;Name&gt; = "&lt;word&gt;" | "&lt;word&gt;" | ...
+</code></pre>
+<ul>
+<li><code>type &lt;Name&gt; =</code>, with an equals sign where a record has a brace, declares
+a choice type.</li>
+<li>The words are texts, written in quotes, separated by <code>|</code>. Each word is
+said once.</li>
+</ul>
+<p>A <code>Kind</code> reads as a text everywhere: <code>t.kind.upper</code> is <code>"BUG"</code>, and a <code>Kind</code>
+can be written into a text or compared with one. What it adds is that the
+compiler knows the words. A word that is not one of them is refused where
+it is written:</p>
+<p><em>Listing 7-14: a word that is not one of the choices</em></p>
+<pre><code class="language-leash fails">type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  if kind == "bugg" { say "x" }
+}
+</code></pre>
+<pre><code class="language-text">main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug", "question"
+       4 |   if kind == "bugg" { say "x" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>Two choice types are two types, even where they share a word: comparing a
+<code>Kind</code> with another choice type is refused.</p>
+<h3 id="from-a-text-to-a-choice"><a class="header" href="#from-a-text-to-a-choice">From a text to a choice</a></h3>
+<p>A plain <code>Text</code> could be anything, so it is not a <code>Kind</code>, and the compiler
+refuses one where a <code>Kind</code> is expected:</p>
+<p><em>Listing 7-15: a text given where a choice is expected</em></p>
+<pre><code class="language-leash fails">type Kind = "billing" | "bug" | "question"
+
+fn hours(kind: Kind) -&gt; Int = if kind == "bug" { 8 } else { 24 }
+
+main(category: Text = "bug") {
+  say "{hours(category)}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:6:9: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything
+       6 |   say "{hours(category)}"
+         |         ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>A text becomes a <code>Kind</code> at a few doors, each of which checks it: a <code>let</code>
+that says the type, an input, the answer of a task, an <code>ask</code>, or a tool's
+answer. At each, a text that is none of the words fails the run there.</p>
+<p><em>Listing 7-16: a <code>let</code> that says the type (main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "billing" | "bug" | "question"
+
+fn hours(kind: Kind) -&gt; Int = if kind == "bug" { 8 } else { 24 }
+
+main(category: Text = "bug") {
+  let kind: Kind = category
+  say "{kind.upper}: {hours(kind)}h"
+}
+</code></pre>
+<pre><code class="language-bash">leash run . --quiet yes category=bug
+leash run . --quiet yes category=refund
+</code></pre>
+<pre><code class="language-text">BUG: 8h
+
+-- failed: `kind` is not Kind: expected a Kind, one of "billing", "bug", "question", got refund
+</code></pre>
+<h3 id="a-model-hands-in-a-choice"><a class="header" href="#a-model-hands-in-a-choice">A model hands in a choice</a></h3>
+<p>The most common door is a task. A model asked for a <code>Kind</code> is shown the
+three words and is held to them:</p>
+<p><em>Listing 7-17: a task whose result is a choice (main.leash)</em></p>
+<pre><code class="language-leash">agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+main(message: Text) -&gt; Kind {
+  agent: desk
+  kind: Kind = task sort {
+    goal: "Is this message about billing, a bug, or a question? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+test "a bug is a bug" {
+  run main(message: "It crashes on start")
+  task sort returns "crash"
+    then returns "bug"
+  expect done
+  expect result == "bug"
+  expect event task.attempt_failed in sort
+}
+</code></pre>
+<p>A task written out needs at least one <code>ensure</code>, which says when its result
+is ready (<a href="ch06-02-ensure.html"><code>ensure</code></a>). A result that is a choice
+alone has nothing more to check: the type is the check. <code>unchecked: ok</code> says
+so. Without it the compiler refuses the task, and its message says why
+<code>unchecked: ok</code> fits here:</p>
+<pre><code class="language-text">main.leash:7:21: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
+       7 |   kind: Kind = task sort {
+         |                     ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>In the test, the model first answers <code>"crash"</code>, which is not a <code>Kind</code>. <code>leash explain</code> shows what the model was sent, and what it was told after:</p>
+<pre><code class="language-bash">leash explain . --test "a bug is a bug"
+</code></pre>
+<pre><code class="language-text">test "a bug is a bug"
+
+main/sort  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "message": "It crashes on start"
+    | }
+    | 
+    | Your task: Is this message about billing, a bug, or a question? It crashes on start
+  to hand in (the shape the model is held to)
+    | {"kind":{"type":"string","enum":["billing","bug","question"]}}
+  the test has the agent answer
+    | submit({"kind":"crash"})
+
+main/sort  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"kind":"bug"})
+</code></pre>
+<p>The choice type became a JSON Schema <code>enum</code>. The wrong word was refused and
+said back to the model, and the second attempt passed.</p>
+<p>A choice matters for safety too. A model that reads a customer's mail can be
+told by the mail what to write. When what it hands in can only be one of the
+program's own words, the mail cannot put anything else into the program
+through it. <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a> builds
+on this.</p>
+<h2 id="one-of-a-few-shapes-enum"><a class="header" href="#one-of-a-few-shapes-enum">One of a few shapes: <code>enum</code></a></h2>
+<p>A <code>Kind</code> is a word and nothing more. The desk's <em>decision</em> needs more: to
+answer, it needs the reply; to refund, an amount and perhaps an order; to
+escalate, a team and a reason. A record with every one of those fields, most
+of them optional, would let a value say "refund" with no amount, or carry a
+reply and an amount at once. An <strong>enum</strong> says exactly which parts go with
+which case:</p>
+<p><em>Listing 7-18: an enum, its values and their shapes (main.leash)</em></p>
+<pre><code class="language-leash">enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+  Ignore
+}
+
+main(v: Verdict) {
+  let a = Refund(20, "A-17")
+  let b = Verdict::Refund(amount: 20, order: "A-17")
+  say "{v.is}; {a.is}; {a == b}"
+  say "{a}"
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">enum &lt;Name&gt; {
+  &lt;Shape&gt;(&lt;part&gt;: &lt;type&gt;, ...)
+  &lt;Shape&gt;
+}
+</code></pre>
+<ul>
+<li><code>enum &lt;Name&gt;</code> declares the type. Its shapes follow between braces, one a
+line (or several on a line, separated by spaces).</li>
+<li>A shape's name begins with a capital letter and is unique in the whole
+program, so a shape alone says which enum it belongs to.</li>
+<li>A shape may carry parts, between parentheses, each a name and a type, as
+the fields of a record. A part of type <code>T?</code> may be left out. A shape may
+carry nothing (<code>Ignore</code>).</li>
+</ul>
+<p>A value is the shape's name with its parts, given in order (<code>Refund(20, "A-17")</code>) or by name (<code>Refund(amount: 20, order: "A-17")</code>). Writing the
+enum's name first, <code>Verdict::Refund(...)</code>, is the same value; use it where
+it reads better. A shape with no parts is its name alone: <code>Ignore</code>.</p>
+<p><code>.is</code> gives the name of a value's shape, as a text. Everything else a shape
+carries is read through a <a href="ch07-03-match.html"><code>match</code></a>, never with a dot:
+nothing says that a <code>Verdict</code> has an <code>amount</code>, since only a <code>Refund</code> does.</p>
+<p><em>Listing 7-19: a part read with a dot</em></p>
+<pre><code class="language-leash fails">enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+main {
+  let v = Refund(amount: 20)
+  say "{v.amount}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:9:11: a Verdict is one of several shapes (Answer, Refund, Escalate): `match` it to read `amount`
+       9 |   say "{v.amount}"
+         |           ^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The compiler holds a shape to its parts as it holds a record to its fields.
+A shape given a part of the wrong type is refused (<code>amount</code>, given to
+<code>Refund</code>, is a Text, where an Int is expected), and so is an enum built like
+a record:</p>
+<p><em>Listing 7-20: an enum built like a record</em></p>
+<pre><code class="language-leash fails">enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+}
+
+main {
+  let v = Verdict { amount: 3 }
+  say "x"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:7:11: `Verdict` is an enum: a value of it is one of its shapes (Answer, Refund), written `Answer(...)`
+       7 |   let v = Verdict { amount: 3 }
+         |           ^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<h2 id="the-json-shape-of-an-enum"><a class="header" href="#the-json-shape-of-an-enum">The JSON shape of an enum</a></h2>
+<p>Outside the program, a value of an enum is a JSON object whose <code>is</code> names its
+shape, with the shape's parts beside it:</p>
+<pre><code class="language-text">{"is": "Refund", "amount": 20, "order": "A-17"}
+</code></pre>
+<p>That is how an input is given, how a model hands one in, how a test writes
+one, and how the journal records it. On the command line, a shape that
+carries nothing may be given by its name. Listing 7-18, run four times:</p>
+<pre><code class="language-bash">leash run . --quiet yes v=Ignore
+leash run . --quiet yes v='{"is": "Refund", "amount": 20}'
+leash run . --quiet yes v='{"is": "Answer"}'
+leash run . --quiet yes v='{"is": "Refnud", "amount": 20}'
+</code></pre>
+<pre><code class="language-text">Ignore; Refund; true
+{"is":"Refund","amount":20,"order":"A-17"}
+
+Refund; Refund; true
+{"is":"Refund","amount":20,"order":"A-17"}
+
+-- failed: input `v`: this Answer has no `reply`
+-- failed: input `v`: expected a Verdict: an object whose `is` is one of "Answer", "Refund", "Escalate", "Ignore", got {"is":"Refnud","amount":20}
+</code></pre>
+<p><code>a == b</code> is <code>true</code>: the two ways of writing a <code>Refund</code> make one value. An
+<code>Answer</code> with no <code>reply</code>, and a shape the enum does not have, are refused
+before the workflow begins.</p>
+<h3 id="a-model-hands-in-an-enum"><a class="header" href="#a-model-hands-in-an-enum">A model hands in an enum</a></h3>
+<p>Now the desk can ask its model for a decision with the right parts for each
+case. The result of the task is a record holding a <code>Kind</code> and a <code>Verdict</code>:</p>
+<p><em>Listing 7-21: the desk's agent hands in a verdict (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+type Sorted { kind: Kind, verdict: Verdict }
+
+main(message: Text) -&gt; Text {
+  agent: desk
+  sorted: Sorted = task sort {
+    goal: "Sort this message to the support desk and decide what to do with it:\n{message}"
+    ensure sorted.verdict.is != "Answer" || sorted.kind == "question"   else "only a question is answered"
+  }
+  return "{sorted.kind}: {sorted.verdict.is}"
+}
+
+test "a double charge is a refund" {
+  run main(message: "I was charged twice for order A-17.") as owner
+  task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
+  expect done
+  expect result == "billing: Refund"
+}
+
+test "a shape the desk does not have is refused" {
+  run main(message: "It crashes on start.") as owner
+  task sort returns { kind: "bug", verdict: { is: "Ignore" } }
+    then returns { kind: "bug", verdict: { is: "Escalate", to: "engineering", why: "crash on start" } }
+  expect done
+  expect result == "bug: Escalate"
+  expect event task.attempt_failed in sort
+}
+</code></pre>
+<p>The <code>ensure</code> reads <code>.is</code> to say that only a question is answered by the desk
+itself. A test may write what the agent hands in either way: as Leash
+(<code>Refund(20, order: "A-17")</code>) or as JSON (<code>{ is: "Escalate", ... }</code>).</p>
+<p>As with a record's fields (<a href="ch07-01-records.html">What a field is for</a>), a
+<code>///</code> before a shape or after it on its line says what the shape means, and
+one beside a value a shape carries says what that value holds. The model is
+told each, as the <code>description</code> of its part of the shape:</p>
+<pre><code class="language-leash fragment">enum Verdict {
+  Answer(reply: Text)          /// the desk answers the question itself
+  Refund(
+    amount: Int,               /// in euros, as the customer paid
+    order: Text?
+  )
+  Escalate(to: Text, why: Text)
+}
+</code></pre>
+<pre><code class="language-bash">leash explain . --test "a shape the desk does not have is refused"
+</code></pre>
+<pre><code class="language-text">test "a shape the desk does not have is refused"
+
+main/sort  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "message": "It crashes on start."
+    | }
+    | 
+    | `sorted` is accepted only if every one of these holds:
+    | - only a question is answered
+    | - `sorted.kind` is one of these, written exactly: billing, bug, question
+    | 
+    | Your task: Sort this message to the support desk and decide what to do with it:
+    | It crashes on start.
+  to hand in (the shape the model is held to)
+    | {"sorted":{"type":"object","properties":{"kind":{"type":"string","enum":["billing","bug","question"]},"verdict":{"anyOf":[{"type":"object","properties":{"is":{"type":"string","enum":["Answer"]},"reply":{"type":"string"}},"required":["is","reply"]},{"type":"object","properties":{"is":{"type":"string","enum":["Refund"]},"amount":{"type":"integer"},"order":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["is","amount"]},{"type":"object","properties":{"is":{"type":"string","enum":["Escalate"]},"to":{"type":"string"},"why":{"type":"string"}},"required":["is","to","why"]}]}},"required":["kind","verdict"]}}
+  the test has the agent answer
+    | submit({"sorted":{"kind":"bug","verdict":{"is":"Ignore"}}})
+
+main/sort  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: `sorted` is not a Sorted: Sorted.verdict: expected a Verdict: an object whose `is` is one of "Answer", "Refund", "Escalate", got {"is":"Ignore"}
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"sorted":{"kind":"bug","verdict":{"is":"Escalate","to":"engineering","why":"crash on start"}}})
+</code></pre>
+<p>The verdict is shown to the model as <code>anyOf</code> three objects, each with its
+<code>is</code> fixed to one shape's name and its own parts <code>required</code>. An answer with
+a shape the enum does not have is refused and said back, as a wrong word of
+a choice is. The engine checks the whole value; the model never gets a
+verdict past the program that the program cannot read.</p>
+<p>The program still has to <em>do</em> something different for each shape: reply,
+refund or hand over. That is the work of <code>match</code>, in the next section,
+<a href="ch07-03-match.html"><code>match</code> and patterns</a>.</p>
+<p>An enum can also take types, as <code>enum Result&lt;T, E&gt; { Ok(value: T)  Err(error: E) }</code>
+does, and can hold itself, as a tree does. Both are in
+<a href="ch07-04-traits.html">Generics, traits and methods</a>. The full rules are in the
+Reference under <a href="appendix-01-reference.html#choice-types">Choice types</a> and
+<a href="appendix-01-reference.html#enum">enum</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch07-01-records.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch07-03-match.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch07-01-records.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch07-03-match.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

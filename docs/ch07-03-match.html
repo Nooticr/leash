@@ -1,0 +1,634 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>match and patterns - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch07-03-match.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="match-and-patterns"><a class="header" href="#match-and-patterns"><code>match</code> and patterns</a></h1>
+<p>A choice or an enum says what a value <em>can</em> be. <code>match</code> is how a program
+does something different for each case. It compares a value against a list
+of <strong>patterns</strong>, one per <strong>arm</strong>, and plays the first arm whose pattern
+takes the value. It is Rust's <code>match</code>, with the same promise: the compiler
+refuses a <code>match</code> that leaves a case out, so adding a shape to an enum shows
+you every place that must now handle it.</p>
+<p><code>match</code> comes in two kinds, like <code>if</code>. As a <strong>value</strong>, each arm gives a
+value, and the <code>match</code> is that value. As a <strong>step</strong>, each arm holds steps
+of the workflow (a <code>task</code>, an <code>ask</code>), and is a branch of the plan. This
+section starts with values and ends with the desk's decision played as a
+step.</p>
+<h2 id="a-match-that-gives-a-value"><a class="header" href="#a-match-that-gives-a-value">A <code>match</code> that gives a value</a></h2>
+<p>The desk answers a bug within eight hours, a billing question within four
+and any other question within a day. Listing 7-22 says so with a <code>match</code>:</p>
+<p><em>Listing 7-22: a <code>match</code> on a choice type (main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "billing" | "bug" | "question"
+
+fn hours(kind: Kind, urgent: Bool) -&gt; Int {
+  let usual = match kind {
+    "billing" =&gt; 4
+    "bug" =&gt; 8
+    "question" =&gt; 24
+  }
+  if urgent { usual / 2 } else { usual }
+}
+
+main {
+  say "{hours("bug", false)} {hours("bug", true)} {hours("question", false)}"
+}
+</code></pre>
+<pre><code class="language-text">8 4 24
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">match &lt;value&gt; {
+  &lt;pattern&gt; =&gt; &lt;value&gt;
+  &lt;pattern&gt; if &lt;condition&gt; =&gt; &lt;value&gt;
+  ...
+}
+</code></pre>
+<ul>
+<li><code>match</code> is followed by the value to look at, here <code>kind</code>.</li>
+<li>Each arm is a pattern, <code>=&gt;</code>, and the value the arm gives. Arms are
+written one a line. On one line, separate them with commas:
+<code>match kind { "bug" =&gt; 8, _ =&gt; 24 }</code>.</li>
+<li>Arms are tried from the top. The first whose pattern takes the value is
+played, and the others are not.</li>
+<li>Every arm gives a value of the same type. A <code>match</code> whose arms give an
+<code>Int</code> and a <code>Text</code> is refused: <code>the arms of the match give an Int and a Text: a value has one type</code>.</li>
+</ul>
+<p>The pattern <code>"billing"</code> is a <strong>literal</strong>: it takes the value <code>"billing"</code> and
+nothing else. Literals are texts, whole numbers (negative too), <code>true</code>,
+<code>false</code> and <code>none</code>.</p>
+<h2 id="every-value-has-an-arm"><a class="header" href="#every-value-has-an-arm">Every value has an arm</a></h2>
+<p>The compiler knows the three words of a <code>Kind</code>. Forget one, and the <code>match</code>
+is refused, with the word it lacks:</p>
+<p><em>Listing 7-23: a <code>match</code> that leaves a word out</em></p>
+<pre><code class="language-leash fails">type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  let hours = match kind {
+    "billing" =&gt; 4
+    "bug" =&gt; 8
+  }
+  say "{hours}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:4:15: this `match` on a Kind leaves out "question": give each an arm, or end with `_ =&gt; ...` for the rest
+       4 |   let hours = match kind {
+         |               ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The compiler knows the end of every finite type: the words of a choice, the
+shapes of an enum, the two values of a <code>Bool</code>, and that a <code>T?</code> may be
+<code>none</code>. It also knows that some types have no end. An <code>Int</code> or a free <code>Text</code>
+can be anything, so a <code>match</code> on one must end with an arm that takes the
+rest.</p>
+<h2 id="_-names--and-guards"><a class="header" href="#_-names--and-guards"><code>_</code>, names, <code>|</code> and guards</a></h2>
+<p>Listing 7-24 sorts the size of the queue, and uses the other patterns:</p>
+<p><em>Listing 7-24: <code>|</code>, a name with a guard, and <code>_</code> (main.leash)</em></p>
+<pre><code class="language-leash">fn size(waiting: Int) -&gt; Text {
+  match waiting {
+    0 =&gt; "empty"
+    1 | 2 | 3 =&gt; "a few"
+    n if n &lt; 20 =&gt; "{n} waiting"
+    _ =&gt; "too many"
+  }
+}
+
+main {
+  say "{size(0)}, {size(2)}, {size(12)}, {size(40)}"
+}
+</code></pre>
+<pre><code class="language-text">empty, a few, 12 waiting, too many
+</code></pre>
+<ul>
+<li><strong><code>a | b</code></strong> takes what either side takes. <code>1 | 2 | 3</code> is one arm for
+three numbers.</li>
+<li><strong>A name</strong> (<code>n</code>) takes any value and gives it that name inside the arm.</li>
+<li><strong><code>if &lt;condition&gt;</code></strong> after a pattern is a <strong>guard</strong>: the arm is played only
+when the pattern takes the value <em>and</em> the condition holds. Otherwise the
+next arm is tried. The condition may read the names the pattern gave.</li>
+<li><strong><code>_</code></strong> takes any value and names nothing. As the last arm, it is "every
+other value".</li>
+</ul>
+<p>An arm with a guard never counts as covering anything, since its condition
+may be false. Without the last arm, this <code>match</code> is refused:</p>
+<p><em>Listing 7-25: a guard does not cover the rest</em></p>
+<pre><code class="language-leash fails">fn size(waiting: Int) -&gt; Text {
+  match waiting {
+    0 =&gt; "empty"
+    n if n &lt; 20 =&gt; "a few"
+  }
+}
+
+main { say "{size(3)}" }
+</code></pre>
+<pre><code class="language-text">main.leash:2:3: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ =&gt; ...` for the rest
+       2 |   match waiting {
+         |   ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The message points at the line of the <code>match</code>.</p>
+<h2 id="taking-an-enum-apart"><a class="header" href="#taking-an-enum-apart">Taking an enum apart</a></h2>
+<p>A pattern for an enum is a shape's name with a pattern for each of its
+parts. This is the only way to read the parts of a shape
+(<a href="ch07-02-enums.html">Choices and <code>enum</code></a> showed that <code>v.amount</code> is refused).
+Listing 7-26 writes one line for the record of each verdict:</p>
+<p><em>Listing 7-26: patterns of an enum (main.leash)</em></p>
+<pre><code class="language-leash">enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+fn line(v: Verdict) -&gt; Text {
+  match v {
+    Answer(reply) =&gt; "answered in {reply.words} words"
+    Refund(amount, order: none) =&gt; "refund of {amount} EUR"
+    Refund(amount, order) =&gt; "refund of {amount} EUR on order {order}"
+    Escalate(to: team) =&gt; "sent to {team}"
+  }
+}
+
+main {
+  say line(Answer("We open at nine."))
+  say line(Refund(20))
+  say line(Refund(20, "A-17"))
+  say line(Escalate("engineering", "crash on start"))
+}
+</code></pre>
+<pre><code class="language-text">answered in 4 words
+refund of 20 EUR
+refund of 20 EUR on order A-17
+sent to engineering
+</code></pre>
+<ul>
+<li><code>Answer(reply)</code> takes an <code>Answer</code> and names its one part <code>reply</code>. The
+parts are given in the order the shape declares them, and each is a
+pattern again: a name, <code>_</code>, a literal, another shape.</li>
+<li><code>Refund(amount, order: none)</code> gives the part <code>order</code> by name, and its
+pattern is the literal <code>none</code>: this arm takes a refund with no order.</li>
+<li><code>Refund(amount, order)</code> takes every other refund. The arm above took the
+refunds whose <code>order</code> is <code>none</code> (and any <code>amount</code>), so inside this one
+<code>order</code> is a plain <code>Text</code>, as it would be inside <code>if order != none</code>. An
+arm with an <code>if</code> above it would not tell the compiler as much: its
+condition may be false.</li>
+<li><code>Escalate(to: team)</code> names only the part it reads, and calls it <code>team</code>.
+The parts not named (<code>why</code>) are left alone.</li>
+</ul>
+<p>The compiler holds the arms of an enum to its shapes as it holds a choice to
+its words. A shape left out is named:</p>
+<p><em>Listing 7-27: a <code>match</code> that leaves a shape out</em></p>
+<pre><code class="language-leash fails">enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+fn line(v: Verdict) -&gt; Text {
+  match v {
+    Answer(reply) =&gt; "answered in {reply.words} words"
+    Refund(amount, _) =&gt; "refund of {amount} EUR"
+  }
+}
+
+main { say "{line(Answer("hi"))}" }
+</code></pre>
+<pre><code class="language-text">main.leash:8:3: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ =&gt; ...` for the rest
+       8 |   match v {
+         |   ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>And an arm that can never be played is refused as well, since it is almost
+always a mistake in the order of the arms. Here the general <code>Refund</code> arm
+comes before the one for a refund with no order:</p>
+<p><em>Listing 7-28: an arm that no value reaches</em></p>
+<pre><code class="language-leash fails">enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+fn line(v: Verdict) -&gt; Text {
+  match v {
+    Answer(_) =&gt; "answered"
+    Refund(amount, _) =&gt; "refund"
+    Refund(amount, order: none) =&gt; "refund, no order"
+    Escalate(to, _) =&gt; "sent to {to}"
+  }
+}
+
+main { say "{line(Answer("hi"))}" }
+</code></pre>
+<pre><code class="language-text">main.leash:11:5: this arm is never reached: what it takes is taken by an arm above it
+      11 |     Refund(amount, order: none) =&gt; "refund, no order"
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The fix is to put the narrower arm first, as Listing 7-26 does.</p>
+<p>A <code>|</code> between two shapes is allowed when both sides give the same names,
+since the arm reads them whichever side took the value: <code>Answer(_) | Escalate(_, _) =&gt; "no money"</code> is fine, and <code>Answer(r) | Refund(amount, _)</code>
+is refused.</p>
+<h2 id="optional-values-and-tuples"><a class="header" href="#optional-values-and-tuples">Optional values and tuples</a></h2>
+<p>A <code>match</code> takes an optional value apart with <code>none</code> and a name for the rest.
+Inside the second arm the name has the plain type:</p>
+<pre><code class="language-leash fragment">fn shown(note: Text?) -&gt; Text = match note { none =&gt; "-", s =&gt; s.upper }
+</code></pre>
+<p>A tuple is matched part by part, and the compiler works out what a set of
+arms leaves out, even across parts:</p>
+<p><em>Listing 7-29: a <code>match</code> on a tuple that leaves a case out</em></p>
+<pre><code class="language-leash fails">fn pair(a: Bool, b: Bool) -&gt; Text {
+  match (a, b) {
+    (true, _) =&gt; "first"
+    (false, true) =&gt; "second"
+  }
+}
+
+main { say "{pair(true, false)}" }
+</code></pre>
+<pre><code class="language-text">main.leash:2:3: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ =&gt; ...` for the rest
+       2 |   match (a, b) {
+         |   ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The same goes for shapes inside shapes: of a tree whose nodes hold trees,
+the compiler names the combination left out.</p>
+<h2 id="a-match-as-a-step"><a class="header" href="#a-match-as-a-step">A <code>match</code> as a step</a></h2>
+<p>The desk's real decision is not a line of text: a large refund needs the
+owner's yes before it is sent, and an escalation should be said to whoever
+follows the run. Those are steps of the workflow, and a <code>match</code> whose arms
+hold steps is a step itself. Listing 7-30 is the desk of
+<a href="ch07-02-enums.html">Choices and <code>enum</code></a>, now acting on its verdict:</p>
+<p><em>Listing 7-30: the desk acts on each verdict (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+type Sorted { kind: Kind, verdict: Verdict }
+
+main(message: Text) -&gt; Text {
+  agent: desk
+  access { run: [owner, support]  decide: [owner] }
+
+  sorted: Sorted = task sort {
+    goal: "Sort this message to the support desk and decide what to do with it:\n{message}"
+    ensure sorted.verdict.is != "Answer" || sorted.kind == "question"   else "only a question is answered"
+  }
+
+  outcome = match sorted.verdict {
+    Answer(reply) =&gt; {
+      yield "replied: {reply}"
+    }
+    Refund(amount, _) if amount &gt; 50 =&gt; {
+      ask owner -&gt; go: Approval { label: "Grant this refund?"  show: amount }
+      yield "refund of {amount} EUR granted"
+    }
+    Refund(amount, _) =&gt; {
+      yield "refund of {amount} EUR sent"
+    }
+    Escalate(to, why) =&gt; {
+      say "For {to}: {why}"
+      yield "handed to {to}"
+    }
+  }
+  return "{sorted.kind}: {outcome}"
+}
+
+test "a small refund goes out by itself" {
+  run main(message: "Charged twice for order A-17.") as support
+  task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
+  expect done
+  expect result == "billing: refund of 20 EUR sent"
+}
+
+test "a large refund waits for the owner" {
+  run main(message: "Charged twice for the whole year.") as support
+  task sort returns { kind: "billing", verdict: Refund(400) }
+  answer go with approve
+  expect done
+  expect result == "billing: refund of 400 EUR granted"
+  expect event branch.taken
+}
+
+test "the owner says no" {
+  run main(message: "Charged twice for the whole year.") as support
+  task sort returns { kind: "billing", verdict: Refund(400) }
+  answer go with reject
+  expect failed
+}
+</code></pre>
+<p>The form of a <code>match</code> step:</p>
+<pre><code class="language-leash fragment">&lt;name&gt; = match &lt;value&gt; {
+  &lt;pattern&gt; =&gt; { &lt;steps&gt;  yield &lt;value&gt; }
+  ...
+}
+</code></pre>
+<ul>
+<li>Each arm's body is a block of steps between braces. What a step makes
+(<code>go</code>, here) stays inside its arm.</li>
+<li><code>yield</code> hands a value out of the arm. Every arm yields a value of one type,
+and <code>outcome =</code> names it for the steps that follow. A <code>match</code> step that
+hands nothing out is written without <code>&lt;name&gt; =</code> and without <code>yield</code>.</li>
+<li>The last arm has no guard: as a step, it takes whatever the others left.</li>
+</ul>
+<p>Every arm is part of the plan before the run begins. <code>leash plan</code> shows it:</p>
+<pre><code class="language-bash">leash plan .
+</code></pre>
+<pre><code class="language-text">plan 7f84d4143ad7
+1               main                       workflow  
+1.1               sort                     task      tools=[] ensure x1
+1                 if sorted.verdict is Answer(reply)   
+1                 else                       
+1                   if sorted.verdict is Refund(amount, _) if amount &gt; 50   
+1.2                   go                   ask       owner decides
+1                   else                     
+1                     if sorted.verdict is Refund(amount, _)   
+1                     else                   
+1.3                     say                say
+</code></pre>
+<p>A <code>match</code> step is played as a chain of <code>if</code>s, one per arm, each reading the
+pattern: <code>1.2 go</code> is the <code>ask</code> of the second arm, <code>1.3 say</code> the <code>say</code> of the
+last. Arms with no step of their own (<code>yield</code> alone) have no line.</p>
+<p>Which arm a run took is decided by the value and written to the journal as
+<code>branch.taken</code>. The tests play three runs: a small refund goes out by
+itself, a large one waits for the owner's <code>approve</code>, and the owner's
+<code>reject</code> fails the run.</p>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    a small refund goes out by itself  (11 events)
+ok    a large refund waits for the owner  (13 events)
+ok    the owner says no  (13 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/sort
+      nothing computed reads what `sorted.verdict.order` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<p>As a step, a guard on the last arm is refused, with the reason:</p>
+<p><em>Listing 7-31: a guard on the last arm of a <code>match</code> step</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  agent: desk
+  outcome = match kind {
+    "billing" =&gt; { yield "billing" }
+    k if k == "bug" =&gt; { yield "bug" }
+    _ if true =&gt; { yield "other" }
+  }
+  return outcome
+}
+</code></pre>
+<pre><code class="language-text">main.leash:10:7: the last arm of a `match` has no `if`: it takes what the others left
+      10 |     _ if true =&gt; { yield "other" }
+         |       ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>The <code>ask</code> in the second arm, and the people who answer it, are the subject
+of <a href="ch09-00-people.html">People and approvals</a>. <code>if</code> works the same two ways:
+<code>if ... { 4 } else { 8 }</code> is a value, and an <code>if</code> whose branches hold steps
+is a branch of the plan (<a href="ch03-05-control-flow.html">Control flow</a>).</p>
+<p>The table of every pattern is in the Reference under
+<a href="appendix-01-reference.html#patterns">Patterns</a>, and the rules of the step
+under <a href="appendix-01-reference.html#match">match</a>.</p>
+<p>The next section, <a href="ch07-04-traits.html">Generics, traits and methods</a>, gives
+types behaviour of their own.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch07-02-enums.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch07-04-traits.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch07-02-enums.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch07-04-traits.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

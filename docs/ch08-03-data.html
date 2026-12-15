@@ -1,0 +1,626 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Protecting data - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch08-03-data.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="protecting-data"><a class="header" href="#protecting-data">Protecting data</a></h1>
+<p>The previous section kept text from outside away from what acts. This one
+looks the other way, at what goes <em>out</em>: a customer's address sent to a
+model hosted by someone else, an IBAN given to a tool that has no use for
+it, an API key pasted into a prompt, a request to an address on the
+machine's own network. Leash handles these at two moments:</p>
+<ul>
+<li><strong>before the run</strong>, the compiler follows data the program marks as
+private, as it follows untrusted text, and refuses the paths the policy
+shuts;</li>
+<li><strong>during the run</strong>, the engine looks at every model turn and every tool
+call, with detectors for e-mail addresses, phone numbers, card numbers,
+IBANs and social security numbers, since a name in the program cannot tell
+what a customer typed into a free text.</li>
+</ul>
+<p>The policy says what is allowed, once, for every run.</p>
+<h2 id="marking-private-data-pii-and-secret"><a class="header" href="#marking-private-data-pii-and-secret">Marking private data: <code>pii</code> and <code>secret</code></a></h2>
+<p><code>pii</code> and <code>secret</code> are written after a type, where <code>untrusted</code> is:</p>
+<pre><code class="language-leash fragment">type Customer { id: Text, email: Text pii(email), iban: Text pii(iban), token: Text secret }
+main(note: Text pii) -&gt; Text { ... }
+tool find(id: Text) -&gt; Customer pii get "/customers/{id}" "Find a customer."
+</code></pre>
+<ul>
+<li><code>pii</code> alone says the value holds personal data of any kind; <code>pii(email, phone, card, iban, ssn)</code> names the kinds.</li>
+<li><code>secret</code> says the value holds a secret.</li>
+<li>They go on a field of a type, on an input, or on a tool's answer.</li>
+</ul>
+<p>The compiler follows them through <code>let</code>, <code>fn</code>, task results and loops. What
+a value is made from carries what it holds. A value that can only be one of
+the program's own (a <code>Bool</code>, a choice) carries nothing, and <code>.vouch("why")</code>
+clears a value, with its reason listed by <code>leash check</code>.</p>
+<h2 id="a-task-that-can-leak"><a class="header" href="#a-task-that-can-leak">A task that can leak</a></h2>
+<p>A prompt injection that steals data needs three things at once: something
+private to read, text from outside that tells the agent to send it, and a
+way out. The compiler refuses a task that has all three:</p>
+<p><em>Listing 8-16: a task that reads private data and untrusted text, and may
+reach the network</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+
+agent care { provider: local  model: hub::text::qwen_0_5b }
+
+type Customer { id: Text, email: Text pii(email), memo: Text untrusted }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -&gt; Customer reads get "/customers/{id}" "Find a customer."
+  tool search(q: Text) -&gt; Text reads get "/search" "Search the help centre."
+}
+
+main(id: Text = "c1") -&gt; Text {
+  agent: care
+  call find(id: id) -&gt; c: Customer
+  said: Text = task write {
+    goal:  "Write a short note for {c.email} that answers: {c.memo}"
+    tools: [search]
+    ensure said.words &lt;= 60
+  }
+  return said
+}
+</code></pre>
+<pre><code class="language-text">main.leash:16:21: task `write` reads private data (the field `email` of `Customer`, marked private) and untrusted text (the field `memo` of `Customer`, marked untrusted), and is offered `crm.search` (it reaches api.crm.example). Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call crm.search by &lt;role&gt;` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs
+      16 |   said: Text = task write {
+         |                     ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p><code>search</code> only reads, and is refused all the same: a search is a request, and
+what it asks for is a message that leaves the machine (<code>q: "ana@example.com"</code>). A tool <em>reaches</em> the network when its set has an
+address; the engine's own tools and programs of the machine do not. The
+three fixes in the message:</p>
+<ul>
+<li>a person approves each call of the tool, in the policy;</li>
+<li>the tool goes to a task that reads only one of the two;</li>
+<li>the task is handed only what it needs. A task is handed every value its
+goal and its checks name, whole: <code>{c.email}</code> hands it the whole of <code>c</code>,
+memo included. <code>let to = c.email</code> first, then <code>{to}</code> in the goal, hands it
+the address alone.</li>
+</ul>
+<h2 id="what-a-model-is-sent-and-a-tool-is-given"><a class="header" href="#what-a-model-is-sent-and-a-tool-is-given">What a model is sent and a tool is given</a></h2>
+<p>The policy holds the lines that say what may go where. They name kinds of
+data with the words of the engine's detectors: <code>emails</code>, <code>phones</code>, <code>cards</code>,
+<code>ibans</code>, <code>ssns</code> (the singular works too), <code>pii</code> for all five,
+<code>pii(email, iban)</code> for some, and <code>secrets</code> for the values of the machine's
+keys.</p>
+<pre><code class="language-leash fragment">policy {
+  mask &lt;kinds&gt; before model [as tokens]
+  deny &lt;kinds&gt; to model &lt;* | &lt;agent&gt; | local&gt;
+  deny &lt;kinds&gt; to tool &lt;pattern&gt;
+  allow &lt;kinds&gt; to model &lt;* | &lt;agent&gt; | local&gt;
+  allow &lt;kinds&gt; to tool &lt;pattern&gt;
+}
+</code></pre>
+<ul>
+<li><strong><code>mask emails before model</code></strong>: in everything a model is sent (its goal,
+what it reads, what tools answered), each address is replaced by a
+placeholder, <code>[email#1]</code>, the same for the same value. Where the model
+writes a placeholder back, in a call's arguments or in the result it hands
+in, the engine puts the real value back before the contract, the
+<code>require</code>s, the policy, the tool and the <code>ensure</code>s read it. A placeholder
+the model made up stands for nothing, and the call is refused.</li>
+<li><strong><code>deny cards to model *</code></strong>: a turn that would send a card number is not
+made. The attempt fails as a shut gate does, with <code>data.denied</code> on the
+journal. <code>*</code> is every agent, <code>local</code> the models running on this machine,
+or an agent's name. Masked data is not looked for: after <code>mask</code>, none is
+left.</li>
+<li><strong><code>deny pii to tool web.*</code></strong>: a call whose arguments hold such data is not
+made, and not put to a person (<code>tool.denied</code>, reason <code>data</code>).</li>
+<li><strong><code>allow emails to tool crm.*</code></strong>: an exception to a <code>deny</code> written in the
+same place. An <code>allow</code> with nothing to be an exception to is refused.</li>
+</ul>
+<p>Listing 8-17 masks addresses, keeps cards from every model, and keeps
+personal data from every tool except the CRM's, whose work it is:</p>
+<p><em>Listing 8-17: masks and denials (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, clerk }
+
+agent care { provider: local  model: hub::text::qwen_0_5b }
+
+type Customer { id: Text, email: Text pii(email), iban: Text pii(iban) }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -&gt; Customer reads get "/customers/{id}" "Find a customer."
+  tool add_note(id: Text, text: Text) -&gt; Text once post "/customers/{id}/notes" "Add a note to a customer's file."
+}
+
+policy {
+  mask emails, phones before model
+  deny cards, ssns to model *
+  deny pii to tool *
+  allow emails to tool crm.*
+}
+
+main(id: Text = "c1", issue: Text = "a late parcel") -&gt; Text {
+  agent: care
+  access { run: [owner, clerk] }
+  call find(id: id) -&gt; c: Customer
+  let to = c.email
+  said: Text = task write {
+    goal:     "Write a short note for {to} about {issue}, and add it to their file"
+    tools:    [add_note]
+    requires: [add_note]
+    ensure said.contains(to)   else "it says who the note is for"
+    ensure said.words &gt;= 3     else "a sentence"
+    ensure said.words &lt;= 40    else "a short note"
+  }
+  return said
+}
+
+test "the model reads a placeholder and the file gets the address" {
+  run main() as clerk
+  tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000" }
+  task write calls add_note(id: "c1", text: "Note for [email#1]: your parcel is on its way.") returns "Wrote to [email#1] about the parcel."
+  tool add_note when text.contains("ana@example.com") returns "ok"
+  expect done
+  expect result.contains("ana@example.com")
+  expect event data.masked in write
+}
+
+test "a card number in the issue is never sent to a model" {
+  run main(issue: "my card 4111 1111 1111 1111 was charged twice") as clerk
+  tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000" }
+  expect failed
+  expect event data.denied in write
+}
+</code></pre>
+<p>The first test scripts an agent that writes <code>[email#1]</code>, the only form of
+the address it ever saw. The tool line has a <code>when</code>: it answers only if the
+real address reached the tool. The second test gives the issue a card
+number; the turn is never made, and the run fails.</p>
+<p><code>leash check</code> prints the data lines of the policy, with <code>pii</code> spelt out,
+and the tests pass:</p>
+<pre><code class="language-bash">leash check .
+leash test .
+</code></pre>
+<pre><code class="language-text">ok: 1 workflow(s), 1 agent(s), 2 test(s) in 1 file(s)
+  what a model is sent, what a tool is given, where the engine may go:
+    mask emails, phones before model
+    deny cards, ssns to model *
+    deny emails, phones, cards, ibans, ssns to tool *
+    allow emails to tool crm.*
+ok    the model reads a placeholder and the file gets the address  (18 events)
+ok    a card number in the issue is never sent to a model  (12 events)
+2 test(s), 0 failed
+</code></pre>
+<p>What the model was sent:</p>
+<pre><code class="language-bash">leash explain . --test "the model reads a placeholder and the file gets the address"
+</code></pre>
+<pre><code class="language-text">test "the model reads a placeholder and the file gets the address"
+
+main/write  (agent care, attempt 1)
+  sent
+    | Write a short note for [email#1] about a late parcel, and add it to their file
+    | 
+    | What you can read:
+    | {
+    |   "to": "[email#1]",
+    |   "issue": "a late parcel"
+    | }
+    | 
+    | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
+    | 
+    | This task is done with `add_note`: call it first. You can hand in only after it has answered.
+    | 
+    | `said` is accepted only if every one of these holds:
+    | - said.contains(to): it says who the note is for
+    | - said.words &gt;= 3: a sentence
+    | - said.words &lt;= 40: a short note
+  to hand in (the shape the model is held to)
+    | {"said":{"type":"string","minLength":1}}
+  tools it may call: add_note
+  the test has the agent answer
+    | add_note({"id":"c1","text":"Note for [email#1]: your parcel is on its way."})
+
+main/write  (agent care, attempt 1, turn 2)
+  then, from the tool
+    | add_note: ok
+  the test has the agent answer
+    | submit({"said":"Wrote to [email#1] about the parcel."})
+</code></pre>
+<p>The model never read <code>ana@example.com</code>. The <code>ensure said.contains(to)</code>
+read the real address in the result, and passed. The journal keeps the
+masked words the turn sent, and counts (<code>data.masked</code>), never the values.</p>
+<p>The compiler applies the same lines to what it can see. A <code>call</code> that gives
+a tool data the policy shuts out of it is refused before the run:</p>
+<p><em>Listing 8-18: an address given to a tool the policy shuts it out of</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+
+type Customer { id: Text, email: Text pii(email) }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -&gt; Customer reads get "/customers/{id}" "Find a customer."
+}
+api ads {
+  url: "https://ads.example"
+  tool add_audience(email: Text) -&gt; Text once post "/audience" "Add an address to an audience."
+}
+
+policy {
+  deny pii to tool ads.*
+}
+
+main(id: Text = "c1") -&gt; Text {
+  call find(id: id) -&gt; c: Customer
+  call add_audience(email: c.email) -&gt; r: Text
+  return r
+}
+</code></pre>
+<pre><code class="language-text">main.leash:20:3: `call add_audience` is given email in its input `email` (the field `email` of `Customer`, marked private), which the policy does not let it have (`deny ... to tool`): leave it out, or mask it where a model reads it and say `allow` for the tools that need it
+      20 |   call add_audience(email: c.email) -&gt; r: Text
+         |   ^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>The lines may also be written in a <code>policy for &lt;agent&gt;</code>, where <code>to model</code>
+is that agent's own model. A policy for one agent only tightens the
+program's (<a href="ch09-02-approvals.html#policy-for-one-agent">Approvals and gates</a>).</p>
+<p>What the detectors do not catch: a name, a house address, a customer number
+of the shop's own format. A model told a value in words ("the first
+customer") is not stopped from repeating it. The detectors read text by what
+it looks like, and nothing more.</p>
+<h2 id="where-the-engine-may-go-egress"><a class="header" href="#where-the-engine-may-go-egress">Where the engine may go: <code>egress</code></a></h2>
+<p>The last line of defence is the network itself. <code>egress</code> lists the hosts the
+engine may send requests to for the program:</p>
+<pre><code class="language-leash fragment">policy {
+  egress allow [&lt;host&gt;, "*.&lt;domain&gt;", ...]
+  egress deny private
+}
+policy for &lt;agent&gt; { egress allow [&lt;host&gt;, ...] }
+</code></pre>
+<ul>
+<li><code>egress allow</code> lists hosts by name (<code>api.crm.example</code>), or every name
+under a domain, in quotes (<code>"*.shop.example"</code>, which does not include
+<code>shop.example</code> itself).</li>
+<li><code>egress deny private</code> refuses loopback, link-local (<code>169.254.169.254</code>,
+where clouds serve their credentials), private ranges and the like,
+however the address is written. It is checked again on the address a name
+resolves to, and the call connects to that address, so a name cannot
+resolve to one address when checked and another when used.</li>
+<li>It holds for the <code>url</code> of every tool set, handler and agent, and for every
+argument a contract types <code>Url</code>. A host must be on every list that holds:
+an agent's list narrows the program's.</li>
+</ul>
+<p>The compiler reads every address the program writes. One that no list
+allows is refused:</p>
+<p><em>Listing 8-19: a tool set at a host <code>egress</code> does not allow</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api web {
+  url: "https://help.shop.example"
+  tool read_page(url: Url) -&gt; Text untrusted get "/page" "Read a page of the help centre."
+}
+
+api tracker {
+  url: "https://tracking.example.net"
+  tool where_is(parcel: Text) -&gt; Text get "/parcels/{parcel}" "Where a parcel is."
+}
+
+policy {
+  egress allow ["*.shop.example"]
+  egress deny private
+}
+
+main(page: Url = "https://help.shop.example/returns") -&gt; Text {
+  agent: desk
+  call where_is(parcel: "P-1") -&gt; at: Text
+  return at
+}
+</code></pre>
+<pre><code class="language-text">main.leash:11:17: tools tracker is at https://tracking.example.net: `tracking.example.net` is not in `egress allow [*.shop.example]` (line 16). Name the host in the policy's `egress allow`, or change the address
+      11 |   url: "https://tracking.example.net"
+         |                 ^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>Addresses the program does not write, such as the <code>Url</code> an agent passes to
+<code>read_page</code>, are held by the engine as each call is made:</p>
+<p><em>Listing 8-20: an agent that reads pages, and one that is sent to the
+machine's own network (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api web {
+  url: "https://help.shop.example"
+  tool read_page(url: Url) -&gt; Text untrusted get "/page" "Read a page of the help centre."
+}
+
+policy {
+  egress allow ["*.shop.example"]
+  egress deny private
+}
+
+main(page: Url = "https://help.shop.example/returns") -&gt; Text {
+  agent: desk
+  summary: Text = task read {
+    goal:  "Summarise {page} in one sentence"
+    tools: [read_page]
+    ensure summary.words &gt;= 3   else "a sentence"
+    ensure summary.words &lt;= 40  else "one sentence"
+  }
+  return summary
+}
+
+test "a page of the help centre is read" {
+  run main() as owner
+  task read calls read_page(url: "https://help.shop.example/returns") returns "Items may be returned within 30 days."
+  tool read_page returns "Returns: 30 days."
+  expect done
+}
+
+test "an address of the machine's own network is refused" {
+  run main() as owner
+  task read calls read_page(url: "http://169.254.169.254/latest/meta-data") returns "Nothing to report."
+  expect failed
+  expect event tool.denied in read
+}
+</code></pre>
+<p>The second test has the agent pass the cloud metadata address. The call is
+refused (<code>tool.denied</code>, reason <code>egress</code>), and the task fails at once, as at
+a shut gate, with no retry. <code>leash doctor</code> lists each host the program
+names and what the policy says of it:</p>
+<pre><code class="language-bash">leash doctor .
+</code></pre>
+<pre><code class="language-text">this program names no key and no variable
+agent desk               local Qwen/Qwen2.5-0.5B-Instruct-GGUF (q4_k_m), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+web                      https://help.shop.example
+egress allow [*.shop.example]
+egress deny private
+host help.shop.example                  tools web  allowed
+</code></pre>
+<p>A model provider's own default address is not one the program wrote and is
+not held to the list; an agent that names a <code>url</code> is.</p>
+<p><a href="https://github.com/nooticr/leash/blob/main/examples/data-policy/main.leash"><code>examples/data-policy</code></a>
+puts the three layers together on one desk: masking and denials, egress,
+and a quarantined reader with spotlit mail. The Reference has the exact
+rules under <a href="appendix-01-reference.html#data-in-flight">Data in flight</a>,
+<a href="appendix-01-reference.html#egress">egress</a> and
+<a href="appendix-01-reference.html#pii-secret-and-spotlight">pii, secret and spotlight</a>.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>A tool is declared with a contract in the program's own words, and every
+call to it, by the engine or by an agent, is held to that contract, to its
+<code>require</code>s and to the policy before it leaves. Text from outside is marked
+<code>untrusted</code>, and the compiler refuses every path from it to a tool that
+acts, unless the program narrows it to its own words, picks among its own
+values, vouches for it in writing, or puts a person in front of each call.
+Private data is marked <code>pii</code> or <code>secret</code>; the policy masks it from models,
+denies it to tools, and keeps the engine to the hosts it lists.</p>
+<p>Several of these ways out end with a person: <code>approve tool_call ... by owner</code>. The next chapter, <a href="ch09-00-people.html">People and approvals</a>, is
+about them.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch08-02-untrusted.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch09-00-people.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch08-02-untrusted.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch09-00-people.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

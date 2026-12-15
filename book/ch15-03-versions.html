@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Versions and migration - The Leash book</title>
+<meta name="description" content="A run can wait for days: for a person, for a wait 90d, for a signal.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch15-03-versions.html" aria-current="page"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 15 &middot; Running</div><h1>Versions and migration</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch15-03-versions.md">ch15-03-versions.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#every-run-keeps-its-version">Every run keeps its version</a></li><li class="l2"><a href="#moving-a-run-what-the-compiler-proves">Moving a run: what the compiler proves</a></li><li class="l2"><a href="#before-deploying-leash-versions-plan">Before deploying: leash versions plan</a></li><li class="l2"><a href="#moving-by-themselves-migrate-waiting-runs">Moving by themselves: migrate waiting runs</a></li><li class="l3"><a href="#when-runs-move">When runs move</a></li><li class="l3"><a href="#version_deployed">version_deployed</a></li><li class="l3"><a href="#ask-the-owner-approves-the-moves">ask: the owner approves the moves</a></li><li class="l2"><a href="#pruning-versions">Pruning versions</a></li><li class="l2"><a href="#in-a-deployment-pipeline">In a deployment pipeline</a></li></ol></details><p>A run can wait for days: for a person, for a <code>wait 90d</code>, for a signal. In that time you will change the program and deploy it again. Two things must not happen then. A parked run must not wake up in a program whose steps have moved under it, reading an answer at an address that now means something else. And you must not be stuck with every old run on old code forever, when the change you made does not concern them.</p>
+<p>Leash handles the first by keeping, beside the journals, the exact version of the program each run began on: <strong>a run finishes on its own version</strong>. It handles the second by <strong>migration</strong>: a parked run can be carried to the new version when the compiler proves the move is safe, by a person, or by itself when the program's policy says so.</p>
+<h2 id="every-run-keeps-its-version"><a class="anchor" href="#every-run-keeps-its-version">Every run keeps its version</a></h2>
+<figure class="listing"><figcaption>Listing 15-5: a refund that waits ninety days for the parcel (refunds/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">workflow</span> refund(order: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner]  <span class="t-k">decide</span>: [owner] }
+
+  <span class="t-k">ask</span> owner -&gt; approve_refund: <span class="t-t">Approval</span> { label: <span class="t-s">"Refund this order?"</span>  show: order }
+  <span class="t-k">wait</span> <span class="t-n">90d</span>
+  <span class="t-k">ask</span> owner -&gt; parcel_back: <span class="t-t">Approval</span> { label: <span class="t-s">"Did the parcel come back?"</span>  show: order }
+  <span class="t-k">return</span> <span class="t-s">"refund of {order} closed"</span>
+}</code></pre></div></figure>
+<p>Begin two runs. The first is approved and parks on the <code>wait</code>; the second parks on the first question:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . refund order=A-17 --as support --journal runs/a17.jsonl
+<span class="t-p">leash</span> answer runs/a17.jsonl 1.1 approve --as owner
+<span class="t-p">leash</span> run . --journal runs/a17.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>-- resuming: 4 event(s) already in the journal
+#5    1.1           approve_refund   ask.done            
+#6    1.2           wait             wait.started        for 90d
+-- waiting: a `wait` until 2027-03-14 19:41 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal runs/a17.jsonl`</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . refund order=B-2 --as support --journal runs/b2.jsonl
+<span class="t-p">leash</span> versions . --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>c55b8ec8dd3b  2 live, 0 ended  kept 2026-12-14 19:41 UTC  newest: new runs begin here
+    a17
+    b2</code></pre></div>
+<p>When a run is played for the first time on a version of the program, the engine copies that version into <code>runs/.versions/&lt;plan&gt;/</code>: the <code>.leash</code> files, the texts they import, the folders of their skills, the <code>tools.lock</code> and <code>models.lock</code>, each with a checksum. A version is named by its plan, the hash of its words, so all the runs of one version share one copy. The data the program works on (the files its tools read and write) is not copied. <code>leash versions</code> lists the versions kept, newest first, with the runs on each.</p>
+<p>Now edit the program. The second question gets new words:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  <span class="t-k">ask</span> owner -&gt; parcel_back: <span class="t-t">Approval</span> { label: <span class="t-s">"Has the parcel come back to the warehouse?"</span>  show: order }</code></pre></div>
+<p>The runs do not change. <code>leash status</code> on the first says where it stands:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan c55b8ec8dd3b   run: waiting   6 event(s)
+version: an earlier one (the program is now 12215760ba72): the run finishes on it; `leash migrate . runs/a17.jsonl` moves it if what it waits for is in the new one
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● refund  running
+1.1              ✓ approve_refund  done</code></pre></div>
+<p><code>leash run</code>, <code>leash serve</code>, <code>leash cancel</code>, <code>leash audit</code>, <code>leash status</code> and <code>leash fork</code> all read a run's own version, whatever the program is now. A parked run resumes on it, hooks included; a stopped run is wound up on it; an audit is made against it. <strong>New runs</strong> begin on the newest version: the program as it is when the command or the server starts. Only the newest version fires its schedules, listens to its signals and serves its exposed paths.</p>
+<h2 id="moving-a-run-what-the-compiler-proves"><a class="anchor" href="#moving-a-run-what-the-compiler-proves">Moving a run: what the compiler proves</a></h2>
+<p>Keeping every run on its old version is always safe, but it means a waiting run will ask the old question in the old words, and a bug you fixed stays in it. <code>leash migrate</code> carries one parked run to the program as it is now, when it can be done without changing anything the run has already lived through.</p>
+<p>The conditions, which the compiler checks step by step against the version the run is on:</p>
+<ol type="1">
+<li><strong>What was played is the same.</strong> Every step the run has played is still in the program, at the same address, written the same way, fed the same values and inside the same blocks: a loop that has begun, the branch an <code>if</code> took, a workflow <code>ensure</code> that passed, the type of an output, the settings and hooks of every workflow it has entered, and everything declared outside workflows (agents, tools, types). Everything not reached yet is free to change.</li>
+<li><strong>What it waits for is there, and compatible.</strong> At the same address, the same kind of step. For a question: the same role, the same name for the answer, the same kind of answer and, for a value, the same type down to its fields. For a <code>wait</code>: nothing more; its moment is on record and stays.</li>
+<li><strong>Whoever asks may.</strong> With <code>--as</code>, the rule for stopping a run applies: whoever began it, a role that may run the workflow, or one that decides in it.</li>
+<li><strong>Nobody is playing it.</strong> A run being played is refused; it is moved when it waits.</li>
+</ol>
+<p>Both runs pass after the first edit, since neither has reached the question whose words changed. Now make a second edit, to the question the first run has already answered:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  <span class="t-k">ask</span> owner -&gt; approve_refund: <span class="t-t">Approval</span> { label: <span class="t-s">"Refund this order in full?"</span>  show: order }</code></pre></div>
+<p><code>--dry-run yes</code> asks without moving anything:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> migrate . runs/a17.jsonl --as owner --dry-run yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>this run cannot be carried over:
+  `approve_refund` (1.1) was played, and has changed since
+It finishes on the version it began on.</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> migrate . runs/b2.jsonl --as owner --dry-run yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>it can be carried over: 0 step(s) already played are kept as they are, and everything it waits for is in the new program</code></pre></div>
+<p>The owner said yes to "Refund this order?", not to "Refund this order in full?". Moving run <code>a17</code> would put on record an answer to a question that was never asked, so it stays. Run <code>b2</code> has not been asked yet: it can be asked the new question. Without <code>--dry-run</code>, the move writes one line to the journal, <code>run.migrated</code>, with the plan it came from and goes to, who moved it, and the proof. A move can be made again, to another version or back. A run that has ended is not moved.</p>
+<p>Over HTTP, <code>POST /runs/{id}/migrate</code> with <code>{as, dry_run}</code> does the same.</p>
+<h2 id="before-deploying-leash-versions-plan"><a class="anchor" href="#before-deploying-leash-versions-plan">Before deploying: <code>leash versions plan</code></a></h2>
+<p>Asking run by run does not scale. <code>leash versions plan</code> asks for every run not ended that is on an earlier version, and writes nothing:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> versions plan . --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>version 272daf639261 (policy: migrate waiting runs never)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from c55b8ec8dd3b): 2 step(s) compared, waiting at refund/approve_refund (1.1); left as it is by the policy (`never`); the owner can still approve it</code></pre></div>
+<p>For each run: whether it can move and, if not, the compiler's reason; then what the policy would do with it. <code>--json yes</code> gives the same as data. <code>--check yes</code> makes it a gate for a deployment pipeline: it exits with 1 if a run would be left on an earlier version, because the proof fails or because the policy (<code>never</code>) keeps it there. Here both runs would be:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> versions plan . --runs runs --check yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>2 run(s) would finish on an earlier version</code></pre></div>
+<p>A run the policy puts to the owner (<code>ask</code>) is not counted: it is asked about, not left.</p>
+<h2 id="moving-by-themselves-migrate-waiting-runs"><a class="anchor" href="#moving-by-themselves-migrate-waiting-runs">Moving by themselves: <code>migrate waiting runs</code></a></h2>
+<p>The program says, in its <code>policy</code>, what is done with waiting runs when a new version is deployed:</p>
+<figure class="listing"><figcaption>Listing 15-6: waiting runs move by themselves, and the owner is told (refunds/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">policy</span> {
+  migrate waiting runs auto
+}
+
+<span class="t-k">workflow</span> refund(order: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner]  <span class="t-k">decide</span>: [owner] }
+
+  <span class="t-k">ask</span> owner -&gt; approve_refund: <span class="t-t">Approval</span> { label: <span class="t-s">"Refund this order in full?"</span>  show: order }
+  <span class="t-k">wait</span> <span class="t-n">90d</span>
+  <span class="t-k">ask</span> owner -&gt; parcel_back: <span class="t-t">Approval</span> { label: <span class="t-s">"Has the parcel come back to the warehouse?"</span>  show: order }
+  <span class="t-k">return</span> <span class="t-s">"refund of {order} closed"</span>
+}
+
+<span class="t-k">workflow</span> tell_the_owner(d: <span class="t-t">VersionDeployed</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">on</span> <span class="t-k">signal</span> version_deployed <span class="t-k">as</span> owner
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [owner] }
+  <span class="t-k">say</span> <span class="t-s">"{d.moved} waiting run(s) moved, {d.stayed} stayed, {d.proposed} wait for you"</span>
+  <span class="t-k">return</span> <span class="t-s">"{d.member} runs {d.plan}"</span>
+}</code></pre></div></figure>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">policy</span> {
+  migrate waiting runs auto | <span class="t-k">ask</span> | never  [<span class="t-k">for</span> &lt;<span class="t-k">workflow</span>&gt;, ...]
+}</code></pre></div>
+<ul>
+<li><strong><code>auto</code></strong>: every waiting run the compiler proves can go on in the new version is moved; the others stay on theirs.</li>
+<li><strong><code>ask</code></strong>: the same runs are proposed to the owner, and nothing moves until they approve.</li>
+<li><strong><code>never</code></strong>: nothing moves by itself; only <code>leash migrate</code> moves a run. Saying nothing is <code>never</code>, so a program written before this line existed behaves as it did.</li>
+<li><strong><code>for refund, intake</code></strong> limits a line to those workflows. A line that names a workflow beats one that names none; of several lines of one kind, the most cautious holds.</li>
+</ul>
+<p>The proof is the one <code>leash migrate</code> makes, and nothing weaker. A run moves by itself only if it waits at a question or a <code>wait</code> (a run cut short goes on from where it is) and only if its own version was kept. The policy line itself is not part of what a run is compared on, so a program can adopt it and move its runs in the same deployment.</p>
+<p>The plan now says what will happen:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>version 1fbc6fd5b2ce (policy: migrate waiting runs auto)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from c55b8ec8dd3b): 2 step(s) compared, waiting at refund/approve_refund (1.1); moved when the server starts</code></pre></div>
+<h3 id="when-runs-move"><a class="anchor" href="#when-runs-move">When runs move</a></h3>
+<p>There is no hot reload: deploying is starting the server on the new program. Runs are moved:</p>
+<ul>
+<li><strong>when <code>leash serve</code> starts</strong>, before any run is played, so a run whose moment has come is played on the new version;</li>
+<li><strong>every hour</strong>, for runs that have since reached a place they can be moved from;</li>
+<li><strong>when <code>leash versions migrate</code> is run.</strong></li>
+</ul>
+<p>Start the server on Listing 15-6:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> serve . --port 7744 --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>leash: serving 2 workflow(s) on http://127.0.0.1:7744  plan 1fbc6fd5b2ce  runs in runs  (no LEASH_TOKEN: open to anyone who can reach it)
+leash: run b2 moved to version 1fbc6fd5b2ce: 0 step(s) already played are the same, and it waits where the new program has the same step
+leash: run a17 stays on version c55b8ec8dd3b: `approve_refund` (1.1) was played, and has changed since
+leash: 1 run(s) are still on the earlier version c55b8ec8dd3b: they finish on it; new runs begin on 1fbc6fd5b2ce</code></pre></div>
+<p>A move is made under the mark that says a process plays the run, and is committed by one line, <code>run.migrated</code>, with <code>from</code>, <code>to</code>, <code>by</code> (<code>auto</code> or the person), <code>policy</code> (<code>auto</code> or <code>approved</code>) and <code>proof</code> (the steps compared and where the run waits). A crash before the line leaves the run on its version, whole; a crash in the middle of it leaves a half line that is cut off when the run is next played. Replay, <code>leash audit</code> and the chain of hashes read a moved run as any other.</p>
+<h3 id="version_deployed"><a class="anchor" href="#version_deployed"><code>version_deployed</code></a></h3>
+<p>A <strong>deployment</strong> is the first start on a plan other than the one the last start saw. The engine writes it down in <code>runs/.versions/deployments.jsonl</code> and says the signal <code>version_deployed</code> once for it, however often the server is restarted afterwards. A program that names the signal has it declared, with this type:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">VersionDeployed</span> {
+  member: <span class="t-t">Text</span>, plan: <span class="t-t">Text</span>, previous: <span class="t-t">Text</span>, <span class="t-k">policy</span>: <span class="t-t">Text</span>,
+  moved: <span class="t-t">Int</span>, stayed: <span class="t-t">Int</span>, proposed: <span class="t-t">Int</span>, reasons: [<span class="t-t">Text</span>]
+}</code></pre></div>
+<p><code>moved</code> counts the runs this deployment moved, <code>stayed</code> those still on an earlier version, <code>proposed</code> those waiting for the owner, and <code>reasons</code> says why each run stayed (twenty lines at most). <code>tell_the_owner</code> in Listing 15-6 listens to it. The run it began said:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>1 waiting run(s) moved, 1 stayed, 0 wait for you</code></pre></div>
+<p>In a workspace, the signal goes to the member that deployed and, over a transport, to every member that hears it, once.</p>
+<h3 id="ask-the-owner-approves-the-moves"><a class="anchor" href="#ask-the-owner-approves-the-moves"><code>ask</code>: the owner approves the moves</a></h3>
+<p>With <code>migrate waiting runs ask</code>, and one more edit to the second question, the plan proposes instead of moving:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>version 247dcc844158 (policy: migrate waiting runs ask)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from 1fbc6fd5b2ce): 2 step(s) compared, waiting at refund/approve_refund (1.1); proposed to the owner (`leash versions migrate --approve yes`)</code></pre></div>
+<p><code>leash versions migrate</code> is the owner's answer:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> versions migrate . --runs runs --dry-run yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>can move, waits for the owner (ask policy): b2 (refund): --approve yes, or --run b2
+stays on version c55b8ec8dd3b: a17 (refund): `approve_refund` (1.1) was played, and has changed since</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> versions migrate . --runs runs --run b2 --as owner</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>moved b2: 0 step(s) already played are kept as they are, and everything it waits for is in the new program</code></pre></div>
+<p><code>--approve yes</code> approves every run that can move; <code>--run ID</code> one of them. Both work whatever the policy says: they are the owner moving the runs.</p>
+<h2 id="pruning-versions"><a class="anchor" href="#pruning-versions">Pruning versions</a></h2>
+<p>Versions take disk space, and the ones no run needs can go:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> versions . --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>247dcc844158  1 live, 0 ended  kept 2026-12-14 19:41 UTC  newest: new runs begin here
+    b2
+1fbc6fd5b2ce  0 live, 1 ended  kept 2026-12-14 19:41 UTC  no run under way: can be pruned with --ended yes
+c55b8ec8dd3b  1 live, 0 ended  kept 2026-12-14 19:41 UTC  runs finish here
+    a17</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> versions prune . --runs runs --dry-run yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>kept version 247dcc844158: it is the newest version: new runs begin on it
+kept version 1fbc6fd5b2ce: 1 run(s) that ended are on it, and are read on their own version
+kept version c55b8ec8dd3b: 1 run(s) not ended are on it
+no version is unneeded</code></pre></div>
+<p>The newest version is never removed, nor one that a run not ended is on. By default a version that ended runs are on is kept too, since those are read, audited and replayed on it; <code>--ended yes</code> removes it all the same, and those journals are then read but no longer audited. <code>leash prune</code> and the server's hourly sweep do the same after the policy's <code>keep journals</code> has deleted what it deletes, so a version goes with its last journal.</p>
+<h2 id="in-a-deployment-pipeline"><a class="anchor" href="#in-a-deployment-pipeline">In a deployment pipeline</a></h2>
+<p>The pieces fit together as one routine:</p>
+<ol type="1">
+<li><code>leash versions plan &lt;program&gt; --runs &lt;copy of the runs&gt; --check yes</code> in CI: no waiting run will be stranded on an earlier version. <code>leash deploy --check yes --runs-snapshot DIR</code> runs the same check for each member of a workspace (<a href="ch16-01-deploy.html">Containers and <code>deploy.toml</code></a>).</li>
+<li>Start the server on the new program. The runs the policy lets move are moved before anything is played; <code>/ready</code> answers 200 once that is done.</li>
+<li><code>version_deployed</code> tells whoever listens what moved and what stayed.</li>
+</ol>
+<p>The next section, <a href="ch15-04-tenants.html">Tenants</a>, keeps the runs of different client businesses apart on the same server.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch15-02-serving.html" rel="prev"><small>Previous</small><b><span class="no">15.2.</span> Serving</b></a><a class="next" href="ch15-04-tenants.html" rel="next"><small>Next</small><b><span class="no">15.4.</span> Tenants</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#every-run-keeps-its-version">Every run keeps its version</a></li><li class="l2"><a href="#moving-a-run-what-the-compiler-proves">Moving a run: what the compiler proves</a></li><li class="l2"><a href="#before-deploying-leash-versions-plan">Before deploying: leash versions plan</a></li><li class="l2"><a href="#moving-by-themselves-migrate-waiting-runs">Moving by themselves: migrate waiting runs</a></li><li class="l3"><a href="#when-runs-move">When runs move</a></li><li class="l3"><a href="#version_deployed">version_deployed</a></li><li class="l3"><a href="#ask-the-owner-approves-the-moves">ask: the owner approves the moves</a></li><li class="l2"><a href="#pruning-versions">Pruning versions</a></li><li class="l2"><a href="#in-a-deployment-pipeline">In a deployment pipeline</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Versions and migration
+
+A run can wait for days: for a person, for a `wait 90d`, for a signal. In
+that time you will change the program and deploy it again. Two things must
+not happen then. A parked run must not wake up in a program whose steps
+have moved under it, reading an answer at an address that now means
+something else. And you must not be stuck with every old run on old code
+forever, when the change you made does not concern them.
+
+Leash handles the first by keeping, beside the journals, the exact version
+of the program each run began on: **a run finishes on its own version**. It
+handles the second by **migration**: a parked run can be carried to the new
+version when the compiler proves the move is safe, by a person, or by
+itself when the program's policy says so.
+
+## Every run keeps its version
+
+*Listing 15-5: a refund that waits ninety days for the parcel (refunds/main.leash)*
+
+```leash
+use roles { owner, support }
+
+workflow refund(order: Text) -> Text {
+  access { run: [support, owner]  decide: [owner] }
+
+  ask owner -> approve_refund: Approval { label: "Refund this order?"  show: order }
+  wait 90d
+  ask owner -> parcel_back: Approval { label: "Did the parcel come back?"  show: order }
+  return "refund of {order} closed"
+}
+```
+
+Begin two runs. The first is approved and parks on the `wait`; the second
+parks on the first question:
+
+```bash
+leash run . refund order=A-17 --as support --journal runs/a17.jsonl
+leash answer runs/a17.jsonl 1.1 approve --as owner
+leash run . --journal runs/a17.jsonl
+```
+
+```text
+-- resuming: 4 event(s) already in the journal
+#5    1.1           approve_refund   ask.done            
+#6    1.2           wait             wait.started        for 90d
+-- waiting: a `wait` until 2027-03-14 19:41 UTC; `leash serve` goes on with it then, or play it again with `leash run <program> --journal runs/a17.jsonl`
+```
+
+```bash
+leash run . refund order=B-2 --as support --journal runs/b2.jsonl
+leash versions . --runs runs
+```
+
+```text
+c55b8ec8dd3b  2 live, 0 ended  kept 2026-12-14 19:41 UTC  newest: new runs begin here
+    a17
+    b2
+```
+
+When a run is played for the first time on a version of the program, the
+engine copies that version into `runs/.versions/<plan>/`: the `.leash`
+files, the texts they import, the folders of their skills, the `tools.lock`
+and `models.lock`, each with a checksum. A version is named by its plan, the
+hash of its words, so all the runs of one version share one copy. The data
+the program works on (the files its tools read and write) is not copied.
+`leash versions` lists the versions kept, newest first, with the runs on
+each.
+
+Now edit the program. The second question gets new words:
+
+```leash,fragment
+  ask owner -> parcel_back: Approval { label: "Has the parcel come back to the warehouse?"  show: order }
+```
+
+The runs do not change. `leash status` on the first says where it stands:
+
+```text
+plan c55b8ec8dd3b   run: waiting   6 event(s)
+version: an earlier one (the program is now 12215760ba72): the run finishes on it; `leash migrate . runs/a17.jsonl` moves it if what it waits for is in the new one
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● refund  running
+1.1              ✓ approve_refund  done
+```
+
+`leash run`, `leash serve`, `leash cancel`, `leash audit`, `leash status`
+and `leash fork` all read a run's own version, whatever the program is now.
+A parked run resumes on it, hooks included; a stopped run is wound up on it;
+an audit is made against it. **New runs** begin on the newest version: the
+program as it is when the command or the server starts. Only the newest
+version fires its schedules, listens to its signals and serves its exposed
+paths.
+
+## Moving a run: what the compiler proves
+
+Keeping every run on its old version is always safe, but it means a
+waiting run will ask the old question in the old words, and a bug you fixed
+stays in it. `leash migrate` carries one parked run to the program as it is
+now, when it can be done without changing anything the run has already
+lived through.
+
+The conditions, which the compiler checks step by step against the version
+the run is on:
+
+1. **What was played is the same.** Every step the run has played is still
+   in the program, at the same address, written the same way, fed the same
+   values and inside the same blocks: a loop that has begun, the branch an
+   `if` took, a workflow `ensure` that passed, the type of an output, the
+   settings and hooks of every workflow it has entered, and everything
+   declared outside workflows (agents, tools, types). Everything not reached
+   yet is free to change.
+2. **What it waits for is there, and compatible.** At the same address, the
+   same kind of step. For a question: the same role, the same name for the
+   answer, the same kind of answer and, for a value, the same type down to
+   its fields. For a `wait`: nothing more; its moment is on record and
+   stays.
+3. **Whoever asks may.** With `--as`, the rule for stopping a run applies:
+   whoever began it, a role that may run the workflow, or one that decides
+   in it.
+4. **Nobody is playing it.** A run being played is refused; it is moved
+   when it waits.
+
+Both runs pass after the first edit, since neither has reached the question
+whose words changed. Now make a second edit, to the question the first run
+has already answered:
+
+```leash,fragment
+  ask owner -> approve_refund: Approval { label: "Refund this order in full?"  show: order }
+```
+
+`--dry-run yes` asks without moving anything:
+
+```bash
+leash migrate . runs/a17.jsonl --as owner --dry-run yes
+```
+
+```text
+this run cannot be carried over:
+  `approve_refund` (1.1) was played, and has changed since
+It finishes on the version it began on.
+```
+
+```bash
+leash migrate . runs/b2.jsonl --as owner --dry-run yes
+```
+
+```text
+it can be carried over: 0 step(s) already played are kept as they are, and everything it waits for is in the new program
+```
+
+The owner said yes to "Refund this order?", not to "Refund this order in
+full?". Moving run `a17` would put on record an answer to a question that
+was never asked, so it stays. Run `b2` has not been asked yet: it can be
+asked the new question. Without `--dry-run`, the move writes one line to
+the journal, `run.migrated`, with the plan it came from and goes to, who
+moved it, and the proof. A move can be made again, to another version or
+back. A run that has ended is not moved.
+
+Over HTTP, `POST /runs/{id}/migrate` with `{as, dry_run}` does the same.
+
+## Before deploying: `leash versions plan`
+
+Asking run by run does not scale. `leash versions plan` asks for every run
+not ended that is on an earlier version, and writes nothing:
+
+```bash
+leash versions plan . --runs runs
+```
+
+```text
+version 272daf639261 (policy: migrate waiting runs never)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from c55b8ec8dd3b): 2 step(s) compared, waiting at refund/approve_refund (1.1); left as it is by the policy (`never`); the owner can still approve it
+```
+
+For each run: whether it can move and, if not, the compiler's reason; then
+what the policy would do with it. `--json yes` gives the same as data.
+`--check yes` makes it a gate for a deployment pipeline: it exits with 1 if
+a run would be left on an earlier version, because the proof fails or
+because the policy (`never`) keeps it there. Here both runs would be:
+
+```bash
+leash versions plan . --runs runs --check yes
+```
+
+```text
+2 run(s) would finish on an earlier version
+```
+
+A run the policy puts to the owner (`ask`) is not counted: it is asked
+about, not left.
+
+## Moving by themselves: `migrate waiting runs`
+
+The program says, in its `policy`, what is done with waiting runs when a new
+version is deployed:
+
+*Listing 15-6: waiting runs move by themselves, and the owner is told (refunds/main.leash)*
+
+```leash
+use roles { owner, support }
+
+policy {
+  migrate waiting runs auto
+}
+
+workflow refund(order: Text) -> Text {
+  access { run: [support, owner]  decide: [owner] }
+
+  ask owner -> approve_refund: Approval { label: "Refund this order in full?"  show: order }
+  wait 90d
+  ask owner -> parcel_back: Approval { label: "Has the parcel come back to the warehouse?"  show: order }
+  return "refund of {order} closed"
+}
+
+workflow tell_the_owner(d: VersionDeployed) -> Text {
+  on signal version_deployed as owner
+  access { run: [owner] }
+  say "{d.moved} waiting run(s) moved, {d.stayed} stayed, {d.proposed} wait for you"
+  return "{d.member} runs {d.plan}"
+}
+```
+
+```leash,fragment
+policy {
+  migrate waiting runs auto | ask | never  [for <workflow>, ...]
+}
+```
+
+- **`auto`**: every waiting run the compiler proves can go on in the new
+  version is moved; the others stay on theirs.
+- **`ask`**: the same runs are proposed to the owner, and nothing moves
+  until they approve.
+- **`never`**: nothing moves by itself; only `leash migrate` moves a run.
+  Saying nothing is `never`, so a program written before this line existed
+  behaves as it did.
+- **`for refund, intake`** limits a line to those workflows. A line that
+  names a workflow beats one that names none; of several lines of one kind,
+  the most cautious holds.
+
+The proof is the one `leash migrate` makes, and nothing weaker. A run moves
+by itself only if it waits at a question or a `wait` (a run cut short goes
+on from where it is) and only if its own version was kept. The policy line
+itself is not part of what a run is compared on, so a program can adopt it
+and move its runs in the same deployment.
+
+The plan now says what will happen:
+
+```text
+version 1fbc6fd5b2ce (policy: migrate waiting runs auto)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from c55b8ec8dd3b): 2 step(s) compared, waiting at refund/approve_refund (1.1); moved when the server starts
+```
+
+### When runs move
+
+There is no hot reload: deploying is starting the server on the new program.
+Runs are moved:
+
+- **when `leash serve` starts**, before any run is played, so a run whose
+  moment has come is played on the new version;
+- **every hour**, for runs that have since reached a place they can be moved
+  from;
+- **when `leash versions migrate` is run.**
+
+Start the server on Listing 15-6:
+
+```bash
+leash serve . --port 7744 --runs runs
+```
+
+```text
+leash: serving 2 workflow(s) on http://127.0.0.1:7744  plan 1fbc6fd5b2ce  runs in runs  (no LEASH_TOKEN: open to anyone who can reach it)
+leash: run b2 moved to version 1fbc6fd5b2ce: 0 step(s) already played are the same, and it waits where the new program has the same step
+leash: run a17 stays on version c55b8ec8dd3b: `approve_refund` (1.1) was played, and has changed since
+leash: 1 run(s) are still on the earlier version c55b8ec8dd3b: they finish on it; new runs begin on 1fbc6fd5b2ce
+```
+
+A move is made under the mark that says a process plays the run, and is
+committed by one line, `run.migrated`, with `from`, `to`, `by` (`auto` or
+the person), `policy` (`auto` or `approved`) and `proof` (the steps
+compared and where the run waits). A crash before the line leaves the run on
+its version, whole; a crash in the middle of it leaves a half line that is
+cut off when the run is next played. Replay, `leash audit` and the chain of
+hashes read a moved run as any other.
+
+### `version_deployed`
+
+A **deployment** is the first start on a plan other than the one the last
+start saw. The engine writes it down in `runs/.versions/deployments.jsonl`
+and says the signal `version_deployed` once for it, however often the
+server is restarted afterwards. A program that names the signal has it
+declared, with this type:
+
+```leash,fragment
+type VersionDeployed {
+  member: Text, plan: Text, previous: Text, policy: Text,
+  moved: Int, stayed: Int, proposed: Int, reasons: [Text]
+}
+```
+
+`moved` counts the runs this deployment moved, `stayed` those still on an
+earlier version, `proposed` those waiting for the owner, and `reasons` says
+why each run stayed (twenty lines at most). `tell_the_owner` in Listing 15-6
+listens to it. The run it began said:
+
+```text
+1 waiting run(s) moved, 1 stayed, 0 wait for you
+```
+
+In a workspace, the signal goes to the member that deployed and, over a
+transport, to every member that hears it, once.
+
+### `ask`: the owner approves the moves
+
+With `migrate waiting runs ask`, and one more edit to the second question,
+the plan proposes instead of moving:
+
+```text
+version 247dcc844158 (policy: migrate waiting runs ask)
+2 run(s) not ended are on an earlier version: 1 can move, 1 would stay
+  stays     a17 (refund, from c55b8ec8dd3b):
+              `approve_refund` (1.1) was played, and has changed since
+  can move  b2 (refund, from 1fbc6fd5b2ce): 2 step(s) compared, waiting at refund/approve_refund (1.1); proposed to the owner (`leash versions migrate --approve yes`)
+```
+
+`leash versions migrate` is the owner's answer:
+
+```bash
+leash versions migrate . --runs runs --dry-run yes
+```
+
+```text
+can move, waits for the owner (ask policy): b2 (refund): --approve yes, or --run b2
+stays on version c55b8ec8dd3b: a17 (refund): `approve_refund` (1.1) was played, and has changed since
+```
+
+```bash
+leash versions migrate . --runs runs --run b2 --as owner
+```
+
+```text
+moved b2: 0 step(s) already played are kept as they are, and everything it waits for is in the new program
+```
+
+`--approve yes` approves every run that can move; `--run ID` one of them.
+Both work whatever the policy says: they are the owner moving the runs.
+
+## Pruning versions
+
+Versions take disk space, and the ones no run needs can go:
+
+```bash
+leash versions . --runs runs
+```
+
+```text
+247dcc844158  1 live, 0 ended  kept 2026-12-14 19:41 UTC  newest: new runs begin here
+    b2
+1fbc6fd5b2ce  0 live, 1 ended  kept 2026-12-14 19:41 UTC  no run under way: can be pruned with --ended yes
+c55b8ec8dd3b  1 live, 0 ended  kept 2026-12-14 19:41 UTC  runs finish here
+    a17
+```
+
+```bash
+leash versions prune . --runs runs --dry-run yes
+```
+
+```text
+kept version 247dcc844158: it is the newest version: new runs begin on it
+kept version 1fbc6fd5b2ce: 1 run(s) that ended are on it, and are read on their own version
+kept version c55b8ec8dd3b: 1 run(s) not ended are on it
+no version is unneeded
+```
+
+The newest version is never removed, nor one that a run not ended is on. By
+default a version that ended runs are on is kept too, since those are read,
+audited and replayed on it; `--ended yes` removes it all the same, and those
+journals are then read but no longer audited. `leash prune` and the server's
+hourly sweep do the same after the policy's `keep journals` has deleted what
+it deletes, so a version goes with its last journal.
+
+## In a deployment pipeline
+
+The pieces fit together as one routine:
+
+1. `leash versions plan <program> --runs <copy of the runs> --check yes`
+   in CI: no waiting run will be stranded on an earlier version.
+   `leash deploy --check yes --runs-snapshot DIR` runs the same check for
+   each member of a workspace ([Containers and `deploy.toml`](ch16-01-deploy.md)).
+2. Start the server on the new program. The runs the policy lets move are
+   moved before anything is played; `/ready` answers 200 once that is done.
+3. `version_deployed` tells whoever listens what moved and what stayed.
+
+The next section, [Tenants](ch15-04-tenants.md), keeps the runs of different
+client businesses apart on the same server.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch15-03-versions.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

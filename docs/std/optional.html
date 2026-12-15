@@ -1,0 +1,483 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Optional values - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/optional.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="optional-values"><a class="header" href="#optional-values">Optional values</a></h1>
+<p>A value that may not be there has a type written with a <code>?</code> after it:
+<code>Text?</code> is a text or <code>none</code>, <code>Int?</code> a number or <code>none</code>, <code>Lead?</code> a lead or
+<code>none</code>. It is how a program says, in its types, that something can be
+missing: a note a customer did not write, the date an email may not give, the
+first item of a list that may be empty. Leash has no <code>null</code> that any value
+may turn out to be. A value of a type without <code>?</code> is always there, and the
+compiler refuses to read a value that may be <code>none</code> as if it were.</p>
+<p>This is the same idea as Rust's <code>Option&lt;T&gt;</code>, written shorter: <code>T?</code> is
+<code>Option&lt;T&gt;</code>, <code>none</code> is <code>None</code>, and a value that is there is written as itself
+(there is no <code>Some(...)</code>).</p>
+<h2 id="where-optional-values-come-from"><a class="header" href="#where-optional-values-come-from">Where optional values come from</a></h2>
+<ul>
+<li>A field of a record declared with <code>?</code> may be left out when the record is
+built; it is then <code>none</code>.</li>
+<li>An input with <code>?</code> may be left out when the workflow is started, or given
+the default <code>none</code>.</li>
+<li>Methods that may find nothing give one: <a href="text.html#to_intself---int"><code>to_int</code></a>,
+<a href="text.html#to_centsself---int"><code>to_cents</code></a>, <a href="text.html#to_dateself---text"><code>to_date</code></a>,
+<a href="text.html#findself-part-text---int"><code>find</code></a>, <a href="text.html#strip_prefixself-prefix-text---text"><code>strip_prefix</code></a>,
+<a href="text.html#labelledself-label-text---text"><code>labelled</code></a>, and on lists
+<a href="list.html#findself-f-t--bool---t"><code>find</code></a>, <a href="list.html#positionself-f-t--bool---int"><code>position</code></a>,
+<a href="list.html#minself---int"><code>min</code></a>, <a href="list.html#maxself---int"><code>max</code></a>,
+<a href="list.html#max_byself-f-t--u---t"><code>max_by</code></a> and <a href="list.html#min_byself-f-t--u---t"><code>min_by</code></a>.</li>
+<li>A task, a tool or an <code>ask</code> whose result type ends in <code>?</code> may hand in
+<code>none</code>.</li>
+<li><code>wait for signal … timeout …</code> gives <code>none</code> when the time runs out.</li>
+</ul>
+<pre><code class="language-leash">type Lead { company: Text, note: Text? }
+
+main(referrer: Text? = none) {
+  let lead = Lead { company: "Nord" }
+  let size = "about 40 people".to_int
+  say "{lead.note} {referrer} {size}"
+}
+
+test "what is left out is none" {
+  run main()
+  expect Lead { company: "Nord" }.note == none
+  expect "about 40 people".to_int == none
+}
+</code></pre>
+<p>Written into a text, <code>none</code> shows as <code>none</code>.</p>
+<h2 id="what-the-compiler-refuses"><a class="header" href="#what-the-compiler-refuses">What the compiler refuses</a></h2>
+<p>A <code>T?</code> cannot be used where a <code>T</code> is wanted: not read with a method, not
+added, not compared with a value, not given to a function that takes a <code>T</code>.
+Each refusal says what to write instead.</p>
+<pre><code class="language-leash fails">type Lead { company: Text, note: Text? }
+
+main {
+  let lead = Lead { company: "Nord" }
+  say "{lead.note.len} characters"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:18: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+</code></pre>
+<p>Comparing a value that may be <code>none</code> with a value is refused too, because
+the answer when it is <code>none</code> would be a guess:</p>
+<pre><code class="language-leash fails">main(note: Text? = none) {
+  let same = note == "hi"
+  say "{same}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:19: `==` compares a Text?, which may be none: ask `== none`, or say what stands for none with `??`, before comparing it with a value
+</code></pre>
+<p>The other way round, <code>??</code>, <code>?.</code> and <code>== none</code> are refused on a value that is
+never <code>none</code>, since they would say nothing; <code>T??</code> is refused (a type is
+optional or it is not); and <code>Approval?</code> is refused, since a person's answer
+is always there.</p>
+<pre><code class="language-leash fails">main(count: Int = 3) {
+  let n = count ?? 0
+  say "{n}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:17: the left of `??` is an Int, which is never none: `??` has nothing to stand in for
+</code></pre>
+<p>There are four ways to use an optional value: give a fallback, read through
+it, ask whether it is there, or <code>match</code> it.</p>
+<h2 id="a-fallback--and-or"><a class="header" href="#a-fallback--and-or">A fallback: <code>??</code> and <code>or</code></a></h2>
+<h3 id="a--b"><a class="header" href="#a--b"><code>a ?? b</code></a></h3>
+<p><code>a</code> when it is there, <code>b</code> when it is <code>none</code>. <code>b</code> is worked out only when it
+is needed. Its type is the plain type: <code>note ?? ""</code> is a <code>Text</code>. When <code>b</code> is
+itself optional, the whole stays optional, and <code>a ?? b ?? c</code> reads from the
+left: the first that is there.</p>
+<pre><code class="language-leash">fn shown(note: Text?) -&gt; Text {
+  note ?? "nothing said"
+}
+
+main(note: Text? = none) {
+  say shown(note)
+}
+
+test "?? gives the fallback for none" {
+  run main()
+  expect shown(none) == "nothing said"
+  expect shown("call after 5") == "call after 5"
+  expect ("x".to_int ?? "y".to_int ?? 7) == 7
+}
+</code></pre>
+<h3 id="orself-other-t---t"><a class="header" href="#orself-other-t---t"><code>or(self, other: T) -&gt; T</code></a></h3>
+<p>The value, or <code>other</code> when it is not there, as <a href="index.html"><code>exists</code></a> says:
+when it is <code>none</code>, the empty text or the empty list. <code>note.or("")</code> is
+<code>note ?? ""</code>. <code>or</code> also stands in for the empty text and the empty list,
+which <code>??</code> does not: <code>"".or("x")</code> is <code>"x"</code> and <code>[].or(["x"])</code> is <code>["x"]</code>,
+while neither is ever <code>none</code>. On any other value it stands in only for
+<code>none</code>.</p>
+<pre><code class="language-leash">main(name: Text = "") {
+  say name.or("friend")
+}
+
+test "or" {
+  run main()
+  expect "".or("friend") == "friend"
+  expect "Ana".or("friend") == "Ana"
+  expect "x".to_int.or(0) == 0
+}
+</code></pre>
+<h2 id="reading-through-"><a class="header" href="#reading-through-">Reading through: <code>?.</code></a></h2>
+<h3 id="afield-amethod"><a class="header" href="#afield-amethod"><code>a?.field</code>, <code>a?.method(...)</code></a></h3>
+<p>The field or the method of <code>a</code> when it is there, <code>none</code> when it is not. The
+result is optional, so it is usually followed by <code>??</code>. A chain stops at the
+first <code>none</code>: <code>lead?.contact?.email</code>.</p>
+<pre><code class="language-leash">type Lead { company: Text, note: Text? }
+
+fn note_size(lead: Lead) -&gt; Int {
+  lead.note?.len ?? 0
+}
+
+main {
+  let lead = Lead { company: "Nord", note: "call after 5" }
+  say "{note_size(lead)}"
+}
+
+test "?. reads through" {
+  run main()
+  expect note_size(Lead { company: "Nord", note: "call after 5" }) == 12
+  expect note_size(Lead { company: "Nord" }) == 0
+  expect "Re: hi".strip_prefix("Re: ")?.upper == "HI"
+}
+</code></pre>
+<h2 id="asking-whether-a-value-is-there"><a class="header" href="#asking-whether-a-value-is-there">Asking whether a value is there</a></h2>
+<h3 id="a--none-a--none"><a class="header" href="#a--none-a--none"><code>a == none</code>, <code>a != none</code></a></h3>
+<p>Whether <code>a</code> is <code>none</code>, or is there. These are the only comparisons a <code>T?</code>
+takes as it is.</p>
+<p>After the compiler has seen the answer, it reads the value as the plain type
+where it cannot be <code>none</code>:</p>
+<ul>
+<li>inside <code>if x != none { ... }</code>, and after <code>if x == none { fail "..." }</code>;</li>
+<li>after <code>ensure x != none</code>;</li>
+<li>to the right of <code>x != none &amp;&amp;</code> (and of <code>x == none ||</code>).</li>
+</ul>
+<pre><code class="language-leash">fn describe(note: Text?) -&gt; Text {
+  if note != none &amp;&amp; note.len &gt; 20 {
+    "a long note"
+  } else if note != none {
+    "a note of {note.words} words"
+  } else {
+    "no note"
+  }
+}
+
+main(note: Text? = none) {
+  say describe(note)
+}
+
+test "after != none the value reads as a Text" {
+  run main()
+  expect describe(none) == "no note"
+  expect describe("call after 5") == "a note of 3 words"
+  expect describe("please call after five o'clock") == "a long note"
+}
+</code></pre>
+<pre><code class="language-leash">main(due: Text = "Paid on 2027-03-30") {
+  let date = due.to_date
+  if date == none {
+    fail "no date in {due}"
+  }
+  say date.add_days(30)
+}
+
+test "after fail, the value is there" {
+  run main()
+  expect done
+}
+</code></pre>
+<h3 id="existsself---bool"><a class="header" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p><code>false</code> for <code>none</code>, and also for the empty text and the empty list; <code>true</code>
+otherwise. It asks "is there something here", where <code>!= none</code> asks "is this
+none". See <a href="index.html#methods-on-every-value">Methods on every value</a>.</p>
+<pre><code class="language-leash">main(note: Text? = none) {
+  say "{note.exists}"
+}
+
+test "exists" {
+  run main()
+  expect !"x".to_int.exists
+  expect "4".to_int.exists
+}
+</code></pre>
+<h2 id="match"><a class="header" href="#match"><code>match</code></a></h2>
+<p>A <code>match</code> on a <code>T?</code> takes <code>none</code> as a pattern, and must cover it. A name in
+an arm takes the value when it is there, as the plain type.</p>
+<pre><code class="language-leash">fn greeting(name: Text?) -&gt; Text {
+  match name {
+    none =&gt; "Hello!"
+    n if n.is_blank =&gt; "Hello!"
+    n =&gt; "Hello, {n}!"
+  }
+}
+
+main(name: Text? = none) {
+  say greeting(name)
+}
+
+test "match covers none" {
+  run main()
+  expect greeting(none) == "Hello!"
+  expect greeting("Ana") == "Hello, Ana!"
+}
+</code></pre>
+<h2 id="lists-of-optional-values"><a class="header" href="#lists-of-optional-values">Lists of optional values</a></h2>
+<p>A list of values some of which are <code>none</code> is turned into a list of those
+that are there with <a href="list.html#filter_mapself-f-t--u---listu"><code>filter_map</code></a>:</p>
+<pre><code class="language-leash">main(cells: List&lt;Text&gt; = ["12", "n/a", "7"]) {
+  say "{cells.filter_map(c =&gt; c.to_int)}"
+}
+
+test "filter_map keeps what is there" {
+  run main()
+  expect ["12", "n/a", "7"].filter_map(c =&gt; c.to_int) == [12, 7]
+}
+</code></pre>
+<h2 id="reads-that-may-give-none"><a class="header" href="#reads-that-may-give-none">Reads that may give <code>none</code></a></h2>
+<p><a href="list.html#firstself---t"><code>first</code></a> and <a href="list.html#lastself---t"><code>last</code></a> of a
+list, and <a href="text.html#intself---int"><code>Text.int</code></a>, are typed with a <code>?</code>: an
+empty list has no first item, and a text may spell no number. They are held
+like any other optional value: <code>names.first ?? "nobody"</code>,
+<code>names.first?.len</code>. <a href="list.html#atself-n-int---t"><code>at</code></a> is a plain <code>T</code>: a
+place out of range stops the run. <a href="list.html#sumself---int"><code>sum</code></a> is a
+plain <code>Int</code>: the empty list sums to 0, and a sum too large stops the run. A
+method that cannot be worked out (<code>"x".weekday</code>) stops the run, written
+with brackets or without: nothing goes missing silently.</p>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../appendix-01-reference.html#optional-values">Reference: Optional values</a>.</li>
+<li><a href="../ch03-02-types.html">Types</a> for declaring fields and inputs with <code>?</code>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../std/map.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../std/time.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../std/map.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../std/time.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

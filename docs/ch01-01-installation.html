@@ -1,0 +1,465 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Installation - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch01-01-installation.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="installation"><a class="header" href="#installation">Installation</a></h1>
+<p>Leash is one program, <code>leash</code>. It is the compiler, the engine that plays
+runs, the test runner, the HTTP server and the auditor, all in one binary
+with nothing else to install beside it. This section installs it, checks
+that it works, and explains the two things a <em>real</em> run may need later: a
+key for a hosted model, and the first download of a model that runs on your
+own machine.</p>
+<p>Nothing in the first chapters needs either of those. <code>leash check</code>,
+<code>leash test</code> and every program that asks no model work with no key and no
+network.</p>
+<h2 id="installing-with-the-installer"><a class="header" href="#installing-with-the-installer">Installing with the installer</a></h2>
+<p>The current release of Leash, <strong>v2.1.0</strong>, ships a binary for <strong>Linux on
+x86_64</strong>. On such a machine, run this in a terminal:</p>
+<pre><code class="language-bash">curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
+</code></pre>
+<p>The command downloads the installer over HTTPS only (<code>--proto '=https'</code>),
+with TLS 1.2 or later (<code>--tlsv1.2</code>), failing on any HTTP error (<code>-f</code>) and
+quietly (<code>-sS</code>), and hands it to <code>sh</code>. The installer then does five things:</p>
+<ol>
+<li>It works out which platform you are on (Linux or macOS, x86_64 or
+aarch64), and the name of the archive for it, such as
+<code>leash-x86_64-unknown-linux-musl.tar.gz</code>.</li>
+<li>It downloads that archive from the latest release on GitHub, and the
+release's <code>SHA256SUMS</code> file beside it.</li>
+<li>It checks the archive's SHA-256 hash against the line for it in
+<code>SHA256SUMS</code>. If they differ it stops and installs nothing.</li>
+<li>It puts <code>leash</code> in <code>~/.leash/bin</code>, and writes <code>~/.leash/env</code>, a small
+script that puts that folder on your <code>PATH</code>.</li>
+<li>It adds a line that reads <code>~/.leash/env</code> to your shell profile
+(<code>~/.profile</code>, and <code>~/.bashrc</code> and <code>~/.zshenv</code> if you have them), so that
+<code>leash</code> works in every new terminal.</li>
+</ol>
+<p>In the terminal you installed from, the profile has not been read again
+yet. Either open a new terminal or read the file yourself:</p>
+<pre><code class="language-bash">. ~/.leash/env
+</code></pre>
+<p>The Linux binary is built with musl and linked statically, so it runs on any
+distribution with no library to install. The installer needs <code>curl</code> or
+<code>wget</code>, <code>tar</code>, and one of <code>sha256sum</code>, <code>shasum</code> or <code>openssl</code> to check the
+hash. It refuses to run as root unless you pass <code>--allow-root</code>, because a
+program installed in root's home is rarely what you meant.</p>
+<h3 id="options-of-the-installer"><a class="header" href="#options-of-the-installer">Options of the installer</a></h3>
+<p>Through a pipe, options for the script follow <code>sh -s --</code>:</p>
+<pre><code class="language-bash">curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh -s -- --no-modify-path
+</code></pre>
+<div class="table-wrapper"><table><thead><tr><th>Option or variable</th><th>What it does</th></tr></thead><tbody>
+<tr><td>(none)</td><td>installs, and adds Leash to your <code>PATH</code> in your shell profile</td></tr>
+<tr><td><code>--no-modify-path</code></td><td>leaves your profile alone, and only prints the line to add</td></tr>
+<tr><td><code>--uninstall</code></td><td>removes <code>leash</code>, and the <code>PATH</code> lines the installer added</td></tr>
+<tr><td><code>--allow-root</code></td><td>lets the script run as root</td></tr>
+<tr><td><code>--help</code></td><td>prints what the script does and its options</td></tr>
+<tr><td><code>LEASH_HOME</code></td><td>where Leash goes, instead of <code>~/.leash</code></td></tr>
+<tr><td><code>LEASH_VERSION</code></td><td>a version to install, such as <code>1.0.0</code>, instead of the latest</td></tr>
+<tr><td><code>LEASH_DOWNLOAD_URL</code></td><td>a base address that holds the archives and <code>SHA256SUMS</code>, instead of the GitHub release (a mirror inside a company network, for instance)</td></tr>
+<tr><td><code>LEASH_TARGET</code></td><td>the platform to fetch, instead of the one detected</td></tr>
+</tbody></table>
+</div>
+<p>The variables go before <code>sh</code>: <code>curl ... | LEASH_VERSION=1.0.0 sh</code>.</p>
+<h3 id="other-platforms"><a class="header" href="#other-platforms">Other platforms</a></h3>
+<p>The installer already knows the names of the macOS archives
+(<code>x86_64-apple-darwin</code>, <code>aarch64-apple-darwin</code>) and of Linux on ARM
+(<code>aarch64-unknown-linux-musl</code>), but v2.1.0 does not ship them yet. On those
+machines the installer stops with a message that names the archive it could
+not find; build from source instead, as described below.</p>
+<h3 id="windows"><a class="header" href="#windows">Windows</a></h3>
+<p>On Windows, the installer is a PowerShell script, <code>install.ps1</code>. In
+PowerShell 5.1 or later:</p>
+<pre><code class="language-powershell">irm https://nooticr.github.io/leash/install.ps1 | iex
+</code></pre>
+<p><code>irm</code> (<code>Invoke-RestMethod</code>) downloads the script and <code>iex</code>
+(<code>Invoke-Expression</code>) runs it. It takes the same steps as the Linux
+installer: it downloads the archive (a <code>.zip</code> on Windows) and
+<code>SHA256SUMS</code>, checks the hash, puts <code>leash.exe</code> in
+<code>%USERPROFILE%\.leash\bin</code>, and adds that folder to your user <code>PATH</code>.</p>
+<p>A script piped to <code>iex</code> has no arguments, so its options are environment
+variables, set before the command:</p>
+<pre><code class="language-powershell">$env:LEASH_NO_MODIFY_PATH = "yes"   # leave the user PATH alone
+irm https://nooticr.github.io/leash/install.ps1 | iex
+</code></pre>
+<p><code>$env:LEASH_UNINSTALL = "yes"</code> removes Leash, and <code>$env:LEASH_ALLOW_ROOT = "yes"</code> lets the script run in an elevated (administrator) shell, which it
+otherwise refuses. <code>LEASH_HOME</code>, <code>LEASH_VERSION</code> and <code>LEASH_DOWNLOAD_URL</code>
+work as on Linux. Saved as a file, the script takes the same options as
+switches: <code>.\install.ps1 -NoModifyPath</code>.</p>
+<p>The Windows archive (<code>x86_64-pc-windows-msvc</code>) is not part of v2.1.0 either;
+until it is, build from source.</p>
+<h3 id="without-the-installer"><a class="header" href="#without-the-installer">Without the installer</a></h3>
+<p>Every archive, and the <code>SHA256SUMS</code> file, are on the
+<a href="https://github.com/nooticr/leash/releases">releases page</a>. An archive
+<code>leash-&lt;target&gt;.tar.gz</code> holds a folder with the binary, both licences and the
+README. You can download one, check its hash yourself with <code>sha256sum</code>, and
+put <code>leash</code> anywhere on your <code>PATH</code>.</p>
+<h2 id="building-from-source"><a class="header" href="#building-from-source">Building from source</a></h2>
+<p>Leash is written in Rust, and builds with Cargo, Rust's build tool. If you
+do not have Rust, install it with <a href="https://rustup.rs">rustup</a>. Then:</p>
+<pre><code class="language-bash">git clone https://github.com/nooticr/leash.git
+cd leash
+cargo install --path .
+</code></pre>
+<p><code>cargo install --path .</code> builds Leash in release mode and copies the binary
+to <code>~/.cargo/bin</code>, which rustup has already put on your <code>PATH</code>. If you would
+rather keep the binary in the repository, build it there:</p>
+<pre><code class="language-bash">cargo build --release
+</code></pre>
+<p>The binary is then <code>target/release/leash</code>. The build compiles nearly two hundred
+crates the first time and takes several minutes; on a machine with little
+memory, <code>cargo build --release -j 2</code> builds with two jobs at a time instead
+of one per processor.</p>
+<h2 id="checking-the-installation"><a class="header" href="#checking-the-installation">Checking the installation</a></h2>
+<p>Whichever way you installed it, ask Leash for its version:</p>
+<pre><code class="language-bash">leash --version
+</code></pre>
+<pre><code class="language-text">leash 2.1.0 (37c254a9c 2026-12-15)
+</code></pre>
+<p>The line holds the version, and in brackets the commit the binary was
+built from. A binary from a release also prints the day it was built; one
+built with a plain <code>cargo build</code>, like the one above, has no day to print. If
+you see the version, Leash is installed. If the shell says <code>command not found</code>, the folder that holds <code>leash</code> is not on your <code>PATH</code> yet: open a new
+terminal, or read <code>~/.leash/env</code> as above.</p>
+<p><code>leash</code> with no arguments lists every command, with a line on what each one
+does:</p>
+<pre><code class="language-bash">leash
+</code></pre>
+<p>The same list, with every flag explained, is
+<a href="appendix-04-cli.html">Appendix D</a>.</p>
+<h3 id="an-editor"><a class="header" href="#an-editor">An editor</a></h3>
+<p>The analyzer runs in VS Code (the <em>Leashlang</em> extension), Vim, Neovim,
+Emacs, Helix, Zed and any editor that speaks the Language Server Protocol:
+<a href="ch01-04-editors.html">Setting up an editor</a> says how.</p>
+<h2 id="what-a-real-run-needs"><a class="header" href="#what-a-real-run-needs">What a real run needs</a></h2>
+<p>A program that asks no model needs nothing more: no key, no network, no
+model. Neither do <code>leash check</code>, <code>leash plan</code>, <code>leash test</code> and
+<code>leash explain</code>, whatever the program asks, because the compiler calls no
+model and a test scripts the models' answers. You can read the whole of
+<a href="ch02-00-support-desk.html">Chapter 2</a> and most of the book on a machine with
+no network at all.</p>
+<p>A <em>run</em> of a program that asks a model needs that model. There are two kinds,
+and each agent of a program says which kind it uses with its <code>provider</code>
+(<a href="ch05-00-agents.html">Chapter 5</a>).</p>
+<h3 id="a-hosted-model-needs-a-key"><a class="header" href="#a-hosted-model-needs-a-key">A hosted model needs a key</a></h3>
+<p>A hosted model (<code>provider: anthropic</code>, <code>provider: openai</code>) is reached over
+the network and needs an API key from that provider. A Leash program never
+holds the key itself. An agent names the <em>variable</em> that holds it:</p>
+<pre><code class="language-leash fragment">agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+</code></pre>
+<p>The compiler refuses a key written into the file
+(<code>key: "sk-..."</code>), because a program is meant to be committed and shared
+and a key is not. The value comes, in this order, from a file named with
+<code>--env-file</code>, from the environment of the shell, or from a file named
+<code>.env</code> in the program's directory, one <code>NAME=value</code> a line:</p>
+<pre><code class="language-text">ANTHROPIC_API_KEY=...
+</code></pre>
+<p>Keep <code>.env</code> out of version control. <code>leash new --agent anthropic</code> writes a
+<code>.gitignore</code> that already leaves it out.</p>
+<p>To know what a program needs before you run it, ask <code>leash doctor</code>. For the
+program that <code>leash new note --agent anthropic</code> writes (you will meet it in
+<a href="ch01-03-hello-agent.html">Hello, agent!</a>), on a machine with no key set:</p>
+<pre><code class="language-bash">leash doctor note
+</code></pre>
+<pre><code class="language-text">agent writer             ANTHROPIC_API_KEY          MISSING
+agent writer             anthropic claude-haiku-5-5
+</code></pre>
+<p><code>leash doctor</code> lists every key and address the program reads, and whether
+this machine holds each one; it exits with status 1 when one is missing.
+<code>leash run</code> makes the same check before anything begins, and refuses to
+start a run that would fail at its first model call:</p>
+<pre><code class="language-text">this machine is missing 1 variable(s):
+  agent writer needs the variable ANTHROPIC_API_KEY
+Set them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:
+  echo 'ANTHROPIC_API_KEY=...' &gt;&gt; /home/ana/note/.env
+(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)
+</code></pre>
+<p>(The path in the last lines is the program's own directory, written out in
+full; here it is shortened to a home folder.)</p>
+<h3 id="a-local-model-is-fetched-the-first-time"><a class="header" href="#a-local-model-is-fetched-the-first-time">A local model is fetched the first time</a></h3>
+<p>A local model (<code>provider: local</code>) runs on your own machine, with no account
+and no key. The agent names a model from the engine's catalogue:</p>
+<pre><code class="language-leash fragment">agent writer {
+  provider: local
+  model:    hub::text::qwen_0_5b
+}
+</code></pre>
+<p><code>leash models</code> prints the catalogue: each model's name, its size on disk,
+and what it is good for. The smallest that follows an instruction,
+<code>qwen_0_5b</code>, is 491 MB; the larger ones run to several gigabytes.</p>
+<p>Nothing has to be installed for a local model, but the first run of one does
+two slow things, once:</p>
+<ol>
+<li><strong>It downloads the model</strong> from the Hugging Face hub into a cache,
+<code>~/.cache/leash/models</code> (or the folder <code>LEASH_MODELS</code> names). A file
+already in the cache is used as it is, and a download is kept only if
+its size is the one the hub announced.</li>
+<li><strong>It builds the model's server.</strong> The engine has no model runtime of its
+own: it starts llama.cpp's <code>llama-server</code> and talks to it. If the
+machine already has a <code>llama-server</code>, the engine uses it. If not, the
+engine fetches the sources at a fixed version and builds them with CMake,
+into <code>~/.cache/leash/servers</code>. A machine with no CMake or no C++ compiler
+is not asked to install them: the engine fetches its own (CMake, Ninja
+and Zig's compiler, about 500 MB, checked against checksums it carries)
+and keeps them with what it builds. The server is built for the graphics
+card where the machine can build for one (Metal, CUDA, Vulkan), and for
+the processor otherwise. On four processors this takes about four
+minutes.</li>
+</ol>
+<p>Both are kept, so every later run starts at once. The run's screen shows a
+progress bar while the model downloads and says how long the build has
+been going. To do the waiting before the first run, rather than during it:</p>
+<pre><code class="language-bash">leash prepare note
+</code></pre>
+<p><code>leash prepare</code> fetches every model the program names and builds every
+server it needs, then stops. After it, the machine can go offline and the
+program still runs. For the same program with a local agent, <code>leash doctor</code>
+says whether the server is there yet:</p>
+<pre><code class="language-text">this program names no key and no variable
+agent writer             local Qwen/Qwen2.5-0.5B-Instruct-GGUF (q4_k_m), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+</code></pre>
+<p>Models take room. <code>leash clean</code> removes every downloaded model (with
+<code>--keep &lt;program&gt;</code>, all but those that program names; with <code>--dry-run yes</code>,
+it only says what it would free).</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>You have <code>leash</code> on your <code>PATH</code>, from the installer, a release archive or a
+build from source. You know that the compiler, the tests and any program
+that asks no model need nothing more; that a hosted model needs a key, named
+in the program and held in <code>.env</code>; and that a local model is downloaded and
+its server built once, at the first run or with <code>leash prepare</code>. Next, write
+<a href="ch01-02-hello-world.html">your first program</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch01-00-getting-started.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch01-02-hello-world.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch01-00-getting-started.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch01-02-hello-world.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,670 @@
+# `on fail`
+
+`on fail` is a task's failure policy: what happens once its attempts are
+refused, or once its model or one of its tools fails. It is written as a list
+of actions, in the order they are played, and it always ends with a person
+hearing about it.
+
+In this section we build one small workflow, a welcome note, and give it a
+failure policy one action at a time. So that every attempt fails and we can
+watch the policy at work without a model, the agent points at an address on
+this machine where nothing listens. Every run shown below is a real run of
+that program.
+
+## What happens with no policy
+
+Here is the workflow, with no `on fail` at all.
+
+*Listing 10-1: a task with no failure policy (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+`leash run --view lines` prints one line per event of the run's journal. The
+lines below are cut at the right edge; nothing else is changed.
+
+```bash
+$ leash run . --view lines
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 0b7c718484f0…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#5    1.1           draft            task.started        attempt 2  agent clerk
+#6    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#7    1.1           draft            task.started        attempt 3  agent clerk
+#8    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#9    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/cha
+#10   1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat
+#11   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: h
+#12   1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat
+```
+
+This is the engine's own policy. The task had three attempts: the first, then
+two retries. When the last was refused, the task failed, the workflow failed
+with it, and the engine sent a message to the owner, who started the run
+(`notify.sent` at line 11). Even a program that says nothing about failure
+does not fail in silence.
+
+The engine's policy is a sensible floor, not a plan. It does not know who
+should hear about this particular note, what they should be told, or whether
+a person could still save the run. That is what `on fail` is for.
+
+## The form
+
+*Listing 10-2: the form of `on fail`*
+
+```leash,fragment
+on fail {
+  retry <N>
+  escalate to <agent>
+  notify <role> "<message>"
+  ask <role> "<message>" { retry | provide | abort }
+  abort
+}
+```
+
+Each line is an action, and every action but one is optional:
+
+- `retry <N>` gives the task `N` more attempts after the first. `retry` with
+  no number is one more.
+- `escalate to <agent>` hands the task to another, usually larger, agent once
+  these attempts are spent. Several may follow each other, each the next one
+  up.
+- `notify <role> "<message>"` tells the people of a role. There may be
+  several.
+- `ask <role> "<message>" { … }` puts the failure to a person, who chooses
+  what happens: `retry` (one more attempt), `provide` (they write the result
+  themselves) or `abort`.
+- `abort` ends the task, failed.
+
+The policy ends with one `ask` or one `abort`, never both. The actions are
+played in the order shown, and must be written in that order: `retry`, then
+any `escalate to`, then the `notify`s, then the `ask` or `abort`. The word
+`then` may stand between two actions, for reading aloud; it changes nothing.
+The two lines below are the same policy:
+
+```leash,fragment
+on fail { retry 2  notify owner "No note"  abort }
+on fail { retry 2 then notify owner "No note" then abort }
+```
+
+## Retry, then tell someone
+
+The first policy most tasks want is: try a couple more times, then tell the
+person in charge, in words that make sense to them.
+
+*Listing 10-3: retry twice, then tell the owner (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail { retry 2  notify owner "The note for {name} failed"  abort }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+The `on fail` line is written in the workflow, before the task. A failure
+policy written in a workflow holds for every task inside it. Run it:
+
+```text
+#1    1             main             run.started         main by owner  plan 1e5274bccc00…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#5    1.1           draft            task.started        attempt 2  agent clerk
+#6    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#7    1.1           draft            task.started        attempt 3  agent clerk
+#8    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#9    1.1           draft            notify.sent         -> owner: The note for Ana failed
+#10   1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#11   1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#12   1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+```
+
+Three attempts again, but now the message is ours, sent at the task
+(`1.1`), with the name filled in: `The note for Ana failed`. And because the
+policy told someone, the engine does not send its own message on top.
+
+A message reads like any text in Leash: `{name}` is the workflow's input.
+A hook's message may name anything the workflow reads or produces: its
+inputs, the context, any step's result. A name nothing bears is refused, with
+the closest one:
+
+*Listing 10-4: a message that names nothing (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { retry 1 notify owner "The note for {nam} failed" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:21: `notify owner`: its message reads `nam`, and nothing by that name exists here (did you mean `name`?): a hook of `main` reads its inputs and what its steps produce
+```
+
+A name that exists but has no value yet at the moment of the failure (the
+result of a later step) is shown as `{?}`.
+
+## No failure is silent
+
+What if we only want retries?
+
+*Listing 10-5: a policy that tells nobody (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { retry 2 }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:3: `on fail` must `notify` or `ask` someone: no failure is silent
+```
+
+This is the rule the chapter opened with. A plain `on fail` must contain a
+`notify` or an `ask`. Retrying is not a plan for the case where retrying did
+not work, and the person responsible should not learn about the failure from
+a customer.
+
+The order is checked as well. Writing the `notify` first reads naturally in
+English ("tell the owner, then retry"), but it is not what happens, so it is
+refused:
+
+*Listing 10-6: actions out of order (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { notify owner "x" retry 2 abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
+```
+
+## Asking a person
+
+A notification reports a failure; an `ask` lets someone rescue the run.
+Replace `notify` and `abort` with an `ask`:
+
+*Listing 10-7: the owner decides (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail {
+    retry 1
+    ask owner "The note for {name} is not getting there" { retry | provide | abort }
+  }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+Between the braces after the message are the answers the person may give.
+`retry` gives the task one more attempt, `provide` lets them write the
+result, and `abort` fails the task. Run it, keeping the journal so that the
+run can be answered and resumed:
+
+```bash
+$ leash run . --view lines --journal run.jsonl
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 36ccdb212dde…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#5    1.1           draft            task.started        attempt 2  agent clerk
+#6    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conn
+#7    1.1           draft            ask.waiting         owner: The note for Ana is not getting there  [retry | provide | abort]
+-- waiting for a human
+   1.1  owner: The note for Ana is not getting there  [retry | provide | abort]
+```
+
+The run does not fail: it waits. Nothing is held in memory; the journal is
+the run. `leash status` shows where it stands:
+
+```bash
+$ leash status run.jsonl .
+```
+
+```text
+plan 36ccdb212dde   run: waiting   7 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 2 attempt(s) refused (2 unavailable), 0.0s busy
+1              ● main  running
+1.1              ⏸ draft  waiting
+   1.1  owner: The note for Ana is not getting there  [retry | provide | abort]
+```
+
+The owner writes the note themselves, with `provide`, and the run is played
+on from its journal:
+
+```bash
+$ leash answer run.jsonl 1.1 provide --as owner --value '"Welcome to the team, Ana."' --program .
+recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
+$ leash run . --view lines --journal run.jsonl
+```
+
+```text
+-- resuming: 8 event(s) already in the journal
+#9    1.1           draft            ensure.passed       note.contains(name)
+#10   1.1           draft            task.done           by owner  Welcome to the team, Ana.
+#11   1             main             workflow.done       
+#12   1             main             run.done            Welcome to the team, Ana.
+-- done
+"Welcome to the team, Ana."
+```
+
+Look at line 9: what the person provided is held to the same `ensure` as a
+model's answer. A person who provides a note that does not name Ana is
+refused exactly as the model would be. Had the owner answered `abort` instead,
+the run would have ended so:
+
+```text
+-- resuming: 8 event(s) already in the journal
+#9    1.1           draft            task.failed         aborted by a human
+#10   1             main             workflow.failed     main/draft: aborted by a human
+#11   1             main             run.failed          main/draft: aborted by a human
+-- failed: main/draft: aborted by a human
+```
+
+The question waits as long as the person takes. [Roles and
+`ask`](ch09-01-ask.md) explains how people answer questions, on the command
+line, from the server, and with a timeout.
+
+## Escalating to a larger agent
+
+A small, cheap model handles most notes. When it cannot, a larger one may.
+`escalate to` says so, and keeps the checks the same for both:
+
+*Listing 10-8: a larger agent takes over (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk  { provider: local  model: hub::text::qwen_0_5b }
+agent senior { provider: local  model: hub::text::qwen3_4b }
+
+main(text: Text = "Leash runs agents and holds them to checks.") {
+  agent: clerk
+  on fail {
+    retry 1
+    escalate to senior
+    notify owner "Neither model could summarise the text"
+    abort
+  }
+  summary: Text = task sum {
+    goal: "One sentence of at most twelve words that sums up: {text}"
+    ensure summary.words <= 12 else "at most twelve words"
+  }
+  return summary
+}
+
+test "the larger model takes what the small one could not do" {
+  run main() as owner
+  task sum returns "Leash is a language in which agents are run, and every answer they give is held to checks before it counts."
+    then returns "Leash is a language in which agents are run, and every answer they give is held to checks before it counts."
+    then returns "Leash runs agents and checks their work."
+  expect done
+  expect result == "Leash runs agents and checks their work."
+}
+```
+
+The policy is played in order. `clerk` has its two attempts (the first and
+one retry). When both are refused, the task goes to `senior`, together with
+everything that was refused so far, so the larger model knows what did not
+work. `senior` has as many attempts as `clerk` had. Only when it has failed
+too is the owner told. The test scripts the answers by attempt: two answers
+that are too long, then a short one, which is the third attempt, the first
+of `senior`.
+
+```bash
+$ leash test . --holes off
+```
+
+```text
+ok    the larger model takes what the small one could not do  (16 events)
+1 test(s), 0 failed
+```
+
+`escalate to` may give the agent its inputs, when it takes some
+(`escalate to senior(company, "high")`), as [Agents and
+models](ch05-01-declaring.md) shows. It names a declared agent:
+
+*Listing 10-9: escalating to an agent that does not exist (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { retry 1 escalate to senior notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:21: `escalate to senior`: no agent of that name (there is: writer)
+```
+
+Two things never go up. A person's no to a call, and a gate that is shut,
+end the task at once: another agent would not get past them either.
+
+## Where a policy is written, and which one plays
+
+`on fail` may be written in three places:
+
+- in a **workflow**, as above: it holds for every task inside it, including
+  the tasks of workflows it runs;
+- in a **task**, between its braces: it holds for that task alone;
+- in an **agent**: it holds for every task that agent does.
+
+A task plays the nearest: its own `on fail`, else its agent's, else that of
+the workflow around it, then the workflow around that one.
+
+`on fail` is for tasks. A `call` step that fails is not played by it: once
+the engine's own patience with a passing failure is spent, the workflow
+fails, its `on error` plays, and whoever began the run is told. A tool that
+must be tried again under a policy is given to a task, in its `tools:`.
+
+*Listing 10-10: an agent's policy and a task's own (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  on fail { retry 2  notify owner "The clerk could not finish a task"  abort }
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail { retry 1  notify owner "The welcome for {name} failed"  abort }
+
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+    on fail { retry 3  ask owner "No note for {name} yet" { retry | provide | abort } }
+  }
+  subject: Text = task title {
+    goal: "A subject line of at most six words for: {note}"
+    ensure subject.words <= 6 else "six words at most"
+  }
+  return "{subject}: {note}"
+}
+```
+
+`draft` has a policy of its own: four attempts, then the owner decides.
+`title` has none, so it plays its agent's: three attempts, then the owner
+hears that the clerk could not finish. The workflow's policy is not reached
+by either task, since both find a nearer one; it would hold for a task done
+by an agent with no `on fail`.
+
+An agent cannot escalate to itself, and agents cannot hand a task round in a
+ring, since the task would never end:
+
+*Listing 10-11: an agent that escalates to itself (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b  on fail { retry 1 escalate to writer notify owner "x" abort } }
+main(name: Text = "Ana") {
+  agent: writer
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:2:7: agent `writer` escalates to itself: name the agent that takes what it could not do
+```
+
+## Ending a workflow on purpose: `fail`
+
+Sometimes the program itself knows that the work cannot go on. The `fail`
+step stops the workflow there, failed, with a reason:
+
+*Listing 10-12: `fail`, with the hooks that observe the end (main.leash)*
+
+```leash
+use roles { owner }
+
+main(count: Int = 500) {
+  on error    { notify owner "The batch of {count} was refused" }
+  on finalize { log finished }
+  if count > 100 { fail "{count} is too many for one batch" }
+  return "ok: {count}"
+}
+```
+
+This program has no agent, so it runs as it is:
+
+```bash
+$ leash run .
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 052934f7b9c2…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        count > 100  (then branch)
+#4    1             main             workflow.failed     500 is too many for one batch
+#5    1             main             notify.sent         -> owner: The batch of 500 was refused
+#6    1             main             hook.fired          on finalize: log finished
+#7    1             main             run.failed          500 is too many for one batch
+-- failed: 500 is too many for one batch
+```
+
+and with a small batch:
+
+```bash
+$ leash run . count=5
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 052934f7b9c2…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        count > 100  (else branch)
+#4    1             main             workflow.done       
+#5    1             main             hook.fired          on finalize: log finished
+#6    1             main             run.done            ok: 5
+-- done
+"ok: 5"
+```
+
+`on error` played only when the workflow failed; `on finalize` played both
+times. These are two of the *hooks*, which the rest of this section covers.
+
+## Hooks
+
+A hook is a block of actions attached to a moment of a workflow. Unlike
+`on fail`, which decides what happens to a failing task, the other hooks only
+observe: they tell people, write a line on the journal, or call your
+application. They never change what the run does.
+
+*Listing 10-13: the forms of the hooks*
+
+```leash,fragment
+before task      { <actions> }     // before each task inside the workflow
+before workflow  { <actions> }     // before the workflow itself
+after task       { <actions> }
+after workflow   { <actions> }
+on event <event> { <actions> }     // when the journal records that event
+on error         { <actions> }     // the workflow ends failed
+on finalize      { <actions> }     // the workflow ends: done, failed or stopped
+on cancel        { <log | notify | call> }   // the run is told to stop
+```
+
+The actions a hook may hold are:
+
+| Action | Meaning |
+|---|---|
+| `log <word>` | a line on the journal (`hook.fired`) |
+| `notify <role> ["<message>"]` | tell the people of a role |
+| `call <handler>` | send a POST to your application, through a declared `handlers` block |
+
+Here is the welcome note with every kind of hook:
+
+*Listing 10-14: hooks around the welcome note (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+handlers app {
+  url: "https://my-app.example/hooks"
+  use: [note_written, archive_run, release_seat]
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  before task      { log audit }
+  after workflow   { notify owner "The note for {name} is ready: {note}" }
+  on event task.done { call note_written }
+  on error    { notify owner "No note for {name}" }
+  on finalize { call archive_run }
+  on cancel   { log stopped  call release_seat }
+  on fail {
+    retry 1
+    ask owner "The note for {name} is not getting there" { retry | provide | abort }
+  }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+
+test "a note is written, and the application hears of it" {
+  run main() as owner
+  task draft returns "Welcome to the team, Ana."
+  expect done
+  expect called note_written
+  expect called archive_run
+  expect event notify.sent
+}
+
+test "the owner gives up on it" {
+  run main() as owner
+  task draft returns "Welcome!" then returns "Welcome!"
+  answer draft with abort
+  expect failed
+}
+```
+
+```bash
+$ leash test . --holes off
+```
+
+```text
+ok    a note is written, and the application hears of it  (12 events)
+ok    the owner gives up on it  (18 events)
+2 test(s), 0 failed
+```
+
+Each hook has its own reason to exist:
+
+- **`before` and `after`** frame each task, or the workflow, with a line or
+  a message. `after workflow` here tells the owner the note is ready, and can
+  quote it, since `note` has a value by then.
+- **`on event`** listens to the journal's events by name: `task.done`,
+  `task.attempt_failed`, `task.failed`, `ensure.failed`, `tool.called`,
+  `tool.denied`, `gate.blocked`, `notify.sent` and the others the
+  [Reference](appendix-01-reference.md#on-event) lists. An event name that
+  does not exist is refused. It does not see the run begin or end: the next
+  three hooks are for that.
+- **`on error`** plays when the workflow ends failed. It observes the
+  failure; it does not turn it into a success.
+- **`on finalize`** plays whenever the workflow ends, done, failed or
+  stopped: the place to archive or release what the run held.
+- **`on cancel`** plays when someone stops the run while this workflow is
+  under way (`leash cancel`). It tidies up and tells, so it holds only `log`,
+  `notify` and `call`. `on finalize` plays after it; `on error` does not,
+  since a run that was stopped did not fail.
+
+`before`, `after`, `on event` and `on fail` hold for everything inside the
+workflow, nested workflows included. `on error`, `on finalize` and `on cancel`
+hold only for the workflow that declares them. None of them plays while the
+run waits for a person or a time: the run has not ended.
+
+`call note_written` sends a POST to the `handlers` block that declares the
+name, with the hook, the step, the status, the reason, the output and the
+visible values. The call is written on the journal first, so it leaves at
+most once per run, however often the run is played. A handler that answers
+with an error is an event of its own (`handler.failed`), not a failure of
+the run. [Tools](ch08-01-declaring.md) shows how handlers are declared.
+
+`gate` is also written among the hooks: it is a condition every matching tool
+call must meet, and it is covered with the other checks on tools in
+[Approvals and gates](ch09-02-approvals.md).
+
+## Summary of the rules
+
+- A task with no `on fail` anywhere above it has three attempts, then the run
+  fails and its starter is told.
+- `on fail` lists `retry`, `escalate to`, `notify`, then one `ask` or
+  `abort`, in that order, and must tell or ask someone.
+- The nearest policy plays: the task's, its agent's, then the workflows'
+  around it.
+- What a person provides is held to the task's `ensure`s.
+- The other hooks observe and tell; they do not change the run.
+
+The next section, [Kinds of failure](ch10-02-kinds.md), gives a policy one
+section per kind of failure, so that an expired token and a passing outage
+are not handled the same way.

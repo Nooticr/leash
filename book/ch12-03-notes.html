@@ -1,0 +1,848 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notes and carried work - The Leash book</title>
+<meta name="description" content="A memory is about a subject: a customer, an order.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch12-03-notes.html" aria-current="page"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 12 &middot; What outlives a run</div><h1>Notes and carried work</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch12-03-notes.md">ch12-03-notes.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#notes">Notes</a></li><li class="l3"><a href="#declaring-notes">Declaring notes</a></li><li class="l3"><a href="#writing-a-note">Writing a note</a></li><li class="l3"><a href="#two-runs">Two runs</a></li><li class="l3"><a href="#what-a-run-sees-of-its-notes">What a run sees of its notes</a></li><li class="l3"><a href="#showing-and-editing-notes">Showing and editing notes</a></li><li class="l2"><a href="#carried-work-queue">Carried work: queue</a></li><li class="l3"><a href="#declaring-a-queue">Declaring a queue</a></li><li class="l3"><a href="#the-steps">The steps</a></li><li class="l3"><a href="#a-run-and-the-next">A run, and the next</a></li><li class="l3"><a href="#taken-not-shared">Taken, not shared</a></li><li class="l3"><a href="#work-that-begins-a-run-on-ready">Work that begins a run: on ready</a></li><li class="l3"><a href="#hands-on-the-queue">Hands on the queue</a></li><li class="l2"><a href="#how-long-it-is-all-kept">How long it is all kept</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>A memory is about a subject: a customer, an order. Two other things outlive a run, and belong to the work itself rather than to anyone it serves:</p>
+<ul>
+<li>what a <strong>workflow</strong> knows about its own past runs: when it last ran, how many times, which stores it has already seen. These are its <em>notes</em>.</li>
+<li>work that was found but <strong>not finished</strong>, and must be neither forgotten nor found a second time: a repair that has to wait until tomorrow. This is <em>carried work</em>, kept in a <code>queue</code>.</li>
+</ul>
+<p>Both live on the board, beside the team's <a href="ch11-04-figures.html">figures</a>, and both are on the journal. This section builds a desk that looks after online stores, first with notes, then with a queue. The full desk, with a tool and a rule, is <a href="https://github.com/nooticr/leash/tree/main/examples/carried/"><code>examples/carried</code></a>.</p>
+<h2 id="notes"><a class="anchor" href="#notes">Notes</a></h2>
+<figure class="listing"><figcaption>Listing 12-11: a workflow that keeps notes (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">workflow</span> desk(found: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"north"</span>, <span class="t-s">"south"</span>]) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">notes</span> {
+    last_run: <span class="t-t">Text</span> = <span class="t-s">""</span>
+    runs:     <span class="t-t">Int</span> = <span class="t-n">0</span>
+    seen:     <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = []
+  }
+  <span class="t-k">say</span> <span class="t-s">"run {runs + 1}; the last was on {last_run}; {seen.len} store(s) seen"</span>
+  <span class="t-k">for</span> store <span class="t-k">in</span> found {
+    <span class="t-k">if</span> !seen.contains(store) {
+      <span class="t-k">note</span> seen += store
+    }
+  }
+  <span class="t-k">note</span> last_run = <span class="t-s">"{today}"</span>
+  <span class="t-k">note</span> runs += <span class="t-n">1</span>
+  <span class="t-k">return</span> <span class="t-s">"{runs} run(s) so far"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a first run starts from the start values"</span> {
+  <span class="t-k">run</span> desk(found: [<span class="t-s">"north"</span>]) <span class="t-k">as</span> owner
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> runs == <span class="t-n">1</span>
+  <span class="t-k">expect</span> seen == [<span class="t-s">"north"</span>]
+}
+
+<span class="t-k">test</span> <span class="t-s">"a later run reads what the last one left"</span> {
+  <span class="t-k">given</span> runs = <span class="t-n">4</span>
+  <span class="t-k">given</span> seen = [<span class="t-s">"north"</span>]
+  <span class="t-k">run</span> desk(found: [<span class="t-s">"north"</span>, <span class="t-s">"south"</span>]) <span class="t-k">as</span> owner
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"5 run(s) so far"</span>
+  <span class="t-k">expect</span> seen == [<span class="t-s">"north"</span>, <span class="t-s">"south"</span>]
+}</code></pre></div></figure>
+<h3 id="declaring-notes"><a class="anchor" href="#declaring-notes">Declaring notes</a></h3>
+<p>The <code>notes</code> block is written in the workflow:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">notes</span> {
+  &lt;name&gt;: &lt;<span class="t-k">type</span>&gt; [untrusted] = &lt;<span class="t-k">start</span> value&gt;
+  ...
+}</code></pre></div>
+<p>Each note has a name, a type (any type) and a start value: what it holds before any run has written it. A note is read by its name, like an input: <code>{runs + 1}</code>, <code>seen.contains(store)</code>. Notes belong to their workflow: no workflow reads another's. What workflows share goes through a figure, a signal or a queue.</p>
+<p>Notes belong to a workflow that <em>begins</em> runs: one started from the command line or a server, by a <code>schedule</code>, a signal, a <code>spawn</code>, or ready work. A workflow that another one <code>run</code>s is part of that run, and has no runs of its own to remember:</p>
+<figure class="listing"><figcaption>Listing 12-12: notes in a workflow that is run by another (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">workflow</span> step() -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">notes</span> { runs: <span class="t-t">Int</span> = <span class="t-n">0</span> }
+  <span class="t-k">note</span> runs += <span class="t-n">1</span>
+  <span class="t-k">return</span> <span class="t-s">"x"</span>
+}
+<span class="t-k">main</span>() {
+  <span class="t-k">run</span> step() -&gt; s
+  <span class="t-k">return</span> s
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:8:3: `run step`: it keeps notes, which belong to the runs it begins itself: begin it with `spawn`, a schedule or a signal</code></pre></div>
+<h3 id="writing-a-note"><a class="anchor" href="#writing-a-note">Writing a note</a></h3>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">note</span> &lt;name&gt; = &lt;value&gt; [<span class="t-k">anyway</span>]
+<span class="t-k">note</span> &lt;name&gt; += &lt;value&gt;</code></pre></div>
+<ul>
+<li><code>note last_run = "{today}"</code> sets the note.</li>
+<li><code>note runs += 1</code> adds to a number; <code>note seen += store</code> appends to a list (an item, or a whole list).</li>
+</ul>
+<p>What is written is held to the note's type:</p>
+<figure class="listing"><figcaption>Listing 12-13: a text written to a number (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">workflow</span> desk() -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">notes</span> { runs: <span class="t-t">Int</span> = <span class="t-n">0</span> }
+  <span class="t-k">note</span> runs = <span class="t-s">"many"</span>
+  <span class="t-k">return</span> <span class="t-s">"x"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:4:8: what is written to note `runs` is a Text, where an Int is expected</code></pre></div>
+<h3 id="two-runs"><a class="anchor" href="#two-runs">Two runs</a></h3>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . desk --journal runs/r1.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             desk             run.started         desk by owner  plan d51de1d7ae32…
+#2    1             desk             workflow.started    
+#3    1.1           say              said                run 1; the last was on ; 0 store(s) seen
+#4    1             desk             loop.expanded       2 x store
+#5    1[0]          desk             branch.taken        !seen.contains(store)  (then branch)
+#6    1.2[0]        note_seen[0]     note.written        seen += north -&gt; now ["north"] (version 1)
+#7    1[1]          desk             branch.taken        !seen.contains(store)  (then branch)
+#8    1.2[1]        note_seen[1]     note.written        seen += south -&gt; now ["north","south"] (version 2)
+#9    1.3           note_last_run    note.written        last_run = 2026-12-14 -&gt; now 2026-12-14 (version 1)
+#10   1.4           note_runs        note.written        runs += 1 -&gt; now 1 (version 1)
+#11   1             desk             workflow.done       
+#12   1             desk             run.done            1 run(s) so far
+-- done
+"1 run(s) so far"</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . desk found=<span class="t-s">'["east"]'</span> --journal runs/r2.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             desk             run.started         desk by owner  plan d51de1d7ae32…
+#2    1             desk             workflow.started    
+#3    1.1           say              said                run 2; the last was on 2026-12-14; 2 store(s) seen
+#4    1             desk             loop.expanded       1 x store
+#5    1[0]          desk             branch.taken        !seen.contains(store)  (then branch)
+#6    1.2[0]        note_seen[0]     note.written        seen += east -&gt; now ["north","south","east"] (version 3)
+#7    1.3           note_last_run    note.written        last_run = 2026-12-14 -&gt; now 2026-12-14 (version 2)
+#8    1.4           note_runs        note.written        runs += 1 -&gt; now 2 (version 2)
+#9    1             desk             workflow.done       
+#10   1             desk             run.done            2 run(s) so far
+-- done
+"2 run(s) so far"</code></pre></div>
+<p>The second run began knowing what the first left: two stores seen, and the day. Each <code>note</code> step is one transaction on the board and one line on the journal (<code>note.written</code>), with the value written, what the note became and its version.</p>
+<h3 id="what-a-run-sees-of-its-notes"><a class="anchor" href="#what-a-run-sees-of-its-notes">What a run sees of its notes</a></h3>
+<p>The rules are few, and each exists so that a run is reproducible:</p>
+<ul>
+<li><strong>Read at the start, and recorded.</strong> As a run begins, it reads its workflow's notes, and they go on its first line with the version of each. That is what the run sees, from its first step to its last, except for what it writes itself, which it reads back: after <code>note runs += 1</code>, <code>runs</code> is the new value, which is why the first run returned <code>1 run(s) so far</code>. A run played again reads its first line, never the board: it cannot see a value a later run wrote.</li>
+<li><strong>Written once.</strong> A <code>note</code> step played again after a crash finds its answer on the board or its line on the journal, and changes nothing.</li>
+<li><strong>Two runs at once.</strong> <code>note x = v</code> writes only if the note is still at the version this run last read or wrote. If another run wrote it in the meantime, the step fails, on record, saying who wrote it and when, and writes nothing; begun again, the run reads what the other wrote. <code>note x = v anyway</code> writes over whatever is there: the last writer wins. <code>note x += v</code> is applied to what is there at that moment, so additions made side by side all count, and it never fails for that.</li>
+<li><strong>When the program changes.</strong> A kept value that no longer fits the type the note is declared with stops the run before it does anything, and says which note and how to put it right. A value that still fits is read as it is.</li>
+<li><strong>Untrusted text</strong> does not become the program's own by waiting a day. A note written with text that came from outside is refused unless the note is declared <code>untrusted</code>, the text is narrowed to a choice type, or <code>.vouch("why")</code> says why it is safe.</li>
+<li>A note is at most 64 KB as JSON: a note is what the next run must know; the journal is the record of what happened.</li>
+</ul>
+<h3 id="showing-and-editing-notes"><a class="anchor" href="#showing-and-editing-notes">Showing and editing notes</a></h3>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> notes . desk --runs runs
+desk
+  last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  runs             = 2   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  seen             = [<span class="t-s">"north"</span>,<span class="t-s">"south"</span>,<span class="t-s">"east"</span>]   (version 3, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)</code></pre></div>
+<p>A person may set a note, held to its type, or clear it back to its start value:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> notes . desk set runs 10 --runs runs
+`runs` of `desk` is now version 3
+$ <span class="t-p">leash</span> notes . desk set runs <span class="t-s">'"ten"'</span> --runs runs
+not a Int: expected Int, got ten
+$ <span class="t-p">leash</span> notes . desk clear seen --runs runs
+cleared 1 note(s) of `desk`
+$ <span class="t-p">leash</span> notes . desk --runs runs
+desk
+  last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  runs             = 10   (version 3, written 2026-12-14 19:52:10Z by a person)
+  seen               (not written yet: it is what the program says it starts as)</code></pre></div>
+<p>On a server: <code>GET /notes/{workflow}</code>, <code>PUT /notes/{workflow}/{name}</code> and <code>DELETE /notes/{workflow}[/{name}]</code>. In a test, <code>given runs = 4</code> sets a note as an earlier run left it, and <code>expect seen == […]</code> reads it as this run left it.</p>
+<h2 id="carried-work-queue"><a class="anchor" href="#carried-work-queue">Carried work: <code>queue</code></a></h2>
+<p>The desk finds stores with something wrong. Some can be repaired now; others must wait, because the store is asleep until tomorrow. A note could hold a list of stores to come back to, but a list in a note is fragile: two runs at once would take the same store, a store found twice would be listed twice, and nothing would say how many times a repair was tried. A <code>queue</code> is made for this.</p>
+<figure class="listing"><figcaption>Listing 12-14: a queue of fixes (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, ops }
+
+<span class="t-k">type</span> <span class="t-t">Fix</span> { store: <span class="t-t">Text</span>, problem: <span class="t-t">Text</span> }
+
+<span class="t-k">queue</span> fixes: <span class="t-t">Fix</span> <span class="t-k">by</span> store
+
+<span class="t-k">workflow</span> desk(scan: <span class="t-t">List</span>&lt;<span class="t-t">Fix</span>&gt; = []) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">on</span> <span class="t-k">ready</span> fixes <span class="t-k">as</span> ops
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">notify</span> owner <span class="t-s">"The desk stopped"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">for</span> f <span class="t-k">in</span> scan {
+    <span class="t-k">if</span> f.problem == <span class="t-s">"feed empty"</span> {
+      <span class="t-k">add</span> fixes f <span class="t-s">"found in the scan"</span>
+    } <span class="t-k">else</span> {
+      <span class="t-k">defer</span> fixes f <span class="t-k">for</span> <span class="t-n">1d</span> <span class="t-s">"the store is asleep until tomorrow"</span>
+    }
+  }
+  <span class="t-k">for</span> f <span class="t-k">in</span> fixes.<span class="t-k">ready</span> <span class="t-k">limit</span> <span class="t-n">20</span> {
+    <span class="t-k">if</span> f.attempts &gt; <span class="t-n">3</span> {
+      <span class="t-k">close</span> fixes f blocked <span class="t-s">"tried {f.attempts - 1} times; last: {f.reason}"</span>
+    } <span class="t-k">else</span> {
+      <span class="t-k">say</span> <span class="t-s">"repairing {f.store}: {f.problem}"</span>
+      <span class="t-k">close</span> fixes f done <span class="t-s">"repaired: {f.problem}"</span>
+    }
+  }
+  <span class="t-k">return</span> <span class="t-s">"the desk has looked"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"what is ready is taken and closed, what waits stays"</span> {
+  <span class="t-k">run</span> desk(scan: [<span class="t-t">Fix</span> { store: <span class="t-s">"north"</span>, problem: <span class="t-s">"feed empty"</span> }, <span class="t-t">Fix</span> { store: <span class="t-s">"south"</span>, problem: <span class="t-s">"prices stale"</span> }]) <span class="t-k">as</span> owner
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> fixes.len == <span class="t-n">2</span>
+  <span class="t-k">expect</span> fixes.first.state == <span class="t-s">"done"</span>
+}</code></pre></div></figure>
+<h3 id="declaring-a-queue"><a class="anchor" href="#declaring-a-queue">Declaring a queue</a></h3>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">queue</span> &lt;name&gt;: &lt;record <span class="t-k">type</span>&gt; <span class="t-k">by</span> &lt;field&gt;</code></pre></div>
+<p><code>queue fixes: Fix by store</code> is written at the top of a file. Each item is a <code>Fix</code>, and the field after <code>by</code> (a text or a number) names it: <strong>the same store is the same item</strong>, whichever run finds it. An item found again while it is still open is not added twice, and keeps its history.</p>
+<h3 id="the-steps"><a class="anchor" href="#the-steps">The steps</a></h3>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Step</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>add fixes f</code></td>
+<td>carries the item, ready at once</td>
+</tr>
+<tr class="even">
+<td><code>defer fixes f for 1d</code></td>
+<td>carries it, ready this long after the step</td>
+</tr>
+<tr class="odd">
+<td><code>defer fixes f until 2027-01-04</code></td>
+<td>carries it, ready on that date (or a moment)</td>
+</tr>
+<tr class="even">
+<td><code>defer fixes f until connected(f.store)</code></td>
+<td>carries it, ready when a <code>rule</code> holds, asked each time a run looks</td>
+</tr>
+<tr class="odd">
+<td><code>for f in fixes.ready limit 20 { … }</code></td>
+<td>takes what is ready, oldest first, at most 20, and loops over it</td>
+</tr>
+<tr class="even">
+<td><code>close fixes f done</code></td>
+<td>ends the item</td>
+</tr>
+<tr class="odd">
+<td><code>close fixes f blocked "why"</code></td>
+<td>ends it, saying why it could not be done</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>add</code> and <code>defer</code> may end with a reason, a text, as here. Inside the loop, <code>f</code> has the fields of <code>Fix</code> plus two the queue keeps: <code>f.attempts</code>, how many times a run has taken it (counting this one), and <code>f.reason</code>, the last reason anyone gave. The desk uses them to give up on a fix after three tries.</p>
+<p>A <code>rule</code> named by <code>defer … until</code> may <code>check</code> a tool: it is how the application's own data decides when work is ready. <a href="https://github.com/nooticr/leash/tree/main/examples/carried/"><code>examples/carried</code></a> defers each fix <code>until connected(f.store)</code>, a rule that asks the shop's API whether the store is connected.</p>
+<h3 id="a-run-and-the-next"><a class="anchor" href="#a-run-and-the-next">A run, and the next</a></h3>
+<p>Two stores are found; one can be repaired now:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . desk scan=<span class="t-s">'[{"store":"north","problem":"feed empty"},{"store":"south","problem":"prices stale"}]'</span> --as owner --journal runs/r1.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             desk             run.started         desk by owner  plan 66d1fda3ccea…
+#2    1             desk             workflow.started    
+#3    1             desk             loop.expanded       2 x f
+#4    1[0]          desk             branch.taken        f.problem == "feed empty"  (then branch)
+#5    1.1[0]        add_fixes[0]     queue.put           fixes north: ready
+#6    1[1]          desk             branch.taken        f.problem == "feed empty"  (else branch)
+#7    1.2[1]        defer_fixes[1]   queue.put           fixes south: deferred
+#8    1.3           take_fixes       queue.taken         fixes: took 1, 1 waiting
+#9    1             desk             loop.expanded       1 x f
+#10   1[0]          desk             branch.taken        f.attempts &gt; 3  (else branch)
+#11   1.5[0]        say[0]           said                repairing north: feed empty
+#12   1.6[0]        close_fixes[0]   queue.closed        fixes north: done (repaired: feed empty)
+#13   1             desk             workflow.done       
+#14   1             desk             run.done            the desk has looked
+-- done
+"the desk has looked"</code></pre></div>
+<p><code>north</code> was added and taken in the same run; <code>south</code> waits for tomorrow. <code>leash carried</code> shows the queue and each item's history:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> carried . --runs runs
+fixes            1 deferred, 1 done
+$ <span class="t-p">leash</span> carried . fixes --runs runs</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>north            done      attempts 1    last: repaired: feed empty
+    2026-12-14 19:54:52Z added 1a2761f4b61-1781-0: found in the scan
+    2026-12-14 19:54:52Z taken 1a2761f4b61-1781-0
+    2026-12-14 19:54:52Z done 1a2761f4b61-1781-0: repaired: feed empty
+south            deferred  attempts 0  until 2026-12-15 19:54:52Z  last: the store is asleep until tomorrow
+    2026-12-14 19:54:52Z deferred 1a2761f4b61-1781-0: the store is asleep until tomorrow</code></pre></div>
+<p>The store woke early, and a person says so (an application would call <code>POST /carried/fixes/south/ready</code>). The next run, given nothing new, takes it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> carried . fixes ready south --runs runs
+`south` of `fixes`: ready done
+$ <span class="t-p">leash</span> run . desk --as owner --journal runs/r2.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             desk             run.started         desk by owner  plan 66d1fda3ccea…
+#2    1             desk             workflow.started    
+#3    1             desk             loop.expanded       0 x f
+#4    1.3           take_fixes       queue.taken         fixes: took 1, 0 waiting
+#5    1             desk             loop.expanded       1 x f
+#6    1[0]          desk             branch.taken        f.attempts &gt; 3  (else branch)
+#7    1.5[0]        say[0]           said                repairing south: prices stale
+#8    1.6[0]        close_fixes[0]   queue.closed        fixes south: done (repaired: prices stale)
+#9    1             desk             workflow.done       
+#10   1             desk             run.done            the desk has looked
+-- done
+"the desk has looked"</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> carried . --runs runs
+fixes            2 done</code></pre></div>
+<h3 id="taken-not-shared"><a class="anchor" href="#taken-not-shared">Taken, not shared</a></h3>
+<p>Taking an item is one transaction: two runs side by side never take the same one. A taken item is held by its run. One the run does not close is let go when the run ends (done, failed or cancelled), ready again, with its attempts one more and the reason on its history. A run parked on a <code>wait</code> or a question keeps what it took. A run that died without ending holds its items until it is resumed, or until a person says <code>leash carried &lt;program&gt; fixes release ID</code>.</p>
+<p>No step reads a queue except by taking what is ready, so no run decides on a list another run is changing:</p>
+<figure class="listing"><figcaption>Listing 12-15: counting a queue (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Fix</span> { store: <span class="t-t">Text</span>, problem: <span class="t-t">Text</span> }
+<span class="t-k">queue</span> fixes: <span class="t-t">Fix</span> <span class="t-k">by</span> store
+<span class="t-k">main</span>() {
+  <span class="t-k">return</span> <span class="t-s">"{fixes.len} waiting"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:12: `fixes` is read before anything produces it</code></pre></div>
+<h3 id="work-that-begins-a-run-on-ready"><a class="anchor" href="#work-that-begins-a-run-on-ready">Work that begins a run: <code>on ready</code></a></h3>
+<p><code>on ready fixes as ops</code>, in the desk, makes a run begin, as <code>ops</code>, when the queue has an item ready: added, deferred to a moment that came, or made ready from outside. <code>leash serve</code> looks every ten seconds, and begins one unless a run it began that way is still going. An item taken three times without being closed no longer begins runs by itself, so a failing run does not begin itself without end. An item waiting on a rule does not begin a run, since a rule is asked by a run; the application says when it holds, with <code>POST /carried/fixes/ID/ready</code>.</p>
+<p>A run begun by ready work is given no inputs:</p>
+<figure class="listing"><figcaption>Listing 12-16: <code>on ready</code> on a workflow with a required input (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">type</span> <span class="t-t">Fix</span> { store: <span class="t-t">Text</span>, problem: <span class="t-t">Text</span> }
+<span class="t-k">queue</span> fixes: <span class="t-t">Fix</span> <span class="t-k">by</span> store
+<span class="t-k">workflow</span> desk(day: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">on</span> <span class="t-k">ready</span> fixes <span class="t-k">as</span> owner
+  <span class="t-k">return</span> day
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default</code></pre></div>
+<h3 id="hands-on-the-queue"><a class="anchor" href="#hands-on-the-queue">Hands on the queue</a></h3>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th></th>
+<th>Command line</th>
+<th>Server</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>queues, and what is in each state</td>
+<td><code>leash carried &lt;program&gt;</code></td>
+<td><code>GET /carried</code></td>
+</tr>
+<tr class="even">
+<td>the items of a queue, with history</td>
+<td><code>leash carried &lt;program&gt; &lt;queue&gt; [state]</code></td>
+<td><code>GET /carried/{queue}[?state=]</code></td>
+</tr>
+<tr class="odd">
+<td>hand work in from outside</td>
+<td><code>… &lt;queue&gt; add JSON [until DATE]</code></td>
+<td><code>POST /carried/{queue}</code></td>
+</tr>
+<tr class="even">
+<td>let go, make ready, close, drop</td>
+<td><code>… &lt;queue&gt; release|ready|drop ID</code>, <code>close ID done|blocked [why]</code></td>
+<td><code>POST /carried/{queue}/{id}/release|ready|close</code>, <code>DELETE /carried/{queue}/{id}</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>In a test, <code>expect fixes.first.state == "done"</code> reads the queue as a list of its items, each with its fields and <code>id</code>, <code>state</code>, <code>attempts</code> and <code>reason</code>.</p>
+<h2 id="how-long-it-is-all-kept"><a class="anchor" href="#how-long-it-is-all-kept">How long it is all kept</a></h2>
+<p>The <code>policy</code> says how long notes and closed items are kept, as it does for journals:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">policy</span> {
+  <span class="t-k">keep</span> <span class="t-k">notes</span> <span class="t-n">180d</span>        <span class="t-c">// a note nobody has written for this long is cleared</span>
+  <span class="t-k">keep</span> carried <span class="t-n">30d</span>       <span class="t-c">// an item is dropped this long after it was closed</span>
+  <span class="t-k">redact</span> emails after <span class="t-n">7d</span>
+}</code></pre></div>
+<p><code>leash prune</code>, and <code>leash serve</code> every hour, carry this out. Open work (ready, deferred or taken) is never dropped or scrubbed: it is the work itself.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>The chapter in a few lines: a program keeps what it learns of each subject in a <strong>memory</strong>, the turns of a conversation in a <strong>session</strong>, the text it answers from as <strong>knowledge</strong>, a workflow's own past in <strong>notes</strong>, and unfinished work in a <strong>queue</strong>. Each is typed, each read and write is on the journal with a version, and none lets two runs overwrite each other in silence. A run played again reads what it read the first time.</p>
+<p>The next chapter, <a href="ch13-00-modules.html">Modules and workspaces</a>, splits a program into files, and joins several programs into one organisation.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch12-02-knowledge.html" rel="prev"><small>Previous</small><b><span class="no">12.2.</span> Knowledge</b></a><a class="next" href="ch13-00-modules.html" rel="next"><small>Next</small><b><span class="no">13.</span> Modules and workspaces</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#notes">Notes</a></li><li class="l3"><a href="#declaring-notes">Declaring notes</a></li><li class="l3"><a href="#writing-a-note">Writing a note</a></li><li class="l3"><a href="#two-runs">Two runs</a></li><li class="l3"><a href="#what-a-run-sees-of-its-notes">What a run sees of its notes</a></li><li class="l3"><a href="#showing-and-editing-notes">Showing and editing notes</a></li><li class="l2"><a href="#carried-work-queue">Carried work: queue</a></li><li class="l3"><a href="#declaring-a-queue">Declaring a queue</a></li><li class="l3"><a href="#the-steps">The steps</a></li><li class="l3"><a href="#a-run-and-the-next">A run, and the next</a></li><li class="l3"><a href="#taken-not-shared">Taken, not shared</a></li><li class="l3"><a href="#work-that-begins-a-run-on-ready">Work that begins a run: on ready</a></li><li class="l3"><a href="#hands-on-the-queue">Hands on the queue</a></li><li class="l2"><a href="#how-long-it-is-all-kept">How long it is all kept</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Notes and carried work
+
+A memory is about a subject: a customer, an order. Two other things outlive a
+run, and belong to the work itself rather than to anyone it serves:
+
+- what a **workflow** knows about its own past runs: when it last ran, how
+  many times, which stores it has already seen. These are its *notes*.
+- work that was found but **not finished**, and must be neither forgotten nor
+  found a second time: a repair that has to wait until tomorrow. This is
+  *carried work*, kept in a `queue`.
+
+Both live on the board, beside the team's [figures](ch11-04-figures.md), and
+both are on the journal. This section builds a desk that looks after online
+stores, first with notes, then with a queue. The full desk, with a tool and a
+rule, is [`examples/carried`](https://github.com/nooticr/leash/tree/main/examples/carried/).
+
+## Notes
+
+*Listing 12-11: a workflow that keeps notes (main.leash)*
+
+```leash
+use roles { owner }
+
+workflow desk(found: List<Text> = ["north", "south"]) -> Text {
+  notes {
+    last_run: Text = ""
+    runs:     Int = 0
+    seen:     List<Text> = []
+  }
+  say "run {runs + 1}; the last was on {last_run}; {seen.len} store(s) seen"
+  for store in found {
+    if !seen.contains(store) {
+      note seen += store
+    }
+  }
+  note last_run = "{today}"
+  note runs += 1
+  return "{runs} run(s) so far"
+}
+
+test "a first run starts from the start values" {
+  run desk(found: ["north"]) as owner
+  expect done
+  expect runs == 1
+  expect seen == ["north"]
+}
+
+test "a later run reads what the last one left" {
+  given runs = 4
+  given seen = ["north"]
+  run desk(found: ["north", "south"]) as owner
+  expect done
+  expect result == "5 run(s) so far"
+  expect seen == ["north", "south"]
+}
+```
+
+### Declaring notes
+
+The `notes` block is written in the workflow:
+
+```leash,fragment
+notes {
+  <name>: <type> [untrusted] = <start value>
+  ...
+}
+```
+
+Each note has a name, a type (any type) and a start value: what it holds
+before any run has written it. A note is read by its name, like an input:
+`{runs + 1}`, `seen.contains(store)`. Notes belong to their workflow: no
+workflow reads another's. What workflows share goes through a figure, a
+signal or a queue.
+
+Notes belong to a workflow that *begins* runs: one started from the command
+line or a server, by a `schedule`, a signal, a `spawn`, or ready work. A
+workflow that another one `run`s is part of that run, and has no runs of its
+own to remember:
+
+*Listing 12-12: notes in a workflow that is run by another (main.leash)*
+
+```leash,fails
+use roles { owner }
+workflow step() -> Text {
+  notes { runs: Int = 0 }
+  note runs += 1
+  return "x"
+}
+main() {
+  run step() -> s
+  return s
+}
+```
+
+```text
+main.leash:8:3: `run step`: it keeps notes, which belong to the runs it begins itself: begin it with `spawn`, a schedule or a signal
+```
+
+### Writing a note
+
+```leash,fragment
+note <name> = <value> [anyway]
+note <name> += <value>
+```
+
+- `note last_run = "{today}"` sets the note.
+- `note runs += 1` adds to a number; `note seen += store` appends to a list
+  (an item, or a whole list).
+
+What is written is held to the note's type:
+
+*Listing 12-13: a text written to a number (main.leash)*
+
+```leash,fails
+use roles { owner }
+workflow desk() -> Text {
+  notes { runs: Int = 0 }
+  note runs = "many"
+  return "x"
+}
+```
+
+```text
+main.leash:4:8: what is written to note `runs` is a Text, where an Int is expected
+```
+
+### Two runs
+
+```bash
+$ leash run . desk --journal runs/r1.jsonl
+```
+
+```text
+#1    1             desk             run.started         desk by owner  plan d51de1d7ae32…
+#2    1             desk             workflow.started    
+#3    1.1           say              said                run 1; the last was on ; 0 store(s) seen
+#4    1             desk             loop.expanded       2 x store
+#5    1[0]          desk             branch.taken        !seen.contains(store)  (then branch)
+#6    1.2[0]        note_seen[0]     note.written        seen += north -> now ["north"] (version 1)
+#7    1[1]          desk             branch.taken        !seen.contains(store)  (then branch)
+#8    1.2[1]        note_seen[1]     note.written        seen += south -> now ["north","south"] (version 2)
+#9    1.3           note_last_run    note.written        last_run = 2026-12-14 -> now 2026-12-14 (version 1)
+#10   1.4           note_runs        note.written        runs += 1 -> now 1 (version 1)
+#11   1             desk             workflow.done       
+#12   1             desk             run.done            1 run(s) so far
+-- done
+"1 run(s) so far"
+```
+
+```bash
+$ leash run . desk found='["east"]' --journal runs/r2.jsonl
+```
+
+```text
+#1    1             desk             run.started         desk by owner  plan d51de1d7ae32…
+#2    1             desk             workflow.started    
+#3    1.1           say              said                run 2; the last was on 2026-12-14; 2 store(s) seen
+#4    1             desk             loop.expanded       1 x store
+#5    1[0]          desk             branch.taken        !seen.contains(store)  (then branch)
+#6    1.2[0]        note_seen[0]     note.written        seen += east -> now ["north","south","east"] (version 3)
+#7    1.3           note_last_run    note.written        last_run = 2026-12-14 -> now 2026-12-14 (version 2)
+#8    1.4           note_runs        note.written        runs += 1 -> now 2 (version 2)
+#9    1             desk             workflow.done       
+#10   1             desk             run.done            2 run(s) so far
+-- done
+"2 run(s) so far"
+```
+
+The second run began knowing what the first left: two stores seen, and the
+day. Each `note` step is one transaction on the board and one line on the
+journal (`note.written`), with the value written, what the note became and
+its version.
+
+### What a run sees of its notes
+
+The rules are few, and each exists so that a run is reproducible:
+
+- **Read at the start, and recorded.** As a run begins, it reads its
+  workflow's notes, and they go on its first line with the version of each.
+  That is what the run sees, from its first step to its last, except for what
+  it writes itself, which it reads back: after `note runs += 1`, `runs` is
+  the new value, which is why the first run returned `1 run(s) so far`. A run
+  played again reads its first line, never the board: it cannot see a value
+  a later run wrote.
+- **Written once.** A `note` step played again after a crash finds its
+  answer on the board or its line on the journal, and changes nothing.
+- **Two runs at once.** `note x = v` writes only if the note is still at the
+  version this run last read or wrote. If another run wrote it in the
+  meantime, the step fails, on record, saying who wrote it and when, and
+  writes nothing; begun again, the run reads what the other wrote. `note x =
+  v anyway` writes over whatever is there: the last writer wins. `note x +=
+  v` is applied to what is there at that moment, so additions made side by
+  side all count, and it never fails for that.
+- **When the program changes.** A kept value that no longer fits the type the
+  note is declared with stops the run before it does anything, and says
+  which note and how to put it right. A value that still fits is read as it
+  is.
+- **Untrusted text** does not become the program's own by waiting a day. A
+  note written with text that came from outside is refused unless the note
+  is declared `untrusted`, the text is narrowed to a choice type, or
+  `.vouch("why")` says why it is safe.
+- A note is at most 64 KB as JSON: a note is what the next run must know; the
+  journal is the record of what happened.
+
+### Showing and editing notes
+
+```bash
+$ leash notes . desk --runs runs
+desk
+  last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  runs             = 2   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  seen             = ["north","south","east"]   (version 3, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+```
+
+A person may set a note, held to its type, or clear it back to its start
+value:
+
+```bash
+$ leash notes . desk set runs 10 --runs runs
+`runs` of `desk` is now version 3
+$ leash notes . desk set runs '"ten"' --runs runs
+not a Int: expected Int, got ten
+$ leash notes . desk clear seen --runs runs
+cleared 1 note(s) of `desk`
+$ leash notes . desk --runs runs
+desk
+  last_run         = 2026-12-14   (version 2, written 2026-12-14 19:52:10Z by 1a2761cd220-c66-0)
+  runs             = 10   (version 3, written 2026-12-14 19:52:10Z by a person)
+  seen               (not written yet: it is what the program says it starts as)
+```
+
+On a server: `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` and
+`DELETE /notes/{workflow}[/{name}]`. In a test, `given runs = 4` sets a note
+as an earlier run left it, and `expect seen == […]` reads it as this run left
+it.
+
+## Carried work: `queue`
+
+The desk finds stores with something wrong. Some can be repaired now; others
+must wait, because the store is asleep until tomorrow. A note could hold a
+list of stores to come back to, but a list in a note is fragile: two runs at
+once would take the same store, a store found twice would be listed twice,
+and nothing would say how many times a repair was tried. A `queue` is made
+for this.
+
+*Listing 12-14: a queue of fixes (main.leash)*
+
+```leash
+use roles { owner, ops }
+
+type Fix { store: Text, problem: Text }
+
+queue fixes: Fix by store
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  on ready fixes as ops
+  on fail { notify owner "The desk stopped"  abort }
+  for f in scan {
+    if f.problem == "feed empty" {
+      add fixes f "found in the scan"
+    } else {
+      defer fixes f for 1d "the store is asleep until tomorrow"
+    }
+  }
+  for f in fixes.ready limit 20 {
+    if f.attempts > 3 {
+      close fixes f blocked "tried {f.attempts - 1} times; last: {f.reason}"
+    } else {
+      say "repairing {f.store}: {f.problem}"
+      close fixes f done "repaired: {f.problem}"
+    }
+  }
+  return "the desk has looked"
+}
+
+test "what is ready is taken and closed, what waits stays" {
+  run desk(scan: [Fix { store: "north", problem: "feed empty" }, Fix { store: "south", problem: "prices stale" }]) as owner
+  expect done
+  expect fixes.len == 2
+  expect fixes.first.state == "done"
+}
+```
+
+### Declaring a queue
+
+```leash,fragment
+queue <name>: <record type> by <field>
+```
+
+`queue fixes: Fix by store` is written at the top of a file. Each item is a
+`Fix`, and the field after `by` (a text or a number) names it: **the same
+store is the same item**, whichever run finds it. An item found again while
+it is still open is not added twice, and keeps its history.
+
+### The steps
+
+| Step | What it does |
+|---|---|
+| `add fixes f` | carries the item, ready at once |
+| `defer fixes f for 1d` | carries it, ready this long after the step |
+| `defer fixes f until 2027-01-04` | carries it, ready on that date (or a moment) |
+| `defer fixes f until connected(f.store)` | carries it, ready when a `rule` holds, asked each time a run looks |
+| `for f in fixes.ready limit 20 { … }` | takes what is ready, oldest first, at most 20, and loops over it |
+| `close fixes f done` | ends the item |
+| `close fixes f blocked "why"` | ends it, saying why it could not be done |
+
+`add` and `defer` may end with a reason, a text, as here. Inside the loop, `f`
+has the fields of `Fix` plus two the queue keeps: `f.attempts`, how many
+times a run has taken it (counting this one), and `f.reason`, the last reason
+anyone gave. The desk uses them to give up on a fix after three tries.
+
+A `rule` named by `defer … until` may `check` a tool: it is how the
+application's own data decides when work is ready. [`examples/carried`](https://github.com/nooticr/leash/tree/main/examples/carried/)
+defers each fix `until connected(f.store)`, a rule that asks the shop's API
+whether the store is connected.
+
+### A run, and the next
+
+Two stores are found; one can be repaired now:
+
+```bash
+$ leash run . desk scan='[{"store":"north","problem":"feed empty"},{"store":"south","problem":"prices stale"}]' --as owner --journal runs/r1.jsonl
+```
+
+```text
+#1    1             desk             run.started         desk by owner  plan 66d1fda3ccea…
+#2    1             desk             workflow.started    
+#3    1             desk             loop.expanded       2 x f
+#4    1[0]          desk             branch.taken        f.problem == "feed empty"  (then branch)
+#5    1.1[0]        add_fixes[0]     queue.put           fixes north: ready
+#6    1[1]          desk             branch.taken        f.problem == "feed empty"  (else branch)
+#7    1.2[1]        defer_fixes[1]   queue.put           fixes south: deferred
+#8    1.3           take_fixes       queue.taken         fixes: took 1, 1 waiting
+#9    1             desk             loop.expanded       1 x f
+#10   1[0]          desk             branch.taken        f.attempts > 3  (else branch)
+#11   1.5[0]        say[0]           said                repairing north: feed empty
+#12   1.6[0]        close_fixes[0]   queue.closed        fixes north: done (repaired: feed empty)
+#13   1             desk             workflow.done       
+#14   1             desk             run.done            the desk has looked
+-- done
+"the desk has looked"
+```
+
+`north` was added and taken in the same run; `south` waits for tomorrow.
+`leash carried` shows the queue and each item's history:
+
+```bash
+$ leash carried . --runs runs
+fixes            1 deferred, 1 done
+$ leash carried . fixes --runs runs
+```
+
+```text
+north            done      attempts 1    last: repaired: feed empty
+    2026-12-14 19:54:52Z added 1a2761f4b61-1781-0: found in the scan
+    2026-12-14 19:54:52Z taken 1a2761f4b61-1781-0
+    2026-12-14 19:54:52Z done 1a2761f4b61-1781-0: repaired: feed empty
+south            deferred  attempts 0  until 2026-12-15 19:54:52Z  last: the store is asleep until tomorrow
+    2026-12-14 19:54:52Z deferred 1a2761f4b61-1781-0: the store is asleep until tomorrow
+```
+
+The store woke early, and a person says so (an application would call `POST
+/carried/fixes/south/ready`). The next run, given nothing new, takes it:
+
+```bash
+$ leash carried . fixes ready south --runs runs
+`south` of `fixes`: ready done
+$ leash run . desk --as owner --journal runs/r2.jsonl
+```
+
+```text
+#1    1             desk             run.started         desk by owner  plan 66d1fda3ccea…
+#2    1             desk             workflow.started    
+#3    1             desk             loop.expanded       0 x f
+#4    1.3           take_fixes       queue.taken         fixes: took 1, 0 waiting
+#5    1             desk             loop.expanded       1 x f
+#6    1[0]          desk             branch.taken        f.attempts > 3  (else branch)
+#7    1.5[0]        say[0]           said                repairing south: prices stale
+#8    1.6[0]        close_fixes[0]   queue.closed        fixes south: done (repaired: prices stale)
+#9    1             desk             workflow.done       
+#10   1             desk             run.done            the desk has looked
+-- done
+"the desk has looked"
+```
+
+```bash
+$ leash carried . --runs runs
+fixes            2 done
+```
+
+### Taken, not shared
+
+Taking an item is one transaction: two runs side by side never take the same
+one. A taken item is held by its run. One the run does not close is let go
+when the run ends (done, failed or cancelled), ready again, with its attempts
+one more and the reason on its history. A run parked on a `wait` or a
+question keeps what it took. A run that died without ending holds its items
+until it is resumed, or until a person says `leash carried <program> fixes
+release ID`.
+
+No step reads a queue except by taking what is ready, so no run decides on a
+list another run is changing:
+
+*Listing 12-15: counting a queue (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+main() {
+  return "{fixes.len} waiting"
+}
+```
+
+```text
+main.leash:5:12: `fixes` is read before anything produces it
+```
+
+### Work that begins a run: `on ready`
+
+`on ready fixes as ops`, in the desk, makes a run begin, as `ops`, when the
+queue has an item ready: added, deferred to a moment that came, or made ready
+from outside. `leash serve` looks every ten seconds, and begins one unless a
+run it began that way is still going. An item taken three times without
+being closed no longer begins runs by itself, so a failing run does not
+begin itself without end. An item waiting on a rule does not begin a run,
+since a rule is asked by a run; the application says when it holds, with
+`POST /carried/fixes/ID/ready`.
+
+A run begun by ready work is given no inputs:
+
+*Listing 12-16: `on ready` on a workflow with a required input (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+workflow desk(day: Text) -> Text {
+  on ready fixes as owner
+  return day
+}
+```
+
+```text
+main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default
+```
+
+### Hands on the queue
+
+| | Command line | Server |
+|---|---|---|
+| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
+| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
+| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
+
+In a test, `expect fixes.first.state == "done"` reads the queue as a list of
+its items, each with its fields and `id`, `state`, `attempts` and `reason`.
+
+## How long it is all kept
+
+The `policy` says how long notes and closed items are kept, as it does for
+journals:
+
+```leash,fragment
+policy {
+  keep notes 180d        // a note nobody has written for this long is cleared
+  keep carried 30d       // an item is dropped this long after it was closed
+  redact emails after 7d
+}
+```
+
+`leash prune`, and `leash serve` every hour, carry this out. Open work
+(ready, deferred or taken) is never dropped or scrubbed: it is the work
+itself.
+
+## Summary
+
+The chapter in a few lines: a program keeps what it learns of each subject
+in a **memory**, the turns of a conversation in a **session**, the text it
+answers from as **knowledge**, a workflow's own past in **notes**, and
+unfinished work in a **queue**. Each is typed, each read and write is on the
+journal with a version, and none lets two runs overwrite each other in
+silence. A run played again reads what it read the first time.
+
+The next chapter, [Modules and workspaces](ch13-00-modules.md), splits a
+program into files, and joins several programs into one organisation.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch12-03-notes.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

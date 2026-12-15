@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generics, traits and methods - The Leash book</title>
+<meta name="description" content="The types so far hold values.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch07-04-traits.html" aria-current="page"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 7 &middot; Custom types</div><h1>Generics, traits and methods</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch07-04-traits.md">ch07-04-traits.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#methods-impl">Methods: impl</a></li><li class="l2"><a href="#traits-what-several-types-can-do">Traits: what several types can do</a></li><li class="l2"><a href="#generics-types-that-take-types">Generics: types that take types</a></li><li class="l3"><a href="#generics-and-models-the-outline-example">Generics and models: the outline example</a></li><li class="l2"><a href="#rules-a-condition-with-a-name">Rules: a condition with a name</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>The types so far hold values. This section gives them behaviour, and lets one piece of code serve several types. It covers four things Leash takes from Rust, each for a reason that shows up as soon as a program grows:</p>
+<ul>
+<li><strong>methods</strong> (<code>impl</code>): functions that belong to a type, called with a dot, so that what a ticket can say about itself is written next to the ticket;</li>
+<li><strong>traits</strong> (<code>trait</code>): what several types can do, so that one function can list tickets and verdicts alike;</li>
+<li><strong>generics</strong> (<code>Page&lt;T&gt;</code>, <code>fn first&lt;T&gt;</code>): types and functions that take a type, so that a page of tickets and a page of orders are one declaration;</li>
+<li><strong>rules</strong> (<code>rule</code>): a condition with a name, written once and asked in every <code>ensure</code>, <code>if</code>, gate or tool <code>require</code> that needs it.</li>
+</ul>
+<p>All four are settled by the compiler. When a run is played there are only plain values and plain functions: nothing is looked up while it runs, and a run played again from its journal calls exactly the same code.</p>
+<h2 id="methods-impl"><a class="anchor" href="#methods-impl">Methods: <code>impl</code></a></h2>
+<p>The desk's tickets have things to say about themselves: a label for a list, whether they waited too long. Listing 7-32 writes them as methods:</p>
+<figure class="listing"><figcaption>Listing 7-32: methods of a record, and of <code>Text</code> (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+<span class="t-k">type</span> <span class="t-t">Ticket</span> { id: <span class="t-t">Text</span>, kind: <span class="t-t">Kind</span>, waited: <span class="t-t">Int</span> }
+
+<span class="t-k">impl</span> <span class="t-t">Ticket</span> {
+  <span class="t-k">fn</span> label(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"{self.id} ({self.kind})"</span>
+  <span class="t-k">fn</span> late(<span class="t-k">self</span>, after: <span class="t-t">Int</span> = <span class="t-n">24</span>) -&gt; <span class="t-t">Bool</span> = <span class="t-k">self</span>.waited &gt; after
+  <span class="t-k">fn</span> sooner(<span class="t-k">self</span>, other: <span class="t-t">Self</span>) -&gt; <span class="t-t">Bool</span> = <span class="t-k">self</span>.waited &gt; other.waited
+}
+
+<span class="t-k">impl</span> <span class="t-t">Text</span> {
+  <span class="t-k">fn</span> shout(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"{self.upper}!"</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> a = <span class="t-t">Ticket</span> { id: <span class="t-s">"T-1"</span>, kind: <span class="t-s">"billing"</span>, waited: <span class="t-n">30</span> }
+  <span class="t-k">let</span> b = <span class="t-t">Ticket</span> { id: <span class="t-s">"T-2"</span>, kind: <span class="t-s">"bug"</span>, waited: <span class="t-n">5</span> }
+  <span class="t-k">let</span> tickets = [a, b]
+  <span class="t-k">let</span> late = tickets.filter(t =&gt; t.late()).map(t =&gt; t.label())
+  <span class="t-k">say</span> <span class="t-s">"{late.join("</span>, <span class="t-s">")} {b.late(4)} {a.sooner(b)} {"</span>late<span class="t-s">".shout()}"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>T-1 (billing) true true LATE!</code></pre></div>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">impl</span> &lt;<span class="t-t">Type</span>&gt; {
+  <span class="t-k">fn</span> &lt;name&gt;(<span class="t-k">self</span>, &lt;input&gt;: &lt;<span class="t-k">type</span>&gt;, ...) -&gt; &lt;<span class="t-k">type</span>&gt; = &lt;value&gt;
+  <span class="t-k">fn</span> &lt;name&gt;(<span class="t-k">self</span>, ...) -&gt; &lt;<span class="t-k">type</span>&gt; {
+    <span class="t-k">let</span> &lt;name&gt; = &lt;value&gt;
+    &lt;value&gt;
+  }
+}</code></pre></div>
+<ul>
+<li><code>impl Ticket</code> opens the methods of <code>Ticket</code>. A type may have several <code>impl</code> blocks; their methods add up.</li>
+<li>A method is an <code>fn</code> whose first input is <code>self</code>: the value it is called on. Everything else about it is an <code>fn</code> (<a href="ch03-03-functions.html">Functions</a>): it is pure, it is typed at both ends, it may call itself, and its body is one value (<code>= ...</code>) or a block of <code>let</code>s ending in a value.</li>
+<li><code>Self</code>, with a capital, is the type of the <code>impl</code>. <code>sooner</code> takes another ticket.</li>
+<li>A method is called with a dot: <code>a.label()</code>. Its other values are given in order, after the dot, and one with a default may be left out: <code>t.late()</code> is <code>t.late(24)</code>. Unlike an <code>fn</code>, a method is not given values by name; <code>b.late(after: 4)</code> is refused with the form to use.</li>
+<li><code>impl</code> is for a type or an enum of the program, or for <code>Text</code>, <code>Int</code>, <code>Bool</code> and <code>Url</code>. <code>impl Text</code> gives every text a <code>shout</code>.</li>
+</ul>
+<p>A method may share its name with a field: <code>t.name</code> reads the field and <code>t.name()</code> calls the method. It may not take the name of one of the language's own methods (<code>map</code>, <code>filter</code>, <code>len</code>...), which every value of a list or a text already answers to:</p>
+<figure class="listing"><figcaption>Listing 7-33: a method named like the language's own</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Ticket</span> { id: <span class="t-t">Text</span>, waited: <span class="t-t">Int</span> }
+
+<span class="t-k">impl</span> <span class="t-t">Ticket</span> {
+  <span class="t-k">fn</span> filter(<span class="t-k">self</span>) -&gt; <span class="t-t">Bool</span> = <span class="t-k">self</span>.waited &gt; <span class="t-n">24</span>
+}
+
+<span class="t-k">main</span> { <span class="t-k">say</span> <span class="t-s">"x"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:1: `.filter(...)` is the language's own: give the method another name
+       3 | impl Ticket {
+         | ^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>A method that leaves out <code>self</code> is refused too, with the form it needs: <code>a method is given the value it is called on, first and by the name self: fn label(self, ...)</code>.</p>
+<h2 id="traits-what-several-types-can-do"><a class="anchor" href="#traits-what-several-types-can-do">Traits: what several types can do</a></h2>
+<p>The desk lists tickets in its report, and verdicts, and counts. Each of those can be said in one line, each in its own way, and each list is then written the same way: a dash and the line. A <strong>trait</strong> names that capability once:</p>
+<figure class="listing"><figcaption>Listing 7-34: a trait, three types that answer to it, and a function that asks for it (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Ticket</span> { id: <span class="t-t">Text</span>, subject: <span class="t-t">Text</span>, waited: <span class="t-t">Int</span> }
+
+<span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">trait</span> <span class="t-t">Summary</span> {
+  <span class="t-k">fn</span> line(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span>
+  <span class="t-k">fn</span> bullet(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"- {self.line()}"</span>
+}
+
+<span class="t-k">impl</span> <span class="t-t">Summary</span> <span class="t-k">for</span> <span class="t-t">Ticket</span> {
+  <span class="t-k">fn</span> line(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"{self.id}: {self.subject}, {self.waited}h"</span>
+}
+
+<span class="t-k">impl</span> <span class="t-t">Summary</span> <span class="t-k">for</span> <span class="t-t">Verdict</span> {
+  <span class="t-k">fn</span> line(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-k">match</span> <span class="t-k">self</span> {
+    <span class="t-t">Answer</span>(_) =&gt; <span class="t-s">"answered"</span>
+    <span class="t-t">Refund</span>(amount, _) =&gt; <span class="t-s">"refund of {amount} EUR"</span>
+    <span class="t-t">Escalate</span>(<span class="t-k">to</span>, _) =&gt; <span class="t-s">"sent to {to}"</span>
+  }
+}
+
+<span class="t-k">impl</span> <span class="t-t">Summary</span> <span class="t-k">for</span> <span class="t-t">Int</span> {
+  <span class="t-k">fn</span> line(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"{self} waiting"</span>
+}
+
+<span class="t-k">fn</span> listed&lt;<span class="t-t">T</span>: <span class="t-t">Summary</span>&gt;(items: <span class="t-t">List</span>&lt;<span class="t-t">T</span>&gt;) -&gt; <span class="t-t">Text</span> = items.map(i =&gt; i.bullet()).join(<span class="t-s">"\n"</span>)
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> tickets = [<span class="t-t">Ticket</span> { id: <span class="t-s">"T-1"</span>, subject: <span class="t-s">"Charged twice"</span>, waited: <span class="t-n">30</span> },
+                 <span class="t-t">Ticket</span> { id: <span class="t-s">"T-2"</span>, subject: <span class="t-s">"Crash on start"</span>, waited: <span class="t-n">5</span> }]
+  <span class="t-k">let</span> verdicts = [<span class="t-t">Refund</span>(<span class="t-n">20</span>, <span class="t-s">"A-17"</span>), <span class="t-t">Escalate</span>(<span class="t-s">"engineering"</span>, <span class="t-s">"crash"</span>)]
+  <span class="t-k">say</span> listed(tickets)
+  <span class="t-k">say</span> listed(verdicts)
+  <span class="t-k">say</span> listed([tickets.len])
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>- T-1: Charged twice, 30h
+- T-2: Crash on start, 5h
+- refund of 20 EUR
+- sent to engineering
+- 2 waiting</code></pre></div>
+<p>The forms:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">trait</span> &lt;<span class="t-t">Name</span>&gt; {
+  <span class="t-k">fn</span> &lt;name&gt;(<span class="t-k">self</span>, ...) -&gt; &lt;<span class="t-k">type</span>&gt;
+  <span class="t-k">fn</span> &lt;name&gt;(<span class="t-k">self</span>, ...) -&gt; &lt;<span class="t-k">type</span>&gt; = &lt;value&gt;
+}
+
+<span class="t-k">impl</span> &lt;<span class="t-t">Trait</span>&gt; <span class="t-k">for</span> &lt;<span class="t-t">Type</span>&gt; {
+  <span class="t-k">fn</span> &lt;name&gt;(<span class="t-k">self</span>, ...) -&gt; &lt;<span class="t-k">type</span>&gt; = &lt;value&gt;
+}
+
+<span class="t-k">fn</span> &lt;name&gt;&lt;<span class="t-t">T</span>: &lt;<span class="t-t">Trait</span>&gt; + &lt;<span class="t-t">Trait</span>&gt;&gt;(&lt;input&gt;: <span class="t-t">T</span>, ...) -&gt; &lt;<span class="t-k">type</span>&gt; = &lt;value&gt;</code></pre></div>
+<ul>
+<li><strong><code>trait Summary</code></strong> names methods. A method with no body (<code>line</code>) is one each type writes. A method with a body (<code>bullet</code>) is written once, here, and every type that answers to the trait has it.</li>
+<li><strong><code>impl Summary for Ticket</code></strong> says that <code>Ticket</code> answers to <code>Summary</code>, and writes each method the trait leaves open, with the same inputs and result. It may also write its own <code>bullet</code>, which then replaces the trait's. A type answers to a trait once.</li>
+<li><strong><code>&lt;T: Summary&gt;</code></strong> after an <code>fn</code>'s name says that the <code>fn</code> takes a type, called <code>T</code> inside it, and that <code>T</code> must answer to <code>Summary</code>. Inside, a <code>T</code> may be asked <code>line()</code> and <code>bullet()</code>, and nothing else. <code>+</code> asks for several traits: <code>&lt;T: Summary + Rank&gt;</code>.</li>
+</ul>
+<p>The compiler holds each of these where it is written. A call of <code>listed</code> with a type that does not answer is refused at the call:</p>
+<figure class="listing"><figcaption>Listing 7-35: a type that does not answer to the trait</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">trait</span> <span class="t-t">Summary</span> {
+  <span class="t-k">fn</span> line(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span>
+  <span class="t-k">fn</span> bullet(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"- {self.line()}"</span>
+}
+
+<span class="t-k">impl</span> <span class="t-t">Summary</span> <span class="t-k">for</span> <span class="t-t">Int</span> {
+  <span class="t-k">fn</span> line(<span class="t-k">self</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"{self} waiting"</span>
+}
+
+<span class="t-k">fn</span> listed&lt;<span class="t-t">T</span>: <span class="t-t">Summary</span>&gt;(items: <span class="t-t">List</span>&lt;<span class="t-t">T</span>&gt;) -&gt; <span class="t-t">Text</span> = items.map(i =&gt; i.bullet()).join(<span class="t-s">"\n"</span>)
+
+<span class="t-k">main</span> {
+  <span class="t-k">say</span> listed([<span class="t-k">true</span>, <span class="t-k">false</span>])
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:13:7: `listed` needs a Summary, and a Bool is not one: there is no `impl Summary for Bool`
+      13 |   say listed([true, false])
+         |       ^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>An <code>impl</code> that leaves out a method the trait only names is refused, naming it (<code>impl Summary for Ticket leaves out line</code>). And a trait is not a type: a list holds values of one type, so <code>List&lt;Summary&gt;</code> is refused, with the <code>&lt;T: Summary&gt;</code> form to use instead. A value that may be one of several types is an <a href="ch07-02-enums.html">enum</a>.</p>
+<p>For each type <code>listed</code> is used with, the compiler writes <code>listed</code> out with that type's <code>line</code> in place. That is why a <code>T</code> may only be asked what its traits say, and why nothing is left to look up when the run is played.</p>
+<h2 id="generics-types-that-take-types"><a class="anchor" href="#generics-types-that-take-types">Generics: types that take types</a></h2>
+<p>A report shows the first few tickets and says how many more there are. The same page could hold orders, or texts. Rather than a <code>TicketPage</code>, an <code>OrderPage</code> and a <code>TextPage</code>, one declaration takes the type of its items:</p>
+<figure class="listing"><figcaption>Listing 7-36: a generic record, a generic enum and a generic function (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Page</span>&lt;<span class="t-t">T</span>&gt; { items: <span class="t-t">List</span>&lt;<span class="t-t">T</span>&gt;, more: <span class="t-t">Int</span> }
+
+<span class="t-k">enum</span> <span class="t-t">Checked</span>&lt;<span class="t-t">T</span>&gt; {
+  <span class="t-t">Fine</span>(value: <span class="t-t">T</span>)
+  <span class="t-t">Off</span>(why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">type</span> <span class="t-t">Ticket</span> { id: <span class="t-t">Text</span>, waited: <span class="t-t">Int</span> }
+
+<span class="t-k">fn</span> first_page&lt;<span class="t-t">T</span>&gt;(all: <span class="t-t">List</span>&lt;<span class="t-t">T</span>&gt;, n: <span class="t-t">Int</span>) -&gt; <span class="t-t">Page</span>&lt;<span class="t-t">T</span>&gt; = <span class="t-t">Page</span> { items: all.take(n), more: max(all.len - n, <span class="t-n">0</span>) }
+
+<span class="t-k">fn</span> checked(p: <span class="t-t">Page</span>&lt;<span class="t-t">Ticket</span>&gt;) -&gt; <span class="t-t">Checked</span>&lt;<span class="t-t">Page</span>&lt;<span class="t-t">Ticket</span>&gt;&gt; =
+  <span class="t-k">if</span> p.items.is_empty { <span class="t-t">Off</span>(<span class="t-s">"nothing to show"</span>) } <span class="t-k">else</span> { <span class="t-t">Fine</span>(p) }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> tickets = [<span class="t-t">Ticket</span> { id: <span class="t-s">"T-1"</span>, waited: <span class="t-n">30</span> }, <span class="t-t">Ticket</span> { id: <span class="t-s">"T-2"</span>, waited: <span class="t-n">5</span> }, <span class="t-t">Ticket</span> { id: <span class="t-s">"T-3"</span>, waited: <span class="t-n">1</span> }]
+  <span class="t-k">let</span> page = first_page(tickets, <span class="t-n">2</span>)
+  <span class="t-k">let</span> ids = first_page([<span class="t-s">"a"</span>, <span class="t-s">"b"</span>, <span class="t-s">"c"</span>], <span class="t-n">1</span>)
+  <span class="t-k">let</span> said = <span class="t-k">match</span> checked(page) {
+    <span class="t-t">Fine</span>(p) =&gt; <span class="t-s">"{p.items.len} shown, {p.more} more"</span>
+    <span class="t-t">Off</span>(why) =&gt; why
+  }
+  <span class="t-k">say</span> <span class="t-s">"{said}; {ids.items.join("</span>,<span class="t-s">")} and {ids.more} more"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>2 shown, 1 more; a and 2 more</code></pre></div>
+<ul>
+<li><code>type Page&lt;T&gt;</code> declares a record that takes one type, named <code>T</code> between <code>&lt;</code> and <code>&gt;</code>. Inside, <code>T</code> is used wherever a type goes: <code>List&lt;T&gt;</code>.</li>
+<li><code>Page&lt;T&gt;</code> alone is not a type yet. <code>Page&lt;Ticket&gt;</code> is one: a <code>Page</code> with <code>Ticket</code> wherever <code>T</code> was written. It is checked, shown to a model and described to the outside like a type written out by hand.</li>
+<li><code>enum Checked&lt;T&gt;</code> does the same for an enum. <code>Checked&lt;Page&lt;Ticket&gt;&gt;</code> is a verdict on a page of tickets.</li>
+<li><code>fn first_page&lt;T&gt;</code> takes any list and gives a page of the same type. Which type <code>T</code> is in a call is worked out from the values: <code>first_page(tickets, 2)</code> is a <code>Page&lt;Ticket&gt;</code>, <code>first_page(["a", "b", "c"], 1)</code> a <code>Page&lt;Text&gt;</code>.</li>
+</ul>
+<p>Where you write a type (an input, a field, an <code>fn</code>'s result, a <code>let x: ...</code>) you write it whole. <code>Page</code> without its type is refused:</p>
+<figure class="listing"><figcaption>Listing 7-37: a type that takes a type, written without it</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Page</span>&lt;<span class="t-t">T</span>&gt; { items: <span class="t-t">List</span>&lt;<span class="t-t">T</span>&gt;, more: <span class="t-t">Int</span> }
+
+<span class="t-k">fn</span> count(p: <span class="t-t">Page</span>) -&gt; <span class="t-t">Int</span> = p.more
+
+<span class="t-k">main</span> { <span class="t-k">say</span> <span class="t-s">"x"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:13: `Page` takes 1 type(s): write which, `Page&lt;Text&gt;`
+       3 | fn count(p: Page) -&gt; Int = p.more
+         |             ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>Inside a generic <code>fn</code>, nothing is known of a <code>T</code>: it could be any type, so <code>x.name</code> or <code>x + 1</code> is refused (<code>T could be any type: `.name` is not read of it</code>). It may be held, passed on, put in a list or given back. To ask more of it, ask for a trait: <code>&lt;T: Summary&gt;</code>. And <code>T</code> is one type in one call: a <code>fn same&lt;T&gt;(a: T, b: T)</code> given a number and a text is refused.</p>
+<p>Methods of a generic type are written for every one of its types at once:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">impl</span>&lt;<span class="t-t">T</span>&gt; <span class="t-t">Page</span>&lt;<span class="t-t">T</span>&gt; {
+  <span class="t-k">fn</span> head(<span class="t-k">self</span>) -&gt; <span class="t-t">T</span>? = <span class="t-k">self</span>.items.first
+  <span class="t-k">fn</span> full(<span class="t-k">self</span>) -&gt; <span class="t-t">Bool</span> = <span class="t-k">self</span>.more == <span class="t-n">0</span>
+}</code></pre></div>
+<p><code>impl&lt;T&gt; Page&lt;T&gt;</code> is for every page; <code>impl Page&lt;Ticket&gt;</code> alone is refused. A trait may be answered by a generic type the same way: <code>impl&lt;T&gt; Summary for Page&lt;T&gt; { ... }</code>.</p>
+<h3 id="generics-and-models-the-outline-example"><a class="anchor" href="#generics-and-models-the-outline-example">Generics and models: the outline example</a></h3>
+<p><a href="https://github.com/nooticr/leash/blob/main/examples/outline/main.leash"><code>examples/outline</code></a> puts all of this together around a value a model writes. Its agent hands in the outline of a report:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Section</span> { title: <span class="t-t">Text</span>, parts: <span class="t-t">List</span>&lt;<span class="t-t">Section</span>&gt; }</code></pre></div>
+<p>A section holds sections, to any depth (<a href="ch07-01-records.html">Records</a> showed a type that holds itself). The program then measures what the model wrote with methods that call themselves, lists sections and sources with a trait, takes the first parts with <code>first_page&lt;T&gt;</code>, and judges the outline with a <code>Checked&lt;Section&gt;</code>:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">impl</span> <span class="t-t">Section</span> {
+  <span class="t-k">fn</span> size(<span class="t-k">self</span>) -&gt; <span class="t-t">Int</span> = <span class="t-n">1</span> + <span class="t-k">self</span>.parts.map(p =&gt; p.size()).sum
+  <span class="t-k">fn</span> depth(<span class="t-k">self</span>) -&gt; <span class="t-t">Int</span> = <span class="t-n">1</span> + highest(<span class="t-k">self</span>.parts.map(p =&gt; p.depth()))
+}
+
+<span class="t-k">task</span> draft -&gt; outline: <span class="t-t">Section</span> {
+  <span class="t-k">goal</span>: <span class="t-s">"Write the outline of a short report on {topic}: ..."</span>
+  <span class="t-k">ensure</span> outline.parts.len &gt;= <span class="t-n">2</span> <span class="t-k">else</span> <span class="t-s">"it has at least two parts"</span>
+  <span class="t-k">ensure</span> outline.depth() &lt;= <span class="t-n">3</span> <span class="t-k">else</span> <span class="t-s">"it is at most three levels deep"</span>
+}</code></pre></div>
+<p>An <code>ensure</code> may call a method: <code>outline.depth() &lt;= 3</code> is computed by the engine on whatever the model handed in, at every depth. Its tests hand in outlines too thin, too deep, and with a part missing its title; each is refused and the task tried again. Run on a copy of the example:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test outline</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    an outline is measured however deep it goes  (10 events)
+ok    an outline that is too deep or too thin is handed back  (20 events)
+ok    a part with no title is not a section  (14 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/draft
+      nothing computed reads what `outline.title`, `outline.parts[].title`, `outline.parts[].parts[].title` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)</code></pre></div>
+<h2 id="rules-a-condition-with-a-name"><a class="anchor" href="#rules-a-condition-with-a-name">Rules: a condition with a name</a></h2>
+<p>The desk holds every reply to the same few conditions: short, no shouting, and a word of thanks. Written out in each <code>ensure</code> they drift apart. A <strong>rule</strong> gives a condition a name:</p>
+<figure class="listing"><figcaption>Listing 7-38: rules, asked in an <code>ensure</code> (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">rule</span> brief(t: <span class="t-t">Text</span>, <span class="t-k">most</span>: <span class="t-t">Int</span>) = t.words &lt;= <span class="t-k">most</span> &amp;&amp; !t.contains(<span class="t-s">"!!"</span>)
+<span class="t-k">rule</span> polite(t: <span class="t-t">Text</span>) = t.lower.contains(<span class="t-s">"thank"</span>) &amp;&amp; brief(t, <span class="t-n">60</span>)
+
+<span class="t-k">main</span>(question: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: desk
+  reply: <span class="t-t">Text</span> = <span class="t-k">task</span> <span class="t-k">answer</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer this customer: {question}"</span>
+    <span class="t-k">ensure</span> polite(reply)   <span class="t-k">else</span> <span class="t-s">"a short reply that thanks the customer"</span>
+  }
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"a reply"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(question: <span class="t-s">"When do you open?"</span>)
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"We open at nine!! Thanks."</span> <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Thank you for asking: we open at nine."</span>
+  <span class="t-k">expect</span> done
+}</code></pre></div></figure>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">rule</span> &lt;name&gt;(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt;, ...) = &lt;condition&gt;</code></pre></div>
+<ul>
+<li><code>rule</code> is declared at the top level of a file, like an <code>fn</code>.</li>
+<li>Its inputs are typed, and its body is one condition: a <code>Bool</code>.</li>
+<li>It reads its inputs and nothing else, calls no model and no tool, and may ask other rules (<code>polite</code> asks <code>brief</code>).</li>
+</ul>
+<p>A rule is asked wherever a condition goes: an <code>ensure</code>, an <code>if</code>, a <code>repeat ... until</code>, a <code>gate</code>, a tool's <code>require</code>, another rule. Where an <code>fn</code> could return a <code>Bool</code> as well, a rule says more: an agent held to a rule is <em>told</em> what the rule says. <code>leash explain</code> shows it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain . --test <span class="t-s">"a reply"</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>test "a reply"
+
+main/answer  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "question": "When do you open?"
+    | }
+    | 
+    | `reply` is accepted only if every one of these holds:
+    | - a short reply that thanks the customer
+    |   where polite(t) means: t.lower.contains("thank") &amp;&amp; brief(t, 60)
+    | 
+    | Your task: Answer this customer: When do you open?
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  the test has the agent answer
+    | submit({"reply":"We open at nine!! Thanks."})
+
+main/answer  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: polite(reply) (polite(t) means: t.lower.contains("thank") &amp;&amp; brief(t, 60)): a short reply that thanks the customer
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Thank you for asking: we open at nine."})</code></pre></div>
+<p>The first reply shouts (<code>!!</code>), so <code>brief</code> fails inside <code>polite</code>, and the model is told the rule's meaning along with the refusal.</p>
+<p>The compiler holds a rule to being a condition, and its calls to its inputs:</p>
+<figure class="listing"><figcaption>Listing 7-39: a rule that is not a condition</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">rule</span> brief(t: <span class="t-t">Text</span>) = t.words + <span class="t-n">3</span>
+
+<span class="t-k">main</span>(x: <span class="t-t">Text</span> = <span class="t-s">"a"</span>) { <span class="t-k">if</span> brief(x) { <span class="t-k">say</span> <span class="t-s">"ok"</span> } }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:1:6: the rule `brief` is an Int: it must be true or false
+       1 | rule brief(t: Text) = t.words + 3
+         |      ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>A rule asked with the wrong number of values is refused (<code>rule brief takes 2 value(s), got 1</code>), and so is a rule that reads a name it was not given. <a href="ch08-01-declaring.html">Declaring tools</a> uses rules in a tool's <code>require</code>, and <a href="ch09-02-approvals.html">Approvals and gates</a> in a gate.</p>
+<p>The word <code>rule</code> has a second use, inside a <code>policy</code>: <code>rule refunds for shop.refund { ... }</code> says how far an agent may act alone on a tool. That is a different construct, described in <a href="ch09-03-autonomy.html">Autonomy rules</a>.</p>
+<p>The Reference lists the exact rules of <a href="appendix-01-reference.html#impl">impl</a>, <a href="appendix-01-reference.html#trait">trait</a>, <a href="appendix-01-reference.html#generics">Generics</a> and <a href="appendix-01-reference.html#rule">rule</a>.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>Custom types are how a Leash program says what its values are, so that the compiler can check every line before a run and the engine can hold every model to the same shape while it runs. Records group named fields, some optional and each with a description a model reads. Choice types and enums say that a value is one of a few words or shapes, and their JSON form is what a model hands in. <code>match</code> takes those values apart, case by case, and the compiler names any case it leaves out. Methods, traits, generics and rules let that code be written once, settled entirely before the run.</p>
+<p>The values a program acts on often come from outside: from tools, which can also act on the world. The next chapter, <a href="ch08-00-tools.html">Tools</a>, declares them and keeps what comes back from them in its place.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch07-03-match.html" rel="prev"><small>Previous</small><b><span class="no">7.3.</span> <code>match</code> and patterns</b></a><a class="next" href="ch08-00-tools.html" rel="next"><small>Next</small><b><span class="no">8.</span> Tools</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#methods-impl">Methods: impl</a></li><li class="l2"><a href="#traits-what-several-types-can-do">Traits: what several types can do</a></li><li class="l2"><a href="#generics-types-that-take-types">Generics: types that take types</a></li><li class="l3"><a href="#generics-and-models-the-outline-example">Generics and models: the outline example</a></li><li class="l2"><a href="#rules-a-condition-with-a-name">Rules: a condition with a name</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Generics, traits and methods
+
+The types so far hold values. This section gives them behaviour, and lets
+one piece of code serve several types. It covers four things Leash takes
+from Rust, each for a reason that shows up as soon as a program grows:
+
+- **methods** (`impl`): functions that belong to a type, called with a dot,
+  so that what a ticket can say about itself is written next to the ticket;
+- **traits** (`trait`): what several types can do, so that one function can
+  list tickets and verdicts alike;
+- **generics** (`Page<T>`, `fn first<T>`): types and functions that take a
+  type, so that a page of tickets and a page of orders are one declaration;
+- **rules** (`rule`): a condition with a name, written once and asked in
+  every `ensure`, `if`, gate or tool `require` that needs it.
+
+All four are settled by the compiler. When a run is played there are only
+plain values and plain functions: nothing is looked up while it runs, and a
+run played again from its journal calls exactly the same code.
+
+## Methods: `impl`
+
+The desk's tickets have things to say about themselves: a label for a list,
+whether they waited too long. Listing 7-32 writes them as methods:
+
+*Listing 7-32: methods of a record, and of `Text` (main.leash)*
+
+```leash
+type Kind = "billing" | "bug" | "question"
+type Ticket { id: Text, kind: Kind, waited: Int }
+
+impl Ticket {
+  fn label(self) -> Text = "{self.id} ({self.kind})"
+  fn late(self, after: Int = 24) -> Bool = self.waited > after
+  fn sooner(self, other: Self) -> Bool = self.waited > other.waited
+}
+
+impl Text {
+  fn shout(self) -> Text = "{self.upper}!"
+}
+
+main {
+  let a = Ticket { id: "T-1", kind: "billing", waited: 30 }
+  let b = Ticket { id: "T-2", kind: "bug", waited: 5 }
+  let tickets = [a, b]
+  let late = tickets.filter(t => t.late()).map(t => t.label())
+  say "{late.join(", ")} {b.late(4)} {a.sooner(b)} {"late".shout()}"
+}
+```
+
+```text
+T-1 (billing) true true LATE!
+```
+
+The form:
+
+```leash,fragment
+impl <Type> {
+  fn <name>(self, <input>: <type>, ...) -> <type> = <value>
+  fn <name>(self, ...) -> <type> {
+    let <name> = <value>
+    <value>
+  }
+}
+```
+
+- `impl Ticket` opens the methods of `Ticket`. A type may have several
+  `impl` blocks; their methods add up.
+- A method is an `fn` whose first input is `self`: the value it is called
+  on. Everything else about it is an `fn` ([Functions](ch03-03-functions.md)):
+  it is pure, it is typed at both ends, it may call itself, and its body is
+  one value (`= ...`) or a block of `let`s ending in a value.
+- `Self`, with a capital, is the type of the `impl`. `sooner` takes another
+  ticket.
+- A method is called with a dot: `a.label()`. Its other values are given in
+  order, after the dot, and one with a default may be left out:
+  `t.late()` is `t.late(24)`. Unlike an `fn`, a method is not given values by
+  name; `b.late(after: 4)` is refused with the form to use.
+- `impl` is for a type or an enum of the program, or for `Text`, `Int`,
+  `Bool` and `Url`. `impl Text` gives every text a `shout`.
+
+A method may share its name with a field: `t.name` reads the field and
+`t.name()` calls the method. It may not take the name of one of the
+language's own methods (`map`, `filter`, `len`...), which every value of a
+list or a text already answers to:
+
+*Listing 7-33: a method named like the language's own*
+
+```leash,fails
+type Ticket { id: Text, waited: Int }
+
+impl Ticket {
+  fn filter(self) -> Bool = self.waited > 24
+}
+
+main { say "x" }
+```
+
+```text
+main.leash:3:1: `.filter(...)` is the language's own: give the method another name
+       3 | impl Ticket {
+         | ^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+A method that leaves out `self` is refused too, with the form it needs:
+`a method is given the value it is called on, first and by the name self:
+fn label(self, ...)`.
+
+## Traits: what several types can do
+
+The desk lists tickets in its report, and verdicts, and counts. Each of
+those can be said in one line, each in its own way, and each list is then
+written the same way: a dash and the line. A **trait** names that
+capability once:
+
+*Listing 7-34: a trait, three types that answer to it, and a function that
+asks for it (main.leash)*
+
+```leash
+type Ticket { id: Text, subject: Text, waited: Int }
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+trait Summary {
+  fn line(self) -> Text
+  fn bullet(self) -> Text = "- {self.line()}"
+}
+
+impl Summary for Ticket {
+  fn line(self) -> Text = "{self.id}: {self.subject}, {self.waited}h"
+}
+
+impl Summary for Verdict {
+  fn line(self) -> Text = match self {
+    Answer(_) => "answered"
+    Refund(amount, _) => "refund of {amount} EUR"
+    Escalate(to, _) => "sent to {to}"
+  }
+}
+
+impl Summary for Int {
+  fn line(self) -> Text = "{self} waiting"
+}
+
+fn listed<T: Summary>(items: List<T>) -> Text = items.map(i => i.bullet()).join("\n")
+
+main {
+  let tickets = [Ticket { id: "T-1", subject: "Charged twice", waited: 30 },
+                 Ticket { id: "T-2", subject: "Crash on start", waited: 5 }]
+  let verdicts = [Refund(20, "A-17"), Escalate("engineering", "crash")]
+  say listed(tickets)
+  say listed(verdicts)
+  say listed([tickets.len])
+}
+```
+
+```text
+- T-1: Charged twice, 30h
+- T-2: Crash on start, 5h
+- refund of 20 EUR
+- sent to engineering
+- 2 waiting
+```
+
+The forms:
+
+```leash,fragment
+trait <Name> {
+  fn <name>(self, ...) -> <type>
+  fn <name>(self, ...) -> <type> = <value>
+}
+
+impl <Trait> for <Type> {
+  fn <name>(self, ...) -> <type> = <value>
+}
+
+fn <name><T: <Trait> + <Trait>>(<input>: T, ...) -> <type> = <value>
+```
+
+- **`trait Summary`** names methods. A method with no body (`line`) is one
+  each type writes. A method with a body (`bullet`) is written once, here,
+  and every type that answers to the trait has it.
+- **`impl Summary for Ticket`** says that `Ticket` answers to `Summary`, and
+  writes each method the trait leaves open, with the same inputs and result.
+  It may also write its own `bullet`, which then replaces the trait's. A
+  type answers to a trait once.
+- **`<T: Summary>`** after an `fn`'s name says that the `fn` takes a type,
+  called `T` inside it, and that `T` must answer to `Summary`. Inside, a `T`
+  may be asked `line()` and `bullet()`, and nothing else. `+` asks for
+  several traits: `<T: Summary + Rank>`.
+
+The compiler holds each of these where it is written. A call of `listed`
+with a type that does not answer is refused at the call:
+
+*Listing 7-35: a type that does not answer to the trait*
+
+```leash,fails
+trait Summary {
+  fn line(self) -> Text
+  fn bullet(self) -> Text = "- {self.line()}"
+}
+
+impl Summary for Int {
+  fn line(self) -> Text = "{self} waiting"
+}
+
+fn listed<T: Summary>(items: List<T>) -> Text = items.map(i => i.bullet()).join("\n")
+
+main {
+  say listed([true, false])
+}
+```
+
+```text
+main.leash:13:7: `listed` needs a Summary, and a Bool is not one: there is no `impl Summary for Bool`
+      13 |   say listed([true, false])
+         |       ^^^^^^
+1 error(s): nothing was run
+```
+
+An `impl` that leaves out a method the trait only names is refused, naming
+it (`impl Summary for Ticket leaves out line`). And a trait is not a type: a
+list holds values of one type, so `List<Summary>` is refused, with the
+`<T: Summary>` form to use instead. A value that may be one of several
+types is an [enum](ch07-02-enums.md).
+
+For each type `listed` is used with, the compiler writes `listed` out with
+that type's `line` in place. That is why a `T` may only be asked what its
+traits say, and why nothing is left to look up when the run is played.
+
+## Generics: types that take types
+
+A report shows the first few tickets and says how many more there are. The
+same page could hold orders, or texts. Rather than a `TicketPage`, an
+`OrderPage` and a `TextPage`, one declaration takes the type of its items:
+
+*Listing 7-36: a generic record, a generic enum and a generic function
+(main.leash)*
+
+```leash
+type Page<T> { items: List<T>, more: Int }
+
+enum Checked<T> {
+  Fine(value: T)
+  Off(why: Text)
+}
+
+type Ticket { id: Text, waited: Int }
+
+fn first_page<T>(all: List<T>, n: Int) -> Page<T> = Page { items: all.take(n), more: max(all.len - n, 0) }
+
+fn checked(p: Page<Ticket>) -> Checked<Page<Ticket>> =
+  if p.items.is_empty { Off("nothing to show") } else { Fine(p) }
+
+main {
+  let tickets = [Ticket { id: "T-1", waited: 30 }, Ticket { id: "T-2", waited: 5 }, Ticket { id: "T-3", waited: 1 }]
+  let page = first_page(tickets, 2)
+  let ids = first_page(["a", "b", "c"], 1)
+  let said = match checked(page) {
+    Fine(p) => "{p.items.len} shown, {p.more} more"
+    Off(why) => why
+  }
+  say "{said}; {ids.items.join(",")} and {ids.more} more"
+}
+```
+
+```text
+2 shown, 1 more; a and 2 more
+```
+
+- `type Page<T>` declares a record that takes one type, named `T` between
+  `<` and `>`. Inside, `T` is used wherever a type goes: `List<T>`.
+- `Page<T>` alone is not a type yet. `Page<Ticket>` is one: a `Page` with
+  `Ticket` wherever `T` was written. It is checked, shown to a model and
+  described to the outside like a type written out by hand.
+- `enum Checked<T>` does the same for an enum. `Checked<Page<Ticket>>` is a
+  verdict on a page of tickets.
+- `fn first_page<T>` takes any list and gives a page of the same type. Which
+  type `T` is in a call is worked out from the values: `first_page(tickets,
+  2)` is a `Page<Ticket>`, `first_page(["a", "b", "c"], 1)` a `Page<Text>`.
+
+Where you write a type (an input, a field, an `fn`'s result, a `let x: ...`)
+you write it whole. `Page` without its type is refused:
+
+*Listing 7-37: a type that takes a type, written without it*
+
+```leash,fails
+type Page<T> { items: List<T>, more: Int }
+
+fn count(p: Page) -> Int = p.more
+
+main { say "x" }
+```
+
+```text
+main.leash:3:13: `Page` takes 1 type(s): write which, `Page<Text>`
+       3 | fn count(p: Page) -> Int = p.more
+         |             ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+Inside a generic `fn`, nothing is known of a `T`: it could be any type, so
+`x.name` or `x + 1` is refused (``T could be any type: `.name` is not read of
+it``). It may be held, passed on, put in a list or given back. To ask more
+of it, ask for a trait: `<T: Summary>`. And `T` is one type in one call: a
+`fn same<T>(a: T, b: T)` given a number and a text is refused.
+
+Methods of a generic type are written for every one of its types at once:
+
+```leash,fragment
+impl<T> Page<T> {
+  fn head(self) -> T? = self.items.first
+  fn full(self) -> Bool = self.more == 0
+}
+```
+
+`impl<T> Page<T>` is for every page; `impl Page<Ticket>` alone is refused. A
+trait may be answered by a generic type the same way:
+`impl<T> Summary for Page<T> { ... }`.
+
+### Generics and models: the outline example
+
+[`examples/outline`](https://github.com/nooticr/leash/blob/main/examples/outline/main.leash)
+puts all of this together around a value a model writes. Its agent hands in
+the outline of a report:
+
+```leash,fragment
+type Section { title: Text, parts: List<Section> }
+```
+
+A section holds sections, to any depth ([Records](ch07-01-records.md)
+showed a type that holds itself). The program then measures what the model
+wrote with methods that call themselves, lists sections and sources with a
+trait, takes the first parts with `first_page<T>`, and judges the outline
+with a `Checked<Section>`:
+
+```leash,fragment
+impl Section {
+  fn size(self) -> Int = 1 + self.parts.map(p => p.size()).sum
+  fn depth(self) -> Int = 1 + highest(self.parts.map(p => p.depth()))
+}
+
+task draft -> outline: Section {
+  goal: "Write the outline of a short report on {topic}: ..."
+  ensure outline.parts.len >= 2 else "it has at least two parts"
+  ensure outline.depth() <= 3 else "it is at most three levels deep"
+}
+```
+
+An `ensure` may call a method: `outline.depth() <= 3` is computed by the
+engine on whatever the model handed in, at every depth. Its tests hand in
+outlines too thin, too deep, and with a part missing its title; each is
+refused and the task tried again. Run on a copy of the example:
+
+```bash
+leash test outline
+```
+
+```text
+ok    an outline is measured however deep it goes  (10 events)
+ok    an outline that is too deep or too thin is handed back  (20 events)
+ok    a part with no title is not a section  (14 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/draft
+      nothing computed reads what `outline.title`, `outline.parts[].title`, `outline.parts[].parts[].title` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+## Rules: a condition with a name
+
+The desk holds every reply to the same few conditions: short, no shouting,
+and a word of thanks. Written out in each `ensure` they drift apart. A
+**rule** gives a condition a name:
+
+*Listing 7-38: rules, asked in an `ensure` (main.leash)*
+
+```leash
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+rule polite(t: Text) = t.lower.contains("thank") && brief(t, 60)
+
+main(question: Text) -> Text {
+  agent: desk
+  reply: Text = task answer {
+    goal: "Answer this customer: {question}"
+    ensure polite(reply)   else "a short reply that thanks the customer"
+  }
+  return reply
+}
+
+test "a reply" {
+  run main(question: "When do you open?")
+  task answer returns "We open at nine!! Thanks." then returns "Thank you for asking: we open at nine."
+  expect done
+}
+```
+
+The form:
+
+```leash,fragment
+rule <name>(<input>: <type>, ...) = <condition>
+```
+
+- `rule` is declared at the top level of a file, like an `fn`.
+- Its inputs are typed, and its body is one condition: a `Bool`.
+- It reads its inputs and nothing else, calls no model and no tool, and may
+  ask other rules (`polite` asks `brief`).
+
+A rule is asked wherever a condition goes: an `ensure`, an `if`, a `repeat
+... until`, a `gate`, a tool's `require`, another rule. Where an `fn` could
+return a `Bool` as well, a rule says more: an agent held to a rule is *told*
+what the rule says. `leash explain` shows it:
+
+```bash
+leash explain . --test "a reply"
+```
+
+```text
+test "a reply"
+
+main/answer  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "question": "When do you open?"
+    | }
+    | 
+    | `reply` is accepted only if every one of these holds:
+    | - a short reply that thanks the customer
+    |   where polite(t) means: t.lower.contains("thank") && brief(t, 60)
+    | 
+    | Your task: Answer this customer: When do you open?
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  the test has the agent answer
+    | submit({"reply":"We open at nine!! Thanks."})
+
+main/answer  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: polite(reply) (polite(t) means: t.lower.contains("thank") && brief(t, 60)): a short reply that thanks the customer
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Thank you for asking: we open at nine."})
+```
+
+The first reply shouts (`!!`), so `brief` fails inside `polite`, and the
+model is told the rule's meaning along with the refusal.
+
+The compiler holds a rule to being a condition, and its calls to its inputs:
+
+*Listing 7-39: a rule that is not a condition*
+
+```leash,fails
+rule brief(t: Text) = t.words + 3
+
+main(x: Text = "a") { if brief(x) { say "ok" } }
+```
+
+```text
+main.leash:1:6: the rule `brief` is an Int: it must be true or false
+       1 | rule brief(t: Text) = t.words + 3
+         |      ^^^^^
+1 error(s): nothing was run
+```
+
+A rule asked with the wrong number of values is refused (`rule brief takes 2
+value(s), got 1`), and so is a rule that reads a name it was not given.
+[Declaring tools](ch08-01-declaring.md) uses rules in a tool's `require`,
+and [Approvals and gates](ch09-02-approvals.md) in a gate.
+
+The word `rule` has a second use, inside a `policy`: `rule refunds for
+shop.refund { ... }` says how far an agent may act alone on a tool. That is
+a different construct, described in [Autonomy rules](ch09-03-autonomy.md).
+
+The Reference lists the exact rules of [impl](appendix-01-reference.md#impl),
+[trait](appendix-01-reference.md#trait),
+[Generics](appendix-01-reference.md#generics) and
+[rule](appendix-01-reference.md#rule).
+
+## Summary
+
+Custom types are how a Leash program says what its values are, so that the
+compiler can check every line before a run and the engine can hold every
+model to the same shape while it runs. Records group named fields, some
+optional and each with a description a model reads. Choice types and enums
+say that a value is one of a few words or shapes, and their JSON form is what
+a model hands in. `match` takes those values apart, case by case, and the
+compiler names any case it leaves out. Methods, traits, generics and rules
+let that code be written once, settled entirely before the run.
+
+The values a program acts on often come from outside: from tools, which
+can also act on the world. The next chapter, [Tools](ch08-00-tools.md),
+declares them and keeps what comes back from them in its place.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch07-04-traits.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

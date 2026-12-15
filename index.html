@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" data-root="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leash: a programming language for agent workflows</title>
+<meta name="description" content="Leash is a programming language for agent workflows. The program is the plan. A task is done when its checks pass.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="logo.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<meta name="claude:search" content="Leash is a programming language for agent workflows, made by Nooticr. The engine holds the order of the work and decides when a task is done; the agent never does. The book explains the language chapter by chapter; the standard library and the reference list every type and construct.">
+</head>
+<body id="top" class="landing">
+<a class="skip" href="#for">Skip to the content</a>
+<header class="topbar">
+  <a class="brand" href="#top" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="book/ch00-00-introduction.html">Book</a><a href="std/index.html">Library</a><a href="book/appendix-01-reference.html">Reference</a><a href="llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<main id="main">
+<section class="hero" aria-labelledby="h1">
+  <div class="hero-text">
+    <div class="eyebrow">Leashlang, by Nooticr</div>
+    <h1 class="title" id="h1">A programming language for <em>agent workflows.</em></h1>
+    <p class="lede"><strong>The engine holds the order of the work and decides when a task is done. The agent never does.</strong> The program is the plan, and the agent does the work inside each step.</p>
+    <div class="cta">
+      <a class="btn solid" href="book/ch01-00-getting-started.html">Get started</a>
+      <a class="btn ghost" href="book/ch00-00-introduction.html">Read the book</a>
+    </div>
+  </div>
+  <div class="scene"><svg viewBox="0 0 1200 540" role="group" aria-labelledby="scene-t scene-d" xmlns="http://www.w3.org/2000/svg"><title id="scene-t">A leash runs along a fixed path through five stations</title><desc id="scene-d">Agent, task, ensure, ask owner, audit. Small hovering droids, each on a tether, move along the line. One stands at the ensure gate where a check failed, and a person at the next station is asked to approve.</desc><circle class="star" opacity=".7" cx="845" cy="65" r="1.2"/><circle class="star" opacity=".7" cx="929" cy="57" r="1"/><circle class="star" opacity=".7" cx="904" cy="29" r="1.2"/><circle class="star" opacity=".7" cx="844" cy="10" r="2"/><circle class="star twinkle" style="animation-delay:1.8s" cx="950" cy="40" r="1.2"/><circle class="star" opacity=".7" cx="1030" cy="185" r="1.6"/><circle class="star" opacity=".7" cx="1188" cy="12" r="1.2"/><circle class="star twinkle" style="animation-delay:0.4s" cx="990" cy="78" r="1"/><circle class="star twinkle" style="animation-delay:0.7s" cx="992" cy="33" r="2"/><circle class="star" opacity=".7" cx="866" cy="37" r="1.2"/><circle class="star twinkle" style="animation-delay:2.4s" cx="821" cy="79" r="2"/><path class="hill1" d="M0 300 C120 240 230 250 340 285 C470 325 560 230 700 240 C830 250 930 320 1060 280 C1130 258 1170 262 1200 270 V540 H0 Z"/><path class="hill2" d="M70 244 l-14 30 h28 z M70 262 l-18 28 h36 z"/><path class="hill2" d="M104 259 l-11 24 h22 z M104 273 l-14 22 h28 z"/><path class="hill2" d="M760 196 l-15 33 h30 z M760 216 l-19 30 h39 z"/><path class="hill2" d="M792 215 l-11 24 h22 z M792 229 l-14 22 h28 z"/><path class="hill2" d="M1128 220 l-14 30 h28 z M1128 238 l-18 28 h36 z"/><path class="hill2" d="M1160 233 l-10 22 h21 z M1160 247 l-13 21 h27 z"/><path class="hill2" d="M0 372 C140 330 260 352 380 340 C520 326 600 380 740 372 C880 362 960 318 1090 340 C1150 350 1180 352 1200 346 V540 H0 Z"/><path class="rope-under" d="M-30.0 420.0 C3.3 416.3 99.2 412.0 170.0 398.0 C240.8 384.0 319.2 336.0 395.0 336.0 C470.8 336.0 548.3 399.7 625.0 398.0 C701.7 396.3 780.0 327.0 855.0 326.0 C930.0 325.0 1010.8 388.0 1075.0 392.0 C1139.2 396.0 1212.5 357.0 1240.0 350.0" transform="translate(0 6)"/><path id="rope" class="rope" d="M-30.0 420.0 C3.3 416.3 99.2 412.0 170.0 398.0 C240.8 384.0 319.2 336.0 395.0 336.0 C470.8 336.0 548.3 399.7 625.0 398.0 C701.7 396.3 780.0 327.0 855.0 326.0 C930.0 325.0 1010.8 388.0 1075.0 392.0 C1139.2 396.0 1212.5 357.0 1240.0 350.0"/><path class="hill3" d="M0 470 C200 440 380 486 600 468 C820 450 1000 476 1200 452 V540 H0 Z"/><a class="st-a" href="book/ch05-00-agents.html" data-k="agent" data-x="170" data-y="398" aria-label="The agent: a model behind a provider. Read Agents and models."><line x1="170" y1="398" x2="170" y2="320" stroke="var(--coral)" stroke-width="3"/><rect class="st-tag" x="64" y="196" width="212" height="62" rx="12"/><text class="st-label" x="170" y="224" text-anchor="middle">Agent</text><text class="st-sub" x="170" y="248" text-anchor="middle">a model, by provider</text><circle class="st-ring" cx="170" cy="298" r="26"/><text class="st-num" x="170" y="298">1</text><circle cx="170" cy="328" r="74" fill="transparent"/></a><a class="st-a" href="book/ch06-01-tasks.html" data-k="task" data-x="395" data-y="336" aria-label="The task: a goal, tools and checks. Read Tasks."><line x1="395" y1="336" x2="395" y2="258" stroke="var(--coral)" stroke-width="3"/><rect class="st-tag" x="289" y="134" width="212" height="62" rx="12"/><text class="st-label" x="395" y="162" text-anchor="middle">Task</text><text class="st-sub" x="395" y="186" text-anchor="middle">a goal and its tools</text><circle class="st-ring" cx="395" cy="236" r="26"/><text class="st-num" x="395" y="236">2</text><circle cx="395" cy="266" r="74" fill="transparent"/></a><a class="st-a" href="book/ch06-02-ensure.html" data-k="ensure" data-x="625" data-y="398" aria-label="The ensure check: the engine decides when a task is done. Read ensure: what done means."><line x1="625" y1="398" x2="625" y2="320" stroke="var(--coral)" stroke-width="3"/><rect class="st-tag" x="524" y="196" width="203" height="62" rx="12"/><text class="st-label" x="625" y="224" text-anchor="middle">Ensure</text><text class="st-sub" x="625" y="248" text-anchor="middle">the checks say done</text><circle class="st-ring" cx="625" cy="298" r="26"/><text class="st-num" x="625" y="298">3</text><circle cx="625" cy="328" r="74" fill="transparent"/></a><a class="st-a" href="book/ch09-01-ask.html" data-k="ask" data-x="855" data-y="326" aria-label="Ask owner: a person approves. Read Roles and ask."><line x1="855" y1="326" x2="855" y2="248" stroke="var(--coral)" stroke-width="3"/><rect class="st-tag" x="763" y="124" width="184" height="62" rx="12"/><text class="st-label" x="855" y="152" text-anchor="middle">Ask owner</text><text class="st-sub" x="855" y="176" text-anchor="middle">a person says yes</text><circle class="st-ring" cx="855" cy="226" r="26"/><text class="st-num" x="855" y="226">4</text><circle cx="855" cy="256" r="74" fill="transparent"/></a><a class="st-a" href="book/ch15-01-runs.html" data-k="audit" data-x="1075" data-y="392" aria-label="Audit: the proof that every step was played. Read Runs and journals."><line x1="1075" y1="392" x2="1075" y2="314" stroke="var(--coral)" stroke-width="3"/><rect class="st-tag" x="969" y="190" width="212" height="62" rx="12"/><text class="st-label" x="1075" y="218" text-anchor="middle">Audit</text><text class="st-sub" x="1075" y="242" text-anchor="middle">was the plan played?</text><circle class="st-ring" cx="1075" cy="292" r="26"/><text class="st-num" x="1075" y="292">5</text><circle cx="1075" cy="322" r="74" fill="transparent"/></a><g aria-hidden="true"><line class="gate-arm" x1="611" y1="402" x2="611" y2="348" stroke-width="9"/><line x1="611" y1="402" x2="611" y2="348" stroke="var(--coral)" stroke-width="9" stroke-dasharray="7 7"/></g><g aria-hidden="true" transform="translate(899 330)"><g class="person"><ellipse class="d-shadow" cx="0" cy="1" rx="17" ry="3.4"/><path class="p-body" d="M-17 0 v-11 a17 15 0 0 1 34 0 v11 z"/><path class="p-collar" d="M-6 -25 l6 7 l6 -7"/><circle class="p-head" cx="0" cy="-37" r="10"/><path class="p-hair" d="M-10.2 -38 a10.2 10.2 0 0 1 20.4 -1.6 c-5 -1 -9 -4 -11 -7.5 c-2 3 -5 6 -9.4 9.1 z"/><g class="p-tab" transform="translate(10 -21) rotate(-14)"><rect x="0" y="-1" width="15" height="19" rx="3"/><rect class="p-ok" x="3" y="9" width="9" height="5" rx="2.5"/></g></g><g transform="translate(26 -58)"><rect class="bubble bubble-ok" x="0" y="-18" width="92" height="26" rx="13"/><text class="bubble-ok-t" x="46" y="0" text-anchor="middle">approve ✓</text></g></g><g id="walkA" aria-hidden="true"><g class="droid ok" transform="scale(1.2)"><ellipse class="d-shadow" cx="0" cy="1" rx="14" ry="3.2"/><path class="d-tether" d="M-8 -17 C -16 -12, -17 -5, -13 0"/><g class="d-float"><g class="d-tilt"><ellipse class="d-thrust" cx="0" cy="-9" rx="8" ry="2.6"/><path class="d-body" d="M-10.5 -31 h21 a4 4 0 0 1 4 4.6 l-2.2 12.4 a6 6 0 0 1 -5.9 5 h-12.8 a6 6 0 0 1 -5.9 -5 l-2.2 -12.4 a4 4 0 0 1 4 -4.6 z"/><path class="d-shine" d="M-9 -28 h6 l-1.6 12 h-3 z"/><rect class="d-chest" x="-4.5" y="-24" width="9" height="3" rx="1.5"/><line class="d-ant" x1="0" y1="-53" x2="0" y2="-59"/><circle class="d-tip" cx="0" cy="-60.5" r="2.4"/><rect class="d-head" x="-14" y="-54" width="28" height="21" rx="10"/><rect class="d-visor" x="-10.5" y="-49" width="21" height="10.5" rx="5.25"/><rect class="d-eye" x="-6.5" y="-45.6" width="13" height="3.8" rx="1.9"/></g></g></g><g class="d-chip" transform="translate(0 30)"><rect id="chipA-bg" x="-50" y="-13" width="100" height="24" rx="12"/><text id="chipA" x="0" y="3.5" text-anchor="middle"></text></g></g><g id="walkB" aria-hidden="true"><g class="droid refused" transform="scale(1.2)"><ellipse class="d-shadow" cx="0" cy="1" rx="14" ry="3.2"/><path class="d-tether" d="M-8 -17 C -16 -12, -17 -5, -13 0"/><g class="d-float"><g class="d-tilt"><ellipse class="d-thrust" cx="0" cy="-9" rx="8" ry="2.6"/><path class="d-body" d="M-10.5 -31 h21 a4 4 0 0 1 4 4.6 l-2.2 12.4 a6 6 0 0 1 -5.9 5 h-12.8 a6 6 0 0 1 -5.9 -5 l-2.2 -12.4 a4 4 0 0 1 4 -4.6 z"/><path class="d-shine" d="M-9 -28 h6 l-1.6 12 h-3 z"/><rect class="d-chest" x="-4.5" y="-24" width="9" height="3" rx="1.5"/><line class="d-ant" x1="0" y1="-53" x2="0" y2="-59"/><circle class="d-tip" cx="0" cy="-60.5" r="2.4"/><rect class="d-head" x="-14" y="-54" width="28" height="21" rx="10"/><rect class="d-visor" x="-10.5" y="-49" width="21" height="10.5" rx="5.25"/><rect class="d-eye" x="-6.5" y="-45.6" width="13" height="3.8" rx="1.9"/></g></g></g><g transform="translate(-14 -86)"><g class="b-bubble"><rect class="bubble" x="-176" y="-18" width="176" height="30" rx="14"/><text class="bubble-t" x="-88" y="2" text-anchor="middle">✗ note.words &lt;= 40</text></g></g></g></svg>
+    <aside class="trailhead" aria-labelledby="th-h">
+      <div class="th-top"><span class="th-k" id="th-h">Start the trail</span><span class="badge">Linux x86_64</span></div>
+      <div class="mini"><span class="th-p" aria-hidden="true">$</span><code id="hero-cmd"><span class="l1">curl --proto '=https' --tlsv1.2 -sSf</span> <span class="l2">https://nooticr.github.io/<wbr>leash/<wbr>install.sh | sh</span></code><button class="cp" type="button" data-copy="hero-cmd" aria-label="Copy the install command"><span class="t">Copy</span></button></div>
+      <div class="th-foot"><span>macOS and Windows soon: <a href="book/ch01-01-installation.html">build from source</a></span><a class="th-gh" href="https://github.com/nooticr/leash">GitHub <span aria-hidden="true">&#8599;</span></a></div>
+    </aside>
+  </div>
+  <ol class="legend" aria-label="The five stations"><li><a href="book/ch05-00-agents.html"><span class="n">1</span><span><b>Agent</b><small>a model, by provider</small></span></a></li><li><a href="book/ch06-01-tasks.html"><span class="n">2</span><span><b>Task</b><small>a goal and its tools</small></span></a></li><li><a href="book/ch06-02-ensure.html"><span class="n">3</span><span><b>Ensure</b><small>the checks say done</small></span></a></li><li><a href="book/ch09-01-ask.html"><span class="n">4</span><span><b>Ask owner</b><small>a person says yes</small></span></a></li><li><a href="book/ch15-01-runs.html"><span class="n">5</span><span><b>Audit</b><small>was the plan played?</small></span></a></li></ol>
+  <p class="scene-note">fixed plan &middot; examples/welcome &middot; fingerprint 76222b476381</p>
+</section>
+
+<section class="band" id="for" aria-labelledby="for-h">
+  <div class="wrap split">
+    <div class="for-text">
+      <h2 id="for-h">What Leash is for</h2>
+      <p class="sub">Give an agent a list of steps and it will skip one, stop early, or say &ldquo;done&rdquo; when it is not. A longer prompt does not fix that: the model is still the one holding the list. In Leash the list is the program, and the engine plays it.</p>
+      <ul class="points">
+        <li><b>The order is fixed before anything runs.</b> A program compiles to a plan; a run follows it step by step, and refuses a plan that changed under it.</li>
+        <li><b>A task is done when its checks pass.</b> Each <code>ensure</code> is checked by the engine, not by the model. A refusal says what was measured, and the model tries again.</li>
+        <li><b>Nothing fails in silence.</b> A failure retries, then tells or asks a person the program names. Every step goes to a journal that <code>leash audit</code> can prove.</li>
+      </ul>
+    </div>
+    <div><div class="code"><div class="code-bar"><span class="lbl">examples/start/main.leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: examples/start/main.leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-c">// The model: fetched once, then read from a cache on this machine.</span>
+<span class="t-k">let</span> model = <span class="t-k">await</span> hub::text::qwen_0_5b
+
+<span class="t-c">// The agent that runs it.</span>
+<span class="t-k">agent</span> here(company: <span class="t-t">Text</span>) {
+  <span class="t-k">provider</span>: local
+  model: model
+  system: <span class="t-s">"You write for {company}: short, warm, and never more than asked."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> {
+    <span class="t-k">retry</span> <span class="t-n">2</span>
+    <span class="t-k">notify</span> owner <span class="t-s">"The note for {company} did not get there"</span>
+    <span class="t-k">abort</span>
+  }
+}
+
+<span class="t-k">use</span> <span class="t-k">tools</span> { word_count }
+<span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-c">// The task says what "done" means. The engine refuses anything else.</span>
+<span class="t-k">task</span> welcome(name: <span class="t-t">Text</span>, company: <span class="t-t">Text</span>) -&gt; <span class="t-k">note</span>: <span class="t-t">Text</span> {
+  <span class="t-k">goal</span>: <span class="t-s">"Write one friendly sentence to {name}, who just joined {company}, welcoming them"</span>
+  <span class="t-k">tools</span>: [word_count]
+  <span class="t-k">ensure</span> <span class="t-k">note</span>.contains(name)               <span class="t-k">else</span> <span class="t-s">"the note names the person"</span>
+  <span class="t-k">ensure</span> <span class="t-k">note</span>.contains(company)            <span class="t-k">else</span> <span class="t-s">"it names the company"</span>
+  <span class="t-k">ensure</span> <span class="t-k">note</span>.words &lt;= <span class="t-n">30</span>                  <span class="t-k">else</span> <span class="t-s">"at most thirty words"</span>
+  <span class="t-k">ensure</span> <span class="t-k">note</span>.lower.contains(<span class="t-s">"welcome"</span>)    <span class="t-k">else</span> <span class="t-s">"it welcomes them"</span>
+}
+
+<span class="t-c">// What `leash run` plays.</span>
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>, company: <span class="t-t">Text</span> = <span class="t-s">"Atelier Nord"</span>) {
+  <span class="t-k">agent</span>: here(company)
+
+  <span class="t-k">run</span> welcome(name, company) -&gt; <span class="t-k">note</span>
+  <span class="t-k">ensure</span> <span class="t-k">note</span>.exists
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}</code></pre></div></div>
+  </div>
+</section>
+
+<section class="band" id="ways" aria-labelledby="ways-h">
+  <div class="wrap">
+    <h2 id="ways-h">Read the book</h2>
+    <p class="sub">The Leash book teaches the language in the order you need it, one construct at a time, each with a program you can run.</p>
+    <ol class="entries"><li><a class="entry" href="book/ch01-00-getting-started.html"><span class="e-k">Chapter 1</span><b>Start here</b><span class="e-d">Install Leash, then write and run a first workflow and a first agent.</span><span class="e-go" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></span></a></li><li><a class="entry" href="book/ch02-00-support-desk.html"><span class="e-k">Chapter 2</span><b>The tutorial</b><span class="e-d">Build a support desk, from one message to a team that asks a person before it refunds.</span><span class="e-go" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></span></a></li><li><a class="entry" href="std/index.html"><span class="e-k">Library</span><b>Standard library</b><span class="e-d">Every type and every method, one page per type, each with an example.</span><span class="e-go" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></span></a></li><li><a class="entry" href="book/appendix-01-reference.html"><span class="e-k">Appendix A</span><b>Reference</b><span class="e-d">Every construct of the language, what it means, and a checked example.</span><span class="e-go" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></span></a></li></ol>
+    <aside class="agents" aria-labelledby="ag-h">
+      <div><b id="ag-h">Teaching Leash to an agent?</b> Every page is also plain Markdown. Give an agent <a href="llms-full.txt">llms-full.txt</a> (the whole book, then the specification), or start it at <a href="llms.txt">llms.txt</a>, the index.</div>
+    </aside>
+  </div>
+</section>
+</main>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="book/ch00-00-introduction.html">The book</a><a href="std/index.html">Standard library</a><a href="book/appendix-01-reference.html">Reference</a><a href="docs/">The printable book</a><a href="llms.txt">llms.txt</a><a href="llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="app.js"></script>
+</body>
+</html>

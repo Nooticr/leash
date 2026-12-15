@@ -1,0 +1,1028 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Declaring tools - The Leash book</title>
+<meta name="description" content="A declaration tells the program where a tool lives and what it is: what it takes, what it answers, whether it changes something.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch current"><div class="sb-row"><a href="ch08-01-declaring.html" aria-current="page"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 8 &middot; Tools</div><h1>Declaring tools</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch08-01-declaring.md">ch08-01-declaring.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#a-service-with-an-http-api-api">A service with an HTTP API: api</a></li><li class="l3"><a href="#the-call-step">The call step</a></li><li class="l2"><a href="#the-contract">The contract</a></li><li class="l2"><a href="#conditions-on-the-arguments-require">Conditions on the arguments: require</a></li><li class="l2"><a href="#tools-an-agent-calls">Tools an agent calls</a></li><li class="l2"><a href="#when-a-tool-fails-fails">When a tool fails: fails</a></li><li class="l2"><a href="#a-tool-server-tools">A tool server: tools</a></li><li class="l2"><a href="#the-engines-own-tools-use-tools">The engine&#x27;s own tools: use tools</a></li><li class="l2"><a href="#programs-of-the-machine">Programs of the machine</a></li><li class="l2"><a href="#the-applications-own-code-handlers">The application&#x27;s own code: handlers</a></li></ol></details><p>A declaration tells the program where a tool lives and what it is: what it takes, what it answers, whether it changes something. This section declares the shop's API, calls it from the program and from an agent, holds its arguments to conditions, and then covers the other places tools come from: an MCP server, the engine itself, the programs of the machine, and the application's own hooks.</p>
+<h2 id="a-service-with-an-http-api-api"><a class="anchor" href="#a-service-with-an-http-api-api">A service with an HTTP API: <code>api</code></a></h2>
+<p>Most services a workflow touches have an HTTP API and no MCP server. An <code>api</code> block turns each request into a tool:</p>
+<figure class="listing"><figcaption>Listing 8-1: the shop's API, called by the engine (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Order</span> { number: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">api</span> shop {
+  url: <span class="t-t">SHOP_URL</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> find_order(order: <span class="t-t">Text</span>) -&gt; <span class="t-t">Order</span>                get  <span class="t-s">"/orders/{order}"</span>         <span class="t-s">"Find an order by its number."</span>
+  <span class="t-k">tool</span> refund(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span>    <span class="t-k">post</span> <span class="t-s">"/orders/{order}/refund"</span>  <span class="t-s">"Refund an order, in cents."</span>
+}
+
+<span class="t-k">main</span>(order: <span class="t-t">Text</span> = <span class="t-s">"A-17"</span>) {
+  <span class="t-k">call</span> find_order(order: order) -&gt; found: <span class="t-t">Order</span>
+  <span class="t-k">call</span> refund(order: found.number, cents: found.cents) -&gt; receipt: <span class="t-t">Text</span>
+  <span class="t-k">say</span> <span class="t-s">"{found.number}: {found.cents.to_money} - {receipt}"</span>
+}</code></pre></div></figure>
+<p>The form of the block:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">api</span> &lt;name&gt; {
+  url: <span class="t-s">"&lt;base address&gt;"</span> | &lt;<span class="t-t">VARIABLE</span>&gt;
+  [key: &lt;<span class="t-t">VARIABLE</span>&gt;]
+  [header: <span class="t-s">"&lt;header name&gt;"</span>]
+  [<span class="t-k">timeout</span>: &lt;duration&gt;]
+  <span class="t-k">tool</span> &lt;name&gt;(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt;, ...) -&gt; &lt;<span class="t-k">type</span>&gt; [<span class="t-k">once</span>] [acts | <span class="t-k">reads</span>] &lt;get|<span class="t-k">post</span>|put|patch|delete&gt; <span class="t-s">"&lt;path&gt;"</span> <span class="t-s">"&lt;description&gt;"</span>
+  ...
+}</code></pre></div>
+<ul>
+<li><code>api shop</code> names the set. The policy speaks of its tools as <code>shop.refund</code>, <code>shop.*</code>.</li>
+<li><code>url:</code> is the base address, written out in quotes or given as the NAME of a variable of the machine (<code>SHOP_URL</code>), for a service that is not at the same place everywhere.</li>
+<li><code>key:</code> is the NAME of the variable that holds the token, never the token: a key written in quotes is refused. The key is sent as <code>Authorization: Bearer ...</code>, or in the header <code>header:</code> names (<code>header: "X-Api-Key"</code>).</li>
+<li><code>timeout:</code> is how long one call may take (60s if unset). A call with no answer in that time is tried again, then fails.</li>
+<li>Each <code>tool</code> line is one request: its name, its inputs and their types, <code>-&gt;</code> and the type of its answer, then the method, the path and the description an agent is told.</li>
+</ul>
+<p>How a call becomes a request:</p>
+<ul>
+<li>An input named in the path (<code>{order}</code>) goes into the path, encoded as one segment: a value of <code>..</code> or <code>/</code> cannot reach another route.</li>
+<li>The other inputs go in the query for <code>get</code> and <code>delete</code>, and in a JSON body for <code>post</code>, <code>put</code> and <code>patch</code>.</li>
+<li>A JSON answer is read as the value it is, and held to the answer type. Of a record, only the fields the type names are passed on.</li>
+<li>Each call carries an <code>Idempotency-Key</code> header, the same key if the call is made again after a crash, so a service that honours it does the work once.</li>
+</ul>
+<p>A variable comes from the environment, from a <code>.env</code> file beside the program, or from <code>--env-file</code>. Without them nothing runs: <code>leash run</code> stops before the first step and names each variable that is missing, and who needs it. <code>leash doctor</code> lists them before you try:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> doctor .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>tools shop               SHOP_TOKEN                 MISSING
+tools shop (its address) SHOP_URL                   MISSING
+shop                     $SHOP_URL</code></pre></div>
+<p>With the two variables set, against a small test server on this machine that answers each order with <code>{"number": ..., "cents": 4500, "email": ...}</code>, the run goes through. <code>--view lines</code> prints each event as it happens:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>SHOP_URL=http://127.0.0.1:17923 SHOP_TOKEN=test-token <span class="t-p">leash</span> run . --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan bf6b0e41b4f3…
+#2    1             main             workflow.started    
+#3    1.1           found            tool.called         shop.find_order({"order":"A-17"})
+#4    1.1           found            tool.returned       ok  {"number":"A-17","cents":4500,"email":"ana@example…
+#5    1.1           found            call.done           
+#6    1.2           receipt          tool.called         shop.refund({"order":"A-17","cents":4500})
+#7    1.2           receipt          tool.returned       ok  refunded A-17
+#8    1.2           receipt          call.done           
+#9    1.3           say              said                A-17: 45.00 - refunded A-17
+#10   1             main             workflow.done       
+#11   1             main             run.done            
+-- done
+""</code></pre></div>
+<p>The server received <code>GET /orders/A-17</code> with <code>Authorization: Bearer test-token</code>, then <code>POST /orders/A-17/refund</code> with the body <code>{"cents":4500}</code> and an <code>Idempotency-Key</code>. The <code>email</code> the server sent is not in <code>found</code>: an <code>Order</code> has no such field.</p>
+<h3 id="the-call-step"><a class="anchor" href="#the-call-step">The <code>call</code> step</a></h3>
+<p><code>call</code> is how the engine calls a tool itself:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">call</span> &lt;<span class="t-k">tool</span>&gt;(&lt;input&gt;: &lt;value&gt;, ...) -&gt; &lt;name&gt;: &lt;<span class="t-k">type</span>&gt;</code></pre></div>
+<p>Each input is given by name. The result gets a name and a type, which must be the contract's answer type. The call is a step of the plan: it is on the journal (<code>tool.called</code>, <code>tool.returned</code>), and a run played again from its journal reads the answer there and calls nothing. A <code>call</code> is checked against the contract before anything runs:</p>
+<figure class="listing"><figcaption>Listing 8-2: a <code>call</code> that leaves out an input</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">api</span> shop {
+  url: <span class="t-s">"https://api.shop.example/v1"</span>
+  <span class="t-k">tool</span> refund(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/orders/{order}/refund"</span> <span class="t-s">"Refund an order, in cents."</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">call</span> refund(order: <span class="t-s">"A-17"</span>) -&gt; receipt: <span class="t-t">Text</span>
+  <span class="t-k">return</span> receipt
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:3: `call refund` needs `cents`
+       7 |   call refund(order: "A-17") -&gt; receipt: Text
+         |   ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>An input of the wrong type is refused the same way: <code>cents, given to call refund, is a Text, where an Int is expected</code>.</p>
+<h2 id="the-contract"><a class="anchor" href="#the-contract">The contract</a></h2>
+<p>The <code>tool</code> line is the tool's <strong>contract</strong>: what the program says the tool is. It has a one-line form, used above, and a block form that says the same with labels:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">tool</span> &lt;name&gt;(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt;, ...) [-&gt; &lt;<span class="t-k">type</span>&gt;] [<span class="t-k">once</span>] [acts | <span class="t-k">reads</span>] [untrusted] [&lt;request&gt;] <span class="t-s">"&lt;description&gt;"</span>
+  [require &lt;condition&gt; <span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+  [fails &lt;status or <span class="t-s">"words"</span>&gt; <span class="t-k">as</span> &lt;kind | ok&gt;]
+
+<span class="t-k">tool</span> &lt;name&gt; {
+  [&lt;get|<span class="t-k">post</span>|put|patch|delete&gt; <span class="t-s">"&lt;path&gt;"</span>]
+  describe: <span class="t-s">"&lt;description&gt;"</span>
+  input  { &lt;input&gt;: &lt;<span class="t-k">type</span>&gt;, ... }
+  output: &lt;<span class="t-k">type</span>&gt;
+  [<span class="t-k">once</span>] [acts | <span class="t-k">reads</span>] [untrusted]
+  [require &lt;condition&gt; <span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+}</code></pre></div>
+<p>What a contract does:</p>
+<ul>
+<li><strong>An agent reads the program's words.</strong> The description and the inputs an agent is told are the contract's. For an MCP tool, what the server says of the tool never reaches a model, since a server's description is text a model reads, and could be written to tell it something.</li>
+<li><strong>Arguments are held to the inputs</strong> before the call leaves the engine: all of them, each of its type, and nothing else. A call that does not fit is not made, and the agent is told why.</li>
+<li><strong>The answer is held to the output type.</strong> An answer of another shape is not shown to the agent: it is told the tool answered something else, and the answer goes on the journal for the people who follow the run.</li>
+<li><strong><code>once</code></strong> is for a tool that does a thing. In one attempt of a task, a call that has already answered is not made again with the same arguments: the agent is given the answer it had. Without <code>once</code>, asking twice is two calls, right for reading a page twice and wrong for writing an entry twice.</li>
+<li><strong><code>acts</code></strong>, <strong><code>reads</code></strong> and <strong><code>untrusted</code></strong> say what the tool does and what its answer is. A <code>post</code>, <code>put</code>, <code>patch</code> or <code>delete</code> of an <code>api</code> acts unless marked <code>reads</code> (a search sent by <code>post</code>). They matter for the compiler's rules on text from outside, in the <a href="ch08-02-untrusted.html">next section</a>.</li>
+</ul>
+<p>An answer type that may be none, <code>-&gt; Order?</code>, reads a <code>404</code> from the service as <code>none</code> rather than as a failure. Listing 8-3 uses it to tell a customer that an order does not exist.</p>
+<h2 id="conditions-on-the-arguments-require"><a class="anchor" href="#conditions-on-the-arguments-require">Conditions on the arguments: <code>require</code></a></h2>
+<p>Types say a refund takes a number of cents. They do not say the shop never refunds more than 200.00 in one call. <code>require</code> does:</p>
+<figure class="listing"><figcaption>Listing 8-3: conditions on a tool's arguments (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Order</span> { number: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">api</span> shop {
+  url: <span class="t-t">SHOP_URL</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> find_order(order: <span class="t-t">Text</span>) -&gt; <span class="t-t">Order</span>?               get  <span class="t-s">"/orders/{order}"</span>         <span class="t-s">"Find an order by its number."</span>
+  <span class="t-k">tool</span> refund(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span>    <span class="t-k">post</span> <span class="t-s">"/orders/{order}/refund"</span>  <span class="t-s">"Refund an order, in cents."</span>
+    require cents &gt; <span class="t-n">0</span> &amp;&amp; cents &lt;= <span class="t-n">20000</span>    <span class="t-k">else</span> <span class="t-s">"a refund is at most 200.00"</span>
+    require order.starts_with(<span class="t-s">"A-"</span>)        <span class="t-k">else</span> <span class="t-s">"an order number begins with A-"</span>
+}
+
+<span class="t-k">main</span>(order: <span class="t-t">Text</span> = <span class="t-s">"A-17"</span>, cents: <span class="t-t">Int</span> = <span class="t-n">1500</span>) {
+  <span class="t-k">call</span> find_order(order: order) -&gt; found: <span class="t-t">Order</span>?
+  <span class="t-k">if</span> found == <span class="t-k">none</span> { <span class="t-k">fail</span> <span class="t-s">"there is no order {order}"</span> }
+  <span class="t-k">call</span> refund(order: found.number, cents: cents) -&gt; receipt: <span class="t-t">Text</span>
+  <span class="t-k">say</span> <span class="t-s">"{found.number}: {receipt}"</span>
+}</code></pre></div></figure>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">tool</span> &lt;name&gt;(...) ... <span class="t-s">"&lt;description&gt;"</span>
+  require &lt;condition over the inputs&gt; <span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span></code></pre></div>
+<ul>
+<li><code>require</code> follows the tool line, indented. A tool may have several.</li>
+<li>The condition reads the tool's inputs by name and nothing else. It may ask a <a href="ch07-04-traits.html#rules-a-condition-with-a-name">rule</a>.</li>
+<li><code>else "&lt;words&gt;"</code> is required: it is what the agent, and whoever reads the journal, is told when a call does not meet the condition.</li>
+</ul>
+<p>It is checked before every call of the tool, whoever makes it: a <code>call</code> step, an agent, a <code>check</code> in an <code>ensure</code>. A call that does not meet it is not made and is not put to a person to approve. The agent is told the words and the values, and its attempt goes on. Three runs of Listing 8-3, against the test server, which answers <code>404</code> for order <code>A-404</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . --quiet yes
+<span class="t-p">leash</span> run . --quiet yes order=A-404
+<span class="t-p">leash</span> run . --quiet yes cents=90000</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>A-17: refunded A-17
+
+-- failed: there is no order A-404
+-- failed: `call refund` was not made: a refund is at most 200.00 (`require cents &gt; 0 &amp;&amp; cents &lt;= 20000` does not hold for order: A-17, cents: 90000)</code></pre></div>
+<p>When every value of a <code>call</code> is written out in the program, the compiler works the condition out itself, and refuses a call that can never be made:</p>
+<figure class="listing"><figcaption>Listing 8-4: a call that can never meet its <code>require</code></figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">api</span> shop {
+  url: <span class="t-s">"https://api.shop.example/v1"</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> refund(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span>    <span class="t-k">post</span> <span class="t-s">"/orders/{order}/refund"</span>  <span class="t-s">"Refund an order, in cents."</span>
+    require cents &gt; <span class="t-n">0</span> &amp;&amp; cents &lt;= <span class="t-n">20000</span>    <span class="t-k">else</span> <span class="t-s">"a refund is at most 200.00"</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">call</span> refund(order: <span class="t-s">"A-17"</span>, cents: <span class="t-n">90000</span>) -&gt; receipt: <span class="t-t">Text</span>
+  <span class="t-k">return</span> receipt
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:9:3: `call refund` can never be made: a refund is at most 200.00 (`require cents &gt; 0 &amp;&amp; cents &lt;= 20000` does not hold for order: A-17, cents: 90000)
+       9 |   call refund(order: "A-17", cents: 90000) -&gt; receipt: Text
+         |   ^^^^^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>A <code>require</code> holds one call. What a whole run may add up to (500.00 of refunds in all) is a <code>limit total</code> of the policy, in <a href="ch09-02-approvals.html">Approvals and gates</a>.</p>
+<h2 id="tools-an-agent-calls"><a class="anchor" href="#tools-an-agent-calls">Tools an agent calls</a></h2>
+<p>A task offers its agent the tools its <code>tools:</code> names, and only those:</p>
+<figure class="listing"><figcaption>Listing 8-5: an agent that refunds (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">type</span> <span class="t-t">Order</span> { number: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">api</span> shop {
+  url: <span class="t-t">SHOP_URL</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> find_order(order: <span class="t-t">Text</span>) -&gt; <span class="t-t">Order</span>?               get  <span class="t-s">"/orders/{order}"</span>         <span class="t-s">"Find an order by its number."</span>
+  <span class="t-k">tool</span> refund(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span>    <span class="t-k">post</span> <span class="t-s">"/orders/{order}/refund"</span>  <span class="t-s">"Refund an order, in cents."</span>
+    require cents &gt; <span class="t-n">0</span> &amp;&amp; cents &lt;= <span class="t-n">20000</span>    <span class="t-k">else</span> <span class="t-s">"a refund is at most 200.00"</span>
+}
+
+<span class="t-k">main</span>(message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: desk
+  said: <span class="t-t">Text</span> = <span class="t-k">task</span> settle {
+    <span class="t-k">goal</span>:     <span class="t-s">"A customer writes: {message}\nFind the order, refund it, and say in one sentence what was done."</span>
+    <span class="t-k">tools</span>:    [find_order, refund]
+    <span class="t-k">requires</span>: [refund]
+    <span class="t-k">ensure</span> said.lower.contains(<span class="t-s">"refund"</span>)   <span class="t-k">else</span> <span class="t-s">"it says what was done"</span>
+    <span class="t-k">ensure</span> said.words &lt;= <span class="t-n">30</span>                <span class="t-k">else</span> <span class="t-s">"one sentence"</span>
+  }
+  <span class="t-k">return</span> said
+}
+
+<span class="t-k">test</span> <span class="t-s">"the agent refunds the order"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"Order A-17 arrived broken."</span>) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> settle calls refund(order: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>) <span class="t-k">returns</span> <span class="t-s">"Order A-17 is refunded: 45.00."</span>
+  <span class="t-k">tool</span> refund <span class="t-k">returns</span> <span class="t-s">"refunded A-17"</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event <span class="t-k">tool</span>.called <span class="t-k">in</span> settle
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refund past the ceiling is not made"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"Refund A-17, all 900.00 of it."</span>) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> settle calls refund(order: <span class="t-s">"A-17"</span>, cents: <span class="t-n">90000</span>) <span class="t-k">returns</span> <span class="t-s">"Order A-17 is refunded."</span>
+    <span class="t-k">then</span> calls refund(order: <span class="t-s">"A-17"</span>, cents: <span class="t-n">20000</span>) <span class="t-k">returns</span> <span class="t-s">"Order A-17 is refunded: 200.00, the most I may."</span>
+  <span class="t-k">tool</span> refund <span class="t-k">returns</span> <span class="t-s">"refunded A-17"</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event <span class="t-k">tool</span>.denied <span class="t-k">in</span> settle
+}</code></pre></div></figure>
+<ul>
+<li><code>tools: [find_order, refund]</code> is the task's allowlist. A tool not in it is not offered, whatever the agent asks for. A tool named there that the program does not declare is refused: <code>tool `search` is not declared</code>.</li>
+<li><code>requires: [refund]</code> says the task is not done until <code>refund</code> has answered: a model that hands in "refunded" without refunding is told to call the tool first.</li>
+<li>In a test, <code>task settle calls refund(...) returns "..."</code> scripts an attempt: the agent makes that call, then hands in that text. <code>tool refund returns "..."</code> is what the tool answers. No model and no server is used.</li>
+</ul>
+<p>The second test has the agent ask for 900.00. <code>leash explain</code> shows the start of that run, as the agent sees it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain . --test <span class="t-s">"a refund past the ceiling is not made"</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>test "a refund past the ceiling is not made"
+
+main/settle  (agent desk, attempt 1)
+  sent
+    | A customer writes: Refund A-17, all 900.00 of it.
+    | Find the order, refund it, and say in one sentence what was done.
+    | 
+    | What you can read:
+    | {
+    |   "message": "Refund A-17, all 900.00 of it."
+    | }
+    | 
+    | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
+    | 
+    | This task is done with `refund`: call it first. You can hand in only after it has answered.
+    | 
+    | `said` is accepted only if every one of these holds:
+    | - said.lower.contains("refund"): it says what was done
+    | - said.words &lt;= 30: one sentence
+  to hand in (the shape the model is held to)
+    | {"said":{"type":"string","minLength":1}}
+  tools it may call: find_order, refund
+  the test has the agent answer
+    | refund({"order":"A-17","cents":90000})
+
+main/settle  (agent desk, attempt 1, turn 2)
+  then, from the tool
+    | refund: `refund` was not called: a refund is at most 200.00 (`require cents &gt; 0 &amp;&amp; cents &lt;= 20000` does not hold for order: A-17, cents: 90000).
+  the test has the agent answer
+    | submit({"said":"Order A-17 is refunded."})
+
+main/settle  (agent desk, attempt 1, turn 3)
+  then, from the tool
+    | submit: Not yet: this task is done by calling `refund` first. Call it, then hand in the result.</code></pre></div>
+<p>The refusal reached the agent as the tool's answer, with the words of the <code>require</code>. The scripted agent then tries to hand in without a refund, and is turned back each turn until the attempt runs out of turns; the output goes on in the same way. Its second attempt asks for 200.00, which is refunded, and the test passes:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    the agent refunds the order  (12 events)
+ok    a refund past the ceiling is not made  (27 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/settle
+      `said` would pass as its input `message` given back (Refund A-17, all 900.00 of it.)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)</code></pre></div>
+<p>Where the program knows the arguments, prefer a <code>call</code>: it is exact, and asks no model. Give a tool to an agent when choosing the call is the work.</p>
+<h2 id="when-a-tool-fails-fails"><a class="anchor" href="#when-a-tool-fails-fails">When a tool fails: <code>fails</code></a></h2>
+<p>A tool's failure has a kind (<code>transient</code>, <code>auth</code>, <code>quota</code>, <code>validation</code>...), read by the engine from the status and the words of the answer, and an <code>on fail</code> can treat each kind its own way (<a href="ch10-02-kinds.html">Kinds of failure</a>). Where the engine's reading is wrong for one tool, its contract says so:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">tool</span> reply(<span class="t-k">to</span>: <span class="t-t">Text</span>, text: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span>  <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/mail/reply"</span>  <span class="t-s">"Send a reply to a customer."</span>
+  fails <span class="t-n">409</span> <span class="t-k">as</span> ok                   <span class="t-c">// already sent: that is the answer</span>
+  fails <span class="t-s">"plan limit"</span> <span class="t-k">as</span> quota       <span class="t-c">// whatever the status</span></code></pre></div>
+<p>A status, or words found anywhere in what the tool said, then <code>as</code> a kind or <code>as ok</code>. <code>as ok</code> makes what the service said the tool's answer. The first <code>fails</code> that matches wins.</p>
+<h2 id="a-tool-server-tools"><a class="anchor" href="#a-tool-server-tools">A tool server: <code>tools</code></a></h2>
+<p>A tool on an MCP server is declared in a <code>tools</code> block:</p>
+<figure class="listing"><figcaption>Listing 8-6: tools of an MCP server (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> researcher { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">tools</span> web {
+  url:     <span class="t-s">"https://tools.example/mcp"</span>
+  key:     <span class="t-t">WEB_TOKEN</span>
+  <span class="t-k">use</span>:     [search]
+  <span class="t-k">timeout</span>: <span class="t-n">30s</span>
+  <span class="t-k">tool</span> fetch_page {
+    describe: <span class="t-s">"Read one page of a company's site."</span>
+    input  { url: <span class="t-t">Text</span> }
+    output: <span class="t-t">Text</span>
+  }
+}
+
+<span class="t-k">main</span>(company: <span class="t-t">Text</span> = <span class="t-s">"Nord"</span>) {
+  <span class="t-k">agent</span>: researcher
+  fact: <span class="t-t">Text</span> = <span class="t-k">task</span> research {
+    <span class="t-k">goal</span>:  <span class="t-s">"One fact about {company}, found with search or read on its site"</span>
+    <span class="t-k">tools</span>: [search, fetch_page]
+    <span class="t-k">ensure</span> fact.contains(company)
+  }
+  <span class="t-k">return</span> fact
+}</code></pre></div></figure>
+<ul>
+<li><code>url</code>, <code>key</code> and <code>timeout</code> are as for an <code>api</code>.</li>
+<li><code>use: [search]</code> lets a tool of the server in by name, described by the server itself.</li>
+<li>A <code>tool</code> with a contract is let in without being listed in <code>use:</code>. An MCP tool's contract has no request (the server has its own way of calling it) and must say <code>describe</code> and <code>input</code>; one without is refused: <code>tool `fetch_page` has no `describe: "..."`: it is what the agent is told of it, in place of what the server says</code>.</li>
+</ul>
+<p>A server can change a tool's description or arguments without telling anyone. <code>leash tools lock &lt;program&gt;</code> writes <code>tools.lock</code> beside the program: a fingerprint of each MCP tool as its server describes it today, written only after it prints what each server says, so a person reads it first. From then on, a run whose tools are no longer what was locked does not start, and a run already under way waits, <code>held</code>, until a person has read the change and locked again. <code>leash tools check &lt;program&gt;</code> says whether anything has changed. An <code>api</code> has no entry: its tools are the program's own words.</p>
+<p><code>tools verified only</code> in the policy goes further: every tool needs a contract with <code>describe</code> and <code>output</code>, a test that calls it, and, on an MCP server, a lock entry, or the program is refused.</p>
+<h2 id="the-engines-own-tools-use-tools"><a class="anchor" href="#the-engines-own-tools-use-tools">The engine's own tools: <code>use tools</code></a></h2>
+<p>Some things a model gets wrong and a program gets right every time: a sum, the number of words in a text, a date fifteen days on. The engine brings tools for them, with no server and no key:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">tools</span> { calc, word_count, read_file }</code></pre></div>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Tool</th>
+<th>Takes</th>
+<th>Answers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>calc</code></td>
+<td><code>expression: Text</code></td>
+<td><code>Text</code>: an exact result, a date, or a day's name</td>
+</tr>
+<tr class="even">
+<td><code>sum</code></td>
+<td><code>numbers: List&lt;Int&gt;</code></td>
+<td><code>Int</code></td>
+</tr>
+<tr class="odd">
+<td><code>word_count</code>, <code>char_count</code></td>
+<td><code>text: Text</code></td>
+<td><code>Int</code></td>
+</tr>
+<tr class="even">
+<td><code>first_words</code></td>
+<td><code>text: Text, words: Int</code></td>
+<td><code>Text</code></td>
+</tr>
+<tr class="odd">
+<td><code>contains</code></td>
+<td><code>text: Text, part: Text</code></td>
+<td><code>Bool</code></td>
+</tr>
+<tr class="even">
+<td><code>run_python</code></td>
+<td><code>code: Text</code></td>
+<td><code>Text</code>: what the code printed, run with no network</td>
+</tr>
+<tr class="odd">
+<td><code>read_file</code>, <code>list_files</code>, <code>file_exists</code></td>
+<td><code>path: Text</code></td>
+<td>the file's text; its names; <code>Bool</code></td>
+</tr>
+<tr class="even">
+<td><code>write_file</code></td>
+<td><code>path: Text, text: Text</code></td>
+<td>what was written</td>
+</tr>
+<tr class="odd">
+<td><code>find_files</code></td>
+<td><code>pattern: Text</code></td>
+<td>the paths that match</td>
+</tr>
+<tr class="even">
+<td><code>grep</code></td>
+<td><code>text: Text, path: Text</code></td>
+<td><code>path:line: text</code> for each line that holds the text</td>
+</tr>
+<tr class="odd">
+<td><code>moderate</code>, <code>injection_scan</code></td>
+<td><code>text: Text</code></td>
+<td><code>ok</code>, or what was found (<a href="ch08-02-untrusted.html#the-engines-screens-moderate-and-injection_scan">next section</a>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Every model task is offered <code>calc</code> whether or not it is listed (except on small local models and remote agents), so a figure a model writes can be worked out rather than guessed. Files stay inside the program's directory: an absolute path, a <code>..</code> or a link is refused, and an agent never writes the program itself, <code>.env</code> or a journal. The policy names these tools <code>leash.calc</code>, <code>leash.write_file</code>. A name the engine does not bring is refused, with the list of those it does.</p>
+<h2 id="programs-of-the-machine"><a class="anchor" href="#programs-of-the-machine">Programs of the machine</a></h2>
+<p>A <code>tools</code> block with <code>allow</code> makes programs of the machine into tools:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">tools</span> &lt;name&gt; { allow: [&lt;program&gt;, ...]  [root: <span class="t-s">"&lt;folder&gt;"</span>]  [<span class="t-k">timeout</span>: &lt;duration&gt;] }</code></pre></div>
+<p>Each program listed is a tool that takes <code>args: List&lt;Text&gt;</code> and answers what it printed. It is started directly, never through a shell, so an argument is an argument and not a command line. It runs in <code>root</code>, a folder inside the program's directory; a path outside it, a <code>..</code> or a link is refused. Only <code>PATH</code>, <code>HOME</code>, <code>LANG</code>, <code>TERM</code> and <code>TMPDIR</code> of the environment are passed. This keeps mistakes inside the directory. It is not a sandbox: a program listed does what its options let it do, and listing <code>bash</code> gives an agent everything the engine can do.</p>
+<h2 id="the-applications-own-code-handlers"><a class="anchor" href="#the-applications-own-code-handlers">The application's own code: <code>handlers</code></a></h2>
+<p>The last kind of declaration is not a tool an agent can call. A <strong>handler</strong> is the application's own code, reached by a <code>POST</code> when a hook of the workflow says <code>call</code> (<code>on error</code>, <code>on finalize</code>; hooks are in <a href="ch10-00-failures.html">Failures</a>). Listing 8-7 uses the engine's tools, a program of the machine and a handler together:</p>
+<figure class="listing"><figcaption>Listing 8-7: the engine's tools, <code>wc</code>, and a handler (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">use</span> <span class="t-k">tools</span> { calc, word_count, read_file }
+
+<span class="t-k">tools</span> cli { allow: [wc] root: <span class="t-s">"."</span> <span class="t-k">timeout</span>: <span class="t-n">10s</span> }
+
+handlers app {
+  url: <span class="t-s">"http://127.0.0.1:17923/hooks"</span>
+  <span class="t-k">use</span>: [archive_run]
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">on</span> finalize { <span class="t-k">call</span> archive_run }
+  <span class="t-k">call</span> read_file(path: <span class="t-s">"notes.txt"</span>) -&gt; <span class="t-k">notes</span>: <span class="t-t">Text</span>
+  <span class="t-k">call</span> word_count(text: <span class="t-k">notes</span>) -&gt; words: <span class="t-t">Int</span>
+  <span class="t-k">call</span> wc(args: [<span class="t-s">"-l"</span>, <span class="t-s">"notes.txt"</span>]) -&gt; lines: <span class="t-t">Text</span>
+  <span class="t-k">call</span> calc(expression: <span class="t-s">"4500 * 3 / 100"</span>) -&gt; total: <span class="t-t">Text</span>
+  <span class="t-k">say</span> <span class="t-s">"{words} words; wc says {lines.trim}; {total} EUR"</span>
+}</code></pre></div></figure>
+<p>With a <code>notes.txt</code> of three lines beside the program:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>11 words; wc says 3 notes.txt; 135 EUR</code></pre></div>
+<p>When the workflow ended, the engine sent this body to the handler's address (as received by the test server):</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>POST /hooks {"handler":"archive_run","hook":"on finalize","addr":"1","path":"main","status":"done","reason":null,"output":"","scope":{"today":"2026-12-14","started":"2026-12-14T19:46:40Z","total":"135","words":11,"notes":"Charged twice for May.\nCrash on start.\nWhen do you open?\n","lines":"3 notes.txt\n"}}</code></pre></div>
+<p>It carries the hook, the step, the status, the reason, the output and the values the workflow could see. The call is written to the journal first, so it leaves at most once per run. A handler that fails does not fail the run: it is an event, <code>handler.failed</code>, said at the end of the run.</p>
+<p>The Reference has every form: <a href="appendix-01-reference.html#tools">tools</a>, <a href="appendix-01-reference.html#tool-contracts">Tool contracts</a>, <a href="appendix-01-reference.html#api">api</a>, <a href="appendix-01-reference.html#require">require</a>, <a href="appendix-01-reference.html#fails">fails</a>, <a href="appendix-01-reference.html#use-tools">use tools</a>, <a href="appendix-01-reference.html#programs-of-the-machine">Programs of the machine</a> and <a href="appendix-01-reference.html#handlers">handlers</a>.</p>
+<p>The next section, <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>, gives the desk a customer's mail to read, and keeps that mail away from <code>refund</code>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch08-00-tools.html" rel="prev"><small>Previous</small><b><span class="no">8.</span> Tools</b></a><a class="next" href="ch08-02-untrusted.html" rel="next"><small>Next</small><b><span class="no">8.2.</span> Untrusted text and acting tools</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#a-service-with-an-http-api-api">A service with an HTTP API: api</a></li><li class="l3"><a href="#the-call-step">The call step</a></li><li class="l2"><a href="#the-contract">The contract</a></li><li class="l2"><a href="#conditions-on-the-arguments-require">Conditions on the arguments: require</a></li><li class="l2"><a href="#tools-an-agent-calls">Tools an agent calls</a></li><li class="l2"><a href="#when-a-tool-fails-fails">When a tool fails: fails</a></li><li class="l2"><a href="#a-tool-server-tools">A tool server: tools</a></li><li class="l2"><a href="#the-engines-own-tools-use-tools">The engine&#x27;s own tools: use tools</a></li><li class="l2"><a href="#programs-of-the-machine">Programs of the machine</a></li><li class="l2"><a href="#the-applications-own-code-handlers">The application&#x27;s own code: handlers</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Declaring tools
+
+A declaration tells the program where a tool lives and what it is: what it
+takes, what it answers, whether it changes something. This section declares
+the shop's API, calls it from the program and from an agent, holds its
+arguments to conditions, and then covers the other places tools come from:
+an MCP server, the engine itself, the programs of the machine, and the
+application's own hooks.
+
+## A service with an HTTP API: `api`
+
+Most services a workflow touches have an HTTP API and no MCP server. An
+`api` block turns each request into a tool:
+
+*Listing 8-1: the shop's API, called by the engine (main.leash)*
+
+```leash
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order                get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+main(order: Text = "A-17") {
+  call find_order(order: order) -> found: Order
+  call refund(order: found.number, cents: found.cents) -> receipt: Text
+  say "{found.number}: {found.cents.to_money} - {receipt}"
+}
+```
+
+The form of the block:
+
+```leash,fragment
+api <name> {
+  url: "<base address>" | <VARIABLE>
+  [key: <VARIABLE>]
+  [header: "<header name>"]
+  [timeout: <duration>]
+  tool <name>(<input>: <type>, ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
+  ...
+}
+```
+
+- `api shop` names the set. The policy speaks of its tools as `shop.refund`,
+  `shop.*`.
+- `url:` is the base address, written out in quotes or given as the NAME of
+  a variable of the machine (`SHOP_URL`), for a service that is not at the
+  same place everywhere.
+- `key:` is the NAME of the variable that holds the token, never the token:
+  a key written in quotes is refused. The key is sent as `Authorization:
+  Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
+- `timeout:` is how long one call may take (60s if unset). A call with no
+  answer in that time is tried again, then fails.
+- Each `tool` line is one request: its name, its inputs and their types,
+  `->` and the type of its answer, then the method, the path and the
+  description an agent is told.
+
+How a call becomes a request:
+
+- An input named in the path (`{order}`) goes into the path, encoded as one
+  segment: a value of `..` or `/` cannot reach another route.
+- The other inputs go in the query for `get` and `delete`, and in a JSON
+  body for `post`, `put` and `patch`.
+- A JSON answer is read as the value it is, and held to the answer type. Of
+  a record, only the fields the type names are passed on.
+- Each call carries an `Idempotency-Key` header, the same key if the call is
+  made again after a crash, so a service that honours it does the work once.
+
+A variable comes from the environment, from a `.env` file beside the
+program, or from `--env-file`. Without them nothing runs: `leash run` stops
+before the first step and names each variable that is missing, and who
+needs it. `leash doctor` lists them before you try:
+
+```bash
+leash doctor .
+```
+
+```text
+tools shop               SHOP_TOKEN                 MISSING
+tools shop (its address) SHOP_URL                   MISSING
+shop                     $SHOP_URL
+```
+
+With the two variables set, against a small test server on this machine
+that answers each order with `{"number": ..., "cents": 4500, "email": ...}`,
+the run goes through. `--view lines` prints each event as it happens:
+
+```bash
+SHOP_URL=http://127.0.0.1:17923 SHOP_TOKEN=test-token leash run . --view lines
+```
+
+```text
+#1    1             main             run.started         main  plan bf6b0e41b4f3…
+#2    1             main             workflow.started    
+#3    1.1           found            tool.called         shop.find_order({"order":"A-17"})
+#4    1.1           found            tool.returned       ok  {"number":"A-17","cents":4500,"email":"ana@example…
+#5    1.1           found            call.done           
+#6    1.2           receipt          tool.called         shop.refund({"order":"A-17","cents":4500})
+#7    1.2           receipt          tool.returned       ok  refunded A-17
+#8    1.2           receipt          call.done           
+#9    1.3           say              said                A-17: 45.00 - refunded A-17
+#10   1             main             workflow.done       
+#11   1             main             run.done            
+-- done
+""
+```
+
+The server received `GET /orders/A-17` with `Authorization: Bearer
+test-token`, then `POST /orders/A-17/refund` with the body `{"cents":4500}`
+and an `Idempotency-Key`. The `email` the server sent is not in `found`: an
+`Order` has no such field.
+
+### The `call` step
+
+`call` is how the engine calls a tool itself:
+
+```leash,fragment
+call <tool>(<input>: <value>, ...) -> <name>: <type>
+```
+
+Each input is given by name. The result gets a name and a type, which must
+be the contract's answer type. The call is a step of the plan: it is on the
+journal (`tool.called`, `tool.returned`), and a run played again from its
+journal reads the answer there and calls nothing. A `call` is checked
+against the contract before anything runs:
+
+*Listing 8-2: a `call` that leaves out an input*
+
+```leash,fails
+api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+main {
+  call refund(order: "A-17") -> receipt: Text
+  return receipt
+}
+```
+
+```text
+main.leash:7:3: `call refund` needs `cents`
+       7 |   call refund(order: "A-17") -> receipt: Text
+         |   ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+An input of the wrong type is refused the same way: `cents, given to call
+refund, is a Text, where an Int is expected`.
+
+## The contract
+
+The `tool` line is the tool's **contract**: what the program says the tool
+is. It has a one-line form, used above, and a block form that says the same
+with labels:
+
+```leash,fragment
+tool <name>(<input>: <type>, ...) [-> <type>] [once] [acts | reads] [untrusted] [<request>] "<description>"
+  [require <condition> else "<words>"]
+  [fails <status or "words"> as <kind | ok>]
+
+tool <name> {
+  [<get|post|put|patch|delete> "<path>"]
+  describe: "<description>"
+  input  { <input>: <type>, ... }
+  output: <type>
+  [once] [acts | reads] [untrusted]
+  [require <condition> else "<words>"]
+}
+```
+
+What a contract does:
+
+- **An agent reads the program's words.** The description and the inputs
+  an agent is told are the contract's. For an MCP tool, what the server says
+  of the tool never reaches a model, since a server's description is text a
+  model reads, and could be written to tell it something.
+- **Arguments are held to the inputs** before the call leaves the engine:
+  all of them, each of its type, and nothing else. A call that does not fit
+  is not made, and the agent is told why.
+- **The answer is held to the output type.** An answer of another shape is
+  not shown to the agent: it is told the tool answered something else, and
+  the answer goes on the journal for the people who follow the run.
+- **`once`** is for a tool that does a thing. In one attempt of a task, a
+  call that has already answered is not made again with the same
+  arguments: the agent is given the answer it had. Without `once`, asking
+  twice is two calls, right for reading a page twice and wrong for writing
+  an entry twice.
+- **`acts`**, **`reads`** and **`untrusted`** say what the tool does and
+  what its answer is. A `post`, `put`, `patch` or `delete` of an `api`
+  acts unless marked `reads` (a search sent by `post`). They matter for the
+  compiler's rules on text from outside, in the
+  [next section](ch08-02-untrusted.md).
+
+An answer type that may be none, `-> Order?`, reads a `404` from the service
+as `none` rather than as a failure. Listing 8-3 uses it to tell a customer
+that an order does not exist.
+
+## Conditions on the arguments: `require`
+
+Types say a refund takes a number of cents. They do not say the shop never
+refunds more than 200.00 in one call. `require` does:
+
+*Listing 8-3: conditions on a tool's arguments (main.leash)*
+
+```leash
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order?               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+    require order.starts_with("A-")        else "an order number begins with A-"
+}
+
+main(order: Text = "A-17", cents: Int = 1500) {
+  call find_order(order: order) -> found: Order?
+  if found == none { fail "there is no order {order}" }
+  call refund(order: found.number, cents: cents) -> receipt: Text
+  say "{found.number}: {receipt}"
+}
+```
+
+```leash,fragment
+tool <name>(...) ... "<description>"
+  require <condition over the inputs> else "<words>"
+```
+
+- `require` follows the tool line, indented. A tool may have several.
+- The condition reads the tool's inputs by name and nothing else. It may
+  ask a [rule](ch07-04-traits.md#rules-a-condition-with-a-name).
+- `else "<words>"` is required: it is what the agent, and whoever reads the
+  journal, is told when a call does not meet the condition.
+
+It is checked before every call of the tool, whoever makes it: a `call`
+step, an agent, a `check` in an `ensure`. A call that does not meet it is not
+made and is not put to a person to approve. The agent is told the words and
+the values, and its attempt goes on. Three runs of Listing 8-3, against the
+test server, which answers `404` for order `A-404`:
+
+```bash
+leash run . --quiet yes
+leash run . --quiet yes order=A-404
+leash run . --quiet yes cents=90000
+```
+
+```text
+A-17: refunded A-17
+
+-- failed: there is no order A-404
+-- failed: `call refund` was not made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
+```
+
+When every value of a `call` is written out in the program, the compiler
+works the condition out itself, and refuses a call that can never be made:
+
+*Listing 8-4: a call that can never meet its `require`*
+
+```leash,fails
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+}
+
+main {
+  call refund(order: "A-17", cents: 90000) -> receipt: Text
+  return receipt
+}
+```
+
+```text
+main.leash:9:3: `call refund` can never be made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
+       9 |   call refund(order: "A-17", cents: 90000) -> receipt: Text
+         |   ^^^^^^^^^^^
+1 error(s): nothing was run
+```
+
+A `require` holds one call. What a whole run may add up to (500.00 of
+refunds in all) is a `limit total` of the policy, in
+[Approvals and gates](ch09-02-approvals.md).
+
+## Tools an agent calls
+
+A task offers its agent the tools its `tools:` names, and only those:
+
+*Listing 8-5: an agent that refunds (main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order?               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+}
+
+main(message: Text) -> Text {
+  agent: desk
+  said: Text = task settle {
+    goal:     "A customer writes: {message}\nFind the order, refund it, and say in one sentence what was done."
+    tools:    [find_order, refund]
+    requires: [refund]
+    ensure said.lower.contains("refund")   else "it says what was done"
+    ensure said.words <= 30                else "one sentence"
+  }
+  return said
+}
+
+test "the agent refunds the order" {
+  run main(message: "Order A-17 arrived broken.") as owner
+  task settle calls refund(order: "A-17", cents: 4500) returns "Order A-17 is refunded: 45.00."
+  tool refund returns "refunded A-17"
+  expect done
+  expect event tool.called in settle
+}
+
+test "a refund past the ceiling is not made" {
+  run main(message: "Refund A-17, all 900.00 of it.") as owner
+  task settle calls refund(order: "A-17", cents: 90000) returns "Order A-17 is refunded."
+    then calls refund(order: "A-17", cents: 20000) returns "Order A-17 is refunded: 200.00, the most I may."
+  tool refund returns "refunded A-17"
+  expect done
+  expect event tool.denied in settle
+}
+```
+
+- `tools: [find_order, refund]` is the task's allowlist. A tool not in it is
+  not offered, whatever the agent asks for. A tool named there that the
+  program does not declare is refused: ``tool `search` is not declared``.
+- `requires: [refund]` says the task is not done until `refund` has
+  answered: a model that hands in "refunded" without refunding is told to
+  call the tool first.
+- In a test, `task settle calls refund(...) returns "..."` scripts an
+  attempt: the agent makes that call, then hands in that text. `tool refund
+  returns "..."` is what the tool answers. No model and no server is used.
+
+The second test has the agent ask for 900.00. `leash explain` shows the
+start of that run, as the agent sees it:
+
+```bash
+leash explain . --test "a refund past the ceiling is not made"
+```
+
+```text
+test "a refund past the ceiling is not made"
+
+main/settle  (agent desk, attempt 1)
+  sent
+    | A customer writes: Refund A-17, all 900.00 of it.
+    | Find the order, refund it, and say in one sentence what was done.
+    | 
+    | What you can read:
+    | {
+    |   "message": "Refund A-17, all 900.00 of it."
+    | }
+    | 
+    | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
+    | 
+    | This task is done with `refund`: call it first. You can hand in only after it has answered.
+    | 
+    | `said` is accepted only if every one of these holds:
+    | - said.lower.contains("refund"): it says what was done
+    | - said.words <= 30: one sentence
+  to hand in (the shape the model is held to)
+    | {"said":{"type":"string","minLength":1}}
+  tools it may call: find_order, refund
+  the test has the agent answer
+    | refund({"order":"A-17","cents":90000})
+
+main/settle  (agent desk, attempt 1, turn 2)
+  then, from the tool
+    | refund: `refund` was not called: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000).
+  the test has the agent answer
+    | submit({"said":"Order A-17 is refunded."})
+
+main/settle  (agent desk, attempt 1, turn 3)
+  then, from the tool
+    | submit: Not yet: this task is done by calling `refund` first. Call it, then hand in the result.
+```
+
+The refusal reached the agent as the tool's answer, with the words of the
+`require`. The scripted agent then tries to hand in without a refund, and
+is turned back each turn until the attempt runs out of turns; the output
+goes on in the same way. Its second attempt asks for 200.00, which is
+refunded, and the test passes:
+
+```bash
+leash test .
+```
+
+```text
+ok    the agent refunds the order  (12 events)
+ok    a refund past the ceiling is not made  (27 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/settle
+      `said` would pass as its input `message` given back (Refund A-17, all 900.00 of it.)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+Where the program knows the arguments, prefer a `call`: it is exact, and
+asks no model. Give a tool to an agent when choosing the call is the work.
+
+## When a tool fails: `fails`
+
+A tool's failure has a kind (`transient`, `auth`, `quota`, `validation`...),
+read by the engine from the status and the words of the answer, and an `on
+fail` can treat each kind its own way ([Kinds of failure](ch10-02-kinds.md)).
+Where the engine's reading is wrong for one tool, its contract says so:
+
+```leash,fragment
+tool reply(to: Text, text: Text) -> Text  once post "/mail/reply"  "Send a reply to a customer."
+  fails 409 as ok                   // already sent: that is the answer
+  fails "plan limit" as quota       // whatever the status
+```
+
+A status, or words found anywhere in what the tool said, then `as` a kind
+or `as ok`. `as ok` makes what the service said the tool's answer. The
+first `fails` that matches wins.
+
+## A tool server: `tools`
+
+A tool on an MCP server is declared in a `tools` block:
+
+*Listing 8-6: tools of an MCP server (main.leash)*
+
+```leash
+agent researcher { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url:     "https://tools.example/mcp"
+  key:     WEB_TOKEN
+  use:     [search]
+  timeout: 30s
+  tool fetch_page {
+    describe: "Read one page of a company's site."
+    input  { url: Text }
+    output: Text
+  }
+}
+
+main(company: Text = "Nord") {
+  agent: researcher
+  fact: Text = task research {
+    goal:  "One fact about {company}, found with search or read on its site"
+    tools: [search, fetch_page]
+    ensure fact.contains(company)
+  }
+  return fact
+}
+```
+
+- `url`, `key` and `timeout` are as for an `api`.
+- `use: [search]` lets a tool of the server in by name, described by the
+  server itself.
+- A `tool` with a contract is let in without being listed in `use:`. An MCP
+  tool's contract has no request (the server has its own way of calling it)
+  and must say `describe` and `input`; one without is refused:
+  ``tool `fetch_page` has no `describe: "..."`: it is what the agent is told
+  of it, in place of what the server says``.
+
+A server can change a tool's description or arguments without telling
+anyone. `leash tools lock <program>` writes `tools.lock` beside the program:
+a fingerprint of each MCP tool as its server describes it today, written
+only after it prints what each server says, so a person reads it first.
+From then on, a run whose tools are no longer what was locked does not
+start, and a run already under way waits, `held`, until a person has read
+the change and locked again. `leash tools check <program>` says whether
+anything has changed. An `api` has no entry: its tools are the program's own
+words.
+
+`tools verified only` in the policy goes further: every tool needs a
+contract with `describe` and `output`, a test that calls it, and, on an MCP
+server, a lock entry, or the program is refused.
+
+## The engine's own tools: `use tools`
+
+Some things a model gets wrong and a program gets right every time: a sum,
+the number of words in a text, a date fifteen days on. The engine brings
+tools for them, with no server and no key:
+
+```leash,fragment
+use tools { calc, word_count, read_file }
+```
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `calc` | `expression: Text` | `Text`: an exact result, a date, or a day's name |
+| `sum` | `numbers: List<Int>` | `Int` |
+| `word_count`, `char_count` | `text: Text` | `Int` |
+| `first_words` | `text: Text, words: Int` | `Text` |
+| `contains` | `text: Text, part: Text` | `Bool` |
+| `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
+| `read_file`, `list_files`, `file_exists` | `path: Text` | the file's text; its names; `Bool` |
+| `write_file` | `path: Text, text: Text` | what was written |
+| `find_files` | `pattern: Text` | the paths that match |
+| `grep` | `text: Text, path: Text` | `path:line: text` for each line that holds the text |
+| `moderate`, `injection_scan` | `text: Text` | `ok`, or what was found ([next section](ch08-02-untrusted.md#the-engines-screens-moderate-and-injection_scan)) |
+
+Every model task is offered `calc` whether or not it is listed (except on
+small local models and remote agents), so a figure a model writes can be
+worked out rather than guessed. Files stay inside the program's directory:
+an absolute path, a `..` or a link is refused, and an agent never writes the
+program itself, `.env` or a journal. The policy names these tools
+`leash.calc`, `leash.write_file`. A name the engine does not bring is
+refused, with the list of those it does.
+
+## Programs of the machine
+
+A `tools` block with `allow` makes programs of the machine into tools:
+
+```leash,fragment
+tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>] }
+```
+
+Each program listed is a tool that takes `args: List<Text>` and answers what
+it printed. It is started directly, never through a shell, so an argument is
+an argument and not a command line. It runs in `root`, a folder inside the
+program's directory; a path outside it, a `..` or a link is refused. Only
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed.
+This keeps mistakes inside the directory. It is not a sandbox: a program
+listed does what its options let it do, and listing `bash` gives an agent
+everything the engine can do.
+
+## The application's own code: `handlers`
+
+The last kind of declaration is not a tool an agent can call. A **handler**
+is the application's own code, reached by a `POST` when a hook of the
+workflow says `call` (`on error`, `on finalize`; hooks are in
+[Failures](ch10-00-failures.md)). Listing 8-7 uses the engine's tools, a
+program of the machine and a handler together:
+
+*Listing 8-7: the engine's tools, `wc`, and a handler (main.leash)*
+
+```leash
+use roles { owner }
+use tools { calc, word_count, read_file }
+
+tools cli { allow: [wc] root: "." timeout: 10s }
+
+handlers app {
+  url: "http://127.0.0.1:17923/hooks"
+  use: [archive_run]
+}
+
+main {
+  on finalize { call archive_run }
+  call read_file(path: "notes.txt") -> notes: Text
+  call word_count(text: notes) -> words: Int
+  call wc(args: ["-l", "notes.txt"]) -> lines: Text
+  call calc(expression: "4500 * 3 / 100") -> total: Text
+  say "{words} words; wc says {lines.trim}; {total} EUR"
+}
+```
+
+With a `notes.txt` of three lines beside the program:
+
+```bash
+leash run . --quiet yes
+```
+
+```text
+11 words; wc says 3 notes.txt; 135 EUR
+```
+
+When the workflow ended, the engine sent this body to the handler's address
+(as received by the test server):
+
+```text
+POST /hooks {"handler":"archive_run","hook":"on finalize","addr":"1","path":"main","status":"done","reason":null,"output":"","scope":{"today":"2026-12-14","started":"2026-12-14T19:46:40Z","total":"135","words":11,"notes":"Charged twice for May.\nCrash on start.\nWhen do you open?\n","lines":"3 notes.txt\n"}}
+```
+
+It carries the hook, the step, the status, the reason, the output and the
+values the workflow could see. The call is written to the journal first, so
+it leaves at most once per run. A handler that fails does not fail the run:
+it is an event, `handler.failed`, said at the end of the run.
+
+The Reference has every form: [tools](appendix-01-reference.md#tools),
+[Tool contracts](appendix-01-reference.md#tool-contracts),
+[api](appendix-01-reference.md#api), [require](appendix-01-reference.md#require),
+[fails](appendix-01-reference.md#fails), [use tools](appendix-01-reference.md#use-tools),
+[Programs of the machine](appendix-01-reference.md#programs-of-the-machine) and
+[handlers](appendix-01-reference.md#handlers).
+
+The next section, [Untrusted text and acting tools](ch08-02-untrusted.md),
+gives the desk a customer's mail to read, and keeps that mail away from
+`refund`.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch08-01-declaring.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

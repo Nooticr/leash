@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks - The Leash book</title>
+<meta name="description" content="A task is the step that asks an agent for a piece of work: a goal in words, a result of a declared type, and the conditions that result must meet.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch current"><div class="sb-row"><a href="ch06-01-tasks.html" aria-current="page"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 6 &middot; Tasks and <code>ensure</code></div><h1>Tasks</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch06-01-tasks.md">ch06-01-tasks.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#the-shortest-task">The shortest task</a></li><li class="l2"><a href="#a-task-written-out">A task written out</a></li><li class="l3"><a href="#a-task-must-say-what-done-means">A task must say what done means</a></li><li class="l2"><a href="#typed-results">Typed results</a></li><li class="l2"><a href="#task-settings">Task settings</a></li><li class="l2"><a href="#explore-and-pick-several-candidates-one-kept">explore and pick: several candidates, one kept</a></li></ol></details><p>A <strong>task</strong> is the step that asks an agent for a piece of work: a goal in words, a result of a declared type, and the conditions that result must meet. It is the only step in which a model writes anything, and it is a step like the others: it has an address in the plan, a line on the journal for each attempt, and an end the audit looks for. This section builds a small customer desk for a pottery shop: one task sorts each message, another writes the reply.</p>
+<h2 id="the-shortest-task"><a class="anchor" href="#the-shortest-task">The shortest task</a></h2>
+<figure class="listing"><figcaption>Listing 6-1: two tasks written as calls (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"delivery"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">main</span>(message: <span class="t-t">Text</span> = <span class="t-s">"My teapot arrived cracked. Can I have my money back?"</span>) {
+  <span class="t-k">let</span> kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> <span class="t-s">"Is this message about a refund, a delivery, or something else? {message}"</span>
+  <span class="t-k">let</span> reply = <span class="t-k">task</span> <span class="t-s">"A short, kind reply to this {kind} message: {message}"</span>
+  <span class="t-k">say</span> <span class="t-s">"sorted as {kind}"</span>
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refund request gets a reply"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">task</span> kind <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">task</span> reply <span class="t-k">returns</span> <span class="t-s">"We are sorry the teapot arrived cracked. We will refund you today."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result.contains(<span class="t-s">"refund"</span>)
+}</code></pre></div></figure>
+<p><code>task "&lt;goal&gt;"</code> asks the workflow's agent (here the only one) for the goal, with the values it names written in: <code>{message}</code> becomes the customer's text. The result is bound by the <code>let</code>, and the task is named after it: <code>kind</code> and <code>reply</code>. Its type is what the <code>let</code> says, <code>Kind</code>, or <code>Text</code> when it says nothing.</p>
+<p><code>Kind</code> is a <strong>choice type</strong>: one of three words and nothing else. The model is shown the three as the only shape it may hand in, and an answer that is none of them is refused as of the wrong type. That alone is a check, and often the best one: a model asked to choose among three words cannot ramble. Choice types are the subject of <a href="ch07-02-enums.html">Choices and <code>enum</code></a>.</p>
+<p>The <code>test</code> plays the workflow with no model: <code>task kind returns "refund"</code> is what the agent would hand in. Run it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test desk</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    a refund request gets a reply  (13 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/reply
+      nothing computed reads what `reply` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)</code></pre></div>
+<p>The test passed, and <code>leash test</code> then said something uncomfortable: <code>reply</code> is held to nothing. A short task is held to its type and to having something in it, and the engine refuses a result that only says the task back, but "I'm sorry, I can't help with that." would be taken, and so would a thousand words. A real run says the same at its end, for each text no check read. The short form is for starting; what makes a result trustworthy is written in braces.</p>
+<h2 id="a-task-written-out"><a class="anchor" href="#a-task-written-out">A task written out</a></h2>
+<figure class="listing"><figcaption>Listing 6-2: the same desk, with its tasks written out (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"delivery"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">main</span>(message: <span class="t-t">Text</span> = <span class="t-s">"My teapot arrived cracked. Can I have my money back?"</span>) {
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"A customer message was not answered"</span>  <span class="t-k">abort</span> }
+
+  <span class="t-k">task</span> sort -&gt; kind: <span class="t-t">Kind</span> {
+    <span class="t-k">goal</span>:      <span class="t-s">"Is this message about a refund, a delivery, or something else? {message}"</span>
+    unchecked: ok
+  }
+
+  reply: <span class="t-t">Text</span> = <span class="t-k">task</span> <span class="t-k">answer</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"A short, kind reply to this {kind} message: {message}"</span>
+    <span class="t-k">ensure</span> reply.words &gt;= <span class="t-n">8</span>             <span class="t-k">else</span> <span class="t-s">"two sentences, not a word"</span>
+    <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">60</span>            <span class="t-k">else</span> <span class="t-s">"at most sixty words"</span>
+    <span class="t-k">ensure</span> reply.lower != message.lower <span class="t-k">else</span> <span class="t-s">"a reply, not the message said back"</span>
+  }
+
+  <span class="t-k">say</span> <span class="t-s">"sorted as {kind}"</span>
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refund request gets a reply"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"We are sorry the teapot arrived cracked. We will refund you today."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result.contains(<span class="t-s">"refund"</span>)
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test desk</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    a refund request gets a reply  (14 events)
+1 test(s), 0 failed</code></pre></div>
+<p>No more warning. The two forms of a task written out are the same task:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">task</span> &lt;name&gt; -&gt; &lt;result&gt;: &lt;<span class="t-k">type</span>&gt; {
+  <span class="t-k">goal</span>: <span class="t-s">"&lt;what to do, with {values}&gt;"</span>
+  [&lt;setting&gt;: &lt;value&gt;]
+  <span class="t-k">ensure</span> &lt;condition&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;plain words&gt;"</span>]
+  ...
+  [<span class="t-k">on</span> <span class="t-k">fail</span> { ... }]
+}
+
+&lt;result&gt;: &lt;<span class="t-k">type</span>&gt; = <span class="t-k">task</span> &lt;name&gt; { ... }</code></pre></div>
+<ul>
+<li><code>&lt;name&gt;</code> names the task: in the plan, on the journal, in a test (<code>task answer returns ...</code>), in <code>leash explain</code>.</li>
+<li><code>&lt;result&gt;: &lt;type&gt;</code> names the result and says its type. The result is bound to <code>&lt;result&gt;</code> for the steps after the task, and the <code>ensure</code> lines read it by that name.</li>
+<li><code>goal:</code> is what the agent is asked, in words. <code>{name}</code> writes a value in. The goal may also be a value, <code>goal: brief(ticket)</code>.</li>
+<li><code>ensure</code> lines say when the result is ready. Each is a condition the engine checks, in order; <code>else</code> says it in plain words, for the model and for the person who reads why a run failed. They are the subject of the <a href="ch06-02-ensure.html">next section</a>.</li>
+<li><code>on fail</code> may be written on the task itself, and then comes before its agent's and its workflow's.</li>
+</ul>
+<p>The short form is a task written out with its name taken from the result: <code>let reply = task "..."</code> is <code>reply: Text = task reply { goal: "..." }</code>, and <code>return task "..."</code> is a task named <code>answer</code> (then <code>answer_2</code>) of the workflow's result type. A short task may still take braces after its goal, for settings and checks:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">let</span> reply = <span class="t-k">task</span> <span class="t-s">"A short reply to: {message}"</span> {
+  <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">60</span>   <span class="t-k">else</span> <span class="t-s">"at most sixty words"</span>
+}</code></pre></div>
+<h3 id="a-task-must-say-what-done-means"><a class="anchor" href="#a-task-must-say-what-done-means">A task must say what done means</a></h3>
+<p>A task written out with no <code>ensure</code> is refused, because nothing would say what "ready" means:</p>
+<figure class="listing"><figcaption>Listing 6-3: a task with no ensure</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">note</span>: <span class="t-t">Text</span> = <span class="t-k">task</span> thanks {
+    <span class="t-k">goal</span>: <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
+  }
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:4:21: task `thanks` has no `ensure`: nothing says what "ready" means</code></pre></div>
+<p>The one exception is <code>sort</code> in Listing 6-2. Its result is a choice and holds no text for a check to read, so <code>unchecked: ok</code> may stand in for an <code>ensure</code>: the task says, in the file, that its result is free. A check that has the model agree with what the program already knows only costs attempts. Where the program knows better, it says so in a step after the task. <code>unchecked: ok</code> is accepted only for results made of choices: <code>Bool</code>, a choice type, or a record or list of those. On a <code>Text</code> it is refused with the same message as Listing 6-3.</p>
+<h2 id="typed-results"><a class="anchor" href="#typed-results">Typed results</a></h2>
+<p>A task's result may be any type of the program: a number, a list, a record. The model is shown the shape and must hand in that shape; the compiler checks every use of it.</p>
+<figure class="listing"><figcaption>Listing 6-4: a field the result does not have</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">type</span> <span class="t-t">Order</span> { id: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span>(mail: <span class="t-t">Text</span> = <span class="t-s">"Order A-17, 36 euros"</span>) {
+  order: <span class="t-t">Order</span> = <span class="t-k">task</span> read {
+    <span class="t-k">goal</span>: <span class="t-s">"Read the order number and amount in cents from: {mail}"</span>
+    <span class="t-k">ensure</span> order.total &gt; <span class="t-n">0</span>
+  }
+  <span class="t-k">return</span> order.id
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:8:18: Order has no field `total` (it has: id, cents)</code></pre></div>
+<p>And a word that is none of a choice type's words is refused where it is written, before anything runs:</p>
+<figure class="listing"><figcaption>Listing 6-5: a misspelt choice</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"delivery"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">main</span>(m: <span class="t-t">Text</span> = <span class="t-s">"Refund please"</span>) {
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort { <span class="t-k">goal</span>: <span class="t-s">"Is this a refund, a delivery, or other? {m}"</span>  unchecked: ok }
+  <span class="t-k">return</span> <span class="t-k">if</span> kind == <span class="t-s">"refnud"</span> { <span class="t-s">"r"</span> } <span class="t-k">else</span> { <span class="t-s">"q"</span> }
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:3: "refnud" is not a Kind: it is one of "refund", "delivery", "other"</code></pre></div>
+<h2 id="task-settings"><a class="anchor" href="#task-settings">Task settings</a></h2>
+<p>Besides its goal and its checks, a task takes settings that say who does it, what it may read and touch, and what the engine does to its result. Here are most of them, in a desk that totals an order, writes a line, and saves it as a note in a CRM:</p>
+<figure class="listing"><figcaption>Listing 6-6: task settings (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">use</span> <span class="t-k">tools</span> { calc }
+
+<span class="t-k">agent</span> desk  { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+<span class="t-k">agent</span> clerk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">type</span> <span class="t-t">Order</span> { quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> }
+
+<span class="t-k">api</span> crm {
+  url: <span class="t-s">"https://crm.example/api"</span>
+  <span class="t-k">tool</span> add_note(id: <span class="t-t">Int</span>, body: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/contacts/{id}/notes"</span> <span class="t-s">"Add a note to a contact."</span>
+}
+
+<span class="t-k">main</span>(order: <span class="t-t">Order</span> = <span class="t-t">Order</span> { quantity: <span class="t-n">3</span>, unit_cents: <span class="t-n">1800</span> }, customer: <span class="t-t">Int</span> = <span class="t-n">7</span>) {
+  agents: [desk, clerk]
+  <span class="t-k">access</span> { <span class="t-k">decide</span>: [owner] }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"The order of customer {customer} was not handled"</span>  <span class="t-k">abort</span> }
+
+  <span class="t-k">task</span> compute -&gt; total: <span class="t-t">Int</span> {
+    label:  <span class="t-s">"Work out the total"</span>
+    <span class="t-k">by</span>:     clerk
+    <span class="t-k">goal</span>:   <span class="t-s">"The total in cents: {order.quantity} times {order.unit_cents}"</span>
+    <span class="t-k">tools</span>:  [calc]
+    <span class="t-k">answer</span>: [calc]
+    <span class="t-k">ensure</span> total == order.quantity * order.unit_cents
+  }
+
+  <span class="t-k">task</span> line -&gt; thanks: <span class="t-t">Text</span> {
+    system:  <span class="t-s">"Be brief."</span>
+    <span class="t-k">goal</span>:    <span class="t-s">"A thank-you line for an order of {order.quantity} mugs"</span>
+    <span class="t-k">tools</span>:   []
+    <span class="t-k">fix</span>:     thanks.trim
+    <span class="t-k">fix</span>:     thanks.first_words(<span class="t-n">12</span>)
+    <span class="t-k">example</span>: <span class="t-s">"Thank you for choosing our mugs"</span>
+    <span class="t-k">ensure</span> thanks.words &gt;= <span class="t-n">4</span>   <span class="t-k">else</span> <span class="t-s">"a line, not a word"</span>
+  }
+
+  <span class="t-k">task</span> save -&gt; receipt: <span class="t-t">Text</span> {
+    <span class="t-k">goal</span>:     <span class="t-s">"Save this line as a note on contact {customer} with add_note: {thanks}"</span>
+    <span class="t-k">tools</span>:    [add_note]
+    <span class="t-k">requires</span>: [add_note]
+    <span class="t-k">reads</span>:    [total]
+    <span class="t-k">autonomy</span>: <span class="t-k">ask</span>
+    empty:    ok
+    <span class="t-k">ensure</span> receipt.len &lt;= <span class="t-n">200</span>
+  }
+
+  <span class="t-k">return</span> <span class="t-s">"{total} {thanks} {receipt}"</span>
+}</code></pre></div></figure>
+<p><code>use tools { calc }</code> brings in the engine's calculator, and <code>api crm</code> declares a tool that is a plain HTTP request; tools are the subject of <a href="ch08-00-tools.html">Tools</a>. The settings, in the order they appear:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Setting</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>label: "..."</code></td>
+<td>The name shown to people. Fixed text.</td>
+</tr>
+<tr class="even">
+<td><code>by: &lt;agent&gt;</code></td>
+<td>The agent that does this task, instead of the workflow's first. <code>by: clerk("Sud")</code> gives it inputs.</td>
+</tr>
+<tr class="odd">
+<td><code>tools: [a, b]</code></td>
+<td>The tools the agent is offered for this task, and no others; <code>[]</code> for none. Without <code>tools:</code>, a task is offered <code>calc</code> alone.</td>
+</tr>
+<tr class="even">
+<td><code>answer: [calc]</code></td>
+<td>Tools whose answer may be the result: when <code>calc</code> answers a value that would pass the type and every <code>ensure</code>, it is handed in, as if the agent had. A small model that works a sum out and then loses its place is done all the same. The task's checks must then all be computed.</td>
+</tr>
+<tr class="odd">
+<td><code>system: "..."</code></td>
+<td>Added to the system prompt, after the agent's and the workflows'.</td>
+</tr>
+<tr class="even">
+<td><code>fix: &lt;expression&gt;</code></td>
+<td>Applied by the engine to the result before it is checked, in turn when there are several. A fix gives a value of the same type and calls no tool. It does what trimming, cutting and lowering can do; it does not make a wrong answer right.</td>
+</tr>
+<tr class="odd">
+<td><code>example: &lt;value&gt;</code></td>
+<td>One result of the right form, shown as a form and not as the answer. Small models follow one example better than a paragraph; give one that could not be the answer.</td>
+</tr>
+<tr class="even">
+<td><code>requires: [t]</code></td>
+<td>Tools the agent must have called, and been answered by, before it may hand in. The agent is not offered the hand-in until then.</td>
+</tr>
+<tr class="odd">
+<td><code>reads: [x]</code></td>
+<td>More values for the agent to read. By default it reads only what its goal, its system text and its checks name.</td>
+</tr>
+<tr class="even">
+<td><code>autonomy: ask</code></td>
+<td>A person is asked before this task runs; see <a href="ch09-03-autonomy.html">Autonomy rules</a>.</td>
+</tr>
+<tr class="odd">
+<td><code>empty: ok</code></td>
+<td>An empty text is a result. Otherwise a text with nothing in it is refused.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A few more settings connect a task to what outlives a run, and have their own sections: <code>knows:</code> (passages of a <a href="ch12-02-knowledge.html">knowledge</a> source), <code>remembers:</code> (what the task proposes to write to a <a href="ch12-01-memory.html">memory</a>), and <code>learns:</code> (what was refused before, from a <a href="ch06-04-learning.html">lessons</a> store). Two more are below: <code>unchecked: ok</code> and <code>explore</code> with <code>pick</code>. A goal may also place the list of its checks where it wants them, with <code>{checks}</code>. The full table is <a href="appendix-01-reference.html#task-settings">Task settings</a> in the reference.</p>
+<p>The compiler holds the settings to each other: a <code>requires</code> tool must be in <code>tools</code>, an <code>example</code> must be of the task's type, a <code>fix</code> must give the same type (a record's fix rebuilds the record: <code>fix: Answer { ...answer, reply: answer.reply.trim }</code>), and an <code>answer</code> task may not use <code>check</code> or <code>judge</code>.</p>
+<h2 id="explore-and-pick-several-candidates-one-kept"><a class="anchor" href="#explore-and-pick-several-candidates-one-kept"><code>explore</code> and <code>pick</code>: several candidates, one kept</a></h2>
+<p>Some work has no single right answer, and the first try of a model is rarely its best. <code>explore: N</code> has the task written N times side by side, each candidate told it is one of several and to take its own approach; then one more turn sees all the candidates and hands in the number of the one to keep, by the criterion <code>pick:</code> gives.</p>
+<figure class="listing"><figcaption>Listing 6-7: three openers, one kept (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>, item: <span class="t-t">Text</span> = <span class="t-s">"a teapot"</span>) {
+  <span class="t-k">task</span> opener -&gt; line: <span class="t-t">Text</span> {
+    <span class="t-k">goal</span>:    <span class="t-s">"The first line of a thank-you note to {name}, who bought {item}"</span>
+    <span class="t-k">explore</span>: <span class="t-n">3</span>
+    <span class="t-k">pick</span>:    <span class="t-s">"the warmest line that names what was bought"</span>
+    <span class="t-k">ensure</span> line.contains(name)   <span class="t-k">else</span> <span class="t-s">"the line names the customer"</span>
+    <span class="t-k">ensure</span> line.words &gt;= <span class="t-n">4</span>       <span class="t-k">else</span> <span class="t-s">"a line, not a name"</span>
+    <span class="t-k">ensure</span> line.words &lt;= <span class="t-n">15</span>      <span class="t-k">else</span> <span class="t-s">"at most fifteen words"</span>
+  }
+  <span class="t-k">say</span> <span class="t-s">"{line_candidates.len} candidates"</span>
+  <span class="t-k">return</span> line
+}
+
+<span class="t-k">test</span> <span class="t-s">"three openers, one kept"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">task</span> opener <span class="t-k">when</span> line_number == <span class="t-n">1</span> <span class="t-k">returns</span> <span class="t-s">"Thank you so much, Ana!"</span>
+  <span class="t-k">task</span> opener <span class="t-k">when</span> line_number == <span class="t-n">2</span> <span class="t-k">returns</span> <span class="t-s">"Ana, your teapot is on its way, and we are so glad."</span>
+  <span class="t-k">task</span> opener <span class="t-k">returns</span> <span class="t-s">"Dear Ana, thank you for choosing our teapot."</span>
+  <span class="t-k">task</span> opener_pick <span class="t-k">returns</span> <span class="t-n">3</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result.contains(<span class="t-s">"teapot"</span>)
+}</code></pre></div></figure>
+<p>Nothing new holds this up: it is a loop over the task, a task that picks, and the result bound to the task's name. The plan shows it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan e22b87681f0f
+1               main                       workflow  
+1.1[i]            opener                   task      tools=[] ensure x3
+1.2               opener_pick              task      tools=[] ensure x1
+1                 if true                    
+1                 else                       
+1.3               say                      say       </code></pre></div>
+<p>So every candidate is held to the task's own <code>ensure</code>s, with attempts of its own (a candidate that keeps failing fails the task), and the candidates are also a list, <code>line_candidates</code>. Each candidate is told its number, <code>line_number</code>, which is also how the test above answers each one differently. <code>explore</code> takes 2 to 8, needs <code>pick</code>, and cannot go with <code>requires</code> (each candidate would call the tool). It costs N tasks and one more turn. When the candidates should be picked by another, larger model, use <code>best of</code> instead; see <a href="ch06-04-learning.html">Best of N, lessons and learning</a>.</p>
+<p>Every task in this section ended with a few <code>ensure</code> lines. The <a href="ch06-02-ensure.html">next section</a> is about what those lines can say, and what happens when one does not hold.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch06-00-tasks.html" rel="prev"><small>Previous</small><b><span class="no">6.</span> Tasks and <code>ensure</code></b></a><a class="next" href="ch06-02-ensure.html" rel="next"><small>Next</small><b><span class="no">6.2.</span> <code>ensure</code>: what done means</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#the-shortest-task">The shortest task</a></li><li class="l2"><a href="#a-task-written-out">A task written out</a></li><li class="l3"><a href="#a-task-must-say-what-done-means">A task must say what done means</a></li><li class="l2"><a href="#typed-results">Typed results</a></li><li class="l2"><a href="#task-settings">Task settings</a></li><li class="l2"><a href="#explore-and-pick-several-candidates-one-kept">explore and pick: several candidates, one kept</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Tasks
+
+A **task** is the step that asks an agent for a piece of work: a goal in
+words, a result of a declared type, and the conditions that result must meet.
+It is the only step in which a model writes anything, and it is a step like
+the others: it has an address in the plan, a line on the journal for each
+attempt, and an end the audit looks for. This section builds a small customer
+desk for a pottery shop: one task sorts each message, another writes the
+reply.
+
+## The shortest task
+
+*Listing 6-1: two tasks written as calls (desk/main.leash)*
+
+```leash
+agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Kind = "refund" | "delivery" | "other"
+
+main(message: Text = "My teapot arrived cracked. Can I have my money back?") {
+  let kind: Kind = task "Is this message about a refund, a delivery, or something else? {message}"
+  let reply = task "A short, kind reply to this {kind} message: {message}"
+  say "sorted as {kind}"
+  return reply
+}
+
+test "a refund request gets a reply" {
+  run main()
+  task kind returns "refund"
+  task reply returns "We are sorry the teapot arrived cracked. We will refund you today."
+  expect done
+  expect result.contains("refund")
+}
+```
+
+`task "<goal>"` asks the workflow's agent (here the only one) for the goal,
+with the values it names written in: `{message}` becomes the customer's text.
+The result is bound by the `let`, and the task is named after it: `kind` and
+`reply`. Its type is what the `let` says, `Kind`, or `Text` when it says
+nothing.
+
+`Kind` is a **choice type**: one of three words and nothing else. The model is
+shown the three as the only shape it may hand in, and an answer that is none
+of them is refused as of the wrong type. That alone is a check, and often the
+best one: a model asked to choose among three words cannot ramble. Choice
+types are the subject of [Choices and `enum`](ch07-02-enums.md).
+
+The `test` plays the workflow with no model: `task kind returns "refund"` is
+what the agent would hand in. Run it:
+
+```bash
+leash test desk
+```
+
+```text
+ok    a refund request gets a reply  (13 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/reply
+      nothing computed reads what `reply` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+The test passed, and `leash test` then said something uncomfortable: `reply`
+is held to nothing. A short task is held to its type and to having something
+in it, and the engine refuses a result that only says the task back, but
+"I'm sorry, I can't help with that." would be taken, and so would a thousand
+words. A real run says the same at its end, for each text no check read. The
+short form is for starting; what makes a result trustworthy is written in
+braces.
+
+## A task written out
+
+*Listing 6-2: the same desk, with its tasks written out (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Kind = "refund" | "delivery" | "other"
+
+main(message: Text = "My teapot arrived cracked. Can I have my money back?") {
+  on fail { retry 2  notify owner "A customer message was not answered"  abort }
+
+  task sort -> kind: Kind {
+    goal:      "Is this message about a refund, a delivery, or something else? {message}"
+    unchecked: ok
+  }
+
+  reply: Text = task answer {
+    goal: "A short, kind reply to this {kind} message: {message}"
+    ensure reply.words >= 8             else "two sentences, not a word"
+    ensure reply.words <= 60            else "at most sixty words"
+    ensure reply.lower != message.lower else "a reply, not the message said back"
+  }
+
+  say "sorted as {kind}"
+  return reply
+}
+
+test "a refund request gets a reply" {
+  run main()
+  task sort returns "refund"
+  task answer returns "We are sorry the teapot arrived cracked. We will refund you today."
+  expect done
+  expect result.contains("refund")
+}
+```
+
+```bash
+leash test desk
+```
+
+```text
+ok    a refund request gets a reply  (14 events)
+1 test(s), 0 failed
+```
+
+No more warning. The two forms of a task written out are the same task:
+
+```leash,fragment
+task <name> -> <result>: <type> {
+  goal: "<what to do, with {values}>"
+  [<setting>: <value>]
+  ensure <condition> [else "<plain words>"]
+  ...
+  [on fail { ... }]
+}
+
+<result>: <type> = task <name> { ... }
+```
+
+- `<name>` names the task: in the plan, on the journal, in a test
+  (`task answer returns ...`), in `leash explain`.
+- `<result>: <type>` names the result and says its type. The result is bound
+  to `<result>` for the steps after the task, and the `ensure` lines read it by
+  that name.
+- `goal:` is what the agent is asked, in words. `{name}` writes a value in.
+  The goal may also be a value, `goal: brief(ticket)`.
+- `ensure` lines say when the result is ready. Each is a condition the engine
+  checks, in order; `else` says it in plain words, for the model and for the
+  person who reads why a run failed. They are the subject of the
+  [next section](ch06-02-ensure.md).
+- `on fail` may be written on the task itself, and then comes before its
+  agent's and its workflow's.
+
+The short form is a task written out with its name taken from the result:
+`let reply = task "..."` is `reply: Text = task reply { goal: "..." }`, and
+`return task "..."` is a task named `answer` (then `answer_2`) of the
+workflow's result type. A short task may still take braces after its goal,
+for settings and checks:
+
+```leash,fragment
+let reply = task "A short reply to: {message}" {
+  ensure reply.words <= 60   else "at most sixty words"
+}
+```
+
+### A task must say what done means
+
+A task written out with no `ensure` is refused, because nothing would say what
+"ready" means:
+
+*Listing 6-3: a task with no ensure*
+
+```leash,fails
+agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+main(name: Text = "Ana") {
+  note: Text = task thanks {
+    goal: "One friendly sentence thanking {name} for an order"
+  }
+  return note
+}
+```
+
+```text
+main.leash:4:21: task `thanks` has no `ensure`: nothing says what "ready" means
+```
+
+The one exception is `sort` in Listing 6-2. Its result is a choice and holds
+no text for a check to read, so `unchecked: ok` may stand in for an `ensure`:
+the task says, in the file, that its result is free. A check that has the
+model agree with what the program already knows only costs attempts. Where
+the program knows better, it says so in a step after the task. `unchecked:
+ok` is accepted only for results made of choices: `Bool`, a choice type, or a
+record or list of those. On a `Text` it is refused with the same message as
+Listing 6-3.
+
+## Typed results
+
+A task's result may be any type of the program: a number, a list, a record.
+The model is shown the shape and must hand in that shape; the compiler checks
+every use of it.
+
+*Listing 6-4: a field the result does not have*
+
+```leash,fails
+agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Order { id: Text, cents: Int }
+
+main(mail: Text = "Order A-17, 36 euros") {
+  order: Order = task read {
+    goal: "Read the order number and amount in cents from: {mail}"
+    ensure order.total > 0
+  }
+  return order.id
+}
+```
+
+```text
+main.leash:8:18: Order has no field `total` (it has: id, cents)
+```
+
+And a word that is none of a choice type's words is refused where it is
+written, before anything runs:
+
+*Listing 6-5: a misspelt choice*
+
+```leash,fails
+agent desk { provider: local  model: hub::text::qwen_1_5b }
+
+type Kind = "refund" | "delivery" | "other"
+
+main(m: Text = "Refund please") {
+  kind: Kind = task sort { goal: "Is this a refund, a delivery, or other? {m}"  unchecked: ok }
+  return if kind == "refnud" { "r" } else { "q" }
+}
+```
+
+```text
+main.leash:7:3: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
+```
+
+## Task settings
+
+Besides its goal and its checks, a task takes settings that say who does it,
+what it may read and touch, and what the engine does to its result. Here
+are most of them, in a desk that totals an order, writes a line, and saves
+it as a note in a CRM:
+
+*Listing 6-6: task settings (desk/main.leash)*
+
+```leash
+use roles { owner }
+use tools { calc }
+
+agent desk  { provider: local  model: hub::text::qwen_1_5b }
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { quantity: Int, unit_cents: Int }
+
+api crm {
+  url: "https://crm.example/api"
+  tool add_note(id: Int, body: Text) -> Text once post "/contacts/{id}/notes" "Add a note to a contact."
+}
+
+main(order: Order = Order { quantity: 3, unit_cents: 1800 }, customer: Int = 7) {
+  agents: [desk, clerk]
+  access { decide: [owner] }
+  on fail { retry 2  notify owner "The order of customer {customer} was not handled"  abort }
+
+  task compute -> total: Int {
+    label:  "Work out the total"
+    by:     clerk
+    goal:   "The total in cents: {order.quantity} times {order.unit_cents}"
+    tools:  [calc]
+    answer: [calc]
+    ensure total == order.quantity * order.unit_cents
+  }
+
+  task line -> thanks: Text {
+    system:  "Be brief."
+    goal:    "A thank-you line for an order of {order.quantity} mugs"
+    tools:   []
+    fix:     thanks.trim
+    fix:     thanks.first_words(12)
+    example: "Thank you for choosing our mugs"
+    ensure thanks.words >= 4   else "a line, not a word"
+  }
+
+  task save -> receipt: Text {
+    goal:     "Save this line as a note on contact {customer} with add_note: {thanks}"
+    tools:    [add_note]
+    requires: [add_note]
+    reads:    [total]
+    autonomy: ask
+    empty:    ok
+    ensure receipt.len <= 200
+  }
+
+  return "{total} {thanks} {receipt}"
+}
+```
+
+`use tools { calc }` brings in the engine's calculator, and `api crm` declares
+a tool that is a plain HTTP request; tools are the subject of
+[Tools](ch08-00-tools.md). The settings, in the order they appear:
+
+| Setting | What it does |
+|---|---|
+| `label: "..."` | The name shown to people. Fixed text. |
+| `by: <agent>` | The agent that does this task, instead of the workflow's first. `by: clerk("Sud")` gives it inputs. |
+| `tools: [a, b]` | The tools the agent is offered for this task, and no others; `[]` for none. Without `tools:`, a task is offered `calc` alone. |
+| `answer: [calc]` | Tools whose answer may be the result: when `calc` answers a value that would pass the type and every `ensure`, it is handed in, as if the agent had. A small model that works a sum out and then loses its place is done all the same. The task's checks must then all be computed. |
+| `system: "..."` | Added to the system prompt, after the agent's and the workflows'. |
+| `fix: <expression>` | Applied by the engine to the result before it is checked, in turn when there are several. A fix gives a value of the same type and calls no tool. It does what trimming, cutting and lowering can do; it does not make a wrong answer right. |
+| `example: <value>` | One result of the right form, shown as a form and not as the answer. Small models follow one example better than a paragraph; give one that could not be the answer. |
+| `requires: [t]` | Tools the agent must have called, and been answered by, before it may hand in. The agent is not offered the hand-in until then. |
+| `reads: [x]` | More values for the agent to read. By default it reads only what its goal, its system text and its checks name. |
+| `autonomy: ask` | A person is asked before this task runs; see [Autonomy rules](ch09-03-autonomy.md). |
+| `empty: ok` | An empty text is a result. Otherwise a text with nothing in it is refused. |
+
+A few more settings connect a task to what outlives a run, and have their
+own sections: `knows:` (passages of a [knowledge](ch12-02-knowledge.md)
+source), `remembers:` (what the task proposes to write to a
+[memory](ch12-01-memory.md)), and `learns:` (what was refused before, from a
+[lessons](ch06-04-learning.md) store). Two more are below: `unchecked: ok`
+and `explore` with `pick`. A goal may also place the list of its checks where
+it wants them, with `{checks}`. The full table is
+[Task settings](appendix-01-reference.md#task-settings) in the reference.
+
+The compiler holds the settings to each other: a `requires` tool must be in
+`tools`, an `example` must be of the task's type, a `fix` must give the same
+type (a record's fix rebuilds the record: `fix: Answer { ...answer, reply:
+answer.reply.trim }`), and an `answer` task may not use `check` or `judge`.
+
+## `explore` and `pick`: several candidates, one kept
+
+Some work has no single right answer, and the first try of a model is rarely
+its best. `explore: N` has the task written N times side by side, each
+candidate told it is one of several and to take its own approach; then one
+more turn sees all the candidates and hands in the number of the one to keep,
+by the criterion `pick:` gives.
+
+*Listing 6-7: three openers, one kept (desk/main.leash)*
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana", item: Text = "a teapot") {
+  task opener -> line: Text {
+    goal:    "The first line of a thank-you note to {name}, who bought {item}"
+    explore: 3
+    pick:    "the warmest line that names what was bought"
+    ensure line.contains(name)   else "the line names the customer"
+    ensure line.words >= 4       else "a line, not a name"
+    ensure line.words <= 15      else "at most fifteen words"
+  }
+  say "{line_candidates.len} candidates"
+  return line
+}
+
+test "three openers, one kept" {
+  run main()
+  task opener when line_number == 1 returns "Thank you so much, Ana!"
+  task opener when line_number == 2 returns "Ana, your teapot is on its way, and we are so glad."
+  task opener returns "Dear Ana, thank you for choosing our teapot."
+  task opener_pick returns 3
+  expect done
+  expect result.contains("teapot")
+}
+```
+
+Nothing new holds this up: it is a loop over the task, a task that picks, and
+the result bound to the task's name. The plan shows it:
+
+```text
+plan e22b87681f0f
+1               main                       workflow  
+1.1[i]            opener                   task      tools=[] ensure x3
+1.2               opener_pick              task      tools=[] ensure x1
+1                 if true                    
+1                 else                       
+1.3               say                      say       
+```
+
+So every candidate is held to the task's own `ensure`s, with attempts of its own (a candidate that keeps failing fails the task), and the candidates are
+also a list, `line_candidates`. Each candidate is told its number,
+`line_number`, which is also how the test above answers each one differently.
+`explore` takes 2 to 8, needs `pick`, and cannot go with `requires` (each
+candidate would call the tool). It costs N tasks and one more turn. When the
+candidates should be picked by another, larger model, use `best of` instead;
+see [Best of N, lessons and learning](ch06-04-learning.md).
+
+Every task in this section ended with a few `ensure` lines. The
+[next section](ch06-02-ensure.md) is about what those lines can say, and what
+happens when one does not hold.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch06-01-tasks.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

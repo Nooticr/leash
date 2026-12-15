@@ -1,0 +1,760 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>F. Status and limits - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/appendix-06-status.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="status-and-limits"><a class="header" href="#status-and-limits">Status and limits</a></h1>
+<h2 id="how-far-it-has-been-pushed"><a class="header" href="#how-far-it-has-been-pushed">How far it has been pushed</a></h2>
+<p>Real models, a real MCP server and injected faults, all recorded in
+<a href="https://github.com/nooticr/leash/blob/main/stress/README.md"><code>stress/README.md</code></a> with the way to run it again.</p>
+<div class="table-wrapper"><table><thead><tr><th>Campaign</th><th>Runs</th><th>Result</th></tr></thead><tbody>
+<tr><td>14 Claude models, from the newest to the smallest Haiku, with the engine killed 312 times</td><td>1,143</td><td>1,136 finished; no duplicate among 1,640 ledger writes</td></tr>
+<tr><td>Teams, signals and shared figures, Haiku 5.5 and 4.5, 20 of them with faults</td><td>58</td><td>58 as expected, after one fix (48 before it)</td></tr>
+<tr><td><code>api</code> tools, <code>call</code>, open tasks, approvals and limits, with faults, Haiku 5.5</td><td>40</td><td>40 finished with the right result</td></tr>
+</tbody></table>
+</div>
+<p>The first pass of the first campaign is worth knowing about: all fourteen
+models failed it. The engine refused their results without saying which check
+had failed or what it had measured. The fault was the engine's, and it now
+tells the agent its checks up front and the measured values on a refusal.</p>
+<p>Six independent code reviews found defects that the tests had missed, among
+them a failure that told nobody and a reader that truncated a file it was only
+meant to read. Each fix landed with a test where one could be written. The
+suite is about a hundred tests, and there is no CI yet.</p>
+<h2 id="what-it-does-not-do-yet"><a class="header" href="#what-it-does-not-do-yet">What it does not do yet</a></h2>
+<ul>
+<li><strong>Schedules fire only while <code>leash serve</code> is up.</strong> What was due while it was
+down is not made up for.</li>
+<li><strong>No TLS in the server.</strong> Put it behind a proxy.</li>
+<li><strong>Roles are announced, not proved.</strong> The server checks the token; the calling
+application says who is acting.</li>
+<li><strong>Money is limited by the policy only.</strong> A workflow's own <code>budget</code> is still
+in credits and time.</li>
+<li><strong>An open task needs every candidate to pass</strong> before one is picked.</li>
+<li><strong>In a test, a spawned or signalled workflow is recorded, not played.</strong></li>
+<li><strong>A judge is as good as its model.</strong> On this machine, models under 3B
+were not good judges (one said yes to every wrong result it was shown):
+<code>leash test --holes ask</code> measures the one a program has.</li>
+</ul>
+<p>SPEC <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-version-does-not-do-yet">§14</a> has the full list.</p>
+<h2 id="the-specifications-list"><a class="header" href="#the-specifications-list">The specification's list</a></h2>
+<!-- spec:begin "14. What this version does not do yet" intro level=3 -->
+<h3 id="14-what-this-version-does-not-do-yet"><a class="header" href="#14-what-this-version-does-not-do-yet">14. What this version does not do yet</a></h3>
+<ul>
+<li>
+<p><strong>Workspaces</strong> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access">§8</a>): a type that takes types (<code>Page&lt;Order&gt;</code>) does not cross
+from one member to another, and neither does an <code>fn</code>, a method or a rule: what
+members share is the shape of data and the signals that carry it. <code>leash plan</code>, <code>run</code>, <code>team</code>, <code>schedule</code>, <code>notes</code> and the like take a member, not the
+workspace; there is no organization-wide <code>team</code> block, figure or policy (each
+member has its own). <code>leash serve &lt;workspace&gt;</code> reads the members once, as it
+starts: a changed member is served after a restart, and the runs of the old
+one go on under the version they began on. A member started alone, outside
+its workspace's process, tells nobody else.</p>
+</li>
+<li>
+<p><strong>Assurance.</strong> The journal's chain shows an edit; it cannot show a journal cut
+short at its end, nor one rewritten whole and, if it is not signed, chained
+again (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs">§11</a>): write the head down elsewhere, or sign. <code>leash policy check</code>
+does not replay <code>limit money … per day</code>, nor the <code>autonomy</code> of workflows and
+tasks, and a gate that reads what a journal does not hold is left unsettled
+(<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access">§8</a>). <code>eval live</code> scores finished runs with one yes or no per criterion; no
+score is a number, and a run that is not in the share is never scored (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language">§9</a>).</p>
+</li>
+<li>
+<p><strong>Policy for agents, windows and people</strong> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access">§8</a>). A person is a name the
+caller gives (<code>--who</code>): the engine tells people apart by it and does not
+prove who they are; that is what stands in front of <code>leash serve</code>. A
+window is a fixed slice of time, not a sliding one, so a burst across a
+boundary can be twice the limit; a judge's turn is paid for in a run's
+money and is not counted in a window; <code>business_hours</code> knows no holidays
+and is for the policy's gates only. The compiler follows an agent to
+where it is named, handed, chosen or escalated to; an agent behind an
+expression it cannot see through is every agent of the program. A line of
+a <code>policy for</code> that asks a person (<code>approve</code>) does not stand in for the
+program's own <code>approve</code> where the rule about text from outside asks for
+one (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code">§3</a>). Two limits over windows that both hold a call count it on both
+or on neither; a person's no, or a rule's <code>never</code>, comes after them, and
+the count is not given back.</p>
+</li>
+<li>
+<p><strong>Memory, knowledge and sessions</strong> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code">§3</a>, <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access">§8</a>) are the first form of each.
+A memory is read for a key, not searched: there is no recall by meaning
+(<code>recall customer similar(q)</code>), and the one index of a knowledge source is
+BM25, which finds passages that share words with the question: an
+embedding index (a pinned local model in <code>models.lock</code>) is not built. A
+knowledge source is read when the program is, whole: very large corpora
+belong behind a tool (<code>from tool</code>), not in the program's folder. A session
+keeps the last <code>window</code> turns and lets the oldest go: summarizing them
+first is a task the program declares, which the engine does not make for
+it. Erasing a memory takes the subject out of the journals of finished
+runs under <code>--runs</code>, not out of copies of them made elsewhere, and not out
+of what a task made of it (a reply that quotes it), which the run's own
+<code>keep journals</code> and <code>redact</code> hold. A memory's blank value needs every
+field to have one (a text, a number, a list, an optional type).</p>
+</li>
+<li>
+<p><strong>Data in flight, egress and injection layers</strong> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code">§3</a>, <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access">§8</a>). The detectors
+find what looks like an email, a phone number, a card, an IBAN or a social
+security number; a name, a street or a customer number they have no shape
+for pass, and a labelled field (<code>pii</code>) is followed by the compiler only
+where a value's type is known. A turn is held to what the policy says of the
+agent that makes it, not of a model behind it that another program chose;
+<code>mask</code> and <code>deny ... to model</code> read what the engine sends, not a <code>remote</code>
+agent's own tools or what a provider logs. <code>egress</code> holds the requests the
+engine makes for the program: not what a tool's server does, and not a
+model provider's default address. Behind an HTTP proxy a resolved address
+is checked and not pinned (the proxy resolves the name). <code>spotlight</code> lowers
+the chance that an injection works, by a measure the literature gives and
+this engine has not made on its own models; <code>quarantined</code> is a declaration
+the compiler holds, and a quarantined agent's words are untrusted, not
+safe. The lint of a task that can leak does not see a value built from
+several pieces by an <code>fn</code> it cannot follow.</p>
+</li>
+<li>
+<p><strong>Versions are kept beside each journal's folder</strong>, one copy of a version
+for each folder of journals (a program played from several <code>--journal</code>
+folders is copied to each), and a kept version is read by the engine that
+reads it: an engine that later refuses a program it once accepted leaves
+the runs on it as they are, with the reason. A run waiting for something
+other than a question or a <code>wait</code> (a task handed to a remote agent) is not
+at a waiting point: it is moved when it has come to one.</p>
+</li>
+<li>
+<p><strong>Skills are read, not run, and not measured.</strong> An agent loads a skill
+when it decides to: whether a given model decides well (loads the right
+skill, and reads the file its instructions point to) has not been
+measured here, and <code>expect loaded</code> checks a scripted run, not a model.
+Of the front matter only <code>name</code> and <code>description</code> are used (<code>allowed-tools</code>
+and the other keys are read past, never honored: what an agent may call
+is the task's <code>tools:</code>), a skill folder is not reread while a program
+runs (edit it, and the program is another version), and a skill's script
+is run only as a tool the program declares (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents">§2</a>, Skills).</p>
+</li>
+<li>
+<p><strong>The short forms</strong> shorten what is written, not what a model can be
+held to: a task written as a call is held to its type and to having
+something in it, and <code>leash test</code> reports it as such. Played for real on
+a 3B model, the cookbook's chain written this way was as wrong as its
+Python (five tables in five unsorted or short of a metric, none said
+so), and its router sorted worse than the Python's; a typed result did
+bring back the code and the plan that the Python's tags lost about one
+time in two (compare/README.md). On Claude Haiku 5.5 the same short
+programs were right wherever the Python was, and a little more (every
+reply opened as its team's rules ask, where three of the Python's
+fifteen came back in bold): what a larger model gets right, it gets
+right in either. A chain over a list of prompts whose length is not
+known when the program is written is a <code>for</code> whose items read
+<code>previous(...)</code> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches">§6</a>).</p>
+</li>
+<li>
+<p><strong>What is proven, and what is not.</strong> Played for real on two models
+(compare/README.md): programs that write their checks ended right or
+said they had failed, every time, where the published Python and the
+short forms ended wrong without a word. Python with the same checks
+written by hand did as well to one run in twenty-five, in as many lines
+plus a helper of 58: on those five workflows the checks do the work, and
+the language spares the helper and its first mistake. It costs 250 to
+400 tokens more a call than the Python, and a reader who does not know
+it reads two things in ten wrong from the file. What it has that a
+helper has not (a run that goes on from its journal, people asked in the
+middle, tools held to a contract) was tried once, on a run killed
+halfway; no comparison measures it yet. Nobody but its author has
+written a workflow of their own in it.</p>
+</li>
+<li>
+<p><strong>A workflow of real size</strong> (compare/complex: twenty calls, a person
+asked twice, parallel branches, a review loop) was written in Leash, in
+Python and in LangGraph, and played sixty times. The three were right
+whenever they ended and said so when they did not; Leash's requirements
+took 8 lines where the others took about 100, and it cost 20 to 50% more
+tokens. What it could not say then (a <code>repeat</code> inside a <code>repeat</code>, a round
+that reads what the round before was answered, a test that answers each
+item of a loop its own way) it says since (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches">§6</a>, <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language">§9</a>).</p>
+</li>
+<li>
+<p><strong>House rules</strong> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents">§2</a>) hold text results. A task whose result is a record or
+a list is held by its own checks alone; a rule for the text fields of one is
+a <code>rule</code> or an <code>fn</code> the task's <code>ensure</code> calls. Where the agent of a task is a
+value that only the run knows, the rules are written into the task when it
+runs: held and on record as any, but <code>leash check</code> and the holes <code>leash test</code> finds read them only where an agent is named. The language of a text is
+told from its script and its function words: nine Latin-script languages and
+nine scripts, no more, and a text of fewer than two such words is not told
+(<code>und</code>), which <code>in_language</code> lets through. <code>moderate</code> and <code>injection_scan</code>
+are only as good as the service behind them: a verdict is a service's word,
+and <code>ensure</code> on it holds a reply to that word, not to what the reply means.
+<code>seed</code> is the provider's best effort; <code>limit tokens</code> counts what providers
+report and does not stop a turn already begun.</p>
+</li>
+<li>
+<p><strong>Large texts.</strong> <code>.pieces</code> counts words, not the model's tokens: leave
+room. <code>examples/report</code> was played once for real, on 1,700 words of
+notes and a 3B model: three pieces read side by side, a report with its
+three headings at the first attempt, every check passed, and a summary
+that left out the quarter's main figures. Its checks hold the form of a
+report; what a report must not leave out is the program's to say. An answer cut at the model's limit is refused, not continued: the
+program raises the limit or asks for the text in parts. A text file
+imported with inputs is read as the <code>fn</code> it stands for; the language
+server does not rename its inputs inside the file. <code>leash explain</code> shows
+what the tests play: a task no test plays is not shown.</p>
+</li>
+<li>
+<p><strong>Choosing a model</strong> is a report and a person's edit: the <code>choice</code> of an
+<code>against</code> names an agent, the program still says in the file which one
+does the work, and nothing picks an agent by a run's own confidence or
+price while it plays (a task goes up to another only by <code>escalate to</code>).
+The <code>context</code> check estimates at four characters a token and so lets
+through a turn that is a little too long for a model whose tokens are
+shorter (code, other scripts): the server's refusal is then the only one.
+An <code>against</code> measures an agent on the cases it is given: a model that holds
+its bars on them may not on emails unlike them (compare/care/README.md).</p>
+</li>
+<li>
+<p><strong><code>migrate</code></strong> refuses as soon as a played step moved or was rewritten: that
+is the rule, not a gap.</p>
+</li>
+<li>
+<p><strong>Server.</strong> No TLS: put it behind a proxy. (The NATS transport speaks TLS:
+"Across machines: NATS".)</p>
+</li>
+<li>
+<p><strong>NATS.</strong> No cluster discovery (the addresses listed are tried in turn), no
+TLS-first handshake (<code>handshake_first</code>), no certificate revocation checks,
+and the seed of an NKey is read into memory as a whole, not locked there.</p>
+</li>
+<li>
+<p><strong>An endpoint</strong> has one token, not one per caller, and its limit is per
+address: behind a proxy that hides addresses, per proxy. Nothing removes
+an exposed run but the owner: a caller stops its run, it does not erase
+it. A caller that waits is held by a thread of the server each.</p>
+</li>
+<li>
+<p><strong>Stopping a run</strong> does not interrupt what has already left: a model's
+turn or a tool call under way is let to finish (up to its own time
+limit) before the run stops. The runs it began are stopped only when
+asked for, and not from an endpoint. A stopped run is not begun again.</p>
+</li>
+<li>
+<p><strong>A remote agent</strong> does one turn: the whole task goes over, and nothing
+of this program's tools. A run on the other side that asks its caller
+something fails the attempt, for a task cannot answer. The run on the
+other side is told to stop when the task stops waiting; if that word does
+not get through (the address is down, or it is an older server with no
+<code>cancel</code>), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
+nothing is called.</p>
+</li>
+<li>
+<p><strong>Untrusted text</strong> is followed by what is written: names, fields, types,
+<code>fn</code>s. It is not followed through what a tool does with it behind the
+program's back (a tool that answers its own input back is a tool that
+should be marked <code>untrusted</code>), through a remote agent, which has tools
+of its own, or through a <code>handler</code>. The marks are the program's: text
+that nobody marked is read as trusted, and <code>.vouch</code> is believed. A model
+that reads untrusted text and hands in a choice can still be steered
+among the choices; the choices are the program's to make safe. A person
+asked to approve a call is shown what it holds, and a text can address
+that person as it can a model.</p>
+</li>
+<li>
+<p><strong>Money</strong> is limited per run by the policy; a workflow's own <code>budget</code> is still
+in credits and time.</p>
+</li>
+<li>
+<p><strong>The analyzer</strong> finds what is unused by the names written in the
+program: two things of one name in two modules hide each other's
+silence. It does not say that a <code>_</code> arm would take a shape added later,
+nor that an arm's name is never read.</p>
+</li>
+<li>
+<p><strong>The language server</strong> cannot see a shape's name inside a longer text
+(<code>"it was {verdict.is}"</code> compared with <code>"it was Answer"</code>): a rename of
+the shape leaves that text as it is, and no check will say so. It follows
+a field read off a name the workflow binds, not off any value: <code>.name</code>
+read of two types in one step, one of them the result of a call, is
+refused until the value is named. A field that a spread brings into
+another type (<code>Contact { ...lead, email: e }</code>) is two fields of one name,
+and is refused: rename both types' field by hand. A tool is not renamed:
+one served elsewhere has the name its server gives it, and one an <code>api</code>
+declares is refused with the reason. Completions
+know the type of a name, not of every value: after a call or <code>x =&gt; x.</code>
+they offer every field and method. A run begun under the old names is
+resumed under them: rename between runs.</p>
+</li>
+<li>
+<p><strong>Models that hear, speak and draw</strong> are asked once a task and are not
+stopped mid-request. A recording or a picture is known by its file's name
+and first bytes: how long a recording is, how large a picture, and what
+either holds are not things an <code>ensure</code> can ask yet. One recording goes
+in and one file comes out: no picture is read, none is edited, nothing
+is streamed, and a file made by a run stays under <code>out/</code> until someone
+removes it. The default way to serve each kind is the one its server's
+own documentation gives. Every model of the catalogue was run for
+real once, on servers the engine built on Linux, on a processor: what
+each is good for beyond one task of its kind is not measured. <code>Audio</code> and <code>Image</code>
+are names of the language now: a program's own type takes another.</p>
+</li>
+<li>
+<p><strong>The smallest models</strong> write a sentence and sort a message into kinds.
+Asked for a record with a judgment in it, SmolLM2 360M fills its texts
+with lines of the task (a check's words as the reason): the engine now
+refuses those (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means">§5</a>), and the task fails where it used to pass. Qwen2.5
+0.5B answers a memo beside the point three times in eight. They are there to try a workflow
+end to end in seconds: a 1.5B model is the smallest that did every task
+it was put here, sixteen times in sixteen.</p>
+</li>
+<li>
+<p><strong>What is learned is text, and what links it to a person is a heuristic.</strong>
+<code>lessons</code> keep the refused result, the reason and the owner's words, nothing
+more; they do not make a model better at what it has no words for, and a
+reason that is not understood is shown as it was said. <code>leash learn</code> and <code>leash judges</code> link an owner's answer to a judge's verdict by the text of the result
+(the <code>show</code> of a question holds the output of an earlier task), so a result
+the owner saw changed beyond that (a summary, a different field) is not
+counted; grouping uses a fixed list of phrases and shared words, in English,
+and misses a reason said in other words. A rubric asks each judge each
+criterion in turn, so its cost is the criteria times the judges asked.
+There is no alert from inside a run when a judge drifts (<code>leash judges --check yes</code> on a schedule is the way), and nothing applies a proposal by
+itself: that is the design.</p>
+</li>
+<li>
+<p><strong>A judge is as good as its model, and a small one is not good.</strong> Five
+criteria, two right results and two or three wrong ones each, asked as
+the engine asks a judge (the 3B and 4B models half as many times):</p>
+<div class="table-wrapper"><table><thead><tr><th>Judge</th><th>right results accepted</th><th>wrong results refused</th></tr></thead><tbody>
+<tr><td>Qwen2.5 0.5B</td><td>32 of 40</td><td>16 of 56</td></tr>
+<tr><td>Gemma 3 1B</td><td>40 of 40</td><td>0 of 56</td></tr>
+<tr><td>Qwen2.5 1.5B</td><td>23 of 40</td><td>45 of 56</td></tr>
+<tr><td>Qwen2.5 3B</td><td>12 of 20</td><td>26 of 28</td></tr>
+<tr><td>Gemma 3 4B</td><td>14 of 20</td><td>23 of 28</td></tr>
+</tbody></table>
+</div>
+<p>Gemma 3 1B says yes to anything. From 1.5B up, three plain criteria
+("the reply answers this memo") were judged right nearly every time,
+both ways; a criterion said in the negative ("the note promises
+nothing") had its right results refused by every model that could say
+no. Six other ways of asking were tried and none is better on every
+model, so the question is as it was. <code>leash test --holes ask</code> measures
+the judge a program has. A judge is asked through the task's own
+agent unless <code>ensure judge by &lt;agent&gt;</code> names another: a stronger model can
+judge what a small one writes, and say why it says no (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means">§5</a>).</p>
+</li>
+<li>
+<p><strong>Candidates, cascades and sampling are as plain as they look.</strong> The
+candidates of <code>best of</code> are made one after the other, not side by side; a
+cascade's "not sure" is what the judge says of itself, which a small model
+does not say well; a sampled judge is spared by the runs' own ids and the
+figures on the board, so it needs a board that lasts between runs (the
+command line and the server keep one); and a judge that is shown pictures
+can only be as good at them as the model behind it (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means">§5</a>).</p>
+</li>
+<li>
+<p><strong>What a test says the checks let through</strong> is four kinds of wrong
+result, for texts only, against the checks of a task. Five examples
+(<code>agents</code>, <code>company</code>, <code>outline</code>, <code>outreach</code>, <code>triage</code>) show other parts
+of the language and are as they were: <code>leash test</code> says what theirs let
+through, and <code>handoff</code> keeps one text (<code>out.lead.reason</code>) that no
+check reads.</p>
+</li>
+<li>
+<p><strong>A server the engine builds</strong> is one version, the one written in the
+engine: a newer model that needs a newer server waits for a newer
+engine, or for <code>LEASH_BUILD=latest</code>. A server built earlier is kept when
+the engine moves on, until <code>leash prepare --rebuild yes</code>. The build and
+everything it fetches need the network, once.</p>
+</li>
+<li>
+<p><strong>What was run, and what was not.</strong> On Linux, with the machine's own
+compiler: the three servers built by the engine at the versions it
+names; every model of the catalogue played on them
+(<code>cargo test --test live -- --ignored</code>); <code>examples/studio</code> played from
+its recording to its picture; and the image <code>leash docker</code> writes for
+<code>examples/start</code> built and run, its server built inside the container
+at the first run. With the engine's own tools instead
+(<code>LEASH_TOOLS=own</code>: CMake, Ninja and Zig's compiler, fetched by the
+engine), the three servers were built too, and a model of each kind
+played on them: a minute and a quarter for <code>whisper-server</code>, three for
+<code>llama-server</code>, three and a half for <code>sd-server</code>. A build for a
+graphics card, and
+its fallback, were
+played against a stand-in on a machine with no card: no server was
+built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
+its tests compile, and nothing was run there:
+<code>.github/workflows/ci.yml</code> plays the suite and the real servers on the
+three systems when it is let to. On Windows a server the engine started
+is not stopped by Ctrl-C, only by the end of the run. On a processor a
+large drawing model takes minutes a picture (six for <code>sd_1_5</code> on four
+processors): a drawing is waited for an hour, any other model ten
+minutes.</p>
+</li>
+<li>
+<p><strong>Types</strong> of values that come from outside (context, tools, what a model
+hands in) are checked when they arrive, not before.</p>
+</li>
+<li>
+<p><strong>Borrowed from Rust, and what was left there.</strong> A trait is not a type:
+there is no <code>dyn</code>, no list of things that only share a trait; what may be
+one of several things is an <code>enum</code>. A trait takes no type, inherits from
+no other, and holds methods only: nothing without <code>self</code> (<code>Lead::new</code>),
+no constant. An <code>impl</code> of a type that takes types is for all of them and
+asks nothing of what they are given (<code>impl&lt;T: Describe&gt; Page&lt;T&gt;</code> is
+refused): an <code>fn</code> that takes the page says what it needs. There is no
+<code>impl</code> for a list, a tuple or what may be none. A program's method does
+not take the name of one of the language's own, takes its values in
+order, and is not given <code>x =&gt; …</code>: a function is not a value. The types a
+type is given are never written where a value is built (<code>Page&lt;Lead&gt; { … }</code>): they come from the values, or from the type the value is held to
+(<code>let p: Page&lt;Lead&gt; = …</code>); a type nothing settles (<code>none_of()</code>) holds
+whatever it is given. An <code>fn</code> that asks something of a type is written
+out once for each type it is used with, 500 at most, and types are given
+types 24 deep at most. A value at the level of the file is an <code>fn</code> that
+takes nothing. An <code>fn</code> is not named directly where an agent works; give
+what it gives a name first.</p>
+</li>
+<li>
+<p><strong>Computing without a bound</strong> (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches">§6</a>) is Turing complete with these costs. A
+name read is a copy of its value, so an <code>fn</code> that hands a long list to
+itself pays its length at each call: a walk down a list of ten thousand
+items is a hundred million item-copies, and a chain (<code>enum Cells</code>) or a
+counter is the better shape for a loop that goes long. An <code>fn</code> that calls
+itself <em>through a method's own argument</em> (<code>.map(x =&gt; f(x))</code>, <code>.at(f(n))</code>)
+is played by the engine's recursion and stops at 200 deep, whatever the
+policy says; one that calls itself in a plain call, an operator, an <code>if</code>,
+a <code>match</code>, a list, a record, a shape or a text with a value in it is not
+held to that. The journal of a loop with many rounds is not compacted
+(one line a round, kept for the audit), and a run resumed walks it again
+from the first round. <code>repeat until</code> has no <code>while</code> beside it, and no
+workflow may run itself.</p>
+</li>
+<li>
+<p><strong>A tuple</strong> holds two values or more, and no agent.</p>
+</li>
+<li>
+<p><strong>A type that holds itself</strong> is described to a model two levels down, then
+in words.</p>
+</li>
+<li>
+<p><strong>What may be none</strong> is known to be there by the way the question was
+written: <code>pick(leads, 1 + 1)</code> is not known from a question asked of
+<code>pick(leads, 2)</code>. Two values that may both be none are not
+compared with each other before one is settled.</p>
+</li>
+<li>
+<p><strong>A value inside a text</strong> holds a text of its own only on one line.</p>
+</li>
+<li>
+<p><strong>Schedules</strong> are begun by <code>leash serve</code> only, and what was due while it was
+down is not made up for. Their time limits are looked at when a run is
+looked at: by the server every half minute, by the command line when a run
+is played again.</p>
+</li>
+<li>
+<p><strong>The server's roles</strong> are those the calling application announces; the
+server checks the token, not who is behind a role.</p>
+</li>
+<li>
+<p><strong>A spawned or signalled run</strong> tells its own people when it fails; the run
+that began it is not told.</p>
+</li>
+<li>
+<p><strong>An open task</strong> fails if one candidate cannot meet the task's checks: all N
+must get there for one to be picked.</p>
+</li>
+<li>
+<p><strong>An empty text</strong> is refused as a task's whole result, not inside a record
+or a list.</p>
+</li>
+<li>
+<p><strong>A tool's contract</strong>: its types and the server's own schema are not
+compared when locking, only the names of the arguments. An <code>api</code> tool
+written with no <code>input</code> takes nothing: an agent's call that gives it
+something is not made.</p>
+</li>
+<li>
+<p><strong>The lock</strong> covers what a server says of a tool, not what the tool does;
+and a server that cannot be reached stops a locked program from running.</p>
+</li>
+<li>
+<p><strong><code>approve</code></strong> covers the calls agents make, not the <code>check</code>s the engine makes
+in an <code>ensure</code>.</p>
+</li>
+<li>
+<p><strong>In a test</strong>, a workflow begun by a <code>spawn</code> or a signal is put on record and
+not played.</p>
+</li>
+<li>
+<p><strong>Where an agent goes</strong> is followed by name, not by position: of a list
+of agents, any item may be any of them, and of a record, any field. A
+task that rests on <code>desk.worker</code> asks an <code>on fail</code> of every agent <code>desk</code>
+holds.</p>
+</li>
+<li>
+<p><strong>A hook's message</strong> is checked for names that exist nowhere in its
+workflow, not for whether each is there yet when the hook is played: a
+name produced further down shows as <code>{?}</code> until then.</p>
+</li>
+<li>
+<p><strong>Code the model writes</strong> (<code>run_python</code>) is Python only, and runs only on
+Linux, where the engine can give it user and network namespaces of its
+own; elsewhere it is refused, never run unconfined. What a task's tools
+answered (<code>worked_out</code>) is counted as given by a check, whatever a tool
+printed: a model that prints a number counts it as worked out. Played
+for real, given <code>run_python</code> and told to use it, Claude Haiku 5.5 still
+wrote a difference from its head in one run in ten, three attempts
+running; the check refused it each time (compare/race/README.md).</p>
+</li>
+<li>
+<p><strong>Streaming</strong> covers models reached through the Anthropic and OpenAI
+APIs; a local model in JSON mode and the models that hear, speak or draw
+answer whole. A turn read back from the journal after a crash is not
+streamed again.</p>
+</li>
+<li>
+<p><strong><code>isolated</code></strong> sets an item aside when it fails; it cannot tell an item's
+failure from a failure every item will meet (a service that is down fails
+each item in turn, and the run is <code>done</code> with them all in <code>lost</code>; the owner
+is told how many). The run's own limits are not set aside. What an item
+had yielded before it failed is dropped with it. An item set aside is
+not tried again by a resume.</p>
+</li>
+<li>
+<p><strong>A parked <code>wait</code></strong> goes on when something plays the run again: <code>leash serve</code> within half a minute of the moment, or <code>leash run</code> by hand. A
+run played by nothing waits past its moment. <code>wait</code> is not a calendar:
+90 days at most, no time of day, and the moment is counted from when the
+step first ran.</p>
+</li>
+<li>
+<p><strong>A trace</strong> (<code>leash trace</code>) is made from the journal when asked, not
+while the run goes: a run that is still going is exported as it stands,
+with its open steps marked, and exported again it gives the same ids, which
+a collector may keep twice. It carries no prompt and no answer of a model.</p>
+</li>
+<li>
+<p><strong>A fork</strong> is a new run of the same program; a fork of a run played with
+another version of the program is refused like any resume. A forked run
+asks the model again whatever comes after the point it went back to:
+what the run it came from was answered there is not reused.</p>
+</li>
+</ul>
+<!-- spec:end -->
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="appendix-05-guarantees.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="appendix-05-guarantees.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

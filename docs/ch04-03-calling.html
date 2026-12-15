@@ -1,0 +1,568 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Calling workflows - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch04-03-calling.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="calling-workflows"><a class="header" href="#calling-workflows">Calling workflows</a></h1>
+<p>One workflow is enough for a small job. As a program grows, parts of it
+repeat (a total computed in three places), parts of it are worth naming (the
+invoice text), and parts of it need not wait for each other (the shipping rate
+and the thank-you note). This section shows the five ways a workflow uses
+another piece of work: <code>run</code>, a workflow written inside another, <code>start … await</code>, <code>spawn</code>, and a task declared once at the top of a file.</p>
+<p>All five keep the property of the <a href="ch04-02-the-plan.html">last section</a>: what is
+called is a step of the plan, with an address, on the journal, and in the
+audit.</p>
+<h2 id="run-play-a-workflow-and-wait-for-it"><a class="header" href="#run-play-a-workflow-and-wait-for-it"><code>run</code>: play a workflow and wait for it</a></h2>
+<p>Split the order desk in three: a workflow that totals, one that prices
+shipping, and <code>main</code>, which uses both.</p>
+<p><em>Listing 4-13: main runs two other workflows (desk/main.leash)</em></p>
+<pre><code class="language-leash">type Line { item: Text, cents: Int }
+
+workflow total(lines: List&lt;Line&gt;, discount: Int = 0) -&gt; Int {
+  let sum = lines.map(l =&gt; l.cents).sum
+  ensure sum &gt;= discount   else "the discount is larger than the order"
+  return sum - discount
+}
+
+workflow shipping(cents: Int, free_from: Int = 5000) -&gt; Int {
+  return if cents &gt;= free_from { 0 } else { 490 }
+}
+
+main(lines: List&lt;Line&gt;, discount: Int = 0) {
+  run total(lines, discount: discount) -&gt; sum
+  run shipping(sum) -&gt; postage
+  run shipping(cents: sum, free_from: 10000) -&gt; postage_later
+  say "{sum} cents, shipping {postage} (from next month: {postage_later})"
+  return "{sum + postage}"
+}
+</code></pre>
+<p>The form is:</p>
+<pre><code class="language-leash fragment">run &lt;workflow&gt;(&lt;value&gt;, &lt;input&gt;: &lt;value&gt;, ...) -&gt; &lt;name&gt;
+</code></pre>
+<ul>
+<li><code>&lt;workflow&gt;</code> is a workflow of the program. In a program of several files it
+may be a path, <code>workflows::billing::total</code>; see
+<a href="ch13-01-files.html">Files and modules</a>.</li>
+<li>The values are given <strong>in the order of its inputs</strong> (<code>shipping(sum)</code>), <strong>by
+name</strong> (<code>shipping(cents: sum, free_from: 10000)</code>), or the first ones in order
+and the rest by name (<code>total(lines, discount: discount)</code>). An input passed
+over keeps its default; one with no default must be given, and the compiler
+says which is missing.</li>
+<li><code>-&gt; &lt;name&gt;</code> names the result for the steps after it. Its type is the called
+workflow's result type.</li>
+</ul>
+<p>The called workflow reads only what it is given: it cannot see <code>main</code>'s
+names. And it is checked as it would be if started alone: a role that may not
+run <code>total</code> may not run it through <code>main</code> either.</p>
+<pre><code class="language-bash">leash run desk --view lines lines=@order.json discount=500
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 2cc978ef8f24…
+#2    1             main             workflow.started    
+#3    1.1           total            workflow.started    
+#4    1.1           total            ensure.passed       sum &gt;= discount
+#5    1.1           total            workflow.done       
+#6    1.2           shipping         workflow.started    
+#7    1.2           shipping         workflow.done       
+#8    1.3           shipping         workflow.started    
+#9    1.3           shipping         workflow.done       
+#10   1.4           say              said                5500 cents, shipping 0 (from next month: 490)
+#11   1             main             workflow.done       
+#12   1             main             run.done            5500
+-- done
+"5500"
+</code></pre>
+<p>Each <code>run</code> is a step of <code>main</code> (<code>1.1</code>, <code>1.2</code>, <code>1.3</code>), and the called
+workflow's events are written under it. When a called workflow fails, the
+step fails, and so does the workflow that ran it unless its <code>on fail</code> says
+otherwise. With a discount of 9000 cents:</p>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 2cc978ef8f24…
+#2    1             main             workflow.started    
+#3    1.1           total            workflow.started    
+#4    1.1           total            ensure.failed       sum &gt;= discount
+#5    1.1           total            workflow.failed     ensure failed: sum &gt;= discount: the discount is larger than the order
+#6    1             main             workflow.failed     ensure failed: sum &gt;= discount: the discount is larger than the order
+#7    1             main             run.failed          ensure failed: sum &gt;= discount: the discount is larger than the order
+-- failed: ensure failed: sum &gt;= discount: the discount is larger than the order
+</code></pre>
+<h2 id="a-workflow-inside-another"><a class="header" href="#a-workflow-inside-another">A workflow inside another</a></h2>
+<p>Sometimes a part of a workflow is worth a name, its own checks or its own
+settings, but is used in one place only. Write it where it is used:</p>
+<p><em>Listing 4-14: a nested workflow (desk/main.leash)</em></p>
+<pre><code class="language-leash">type Line { item: Text, cents: Int }
+
+main(lines: List&lt;Line&gt;, discount: Int = 0) {
+  let sum = lines.map(l =&gt; l.cents).sum
+
+  workflow invoice(rows: List&lt;Line&gt; = lines, cut: Int = discount) -&gt; text: Text {
+    let due = sum - cut
+    ensure due &gt;= 0   else "the discount is larger than the order"
+    let body = rows.map(l =&gt; "{l.item}: {l.cents}").join("\n")
+    let text = "{body}\ndiscount: {cut}\ndue: {due}"
+  }
+
+  say "invoice ready, {text.lines.len} line(s)"
+  return text
+}
+</code></pre>
+<p>The form differs from a workflow at the top of a file in two places:</p>
+<pre><code class="language-leash fragment">workflow &lt;name&gt;(&lt;input&gt;: &lt;type&gt; = &lt;value&gt;, ...) -&gt; &lt;output&gt;: &lt;type&gt; {
+  ...
+}
+</code></pre>
+<ul>
+<li><strong>Every input says its value.</strong> Nobody calls a nested workflow: it is
+played where it stands. So each input is given there, from what the parent
+can read (<code>rows: List&lt;Line&gt; = lines</code>). The body may also read the parent's
+names directly, as <code>sum</code> does here.</li>
+<li><strong>The result has a name.</strong> <code>-&gt; text: Text</code> says the workflow's result is
+bound to <code>text</code> for the steps after it. Inside, the workflow gives that name
+a value (<code>let text = ...</code>), and the parent reads it once the workflow is
+done.</li>
+</ul>
+<p>The names inside are the nested workflow's own. <code>main</code> cannot read <code>due</code> or
+<code>body</code>; trying to is refused: <code> `due` is read before anything produces it (did you mean `sum`?)</code>. A nested workflow may also
+carry settings and hooks of its own, an <code>agent:</code>, an <code>on fail</code>, an <code>after workflow { notify ... }</code>, and may narrow its parent's <code>access</code> and
+<code>autonomy</code>, never widen them. Moved to the top of the file, it is a workflow
+that a <code>run</code> gives the same inputs.</p>
+<pre><code class="language-text">#1    1             main             run.started         main  plan d9b470d98b0a…
+#2    1             main             workflow.started    
+#3    1.1           invoice          workflow.started    
+#4    1.1           invoice          ensure.passed       due &gt;= 0
+#5    1.1           invoice          workflow.done       
+#6    1.2           say              said                invoice ready, 4 line(s)
+#7    1             main             workflow.done       
+#8    1             main             run.done            mug: 1800
+teapot: 4200
+discount: 500
+due: 5500
+-- done
+"mug: 1800\nteapot: 4200\ndiscount: 500\ndue: 5500"
+</code></pre>
+<h2 id="start-and-await-two-things-at-once"><a class="header" href="#start-and-await-two-things-at-once"><code>start</code> and <code>await</code>: two things at once</a></h2>
+<p><code>run</code> waits for the workflow it plays. When the next steps do not need its
+result yet, <code>start</code> begins it and lets them go on; <code>await</code> waits for it where
+its result is needed.</p>
+<pre><code class="language-leash fragment">start &lt;workflow&gt;(&lt;values&gt;) -&gt; &lt;job&gt;
+&lt;steps that go on at the same time&gt;
+await &lt;job&gt; -&gt; &lt;name&gt;
+</code></pre>
+<p><code>&lt;job&gt;</code> is a handle, not a result: the only thing you can do with it is
+<code>await</code> it. The result is bound to <code>&lt;name&gt;</code> at the <code>await</code>, and cannot be read
+before.</p>
+<p><em>Listing 4-15: start, await and spawn (desk/main.leash)</em></p>
+<pre><code class="language-leash">type Line { item: Text, cents: Int }
+
+workflow total(lines: List&lt;Line&gt;) -&gt; Int {
+  return lines.map(l =&gt; l.cents).sum
+}
+
+workflow shipping(lines: List&lt;Line&gt;, free_from: Int = 5000) -&gt; Int {
+  let sum = lines.map(l =&gt; l.cents).sum
+  return if sum &gt;= free_from { 0 } else { 490 }
+}
+
+workflow archive(note: Text) -&gt; Text {
+  say "archived: {note}"
+  return note
+}
+
+main(lines: List&lt;Line&gt;) {
+  start shipping(lines) -&gt; postage
+  run total(lines) -&gt; sum
+  say "{lines.len} line(s), {sum} cents before shipping"
+  await postage -&gt; ship
+  spawn archive("order of {sum} cents") -&gt; child
+  return "{sum + ship} cents to pay ({child})"
+}
+</code></pre>
+<p>The plan shows the pair as one block, played side by side:</p>
+<pre><code class="language-text">plan 787c268c0401
+1               main                       workflow  
+1                 start, until its await     
+1.1                 shipping               workflow (run)  
+1.2                 total                  workflow (run)  
+1.3                 say                    say       
+1.4               archive                  spawn     a run of its own, not waited for
+</code></pre>
+<p>A <code>start … await</code> is a <code>parallel</code> of the started workflow and of the steps
+between the two (see <a href="ch03-05-control-flow.html">Control flow</a>). Being one block
+of the plan, it is recorded, resumed and audited like any other step.</p>
+<p>The compiler holds you to the <code>await</code>. A <code>start</code> with no <code>await</code> in the same
+block is refused, so nothing begun is left behind:</p>
+<p><em>Listing 4-16: a start that is never awaited</em></p>
+<pre><code class="language-leash fails">workflow enrich(company: Text) -&gt; Text {
+  return "{company}: 40 people"
+}
+
+main(company: Text = "Nord") {
+  start enrich(company) -&gt; job
+  return "begun"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:6:3: `start enrich(...) -&gt; job` is never awaited before the block hands something out: write `await job -&gt; name` first
+</code></pre>
+<p>With several jobs, what is started last is awaited first.</p>
+<h2 id="spawn-a-run-of-its-own"><a class="header" href="#spawn-a-run-of-its-own"><code>spawn</code>: a run of its own</a></h2>
+<p>Listing 4-15 ends with <code>spawn archive(...) -&gt; child</code>. A spawned workflow is
+not part of this run at all. It is a <strong>separate run</strong>, with its own id, its
+own journal and its own audit, started as the same role, and this run does
+not wait for it. <code>child</code> is the new run's id, a <code>Text</code>.</p>
+<pre><code class="language-bash">leash run desk --view lines --journal order-run.jsonl lines=@order.json
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 787c268c0401…
+#2    1             main             workflow.started    
+#3    1.1           shipping         workflow.started    
+#4    1.2           total            workflow.started    
+#5    1.2           total            workflow.done       
+#6    1.3           say              said                2 line(s), 6000 cents before shipping
+#7    1.1           shipping         workflow.done       
+#8    1.4           archive          run.spawned         archive begun on its own as 1a27627dc52-33ae-0-1_4
+#9    1             main             workflow.done       
+#10   1             main             run.done            6000 cents to pay (1a27627dc52-33ae-0-1_4)
+-- done
+"6000 cents to pay (1a27627dc52-33ae-0-1_4)"
+</code></pre>
+<p><code>leash run</code> began the child in a process of its own, with a journal beside
+this one, <code>1a27627dc52-33ae-0-1_4.jsonl</code>, and its log beside that:</p>
+<pre><code class="language-text">#1    1             archive          run.started         archive  plan 787c268c0401…
+#2    1             archive          workflow.started    
+#3    1.1           say              said                archived: order of 6000 cents
+#4    1             archive          workflow.done       
+#5    1             archive          run.done            order of 6000 cents
+-- done
+"order of 6000 cents"
+</code></pre>
+<p>Under <code>leash serve</code> the child is a run of the same server. The child's id is
+the same each time that step of that run is played, so a run resumed from its
+journal begins no second child. Use <code>spawn</code> for work whose result this run
+does not need: archiving, a follow-up, a report to someone else. Stopping a
+run does not stop what it spawned unless asked (<code>leash cancel ... --spawned yes</code>).</p>
+<p>A workflow cannot spawn itself, or run itself, directly or through others.
+The compiler refuses it, since the plan would never end:</p>
+<p><em>Listing 4-17: a workflow that runs itself</em></p>
+<pre><code class="language-leash fails">workflow again(n: Int) -&gt; Text {
+  run again(n) -&gt; r
+  return r
+}
+
+main {
+  run again(1) -&gt; r
+  return r
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
+</code></pre>
+<p>A loop is the way to repeat work; see <a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h2 id="a-task-at-the-top-of-a-file"><a class="header" href="#a-task-at-the-top-of-a-file">A task at the top of a file</a></h2>
+<p>The last kind of reusable work is a single task. A <strong>task</strong> is the step that
+asks a model for a result; it is the subject of
+<a href="ch06-00-tasks.html">Tasks and <code>ensure</code></a>. A task you use in several workflows
+can be declared once, at the top of a file, and played with <code>run</code> as a
+workflow is.</p>
+<p><em>Listing 4-18: a task declared once, run from main (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+type Line { item: Text, cents: Int }
+
+task thanks(name: Text, items: Int) -&gt; note: Text {
+  goal: "One friendly sentence thanking {name} for an order of {items} item(s)"
+  ensure note.contains(name)   else "the sentence names the customer"
+  ensure note.words &gt;= 5       else "a sentence, not a name"
+  ensure note.words &lt;= 25      else "at most twenty-five words"
+}
+
+workflow total(lines: List&lt;Line&gt;) -&gt; Int {
+  return lines.map(l =&gt; l.cents).sum
+}
+
+main(name: Text, lines: List&lt;Line&gt;) {
+  agent: writer
+  on fail { retry 1  notify owner "No thank-you note for {name}"  abort }
+  start total(lines) -&gt; job
+  run thanks(name, lines.len) -&gt; note
+  await job -&gt; sum
+  return "{note}\nTotal: {sum} cents"
+}
+
+test "the note and the total" {
+  run main(name: "Ana", lines: [Line { item: "mug", cents: 1800 }])
+  task thanks returns "Thank you, Ana, for your order of one mug!"
+  expect done
+  expect result.contains("1800 cents")
+}
+</code></pre>
+<pre><code class="language-leash fragment">task &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;result&gt;: &lt;type&gt; {
+  goal: "..."
+  ensure ...
+}
+</code></pre>
+<p>A task at the top of a file takes inputs as a workflow does, and names its
+result (<code>-&gt; note: Text</code>), which <code>run thanks(...) -&gt; note</code> binds in the
+workflow that plays it. The task borrows two things from that workflow:</p>
+<ul>
+<li><strong>its agent</strong>: the <code>agent:</code> of the workflow that runs it, unless the task
+says <code>by:</code>;</li>
+<li><strong>its failure policy</strong>: its own <code>on fail</code> if it has one, else its agent's,
+else that of the workflow that runs it.</li>
+</ul>
+<p>Left unsaid, both have the defaults they have everywhere else. Take
+<code>agent:</code> and <code>on fail</code> out of <code>main</code> and the program still compiles:
+<code>writer</code> is its only agent, so it does the task, and with no <code>on fail</code>
+anywhere the engine's own holds (the task is tried three times, then the run
+fails and whoever started it is told). In a program with more than one
+agent, the compiler checks where the task is run that someone does it:</p>
+<pre><code class="language-text">main.leash:20:3: `run thanks`: the task has no agent: add `by: name` to it, or `agent: name` here
+</code></pre>
+<p>The program ends with a <strong>test</strong>, which plays <code>main</code> with no model: the
+line <code>task thanks returns "..."</code> is what the model would have handed in.
+Tests are the subject of <a href="ch14-01-tests.html">Tests</a>; here they let you run the
+listing with no key:</p>
+<pre><code class="language-bash">leash test desk
+</code></pre>
+<pre><code class="language-text">ok    the note and the total  (14 events)
+1 test(s), 0 failed
+</code></pre>
+<p>Listing 4-18 also puts this section's pieces together: <code>total</code> runs while the
+model writes the note, and <code>main</code> awaits it only when it needs the sum.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>A workflow is the part of a program you decide: typed inputs, a typed result,
+and steps in the order written. The compiler makes it a plan before anything
+runs, and the run writes a journal as it walks that plan, so that a run can
+wait, resume, be audited and finish on its own version. Workflows call each
+other with <code>run</code>, nest where a part is used once, go side by side with <code>start … await</code>, and begin separate runs with <code>spawn</code>; a task declared at the top of
+a file is played the same way. So far every step has been computed; the
+<a href="ch05-00-agents.html">next chapter</a> brings in the agents that do the work a
+program cannot compute.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch04-02-the-plan.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch05-00-agents.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch04-02-the-plan.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch05-00-agents.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,563 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Knowledge - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch12-02-knowledge.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="knowledge"><a class="header" href="#knowledge">Knowledge</a></h1>
+<p>A support desk must answer from the shop's policies, not from what a model
+thinks a shop's policy usually is. And it must be able to say which policy
+it answered from, so that a check, and later a person, can verify it. A
+<code>knowledge</code> source is text the program holds, found by the engine before the
+task's model is asked, and given to the task as numbered passages. The model
+cites them by id, and an <code>ensure</code> checks that every cited id was among those
+given.</p>
+<p>This section gives the desk of <a href="ch12-01-memory.html">the previous section</a> the
+shop's policies.</p>
+<h2 id="the-files"><a class="header" href="#the-files">The files</a></h2>
+<p>The policies are plain Markdown files in the program's folder:</p>
+<pre><code class="language-text">main.leash
+kb/policies/returns.md
+kb/policies/shipping.md
+</code></pre>
+<p><code>kb/policies/returns.md</code> holds:</p>
+<pre><code class="language-text"># Returns
+
+You may return an item within 30 days of delivery, unused and in its box.
+Return shipping is free for orders over 50 euros; below that, the customer
+pays it.
+
+## Refunds
+
+A refund goes back to the card the customer paid with, within 5 business
+days of our receiving the parcel. We never refund to a different card, an
+account or in cash.
+
+## Damaged items
+
+An item that arrived damaged is replaced or refunded at once, with no need to
+send it back. Ask for a photo of the damage first.
+</code></pre>
+<p>and <code>shipping.md</code> the shipping times and what happens to a lost parcel.</p>
+<h2 id="a-source-and-a-task-that-knows-it"><a class="header" href="#a-source-and-a-task-that-knows-it">A source, and a task that knows it</a></h2>
+<p><em>Listing 12-7: answering from the policies (main.leash, with its <code>kb</code> folder)</em></p>
+<pre><code class="language-leash fragment">use roles { owner }
+
+agent care {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+knowledge policies {
+  from:  "kb/policies/*.md"
+  index: bm25
+}
+
+type Answer { text: Text, sources: List&lt;Text&gt; }
+
+workflow ask(question: Text) -&gt; Text {
+  agent: care
+  on fail { ask owner "Answer this question yourself" { retry | provide | abort } }
+  task answer -&gt; a: Answer {
+    goal:  "Answer from the policies: {question}"
+    knows: [policies top 3 about question]
+    ensure a.sources.len &gt;= 1                        else "cite at least one passage"
+    ensure a.sources.all(s =&gt; policies.contains(s))  else "cite only the passages you were given"
+    ensure a.text.words &gt;= 3
+  }
+  return a.text
+}
+
+test "an answer cites what it was given" {
+  run ask(question: "When is my refund paid back to my card?") as owner
+  task answer returns Answer { text: "Within 5 business days of our receiving the parcel.", sources: ["returns.md#refunds"] }
+  expect done
+  expect event knowledge.retrieved in answer
+}
+
+test "a passage it was not given is refused" {
+  run ask(question: "When is my refund paid back to my card?") as owner
+  task answer returns Answer { text: "Within 90 days.", sources: ["returns.md#ninety"] }
+  answer answer with abort
+  expect failed
+  expect event ensure.failed in answer
+}
+</code></pre>
+<p>This listing is a whole program, but it reads files beside it, so it is
+shown as a fragment here; it passes <code>leash check</code> in its folder.</p>
+<p>The declaration has this form:</p>
+<pre><code class="language-leash fragment">knowledge &lt;name&gt; {
+  from:  "&lt;path or glob, from this file's folder&gt;"
+  index: bm25
+  lock
+}
+knowledge &lt;name&gt; { from tool &lt;set&gt;.&lt;tool&gt; }
+</code></pre>
+<ul>
+<li><code>from: "kb/policies/*.md"</code> is a path or a glob (<code>*</code>, <code>?</code>, <code>**</code>), read from
+the folder of the file that declares the source. A file outside the
+program's folder is refused.</li>
+<li><code>index: bm25</code> is the index. It is the one there is (below).</li>
+<li><code>lock</code>, optional, pins each file by its hash (below).</li>
+</ul>
+<p>And the task says what it knows:</p>
+<pre><code class="language-leash fragment">knows: [&lt;source&gt; top &lt;N&gt; [about &lt;words&gt;]]
+</code></pre>
+<p><code>knows: [policies top 3 about question]</code> asks the engine to find the three
+passages that best answer the words of <code>question</code>, before the model is
+asked, and put them in front of the agent. With no <code>about</code>, the words are
+the task's goal.</p>
+<p>In the task's goal, <code>ensure</code>s and <code>reads</code>, <code>policies</code> is then a
+<code>List&lt;Text&gt;</code>: the ids of the passages found. That is what makes the second
+<code>ensure</code> possible: <code>a.sources.all(s =&gt; policies.contains(s))</code> says that every
+source the answer cites was among the passages given. A model cannot cite a
+policy it was not shown, and an answer that invents one is refused, as the
+second test shows.</p>
+<h2 id="passages-and-their-ids"><a class="header" href="#passages-and-their-ids">Passages and their ids</a></h2>
+<p>The engine cuts each file at its Markdown headings (a long part also at blank
+lines, past about two hundred words). Each passage has an id: the file's
+name, then <code>#</code>, then the heading's slug. <code>returns.md</code> gives three:
+<code>returns.md#returns</code>, <code>returns.md#refunds</code> and <code>returns.md#damaged-items</code>.
+The id is what a model cites, what a check reads, and what a person looks up.</p>
+<p><code>leash knowledge</code> shows what a source holds, and what it would find:</p>
+<pre><code class="language-bash">$ leash knowledge . check
+policies: 2 file(s), 5 passage(s)
+$ leash knowledge . search policies "when is my refund paid back to my card"
+</code></pre>
+<pre><code class="language-text">returns.md#refunds                5.732  ## Refunds
+
+A refund goes back to the card the customer paid with, within 5 busi…
+returns.md#damaged-items          0.897  ## Damaged items
+
+An item that arrived damaged is replaced or refunded at once, …
+shipping.md#lost-parcels          0.875  ## Lost parcels
+
+A parcel that has not arrived 10 working days after it left is …
+</code></pre>
+<h2 id="found-by-bm25"><a class="header" href="#found-by-bm25">Found by BM25</a></h2>
+<p>The passages are ranked by BM25: a passage scores higher when it shares more
+of the question's words, and rarer words count for more. The words are taken
+in lower case, plurals taken off, the words every text has left out, and a
+heading counts twice. It is written in plain Rust inside the engine, with no
+service to call and no model: <strong>the same words and the same files give the
+same passages in the same order</strong>, on every machine. A passage that shares
+no word with the question is not an answer, so fewer than <code>top</code> may be found.</p>
+<p>That is a deliberate choice. An embedding index would find passages that say
+the same thing in other words, but it needs a model to build and to query,
+and its answers move when that model changes. BM25 can be explained, played
+again and audited. The compiler says so if you ask for another index.</p>
+<p>Ranking by words has a cost you should know: a question phrased unlike the
+policy finds the wrong passage. Asked "how long does a refund take", the
+same source ranks the shipping times first, because they share "takes";
+"when is my refund paid back to my card" finds the refund passage. <code>leash knowledge search</code> is the way to try the questions your customers ask.</p>
+<h2 id="on-the-journal"><a class="header" href="#on-the-journal">On the journal</a></h2>
+<p>The search is made once, as the task begins, and goes on the journal as
+<code>knowledge.retrieved</code>. Here is a real run, with the owner answering in the
+model's place:</p>
+<pre><code class="language-bash">$ leash run . ask question="When is my refund paid back to my card?" --journal runs/q1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             ask              run.started         ask by owner  plan caa6b226a3f2…
+#2    1             ask              workflow.started    
+#3    1.1           answer           knowledge.retrieved policies: 3 passage(s) for "When is my refund paid back to my card?"
+#4    1.1           answer           task.started        attempt 1  agent care
+#5    1.1           answer           task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Fail
+#6    1.1           answer           ask.waiting         owner: Answer this question yourself  [retry | provide | abort]
+-- waiting for a human
+   1.1  owner: Answer this question yourself  [retry | provide | abort]
+</code></pre>
+<pre><code class="language-bash">$ leash answer runs/q1.jsonl 1.1 provide --as owner --value '{"text":"Within 5 business days of our receiving the parcel.","sources":["returns.md#refunds"]}' --program .
+recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
+$ leash run . ask --journal runs/q1.jsonl
+</code></pre>
+<pre><code class="language-text">-- resuming: 7 event(s) already in the journal
+#8    1.1           answer           ensure.passed       a.sources.len &gt;= 1
+#9    1.1           answer           ensure.passed       a.sources.all(s =&gt; policies.contains(s))
+#10   1.1           answer           ensure.passed       a.text.words &gt;= 3
+#11   1.1           answer           task.done           by owner  {"text":"Within 5 business days of our receiving the parcel.…
+#12   1             ask              workflow.done       
+#13   1             ask              run.done            Within 5 business days of our receiving the parcel.
+-- done
+"Within 5 business days of our receiving the parcel."
+</code></pre>
+<p>The <code>knowledge.retrieved</code> line holds the source, the words asked, <code>top</code>, and
+for each passage its id, the hash of its text, its score and the text itself.
+Its data, from <code>runs/q1.jsonl</code> (cut short):</p>
+<pre><code class="language-text">{"source": "policies", "index": "bm25", "query": "When is my refund paid back to my card?", "top": 3, "untrusted": false, "chunks": [{"id": "returns.md#refunds", "sha": "b4019b6833c4cafdb24ccf448388e5587a41fe4c7b6f567286c2c6e5e40d8dda", "score": 5.732, "text": "## Refunds\n\nA refund goes back to the card the customer paid with, within 5 business\ndays of our receiving the parcel. We never refund to a different card, an\naccount or in cash."}, …
+</code></pre>
+<p>So what a run was given is what its journal says, whatever happens to the
+files later. A run that is resumed or played again finds the passages there
+and does not search again.</p>
+<h2 id="the-files-are-the-program-knowledgelock"><a class="header" href="#the-files-are-the-program-knowledgelock">The files are the program: <code>knowledge.lock</code></a></h2>
+<p>A changed refund policy changes what the desk answers. Leash treats the files
+of a source as part of the program: every file is read as the program is
+read, the plan's fingerprint covers each file's path and hash, a kept version
+of the program copies them, and a run goes on with the files it began with.</p>
+<p><code>lock</code> goes one step further: a person says "these files, exactly". Add it to
+the source:</p>
+<pre><code class="language-leash fragment">knowledge policies {
+  from:  "kb/policies/*.md"
+  index: bm25
+  lock
+}
+</code></pre>
+<p>With no lock file yet, the program is not loaded:</p>
+<pre><code class="language-bash">$ leash check .
+knowledge `policies` says `lock`, and there is no knowledge.lock: `leash knowledge &lt;program&gt; lock` writes it
+1 error(s): nothing was run
+$ leash knowledge . lock
+policies: 2 file(s) locked
+written to /…/knowledge.lock
+$ cat knowledge.lock
+# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge &lt;program&gt; lock` writes it.
+policies	kb/policies/returns.md	92072548e50430a866df1febd88a54a63f2685aaf755fe214d6ab91fc0ef4ff0
+policies	kb/policies/shipping.md	1246e1ef234bd2215ffd210727e092ea47f756ef490e85b959870a446af31fb6
+$ leash check .
+ok: 1 workflow(s), 1 agent(s), 2 test(s) in 1 file(s)
+$ leash knowledge . check
+policies: 2 file(s), 5 passage(s), locked
+</code></pre>
+<p>(<code>leash knowledge lock .</code>, in the order <code>leash models lock</code> and <code>leash tools lock</code> are written, does the same.)</p>
+<p><code>knowledge.lock</code> is committed with the program. Someone edits a policy
+without locking it again:</p>
+<pre><code class="language-bash">$ echo "Ask for a photo of the damage first, always." &gt;&gt; kb/policies/returns.md
+$ leash check .
+knowledge `policies`: `kb/policies/returns.md` is not the file knowledge.lock pinned (its hash changed)
+if the change is meant, `leash knowledge &lt;program&gt; lock` pins the files as they are now
+2 error(s): nothing was run
+</code></pre>
+<p>A file changed, added or taken away stops the program from loading, and says
+which. Running <code>leash knowledge . lock</code> again is the person's yes to what is
+now in the files, and the change shows in review like any change to the
+code.</p>
+<h2 id="knowledge-from-a-tool"><a class="header" href="#knowledge-from-a-tool">Knowledge from a tool</a></h2>
+<p>Some knowledge lives in a service: a help centre, a wiki. A source can be
+asked of a tool:</p>
+<p><em>Listing 12-8: knowledge asked of a tool (main.leash)</em></p>
+<pre><code class="language-leash">agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+api crm {
+  url: "https://crm.example/api"
+  tool search_articles(query: Text, limit: Int) -&gt; Text get "/articles" "Search the help articles."
+}
+
+knowledge articles { from tool crm.search_articles }
+
+type Answer { text: Text, sources: List&lt;Text&gt; }
+
+workflow ask(question: Text) -&gt; Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task answer -&gt; a: Answer {
+    goal:  "Answer from the help articles: {question}"
+    knows: [articles top 3 about question]
+    ensure a.sources.len &gt;= 1                         else "cite a source"
+    ensure a.sources.all(s =&gt; articles.contains(s))   else "cite only the articles you were given"
+    ensure a.text.words &gt;= 3
+  }
+  return a.text
+}
+
+test "an answer cites what it was given" {
+  run ask(question: "How long does a refund take?") as owner
+  tool search_articles returns "[{\"id\": \"a-1\", \"text\": \"Refunds take five business days.\"}]"
+  task answer returns Answer { text: "Five business days.", sources: ["a-1"] }
+  expect done
+  expect event knowledge.retrieved in answer
+}
+</code></pre>
+<p>The engine calls the tool before the model, with <code>query</code> (the words asked)
+and, if the tool takes one, <code>limit</code> (the <code>top</code>). The tool takes <code>query: Text</code>, only reads, and has a contract. The call goes through the policy's
+gates and limits like any call, and is on the journal as one. What it
+answers is read as passages: a list of texts, of records with <code>id</code> and
+<code>text</code> (or <code>title</code> and <code>body</code>), or plain text, a passage a paragraph.</p>
+<p>There is one difference that matters. Files in the program's folder are the
+program's own text. What a service answers is <strong>untrusted</strong>: someone outside
+wrote it. So a task given such passages is a task that reads untrusted text,
+and may not be offered a tool that acts:</p>
+<p><em>Listing 12-9: knowledge from a tool, and a tool that acts (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+api crm {
+  url: "https://crm.example/api"
+  tool search_articles(query: Text, limit: Int) -&gt; Text get "/articles" "Search the help articles."
+  tool tag_article(query: Text) -&gt; Text once post "/tags" "Tag an article."
+}
+type Answer { text: Text, sources: List&lt;Text&gt; }
+knowledge articles { from tool crm.search_articles }
+workflow ask(question: Text) -&gt; Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task answer -&gt; a: Answer {
+    goal:  "Answer from the help articles: {question}"
+    knows: [articles top 3 about question]
+    tools: [tag_article]
+    ensure a.sources.all(s =&gt; articles.contains(s))
+  }
+  return a.text
+}
+</code></pre>
+<pre><code class="language-text">main.leash:13:8: task `answer` reads untrusted text (knowledge `articles`, which comes from the tool `crm.search_articles`) and is offered `crm.tag_article`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call crm.tag_article by &lt;role&gt;` in the `policy`)
+</code></pre>
+<p>And the tool of a source must only read:</p>
+<p><em>Listing 12-10: a source asked of a tool that acts (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+api crm {
+  url: "https://crm.example/api"
+  tool search_articles(query: Text, limit: Int) -&gt; Text get "/articles" "Search the help articles."
+  tool tag_article(query: Text) -&gt; Text once post "/tags" "Tag an article."
+}
+type Answer { text: Text, sources: List&lt;Text&gt; }
+knowledge articles { from tool crm.tag_article }
+main(x: Text = "a") { return x }
+</code></pre>
+<pre><code class="language-text">main.leash:9:11: knowledge `articles`: `crm.tag_article` acts: a tool the engine calls before a model is asked only reads (`get`, or `reads` on a `post`)
+</code></pre>
+<p>A task that names a source the program does not have is refused too
+(<code>knows: [policies]</code>: no knowledge source of that name).</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<ul>
+<li>A <code>knowledge</code> source is text the program holds: files of its folder, or a
+tool that reads.</li>
+<li><code>knows: [source top N about words]</code> finds passages by BM25 before the model
+is asked; the same words and files always give the same passages.</li>
+<li>Passages have ids (<code>returns.md#refunds</code>); an <code>ensure</code> over the source's
+name checks that every citation was among those given.</li>
+<li>The files are part of the program; <code>lock</code> and <code>knowledge.lock</code> pin them by
+hash.</li>
+<li>What a tool answers is untrusted.</li>
+</ul>
+<p>The last section, <a href="ch12-03-notes.html">Notes and carried work</a>, covers what a
+workflow keeps for itself between its own runs.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch12-01-memory.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch12-03-notes.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch12-01-memory.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch12-03-notes.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

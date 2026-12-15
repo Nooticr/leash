@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optional values - The Leash book</title>
+<meta name="description" content="A value that may not be there has a type written with a ?">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="../book/foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="optional.html" aria-current="page"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Standard library</div><h1>Optional values</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/std/optional.md">std/optional.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#where-optional-values-come-from">Where optional values come from</a></li><li class="l2"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#a-fallback--and-or">A fallback: ?? and or</a></li><li class="l3"><a href="#a--b">a ?? b</a></li><li class="l3"><a href="#orself-other-t---t">or(self, other: T) -&gt; T</a></li><li class="l2"><a href="#reading-through-">Reading through: ?.</a></li><li class="l3"><a href="#afield-amethod">a?.field, a?.method(...)</a></li><li class="l2"><a href="#asking-whether-a-value-is-there">Asking whether a value is there</a></li><li class="l3"><a href="#a--none-a--none">a == none, a != none</a></li><li class="l3"><a href="#existsself---bool">exists(self) -&gt; Bool</a></li><li class="l2"><a href="#match">match</a></li><li class="l2"><a href="#lists-of-optional-values">Lists of optional values</a></li><li class="l2"><a href="#reads-that-may-give-none">Reads that may give none</a></li><li class="l2"><a href="#see-also">See also</a></li></ol></details><p>A value that may not be there has a type written with a <code>?</code> after it: <code>Text?</code> is a text or <code>none</code>, <code>Int?</code> a number or <code>none</code>, <code>Lead?</code> a lead or <code>none</code>. It is how a program says, in its types, that something can be missing: a note a customer did not write, the date an email may not give, the first item of a list that may be empty. Leash has no <code>null</code> that any value may turn out to be. A value of a type without <code>?</code> is always there, and the compiler refuses to read a value that may be <code>none</code> as if it were.</p>
+<p>This is the same idea as Rust's <code>Option&lt;T&gt;</code>, written shorter: <code>T?</code> is <code>Option&lt;T&gt;</code>, <code>none</code> is <code>None</code>, and a value that is there is written as itself (there is no <code>Some(...)</code>).</p>
+<h2 id="where-optional-values-come-from"><a class="anchor" href="#where-optional-values-come-from">Where optional values come from</a></h2>
+<ul>
+<li>A field of a record declared with <code>?</code> may be left out when the record is built; it is then <code>none</code>.</li>
+<li>An input with <code>?</code> may be left out when the workflow is started, or given the default <code>none</code>.</li>
+<li>Methods that may find nothing give one: <a href="text.html#to_intself---int"><code>to_int</code></a>, <a href="text.html#to_centsself---int"><code>to_cents</code></a>, <a href="text.html#to_dateself---text"><code>to_date</code></a>, <a href="text.html#findself-part-text---int"><code>find</code></a>, <a href="text.html#strip_prefixself-prefix-text---text"><code>strip_prefix</code></a>, <a href="text.html#labelledself-label-text---text"><code>labelled</code></a>, and on lists <a href="list.html#findself-f-t--bool---t"><code>find</code></a>, <a href="list.html#positionself-f-t--bool---int"><code>position</code></a>, <a href="list.html#minself---int"><code>min</code></a>, <a href="list.html#maxself---int"><code>max</code></a>, <a href="list.html#max_byself-f-t--u---t"><code>max_by</code></a> and <a href="list.html#min_byself-f-t--u---t"><code>min_by</code></a>.</li>
+<li>A task, a tool or an <code>ask</code> whose result type ends in <code>?</code> may hand in <code>none</code>.</li>
+<li><code>wait for signal … timeout …</code> gives <code>none</code> when the time runs out.</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { company: <span class="t-t">Text</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? }
+
+<span class="t-k">main</span>(referrer: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">let</span> lead = <span class="t-t">Lead</span> { company: <span class="t-s">"Nord"</span> }
+  <span class="t-k">let</span> size = <span class="t-s">"about 40 people"</span>.to_int
+  <span class="t-k">say</span> <span class="t-s">"{lead.note} {referrer} {size}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"what is left out is none"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-t">Lead</span> { company: <span class="t-s">"Nord"</span> }.<span class="t-k">note</span> == <span class="t-k">none</span>
+  <span class="t-k">expect</span> <span class="t-s">"about 40 people"</span>.to_int == <span class="t-k">none</span>
+}</code></pre></div>
+<p>Written into a text, <code>none</code> shows as <code>none</code>.</p>
+<h2 id="what-the-compiler-refuses"><a class="anchor" href="#what-the-compiler-refuses">What the compiler refuses</a></h2>
+<p>A <code>T?</code> cannot be used where a <code>T</code> is wanted: not read with a method, not added, not compared with a value, not given to a function that takes a <code>T</code>. Each refusal says what to write instead.</p>
+<div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { company: <span class="t-t">Text</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> lead = <span class="t-t">Lead</span> { company: <span class="t-s">"Nord"</span> }
+  <span class="t-k">say</span> <span class="t-s">"{lead.note.len} characters"</span>
+}</code></pre></div>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:18: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it</code></pre></div>
+<p>Comparing a value that may be <code>none</code> with a value is refused too, because the answer when it is <code>none</code> would be a guess:</p>
+<div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(<span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">let</span> same = <span class="t-k">note</span> == <span class="t-s">"hi"</span>
+  <span class="t-k">say</span> <span class="t-s">"{same}"</span>
+}</code></pre></div>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:19: `==` compares a Text?, which may be none: ask `== none`, or say what stands for none with `??`, before comparing it with a value</code></pre></div>
+<p>The other way round, <code>??</code>, <code>?.</code> and <code>== none</code> are refused on a value that is never <code>none</code>, since they would say nothing; <code>T??</code> is refused (a type is optional or it is not); and <code>Approval?</code> is refused, since a person's answer is always there.</p>
+<div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(count: <span class="t-t">Int</span> = <span class="t-n">3</span>) {
+  <span class="t-k">let</span> n = count ?? <span class="t-n">0</span>
+  <span class="t-k">say</span> <span class="t-s">"{n}"</span>
+}</code></pre></div>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:17: the left of `??` is an Int, which is never none: `??` has nothing to stand in for</code></pre></div>
+<p>There are four ways to use an optional value: give a fallback, read through it, ask whether it is there, or <code>match</code> it.</p>
+<h2 id="a-fallback--and-or"><a class="anchor" href="#a-fallback--and-or">A fallback: <code>??</code> and <code>or</code></a></h2>
+<h3 id="a--b"><a class="anchor" href="#a--b"><code>a ?? b</code></a></h3>
+<p><code>a</code> when it is there, <code>b</code> when it is <code>none</code>. <code>b</code> is worked out only when it is needed. Its type is the plain type: <code>note ?? ""</code> is a <code>Text</code>. When <code>b</code> is itself optional, the whole stays optional, and <code>a ?? b ?? c</code> reads from the left: the first that is there.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> shown(<span class="t-k">note</span>: <span class="t-t">Text</span>?) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">note</span> ?? <span class="t-s">"nothing said"</span>
+}
+
+<span class="t-k">main</span>(<span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">say</span> shown(<span class="t-k">note</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"?? gives the fallback for none"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> shown(<span class="t-k">none</span>) == <span class="t-s">"nothing said"</span>
+  <span class="t-k">expect</span> shown(<span class="t-s">"call after 5"</span>) == <span class="t-s">"call after 5"</span>
+  <span class="t-k">expect</span> (<span class="t-s">"x"</span>.to_int ?? <span class="t-s">"y"</span>.to_int ?? <span class="t-n">7</span>) == <span class="t-n">7</span>
+}</code></pre></div>
+<h3 id="orself-other-t---t"><a class="anchor" href="#orself-other-t---t"><code>or(self, other: T) -&gt; T</code></a></h3>
+<p>The value, or <code>other</code> when it is not there, as <a href="index.html"><code>exists</code></a> says: when it is <code>none</code>, the empty text or the empty list. <code>note.or("")</code> is <code>note ?? ""</code>. <code>or</code> also stands in for the empty text and the empty list, which <code>??</code> does not: <code>"".or("x")</code> is <code>"x"</code> and <code>[].or(["x"])</code> is <code>["x"]</code>, while neither is ever <code>none</code>. On any other value it stands in only for <code>none</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">""</span>) {
+  <span class="t-k">say</span> name.or(<span class="t-s">"friend"</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"or"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-s">""</span>.or(<span class="t-s">"friend"</span>) == <span class="t-s">"friend"</span>
+  <span class="t-k">expect</span> <span class="t-s">"Ana"</span>.or(<span class="t-s">"friend"</span>) == <span class="t-s">"Ana"</span>
+  <span class="t-k">expect</span> <span class="t-s">"x"</span>.to_int.or(<span class="t-n">0</span>) == <span class="t-n">0</span>
+}</code></pre></div>
+<h2 id="reading-through-"><a class="anchor" href="#reading-through-">Reading through: <code>?.</code></a></h2>
+<h3 id="afield-amethod"><a class="anchor" href="#afield-amethod"><code>a?.field</code>, <code>a?.method(...)</code></a></h3>
+<p>The field or the method of <code>a</code> when it is there, <code>none</code> when it is not. The result is optional, so it is usually followed by <code>??</code>. A chain stops at the first <code>none</code>: <code>lead?.contact?.email</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { company: <span class="t-t">Text</span>, <span class="t-k">note</span>: <span class="t-t">Text</span>? }
+
+<span class="t-k">fn</span> note_size(lead: <span class="t-t">Lead</span>) -&gt; <span class="t-t">Int</span> {
+  lead.<span class="t-k">note</span>?.len ?? <span class="t-n">0</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> lead = <span class="t-t">Lead</span> { company: <span class="t-s">"Nord"</span>, <span class="t-k">note</span>: <span class="t-s">"call after 5"</span> }
+  <span class="t-k">say</span> <span class="t-s">"{note_size(lead)}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"?. reads through"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> note_size(<span class="t-t">Lead</span> { company: <span class="t-s">"Nord"</span>, <span class="t-k">note</span>: <span class="t-s">"call after 5"</span> }) == <span class="t-n">12</span>
+  <span class="t-k">expect</span> note_size(<span class="t-t">Lead</span> { company: <span class="t-s">"Nord"</span> }) == <span class="t-n">0</span>
+  <span class="t-k">expect</span> <span class="t-s">"Re: hi"</span>.strip_prefix(<span class="t-s">"Re: "</span>)?.upper == <span class="t-s">"HI"</span>
+}</code></pre></div>
+<h2 id="asking-whether-a-value-is-there"><a class="anchor" href="#asking-whether-a-value-is-there">Asking whether a value is there</a></h2>
+<h3 id="a--none-a--none"><a class="anchor" href="#a--none-a--none"><code>a == none</code>, <code>a != none</code></a></h3>
+<p>Whether <code>a</code> is <code>none</code>, or is there. These are the only comparisons a <code>T?</code> takes as it is.</p>
+<p>After the compiler has seen the answer, it reads the value as the plain type where it cannot be <code>none</code>:</p>
+<ul>
+<li>inside <code>if x != none { ... }</code>, and after <code>if x == none { fail "..." }</code>;</li>
+<li>after <code>ensure x != none</code>;</li>
+<li>to the right of <code>x != none &amp;&amp;</code> (and of <code>x == none ||</code>).</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> describe(<span class="t-k">note</span>: <span class="t-t">Text</span>?) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">if</span> <span class="t-k">note</span> != <span class="t-k">none</span> &amp;&amp; <span class="t-k">note</span>.len &gt; <span class="t-n">20</span> {
+    <span class="t-s">"a long note"</span>
+  } <span class="t-k">else</span> <span class="t-k">if</span> <span class="t-k">note</span> != <span class="t-k">none</span> {
+    <span class="t-s">"a note of {note.words} words"</span>
+  } <span class="t-k">else</span> {
+    <span class="t-s">"no note"</span>
+  }
+}
+
+<span class="t-k">main</span>(<span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">say</span> describe(<span class="t-k">note</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"after != none the value reads as a Text"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> describe(<span class="t-k">none</span>) == <span class="t-s">"no note"</span>
+  <span class="t-k">expect</span> describe(<span class="t-s">"call after 5"</span>) == <span class="t-s">"a note of 3 words"</span>
+  <span class="t-k">expect</span> describe(<span class="t-s">"please call after five o'clock"</span>) == <span class="t-s">"a long note"</span>
+}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(due: <span class="t-t">Text</span> = <span class="t-s">"Paid on 2027-03-30"</span>) {
+  <span class="t-k">let</span> date = due.to_date
+  <span class="t-k">if</span> date == <span class="t-k">none</span> {
+    <span class="t-k">fail</span> <span class="t-s">"no date in {due}"</span>
+  }
+  <span class="t-k">say</span> date.add_days(<span class="t-n">30</span>)
+}
+
+<span class="t-k">test</span> <span class="t-s">"after fail, the value is there"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> done
+}</code></pre></div>
+<h3 id="existsself---bool"><a class="anchor" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p><code>false</code> for <code>none</code>, and also for the empty text and the empty list; <code>true</code> otherwise. It asks "is there something here", where <code>!= none</code> asks "is this none". See <a href="index.html#methods-on-every-value">Methods on every value</a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(<span class="t-k">note</span>: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{note.exists}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"exists"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> !<span class="t-s">"x"</span>.to_int.exists
+  <span class="t-k">expect</span> <span class="t-s">"4"</span>.to_int.exists
+}</code></pre></div>
+<h2 id="match"><a class="anchor" href="#match"><code>match</code></a></h2>
+<p>A <code>match</code> on a <code>T?</code> takes <code>none</code> as a pattern, and must cover it. A name in an arm takes the value when it is there, as the plain type.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> greeting(name: <span class="t-t">Text</span>?) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">match</span> name {
+    <span class="t-k">none</span> =&gt; <span class="t-s">"Hello!"</span>
+    n <span class="t-k">if</span> n.is_blank =&gt; <span class="t-s">"Hello!"</span>
+    n =&gt; <span class="t-s">"Hello, {n}!"</span>
+  }
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">say</span> greeting(name)
+}
+
+<span class="t-k">test</span> <span class="t-s">"match covers none"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> greeting(<span class="t-k">none</span>) == <span class="t-s">"Hello!"</span>
+  <span class="t-k">expect</span> greeting(<span class="t-s">"Ana"</span>) == <span class="t-s">"Hello, Ana!"</span>
+}</code></pre></div>
+<h2 id="lists-of-optional-values"><a class="anchor" href="#lists-of-optional-values">Lists of optional values</a></h2>
+<p>A list of values some of which are <code>none</code> is turned into a list of those that are there with <a href="list.html#filter_mapself-f-t--u---listu"><code>filter_map</code></a>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(cells: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"12"</span>, <span class="t-s">"n/a"</span>, <span class="t-s">"7"</span>]) {
+  <span class="t-k">say</span> <span class="t-s">"{cells.filter_map(c =&gt; c.to_int)}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"filter_map keeps what is there"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> [<span class="t-s">"12"</span>, <span class="t-s">"n/a"</span>, <span class="t-s">"7"</span>].filter_map(c =&gt; c.to_int) == [<span class="t-n">12</span>, <span class="t-n">7</span>]
+}</code></pre></div>
+<h2 id="reads-that-may-give-none"><a class="anchor" href="#reads-that-may-give-none">Reads that may give <code>none</code></a></h2>
+<p><a href="list.html#firstself---t"><code>first</code></a> and <a href="list.html#lastself---t"><code>last</code></a> of a list, and <a href="text.html#intself---int"><code>Text.int</code></a>, are typed with a <code>?</code>: an empty list has no first item, and a text may spell no number. They are held like any other optional value: <code>names.first ?? "nobody"</code>, <code>names.first?.len</code>. <a href="list.html#atself-n-int---t"><code>at</code></a> is a plain <code>T</code>: a place out of range stops the run. <a href="list.html#sumself---int"><code>sum</code></a> is a plain <code>Int</code>: the empty list sums to 0, and a sum too large stops the run. A method that cannot be worked out (<code>"x".weekday</code>) stops the run, written with brackets or without: nothing goes missing silently.</p>
+<h2 id="see-also"><a class="anchor" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../book/appendix-01-reference.html#optional-values">Reference: Optional values</a>.</li>
+<li><a href="../book/ch03-02-types.html">Types</a> for declaring fields and inputs with <code>?</code>.</li>
+</ul>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="map.html" rel="prev"><small>Previous</small><b>Keys and values</b></a><a class="next" href="time.html" rel="next"><small>Next</small><b>Time and durations</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#where-optional-values-come-from">Where optional values come from</a></li><li class="l2"><a href="#what-the-compiler-refuses">What the compiler refuses</a></li><li class="l2"><a href="#a-fallback--and-or">A fallback: ?? and or</a></li><li class="l3"><a href="#a--b">a ?? b</a></li><li class="l3"><a href="#orself-other-t---t">or(self, other: T) -&gt; T</a></li><li class="l2"><a href="#reading-through-">Reading through: ?.</a></li><li class="l3"><a href="#afield-amethod">a?.field, a?.method(...)</a></li><li class="l2"><a href="#asking-whether-a-value-is-there">Asking whether a value is there</a></li><li class="l3"><a href="#a--none-a--none">a == none, a != none</a></li><li class="l3"><a href="#existsself---bool">exists(self) -&gt; Bool</a></li><li class="l2"><a href="#match">match</a></li><li class="l2"><a href="#lists-of-optional-values">Lists of optional values</a></li><li class="l2"><a href="#reads-that-may-give-none">Reads that may give none</a></li><li class="l2"><a href="#see-also">See also</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Optional values
+
+A value that may not be there has a type written with a `?` after it:
+`Text?` is a text or `none`, `Int?` a number or `none`, `Lead?` a lead or
+`none`. It is how a program says, in its types, that something can be
+missing: a note a customer did not write, the date an email may not give, the
+first item of a list that may be empty. Leash has no `null` that any value
+may turn out to be. A value of a type without `?` is always there, and the
+compiler refuses to read a value that may be `none` as if it were.
+
+This is the same idea as Rust's `Option<T>`, written shorter: `T?` is
+`Option<T>`, `none` is `None`, and a value that is there is written as itself
+(there is no `Some(...)`).
+
+## Where optional values come from
+
+- A field of a record declared with `?` may be left out when the record is
+  built; it is then `none`.
+- An input with `?` may be left out when the workflow is started, or given
+  the default `none`.
+- Methods that may find nothing give one: [`to_int`](text.md#to_intself---int),
+  [`to_cents`](text.md#to_centsself---int), [`to_date`](text.md#to_dateself---text),
+  [`find`](text.md#findself-part-text---int), [`strip_prefix`](text.md#strip_prefixself-prefix-text---text),
+  [`labelled`](text.md#labelledself-label-text---text), and on lists
+  [`find`](list.md#findself-f-t--bool---t), [`position`](list.md#positionself-f-t--bool---int),
+  [`min`](list.md#minself---int), [`max`](list.md#maxself---int),
+  [`max_by`](list.md#max_byself-f-t--u---t) and [`min_by`](list.md#min_byself-f-t--u---t).
+- A task, a tool or an `ask` whose result type ends in `?` may hand in
+  `none`.
+- `wait for signal … timeout …` gives `none` when the time runs out.
+
+```leash
+type Lead { company: Text, note: Text? }
+
+main(referrer: Text? = none) {
+  let lead = Lead { company: "Nord" }
+  let size = "about 40 people".to_int
+  say "{lead.note} {referrer} {size}"
+}
+
+test "what is left out is none" {
+  run main()
+  expect Lead { company: "Nord" }.note == none
+  expect "about 40 people".to_int == none
+}
+```
+
+Written into a text, `none` shows as `none`.
+
+## What the compiler refuses
+
+A `T?` cannot be used where a `T` is wanted: not read with a method, not
+added, not compared with a value, not given to a function that takes a `T`.
+Each refusal says what to write instead.
+
+```leash,fails
+type Lead { company: Text, note: Text? }
+
+main {
+  let lead = Lead { company: "Nord" }
+  say "{lead.note.len} characters"
+}
+```
+
+```text
+main.leash:5:18: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+```
+
+Comparing a value that may be `none` with a value is refused too, because
+the answer when it is `none` would be a guess:
+
+```leash,fails
+main(note: Text? = none) {
+  let same = note == "hi"
+  say "{same}"
+}
+```
+
+```text
+main.leash:2:19: `==` compares a Text?, which may be none: ask `== none`, or say what stands for none with `??`, before comparing it with a value
+```
+
+The other way round, `??`, `?.` and `== none` are refused on a value that is
+never `none`, since they would say nothing; `T??` is refused (a type is
+optional or it is not); and `Approval?` is refused, since a person's answer
+is always there.
+
+```leash,fails
+main(count: Int = 3) {
+  let n = count ?? 0
+  say "{n}"
+}
+```
+
+```text
+main.leash:2:17: the left of `??` is an Int, which is never none: `??` has nothing to stand in for
+```
+
+There are four ways to use an optional value: give a fallback, read through
+it, ask whether it is there, or `match` it.
+
+## A fallback: `??` and `or`
+
+### `a ?? b`
+
+`a` when it is there, `b` when it is `none`. `b` is worked out only when it
+is needed. Its type is the plain type: `note ?? ""` is a `Text`. When `b` is
+itself optional, the whole stays optional, and `a ?? b ?? c` reads from the
+left: the first that is there.
+
+```leash
+fn shown(note: Text?) -> Text {
+  note ?? "nothing said"
+}
+
+main(note: Text? = none) {
+  say shown(note)
+}
+
+test "?? gives the fallback for none" {
+  run main()
+  expect shown(none) == "nothing said"
+  expect shown("call after 5") == "call after 5"
+  expect ("x".to_int ?? "y".to_int ?? 7) == 7
+}
+```
+
+### `or(self, other: T) -> T`
+
+The value, or `other` when it is not there, as [`exists`](index.md) says:
+when it is `none`, the empty text or the empty list. `note.or("")` is
+`note ?? ""`. `or` also stands in for the empty text and the empty list,
+which `??` does not: `"".or("x")` is `"x"` and `[].or(["x"])` is `["x"]`,
+while neither is ever `none`. On any other value it stands in only for
+`none`.
+
+```leash
+main(name: Text = "") {
+  say name.or("friend")
+}
+
+test "or" {
+  run main()
+  expect "".or("friend") == "friend"
+  expect "Ana".or("friend") == "Ana"
+  expect "x".to_int.or(0) == 0
+}
+```
+
+## Reading through: `?.`
+
+### `a?.field`, `a?.method(...)`
+
+The field or the method of `a` when it is there, `none` when it is not. The
+result is optional, so it is usually followed by `??`. A chain stops at the
+first `none`: `lead?.contact?.email`.
+
+```leash
+type Lead { company: Text, note: Text? }
+
+fn note_size(lead: Lead) -> Int {
+  lead.note?.len ?? 0
+}
+
+main {
+  let lead = Lead { company: "Nord", note: "call after 5" }
+  say "{note_size(lead)}"
+}
+
+test "?. reads through" {
+  run main()
+  expect note_size(Lead { company: "Nord", note: "call after 5" }) == 12
+  expect note_size(Lead { company: "Nord" }) == 0
+  expect "Re: hi".strip_prefix("Re: ")?.upper == "HI"
+}
+```
+
+## Asking whether a value is there
+
+### `a == none`, `a != none`
+
+Whether `a` is `none`, or is there. These are the only comparisons a `T?`
+takes as it is.
+
+After the compiler has seen the answer, it reads the value as the plain type
+where it cannot be `none`:
+
+- inside `if x != none { ... }`, and after `if x == none { fail "..." }`;
+- after `ensure x != none`;
+- to the right of `x != none &&` (and of `x == none ||`).
+
+```leash
+fn describe(note: Text?) -> Text {
+  if note != none && note.len > 20 {
+    "a long note"
+  } else if note != none {
+    "a note of {note.words} words"
+  } else {
+    "no note"
+  }
+}
+
+main(note: Text? = none) {
+  say describe(note)
+}
+
+test "after != none the value reads as a Text" {
+  run main()
+  expect describe(none) == "no note"
+  expect describe("call after 5") == "a note of 3 words"
+  expect describe("please call after five o'clock") == "a long note"
+}
+```
+
+```leash
+main(due: Text = "Paid on 2027-03-30") {
+  let date = due.to_date
+  if date == none {
+    fail "no date in {due}"
+  }
+  say date.add_days(30)
+}
+
+test "after fail, the value is there" {
+  run main()
+  expect done
+}
+```
+
+### `exists(self) -> Bool`
+
+`false` for `none`, and also for the empty text and the empty list; `true`
+otherwise. It asks "is there something here", where `!= none` asks "is this
+none". See [Methods on every value](index.md#methods-on-every-value).
+
+```leash
+main(note: Text? = none) {
+  say "{note.exists}"
+}
+
+test "exists" {
+  run main()
+  expect !"x".to_int.exists
+  expect "4".to_int.exists
+}
+```
+
+## `match`
+
+A `match` on a `T?` takes `none` as a pattern, and must cover it. A name in
+an arm takes the value when it is there, as the plain type.
+
+```leash
+fn greeting(name: Text?) -> Text {
+  match name {
+    none => "Hello!"
+    n if n.is_blank => "Hello!"
+    n => "Hello, {n}!"
+  }
+}
+
+main(name: Text? = none) {
+  say greeting(name)
+}
+
+test "match covers none" {
+  run main()
+  expect greeting(none) == "Hello!"
+  expect greeting("Ana") == "Hello, Ana!"
+}
+```
+
+## Lists of optional values
+
+A list of values some of which are `none` is turned into a list of those
+that are there with [`filter_map`](list.md#filter_mapself-f-t--u---listu):
+
+```leash
+main(cells: List<Text> = ["12", "n/a", "7"]) {
+  say "{cells.filter_map(c => c.to_int)}"
+}
+
+test "filter_map keeps what is there" {
+  run main()
+  expect ["12", "n/a", "7"].filter_map(c => c.to_int) == [12, 7]
+}
+```
+
+## Reads that may give `none`
+
+[`first`](list.md#firstself---t) and [`last`](list.md#lastself---t) of a
+list, and [`Text.int`](text.md#intself---int), are typed with a `?`: an
+empty list has no first item, and a text may spell no number. They are held
+like any other optional value: `names.first ?? "nobody"`,
+`names.first?.len`. [`at`](list.md#atself-n-int---t) is a plain `T`: a
+place out of range stops the run. [`sum`](list.md#sumself---int) is a
+plain `Int`: the empty list sums to 0, and a sum too large stops the run. A
+method that cannot be worked out (`"x".weekday`) stops the run, written
+with brackets or without: nothing goes missing silently.
+
+## See also
+
+- [Reference: Optional values](../appendix-01-reference.md#optional-values).
+- [Types](../ch03-02-types.md) for declaring fields and inputs with `?`.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/std/optional.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

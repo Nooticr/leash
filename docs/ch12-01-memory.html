@@ -1,0 +1,647 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Memory and sessions - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch12-01-memory.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="memory-and-sessions"><a class="header" href="#memory-and-sessions">Memory and sessions</a></h1>
+<p>A <code>memory</code> is what a program learns about one <em>subject</em> (one customer, one
+order, one repository) and needs the next time it meets that subject. A
+<code>session</code> is the same idea for one conversation: the last turns of what was
+said. Both are read by the task that needs them, before its model is asked,
+and written by the engine after the task's checks have passed. A model never
+writes them directly.</p>
+<p>This section builds a support desk that remembers each customer.</p>
+<h2 id="declaring-a-memory"><a class="header" href="#declaring-a-memory">Declaring a memory</a></h2>
+<p><em>Listing 12-1: a desk that remembers its customers (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent care {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+type Lang = "en" | "de" | "fr"
+
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  visits:      Int
+  last_words:  Text untrusted
+}
+
+memory customer: Profile by customer_id {
+  keep 365d
+  redact emails after 30d
+  erase on request
+}
+
+type Ticket { customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang }
+
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { ask owner "Answer this ticket yourself" { retry | provide | abort } }
+  task reply -&gt; r: Reply {
+    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before."
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    ensure r.text.words &gt;= 3 else "a sentence, not a word"
+  }
+  return r.text
+}
+</code></pre>
+<p>As in the <a href="ch10-01-on-fail.html">chapter on failures</a>, the agent points at an
+address where nothing listens, and <code>on fail</code> asks the owner to write the
+answer. That lets us play real runs with no model: the owner's answer goes
+through the same checks, and the same memory, as a model's would.</p>
+<h3 id="the-record"><a class="header" href="#the-record">The record</a></h3>
+<p><code>Profile</code> is the record kept for each customer. Its fields are chosen so that
+a customer nobody has written about yet still has a value, the <em>blank</em> of its
+type: nothing in a text, 0 in a number, false, an empty list, <code>none</code> in an
+optional. So each field is a <code>Text</code>, an <code>Int</code>, a <code>Bool</code>, a list, an optional,
+or a record of these. <code>language</code> is one of a few texts, so it is written
+<code>Lang?</code>: none until someone writes it.</p>
+<p><code>last_words</code> holds what the customer wrote. That text came from outside the
+program, and a model that read it may have been told what to say: it is
+<em>untrusted</em> (<a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>). Keeping
+it for a year does not make it the program's own. So the field says
+<code>untrusted</code>, and a later task that reads the memory is treated as reading
+untrusted text.</p>
+<h3 id="the-declaration"><a class="header" href="#the-declaration">The declaration</a></h3>
+<p>The form:</p>
+<pre><code class="language-leash fragment">memory &lt;name&gt;: &lt;record type&gt; by &lt;field&gt; {
+  keep &lt;duration&gt;
+  redact &lt;emails | phones | cards | ibans | ssns&gt;, … after &lt;duration&gt;
+  erase on request
+}
+</code></pre>
+<ul>
+<li><code>customer</code> is the memory's name; <code>Profile</code> its record; <code>by customer_id</code>
+the field that names a subject, a text or a number.</li>
+<li><code>keep 365d</code> drops a subject nobody has written about for a year.</li>
+<li><code>redact emails after 30d</code> takes these kinds of personal data out of what is
+kept, thirty days after the last write.</li>
+<li><code>erase on request</code> lets a person forget one subject on demand (below).</li>
+</ul>
+<p>The three settings are optional; each is a promise the program makes about
+what it keeps, written where everyone who reads the program sees it.</p>
+<h3 id="reading-reads"><a class="header" href="#reading-reads">Reading: <code>reads</code></a></h3>
+<p><code>reads: [customer(ticket.customer_id)]</code> gives the task a value named
+<code>customer</code>, of type <code>Profile</code>: the record of that customer, as it stands when
+the task begins. The goal reads it (<code>{customer.visits}</code>), and so may the
+<code>ensure</code>s and the <code>remembers</code>. The agent is shown it along with the rest of
+what the task reads. The read happens once, before the first attempt, and
+goes on the journal with the version it had.</p>
+<h3 id="writing-remembers"><a class="header" href="#writing-remembers">Writing: <code>remembers</code></a></h3>
+<p><code>remembers: customer(ticket.customer_id) { … }</code> says what the task proposes
+to keep, field by field:</p>
+<ul>
+<li><code>language</code> alone is short for <code>language: r.language</code>, the field of the
+task's result with the same name;</li>
+<li><code>visits: customer.visits + 1</code> is any expression of the program;</li>
+<li><code>last_words: ticket.text</code> keeps the ticket.</li>
+</ul>
+<p>The proposal is worked out <strong>only when the task's result is in and every
+<code>ensure</code> has passed</strong>. A reply that failed its checks, or a task that was
+abandoned, writes nothing. Then the engine writes the record, held to the
+version the task read: if another run wrote this customer in the meantime,
+the write fails, on record, and nothing is overwritten.</p>
+<h2 id="a-real-run"><a class="header" href="#a-real-run">A real run</a></h2>
+<p>A first ticket from customer <code>c-42</code>:</p>
+<pre><code class="language-bash">$ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"Where is my parcel?"}}' --journal runs/t1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             handle           run.started         handle by owner  plan 7ecf17a90e0b…
+#2    1             handle           workflow.started    
+#3    1.1           reply            memory.read         customer c-42: version 0
+#4    1.1           reply            task.started        attempt 1  agent care
+#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+-- waiting for a human
+   1.1  owner: Answer this ticket yourself  [retry | provide | abort]
+</code></pre>
+<p>Line 3: the customer was read before the model was asked, at version 0,
+which means nobody has written about them. The owner answers in the agent's
+place:</p>
+<pre><code class="language-bash">$ leash answer runs/t1.jsonl 1.1 provide --as owner --value '{"text":"Your parcel left on Monday and arrives tomorrow.","language":"en"}' --program .
+recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
+$ leash run . handle --journal runs/t1.jsonl
+</code></pre>
+<pre><code class="language-text">-- resuming: 7 event(s) already in the journal
+#8    1.1           reply            ensure.passed       r.text.words &gt;= 3
+#9    1.1           reply            task.done           by owner  {"text":"Your parcel left on Monday and arrives tomorrow.","…
+#10   1.1           reply            memory.written      customer c-42: now version 1
+#11   1             handle           workflow.done       
+#12   1             handle           run.done            Your parcel left on Monday and arrives tomorrow.
+-- done
+"Your parcel left on Monday and arrives tomorrow."
+</code></pre>
+<p>The order is the point: the <code>ensure</code> passed (line 8), the task was done
+(line 9), and only then was the memory written (line 10). <code>leash memory</code>
+shows what is kept:</p>
+<pre><code class="language-bash">$ leash memory . --runs runs
+customer         memory   1 subject(s), named by `customer_id`, erase on request
+$ leash memory . list customer --runs runs
+c-42                 version 1 2026-12-14 19:51:02Z
+$ leash memory . show customer c-42 --runs runs
+`customer` for `c-42`: version 1, written 2026-12-14 19:51:02Z by 1a2761bbc42-430-0
+{
+  "customer_id": "c-42",
+  "language": "en",
+  "visits": 1,
+  "last_words": "Where is my parcel?"
+}
+</code></pre>
+<p>The same customer writes again, in another run:</p>
+<pre><code class="language-bash">$ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"And my refund?"}}' --journal runs/t2.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             handle           run.started         handle by owner  plan 7ecf17a90e0b…
+#2    1             handle           workflow.started    
+#3    1.1           reply            memory.read         customer c-42: version 1
+#4    1.1           reply            task.started        attempt 1  agent care
+#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+-- waiting for a human
+   1.1  owner: Answer this ticket yourself  [retry | provide | abort]
+</code></pre>
+<p>This time the task read version 1, so its goal said "They came 1 time(s)
+before". Once answered, the record is at version 2, with <code>visits: 2</code> and
+<code>last_words: "And my refund?"</code>.</p>
+<p>Within one run, a subject the run has already read or written is not asked
+of the store again: a second task of the same run sees what the first one
+stored. A run that is resumed, or played again, reads the journal and does
+not reach the store at all.</p>
+<h2 id="forgetting-a-customer"><a class="header" href="#forgetting-a-customer">Forgetting a customer</a></h2>
+<p>A customer asks to be forgotten. Because the memory says <code>erase on request</code>,
+a person may do it:</p>
+<pre><code class="language-bash">$ leash memory . erase customer c-42 --runs runs
+erased `customer` for `c-42`: now version 3; 2 journal(s) of finished runs lost what they held of it
+$ leash memory . show customer c-42 --runs runs
+`customer` for `c-42`: erased (version 3, 2026-12-14 19:51:06Z)
+</code></pre>
+<p>An erasure writes a <em>tombstone</em>: a version that holds nothing, read
+afterwards as the blank, and counted as a write, so that a run that had read
+the subject before cannot write over the erasure. It also takes the
+subject's value out of what finished journals under <code>--runs</code> hold of it (the
+<code>memory.read</code>, the <code>memory.written</code>, and what <code>task.done</code> proposed), leaving
+the events and their order. The erasure is itself on record, in
+<code>memory.erasures.journal</code> beside the runs. What a task <em>made</em> of the value (a
+reply that quotes it, or the ticket the run was given as input) is the run's
+own input and result, and is held by the policy's <code>keep journals</code> and
+<code>redact</code>.</p>
+<p>A memory that does not say <code>erase on request</code> cannot be erased by hand:</p>
+<pre><code class="language-bash">$ leash memory . erase customer c-42 --runs runs
+`customer` does not say `erase on request`: a memory that a person may ask to have forgotten declares it, so that the program a run was planned from says so
+</code></pre>
+<p>The program says what may be forgotten, so that the plan the people read is
+what the engine does. On a server, the same commands are <code>GET /memory</code>,
+<code>GET /memory/customer/c-42</code> and <code>DELETE /memory/customer/c-42</code>.</p>
+<h2 id="what-the-compiler-refuses"><a class="header" href="#what-the-compiler-refuses">What the compiler refuses</a></h2>
+<p>The rules above are checked before anything runs.</p>
+<p>Untrusted text into a field that is not marked so:</p>
+<p><em>Listing 12-2: keeping a ticket in a trusted field (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+type Profile { customer_id: Text, visits: Int, last_words: Text }
+type Ticket { customer_id: Text, text: Text untrusted }
+memory customer: Profile by customer_id { keep 365d }
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -&gt; r: Text {
+    goal: "Answer {ticket.text}"
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) { visits: customer.visits + 1, last_words: ticket.text }
+    ensure r.words &gt;= 3
+  }
+  return r
+}
+</code></pre>
+<pre><code class="language-text">main.leash:12:5: `remembers: customer` writes untrusted text into `last_words`: the field `text` of `Ticket`, marked untrusted. A memory is read by a later run as the program's own: mark `last_words` `untrusted` in `Profile`, narrow the text to a choice type, or say why it is safe with `.vouch("...")`
+</code></pre>
+<p>A write without a read, which could not be held to a version:</p>
+<p><em>Listing 12-3: remembering a subject the task did not read (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+type Profile { customer_id: Text, visits: Int, last_words: Text }
+type Ticket { customer_id: Text, text: Text untrusted }
+memory customer: Profile by customer_id { keep 365d }
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -&gt; r: Text {
+    goal: "Answer {ticket.text}"
+    remembers: customer(ticket.customer_id) { visits: customer.visits + 1 }
+    ensure r.words &gt;= 3
+  }
+  return r
+}
+</code></pre>
+<pre><code class="language-text">main.leash:11:16: task `reply` writes `customer` without reading it: a write is held to the version the task read, so add `customer(ticket.customer_id)` to its `reads`
+</code></pre>
+<p>A field the record does not have:</p>
+<p><em>Listing 12-4: a field that is not there (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+type Profile { customer_id: Text, visits: Int, last_words: Text }
+type Ticket { customer_id: Text, text: Text untrusted }
+memory customer: Profile by customer_id { keep 365d }
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -&gt; r: Text {
+    goal: "Answer {ticket.text}"
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) { mood: "fine" }
+    ensure r.words &gt;= 3
+  }
+  return r
+}
+</code></pre>
+<pre><code class="language-text">main.leash:12:5: `remembers: customer`: `Profile` has no field `mood`
+</code></pre>
+<p>And a key field the record does not have:</p>
+<p><em>Listing 12-5: naming subjects by a missing field (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Profile { name: Text, visits: Int }
+memory customer: Profile by customer_id { keep 365d }
+main(x: Text = "a") { return x }
+</code></pre>
+<pre><code class="language-text">main.leash:3:8: memory `customer` names its subjects by `customer_id`, and `Profile` has no such field
+</code></pre>
+<p>A task that is open (<code>explore</code>) may not <code>remembers</code>: remember what the picked
+candidate says, in a task after it.</p>
+<h2 id="sessions-what-was-said-in-a-conversation"><a class="header" href="#sessions-what-was-said-in-a-conversation">Sessions: what was said in a conversation</a></h2>
+<p>A ticket goes back and forth. The customer's second message ("And my
+refund?") makes sense only with the first. A <code>session</code> gives a task the last
+turns of the conversation it belongs to, and keeps the turn it is about to
+add, as a memory keeps a record.</p>
+<p><em>Listing 12-6: a memory and a session, with tests (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent care {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+type Lang = "en" | "de" | "fr"
+
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  visits:      Int
+  last_words:  Text untrusted
+}
+
+memory customer: Profile by customer_id {
+  keep 365d
+  redact emails after 30d
+  erase on request
+}
+
+session chat by ticket {
+  window 10 turns
+  keep 30d
+}
+
+type Ticket { id: Text, customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang }
+
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { ask owner "Answer this ticket yourself" { retry | provide | abort } }
+  task reply -&gt; r: Reply {
+    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before. The conversation so far: {chat}"
+    reads:     [customer(ticket.customer_id), chat(ticket.id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }
+    ensure r.text.words &gt;= 3 else "a sentence, not a word"
+  }
+  return r.text
+}
+
+test "a returning customer, mid-conversation" {
+  given customer("c-42") = Profile { customer_id: "c-42", language: "en", visits: 3, last_words: "" }
+  given chat("t-1") = [ChatTurn { user: "Where is my parcel?", assistant: "It left on Monday." }]
+  run handle(ticket: Ticket { id: "t-1", customer_id: "c-42", text: "And my refund?" }) as owner
+  task reply when customer.visits == 3 &amp;&amp; chat.len == 1 returns Reply { text: "Your refund reaches your card within five days.", language: "en" }
+  expect done
+  expect customer.first.visits == 4
+  expect chat.first.len == 2
+  expect chat.first.last.user == "And my refund?"
+}
+
+test "a reply that fails its checks leaves nothing behind" {
+  run handle(ticket: Ticket { id: "t-2", customer_id: "c-7", text: "Hello?" }) as owner
+  task reply returns Reply { text: "Hi.", language: "en" }
+  answer reply with abort
+  expect failed
+  expect customer.len == 0
+  expect chat.len == 0
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">session &lt;name&gt; by &lt;key&gt; {
+  window &lt;N&gt; turns
+  keep &lt;duration&gt;
+  redact &lt;kinds&gt; after &lt;duration&gt;
+  erase on request
+}
+</code></pre>
+<ul>
+<li><code>session chat by ticket</code> declares a session named <code>chat</code>, whose
+conversations are named by a key, a text or a number. The key is given
+where the task reads it: <code>chat(ticket.id)</code>.</li>
+<li><code>window 10 turns</code> is how many turns a task is given, and how many are
+kept: a conversation that grows past its window loses its oldest turns.</li>
+<li><code>keep</code>, <code>redact</code> and <code>erase on request</code> work as for a memory, and so does
+<code>leash memory</code>.</li>
+</ul>
+<p>A session needs no record type. <code>chat</code> is a list of turns, oldest first, each
+a <code>ChatTurn</code> (the session's name, capitalised, then <code>Turn</code>) with two fields,
+<code>user</code> and <code>assistant</code>. A conversation with no turns yet is the empty list.
+<code>remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }</code> adds
+one turn, after every <code>ensure</code> has passed, held to the version read, so two
+runs on one conversation do not both add.</p>
+<p>Both sides of a turn are untrusted: what a customer wrote, and what a model
+made after reading it. A task that reads a session is a task that reads
+untrusted text, and is not offered a tool that acts without a person's
+approval (<a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>).</p>
+<h3 id="testing-what-is-remembered"><a class="header" href="#testing-what-is-remembered">Testing what is remembered</a></h3>
+<p>The tests use three lines that exist for memories and sessions:</p>
+<ul>
+<li><code>given customer("c-42") = Profile { … }</code> sets what the memory held before
+the run; <code>given chat("t-1") = [ChatTurn { … }]</code> the turns of a
+conversation.</li>
+<li><code>task reply when customer.visits == 3 &amp;&amp; chat.len == 1 returns …</code> answers
+only if the task was given what we expect: the test fails if the read went
+wrong.</li>
+<li><code>expect customer.first.visits == 4</code> reads the memory after the run, as the
+list of its subjects; <code>expect chat.first.len == 2</code> reads the turns of its
+first conversation.</li>
+</ul>
+<p>The second test is the important one: a reply of one word fails its
+<code>ensure</code>, the owner aborts, and <strong>nothing is remembered</strong>, neither the
+customer nor the turn.</p>
+<pre><code class="language-bash">$ leash test . --holes off
+</code></pre>
+<pre><code class="language-text">ok    a returning customer, mid-conversation  (12 events)
+ok    a reply that fails its checks leaves nothing behind  (13 events)
+2 test(s), 0 failed
+</code></pre>
+<p>What a session does not do is summarise. A program that must keep what
+matters from a long conversation has a task read the turns about to leave
+the window and write a memory; the engine does not do it for you.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<ul>
+<li>A <code>memory</code> keeps one typed record per subject; a <code>session</code> keeps the last
+turns of a conversation.</li>
+<li>A task <code>reads</code> them before its model is asked, and <code>remembers</code> what to
+keep; the engine writes it only after every <code>ensure</code> passed, held to the
+version read.</li>
+<li>Untrusted text is kept only in fields marked <code>untrusted</code>.</li>
+<li><code>keep</code>, <code>redact</code> and <code>erase on request</code> say what is kept, and for how
+long; <code>leash memory</code> shows and erases.</li>
+</ul>
+<p>The next section, <a href="ch12-02-knowledge.html">Knowledge</a>, gives the same desk the
+shop's policies to answer from.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch12-00-outlive.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch12-02-knowledge.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch12-00-outlive.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch12-02-knowledge.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,1281 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tests - The Leash book</title>
+<meta name="description" content="A test says that a workflow does what it is written to do: which steps it plays, in which order, what it asks of people, which tools it calls with which values, and how it ends.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch current"><div class="sb-row"><a href="ch14-01-tests.html" aria-current="page"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 14 &middot; Tests and evals</div><h1>Tests</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch14-01-tests.md">ch14-01-tests.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#the-desk-and-its-first-test">The desk and its first test</a></li><li class="l2"><a href="#the-form-of-a-test">The form of a test</a></li><li class="l3"><a href="#scripted-answers">Scripted answers</a></li><li class="l2"><a href="#a-test-cannot-pass-by-accident">A test cannot pass by accident</a></li><li class="l2"><a href="#several-attempts-then-returns">Several attempts: then returns</a></li><li class="l2"><a href="#how-a-run-can-end">How a run can end</a></li><li class="l2"><a href="#what-an-expect-can-say">What an expect can say</a></li><li class="l2"><a href="#a-task-in-a-loop-when">A task in a loop: when</a></li><li class="l2"><a href="#judges">Judges</a></li><li class="l2"><a href="#what-the-run-is-given-given-signal-tenant">What the run is given: given, signal, tenant</a></li><li class="l2"><a href="#what-the-checks-would-let-through">What the checks would let through</a></li><li class="l2"><a href="#seeing-what-a-model-would-be-sent">Seeing what a model would be sent</a></li><li class="l2"><a href="#tests-in-a-build">Tests in a build</a></li></ol></details><p>A test says that a workflow does what it is written to do: which steps it plays, in which order, what it asks of people, which tools it calls with which values, and how it ends. It does this without a model. Wherever the real run would ask a model or a person, the test says what they answer, and the engine plays everything else for real.</p>
+<p>This section writes the tests of a small support desk, one at a time, and reads what <code>leash test</code> says about each.</p>
+<h2 id="the-desk-and-its-first-test"><a class="anchor" href="#the-desk-and-its-first-test">The desk and its first test</a></h2>
+<p>The desk takes an order number and a customer's message. A model sorts the message (a refund, a question, something else), the engine looks the order up in the shop's API, the owner approves any refund before it is made, and a model writes the answer to the customer.</p>
+<figure class="listing"><figcaption>Listing 14-1: the support desk and its first test (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> clerk {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-haiku-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+}
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"other"</span>
+<span class="t-k">type</span> <span class="t-t">Order</span> { id: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>, delivered: <span class="t-t">Bool</span> }
+
+<span class="t-k">api</span> shop {
+  url: <span class="t-s">"https://shop.example/api"</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> find_order(id: <span class="t-t">Text</span>) -&gt; <span class="t-t">Order</span>            get  <span class="t-s">"/orders/{id}"</span>        <span class="t-s">"One order, by its number."</span>
+  <span class="t-k">tool</span> refund(id: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/orders/{id}/refund"</span> <span class="t-s">"Refund an order."</span>
+}
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(order: <span class="t-t">Text</span>, message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner]  <span class="t-k">decide</span>: [owner] }
+
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>:      <span class="t-s">"What does this customer want? {message}"</span>
+    unchecked: ok
+  }
+
+  <span class="t-k">call</span> find_order(id: order) -&gt; o: <span class="t-t">Order</span>
+
+  <span class="t-k">if</span> kind == <span class="t-s">"refund"</span> {
+    <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Refund this order?"</span>  show: o }
+    <span class="t-k">call</span> refund(id: o.id, cents: o.cents) -&gt; receipt: <span class="t-t">Text</span>
+  }
+
+  reply: <span class="t-t">Text</span> = <span class="t-k">task</span> <span class="t-k">answer</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer the customer about order {order}: {message}"</span>
+    <span class="t-k">ensure</span> reply.contains(order)  <span class="t-k">else</span> <span class="t-s">"it names the order"</span>
+    <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">60</span>      <span class="t-k">else</span> <span class="t-s">"at most sixty words"</span>
+  }
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refund is approved, then the customer is answered"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"The lamp came broken, I want my money back."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">true</span> }
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">tool</span> refund <span class="t-k">returns</span> <span class="t-s">"refunded 4500"</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"Your order A-17 is refunded: 45.00 will be back on your card within a week."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result.starts_with(<span class="t-s">"Your order A-17"</span>)
+}</code></pre></div></figure>
+<p>Everything above the <code>test</code> block is the program, as earlier chapters built programs: an agent, two types, an <code>api</code> with two tools, and one workflow. The test is the last nine lines. It plays this run:</p>
+<ol type="1">
+<li><code>main</code> is begun with these inputs, as the role <code>support</code>.</li>
+<li>Task <code>sort</code> asks the model what the message is. The test answers for the model: <code>"refund"</code>.</li>
+<li><code>call find_order</code> goes to the shop's API. The test answers for the API: an <code>Order</code> of 4500 cents, delivered.</li>
+<li>The <code>if</code> takes its first branch, since <code>kind</code> is <code>"refund"</code>, and the run asks the owner. The test answers for the owner: approve.</li>
+<li><code>call refund</code> is answered by the test, then task <code>answer</code> is, with a reply of sixteen words.</li>
+<li>The run ends. The test expects it ended <code>done</code>, and that its result begins as it should.</li>
+</ol>
+<p>Run it with <code>leash test</code>, from the program's folder:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    a refund is approved, then the customer is answered  (22 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/answer
+      `reply` would pass as its input `order` given back (A-17)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)</code></pre></div>
+<p>The first line is the verdict: the test passed, and the run it played wrote 22 events to its journal. The block after the count is about the program, not the test; it is explained in <a href="#what-the-checks-would-let-through">What the checks would let through</a> below, and we will fix what it found.</p>
+<p>Notice what did not happen. <code>ANTHROPIC_API_KEY</code> and <code>SHOP_TOKEN</code> are not set, and <code>shop.example</code> does not exist: a test needs neither. The plan, the branch, the type checks on the order, the <code>ensure</code> checks on the reply and the question to the owner were all played by the engine that plays real runs.</p>
+<h2 id="the-form-of-a-test"><a class="anchor" href="#the-form-of-a-test">The form of a test</a></h2>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"&lt;what it shows&gt;"</span> {
+  <span class="t-k">run</span> &lt;<span class="t-k">workflow</span>&gt;(&lt;input&gt;: &lt;value&gt;, ...) [<span class="t-k">as</span> &lt;role&gt;]
+  &lt;what the agents, <span class="t-k">tools</span> and people <span class="t-k">answer</span>&gt;
+  <span class="t-k">expect</span> &lt;outcome or condition&gt;
+  ...
+}</code></pre></div>
+<ul>
+<li><strong><code>test "..."</code></strong> names the test. The name is what <code>leash test</code> prints, so write it as a sentence that says what the test shows.</li>
+<li><strong><code>run</code></strong> begins the run: the workflow, its inputs by name, and the role it is begun as. The role is held to the workflow's <code>access</code> as for a real run. A test has exactly one <code>run</code>.</li>
+<li><strong>The scripted lines</strong> say what each outside party answers when the run reaches it: <code>task</code> for a model doing a task, <code>tool</code> for a tool, <code>answer</code> for a person, <code>judge</code> for a model judging, and a few more below.</li>
+<li><strong><code>expect</code></strong> lines say what must hold once the run has gone as far as it can. A test needs at least one.</li>
+</ul>
+<h3 id="scripted-answers"><a class="anchor" href="#scripted-answers">Scripted answers</a></h3>
+<p><code>task sort returns "refund"</code> says what the agent of task <code>sort</code> hands in. The value is held to the task's type exactly as a model's would be: a <code>Kind</code> must be one of its three words, an <code>Order</code> must have its three fields. A value of the wrong type fails the test where a model's wrong answer would fail an attempt.</p>
+<p><code>tool find_order returns Order { ... }</code> says what a tool answers when the run calls it, whether the engine calls it (<code>call</code>) or a model does from inside a task. No request leaves the machine.</p>
+<p><code>answer ok with approve</code> answers the question named <code>ok</code>, the name after <code>-&gt;</code> in the <code>ask</code>. An <code>Approval</code> takes <code>approve</code>, <code>reject</code>, <code>retry</code> or <code>abort</code>; a question of another type takes <code>provide</code> and a value (<code>answer address with provide "12 rue Haute"</code>).</p>
+<p>Write the lines in the order the plan reaches them, as Listing 14-1 does: the test then reads as the story of the run. The engine does not need that order across names (a <code>task</code> line is found by its task, a <code>tool</code> line by its tool), so moving the <code>tool refund</code> line above <code>task sort</code> changes nothing. Order matters among lines of the same name: two <code>answer ok</code> lines answer the first and the second question named <code>ok</code>, in the order of the plan.</p>
+<h2 id="a-test-cannot-pass-by-accident"><a class="anchor" href="#a-test-cannot-pass-by-accident">A test cannot pass by accident</a></h2>
+<p>A test that passes because it checked nothing is worse than no test. Leash refuses or fails a test in each of the ways it could pass by accident.</p>
+<p>A test that names something the program does not have is refused before anything runs. Here the test speaks of a task <code>reply</code>, but the task is called <code>answer</code> (<code>reply</code> is the name of its result):</p>
+<figure class="listing"><figcaption>Listing 14-2: a test that names a task the program does not have</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { support }
+
+<span class="t-k">agent</span> clerk {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-haiku-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+}
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(order: <span class="t-t">Text</span>, message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support] }
+  reply: <span class="t-t">Text</span> = <span class="t-k">task</span> <span class="t-k">answer</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer the customer about order {order}: {message}"</span>
+    <span class="t-k">ensure</span> reply.contains(order)  <span class="t-k">else</span> <span class="t-s">"it names the order"</span>
+  }
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"a question is answered"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"When does my lamp arrive?"</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> reply <span class="t-k">returns</span> <span class="t-s">"Order A-17 leaves our workshop tomorrow."</span>
+  <span class="t-k">expect</span> done
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:21:8: test "a question is answered": no task `reply`
+      21 |   task reply returns "Order A-17 leaves our workshop tomorrow."
+         |        ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>The same holds for a tool, an input, a role, a question, a step and an event name: <code>expect event ensure.failled</code> is refused with <code>`ensure.failled` is not an event a run writes</code>. Rename <code>task reply</code> to <code>task answer</code> and the test compiles.</p>
+<p>Three more mistakes compile and then fail. Each is shown here on the desk of Listing 14-1, with one test changed.</p>
+<p><strong>A step the test says nothing about.</strong> A test for a question, that forgets to say what task <code>answer</code> hands in:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"a question is answered"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"When does my lamp arrive?"</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"question"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">false</span> }
+  <span class="t-k">expect</span> done
+}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>FAIL  a question is answered
+        ./main.leash: task `answer` ran, but the test does not say what it does
+        ./main.leash:47: expected done, the run is failed (main/answer: agent `clerk`: this test does not say what task `answer` does)
+1 test(s), 1 failed</code></pre></div>
+<p>The engine does not invent an answer for a model. A task that runs with no line for it fails, and the test says so.</p>
+<p><strong>An answer nobody asked for.</strong> The same test with an <code>answer ok with approve</code> line, and a <code>task answer</code> line:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"a question is answered"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"When does my lamp arrive?"</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"question"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">false</span> }
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"Order A-17 leaves our workshop tomorrow."</span>
+  <span class="t-k">expect</span> done
+}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>FAIL  a question is answered
+        ./main.leash: `answer ok with approve` was never asked for
+1 test(s), 1 failed</code></pre></div>
+<p>The run ended <code>done</code>, as expected, but a question is never asked for a question message: the <code>if</code> took no branch. A line that was never used means the test's author believed the run went somewhere it did not, so the test fails.</p>
+<p><strong>A question left open.</strong> A refund with no <code>answer</code> line:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"a refund"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"Broken. Money back please."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">true</span> }
+  <span class="t-k">tool</span> refund <span class="t-k">returns</span> <span class="t-s">"refunded 4500"</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"Your order A-17 is refunded."</span>
+  <span class="t-k">expect</span> done
+}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>FAIL  a refund
+        ./main.leash:49: expected done, the run is waiting (waiting on `ok`: Refund this order?)
+1 test(s), 1 failed</code></pre></div>
+<p>With nobody to answer, the run parks at the question, as a real run would, and ends the test <code>waiting</code>. Each failure names what was expected, what happened, and where.</p>
+<h2 id="several-attempts-then-returns"><a class="anchor" href="#several-attempts-then-returns">Several attempts: <code>then returns</code></a></h2>
+<p>A task's <code>ensure</code> checks are the heart of a program, and a test should see them refuse something. <code>task t returns A then returns B</code> scripts two attempts: the first hands in <code>A</code>; if <code>A</code> is refused, the second attempt hands in <code>B</code>. With more <code>then returns</code>, each answers the next attempt, and the last answers every attempt after.</p>
+<p>The desk's <code>answer</code> task has two checks, and <code>leash test</code> told us above that they let a bad reply through: the order number alone, <code>"A-17"</code>, names the order and is under sixty words. Listing 14-3 adds the check that closes that hole, <code>ensure reply.words &gt;= 8</code>, and a test whose model hands in exactly that bad reply first. It also gives the owner's question a timeout, and adds four tests for the other ways a run can end.</p>
+<figure class="listing"><figcaption>Listing 14-3: the desk with a closed hole, a reminder, and five tests (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> clerk {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-haiku-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+}
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"other"</span>
+<span class="t-k">type</span> <span class="t-t">Order</span> { id: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>, delivered: <span class="t-t">Bool</span> }
+
+<span class="t-k">api</span> shop {
+  url: <span class="t-s">"https://shop.example/api"</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> find_order(id: <span class="t-t">Text</span>) -&gt; <span class="t-t">Order</span>            get  <span class="t-s">"/orders/{id}"</span>        <span class="t-s">"One order, by its number."</span>
+  <span class="t-k">tool</span> refund(id: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/orders/{id}/refund"</span> <span class="t-s">"Refund an order."</span>
+}
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(order: <span class="t-t">Text</span>, message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner]  <span class="t-k">decide</span>: [owner] }
+
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>:      <span class="t-s">"What does this customer want? {message}"</span>
+    unchecked: ok
+  }
+
+  <span class="t-k">call</span> find_order(id: order) -&gt; o: <span class="t-t">Order</span>
+
+  <span class="t-k">if</span> kind == <span class="t-s">"refund"</span> {
+    <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> {
+      label: <span class="t-s">"Refund this order?"</span>
+      show:  o
+      <span class="t-k">timeout</span> <span class="t-n">48h</span> <span class="t-k">then</span> <span class="t-k">notify</span> owner <span class="t-s">"A refund has waited two days for you"</span>
+    }
+    <span class="t-k">call</span> refund(id: o.id, cents: o.cents) -&gt; receipt: <span class="t-t">Text</span>
+  }
+
+  reply: <span class="t-t">Text</span> = <span class="t-k">task</span> <span class="t-k">answer</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer the customer about order {order}: {message}"</span>
+    <span class="t-k">ensure</span> reply.contains(order)  <span class="t-k">else</span> <span class="t-s">"it names the order"</span>
+    <span class="t-k">ensure</span> reply.words &gt;= <span class="t-n">8</span>       <span class="t-k">else</span> <span class="t-s">"a sentence, not a number"</span>
+    <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">60</span>      <span class="t-k">else</span> <span class="t-s">"at most sixty words"</span>
+  }
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refund is approved, then the customer is answered"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"The lamp came broken, I want my money back."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">true</span> }
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">tool</span> refund <span class="t-k">returns</span> <span class="t-s">"refunded 4500"</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span>
+    <span class="t-k">returns</span> <span class="t-s">"A-17"</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Your order A-17 is refunded: 45.00 will be back on your card within a week."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result.starts_with(<span class="t-s">"Your order A-17"</span>)
+  <span class="t-k">expect</span> event <span class="t-k">ensure</span>.failed <span class="t-k">in</span> <span class="t-k">answer</span>
+  <span class="t-k">expect</span> event <span class="t-k">tool</span>.called
+}
+
+<span class="t-k">test</span> <span class="t-s">"a question needs no one's yes"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"When does my lamp arrive?"</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"question"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">false</span> }
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"Your order A-17 leaves our workshop tomorrow and reaches you on Friday."</span>
+  <span class="t-k">expect</span> done
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refund the owner turns down fails the run"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"I want my money back."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">true</span> }
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> reject
+  <span class="t-k">expect</span> failed
+}
+
+<span class="t-k">test</span> <span class="t-s">"two days without an answer: the owner is reminded"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"Money back, please."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">true</span> }
+  <span class="t-k">later</span> <span class="t-n">49h</span>
+  <span class="t-k">expect</span> waiting
+  <span class="t-k">expect</span> event <span class="t-k">notify</span>.sent
+}
+
+<span class="t-k">test</span> <span class="t-s">"the customer gives up before the owner answers"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"Money back, now."</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">true</span> }
+  <span class="t-k">cancel</span> <span class="t-k">as</span> support <span class="t-s">"the customer withdrew"</span>
+  <span class="t-k">expect</span> cancelled
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    a refund is approved, then the customer is answered  (29 events)
+ok    a question needs no one's yes  (17 events)
+ok    a refund the owner turns down fails the run  (14 events)
+ok    two days without an answer: the owner is reminded  (12 events)
+ok    the customer gives up before the owner answers  (12 events)
+5 test(s), 0 failed</code></pre></div>
+<p>The block about checks is gone: with the new <code>ensure</code>, every wrong result <code>leash test</code> tried is refused. In the first test, <code>"A-17"</code> is handed in, refused by <code>reply.words &gt;= 8</code>, and the second attempt passes; <code>expect event ensure.failed in answer</code> holds because the refusal is in the journal. The run has 29 events now, against 22 before: the refused attempt is on record.</p>
+<p><code>returns … then returns …</code> counts attempts of one execution of the task. Inside a <code>for</code> loop, each item begins the count again, so a line that is refused once is refused once for each item; inside a <code>repeat</code>, each round does.</p>
+<h2 id="how-a-run-can-end"><a class="anchor" href="#how-a-run-can-end">How a run can end</a></h2>
+<p><code>expect done</code> is one of five outcomes, the same five a real run has:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Outcome</th>
+<th>The run</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>expect done</code></td>
+<td>returned its result</td>
+</tr>
+<tr class="even">
+<td><code>expect failed</code></td>
+<td>stopped on a failure: a task out of attempts, a no to an <code>Approval</code>, an <code>abort</code></td>
+</tr>
+<tr class="odd">
+<td><code>expect waiting</code></td>
+<td>is parked: a question nobody in the test answers, a <code>wait</code> that has not come</td>
+</tr>
+<tr class="even">
+<td><code>expect cancelled</code></td>
+<td>was told to stop (<code>cancel as</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>expect refused</code></td>
+<td>was never begun: the role, the inputs or the context were not allowed</td>
+</tr>
+</tbody>
+</table></div>
+<p>The four new tests of Listing 14-3 each end one way:</p>
+<ul>
+<li><strong><code>answer ok with reject</code></strong>: a no to an <code>Approval</code> fails the step, and the run with it. The refund is never called, and <code>expect failed</code> holds.</li>
+<li><strong><code>later 49h</code></strong>: time goes by in the test as it would on the server. The question's <code>timeout 48h then notify owner ...</code> fires once the 48 hours are past; the question stays open, so the run is still <code>waiting</code>, and the journal holds a <code>notify.sent</code>. <code>later</code> also lets a <code>wait 3d</code> come, or a <code>wait for signal ... timeout</code> run out.</li>
+<li><strong><code>cancel as support "the customer withdrew"</code></strong>: the run is told to stop where it waits, as <code>leash cancel</code> would tell it (<a href="ch15-01-runs.html">Runs and journals</a>). A role that may not stop the workflow is refused at compile time. <code>cancel as</code> is played when the run waits on a person and the test has no answer left to give.</li>
+<li>With no <code>answer</code> line at all, a refund ends <code>waiting</code>, as in the failure we saw earlier; <code>expect waiting</code> makes that the point of a test.</li>
+</ul>
+<p><code>clock "2026-03-02T10:00:00Z"</code> sets the run's clock where it begins, for a workflow that reads the time: <code>started</code> is that moment, and <code>today</code> its day, in the run and in the test's <code>expect</code> lines alike.</p>
+<h2 id="what-an-expect-can-say"><a class="anchor" href="#what-an-expect-can-say">What an <code>expect</code> can say</a></h2>
+<p>An outcome is one kind of expectation. The others read what the run left:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Line</th>
+<th>Holds when</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>expect result.starts_with("Your order")</code></td>
+<td>the condition holds; <code>result</code> is what the run returned</td>
+</tr>
+<tr class="even">
+<td><code>expect handled == 1</code></td>
+<td>a note, a figure or a queue the run wrote is so</td>
+</tr>
+<tr class="odd">
+<td><code>expect event ensure.failed in answer</code></td>
+<td>the journal has that event, in that step if <code>in</code> is given</td>
+</tr>
+<tr class="even">
+<td><code>expect called archive_run</code></td>
+<td>a handler (a function of the application) was called</td>
+</tr>
+<tr class="odd">
+<td><code>expect told answer "A-17"</code></td>
+<td>the agent of task <code>answer</code> was sent that text in its first message</td>
+</tr>
+<tr class="even">
+<td><code>expect begun celebrate</code></td>
+<td>a <code>spawn</code> or a signal began that workflow (put on record, not played)</td>
+</tr>
+<tr class="odd">
+<td><code>expect emitted order_paid</code></td>
+<td>the run said that signal</td>
+</tr>
+<tr class="even">
+<td><code>expect loaded refunds</code></td>
+<td>the run loaded that skill</td>
+</tr>
+<tr class="odd">
+<td><code>expect read refunds "references/windows.md"</code></td>
+<td>the run read that file of the skill</td>
+</tr>
+</tbody>
+</table></div>
+<p>The events are the journal's names: <code>task.done</code>, <code>task.attempt_failed</code>, <code>task.failed</code>, <code>ensure.failed</code>, <code>ensure.passed</code>, <code>judge.voted</code>, <code>tool.called</code>, <code>tool.denied</code>, <code>gate.blocked</code>, <code>notify.sent</code>, <code>branch.taken</code>, <code>memory.read</code>, <code>memory.written</code>, and the others listed in the <a href="appendix-01-reference.html#test">reference</a>.</p>
+<h2 id="a-task-in-a-loop-when"><a class="anchor" href="#a-task-in-a-loop-when">A task in a loop: <code>when</code></a></h2>
+<p>A <code>task</code> line answers every execution of its task. When a task runs once for each item of a loop, the items usually need different answers. A line with <code>when</code> answers only where its condition holds; the line without one answers the rest.</p>
+<figure class="listing"><figcaption>Listing 14-4: one line for each kind of message (inbox/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+<span class="t-k">agent</span> clerk {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-haiku-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+}
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"other"</span>
+
+<span class="t-k">workflow</span> inbox(messages: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt;) -&gt; <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; {
+  <span class="t-k">agent</span>: clerk
+  kinds = <span class="t-k">for</span> m <span class="t-k">in</span> messages {
+    kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+      <span class="t-k">goal</span>:      <span class="t-s">"What does this customer want? {m}"</span>
+      unchecked: ok
+    }
+    <span class="t-k">yield</span> kind
+  }
+  <span class="t-k">return</span> kinds
+}
+
+<span class="t-k">test</span> <span class="t-s">"each message is sorted on its own"</span> {
+  <span class="t-k">run</span> inbox(messages: [<span class="t-s">"Money back, please."</span>, <span class="t-s">"When does it ship?"</span>]) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">when</span> m.contains(<span class="t-s">"Money"</span>) <span class="t-k">returns</span> <span class="t-s">"refund"</span>
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"question"</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == [<span class="t-s">"refund"</span>, <span class="t-s">"question"</span>]
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    each message is sorted on its own  (11 events)
+1 test(s), 0 failed</code></pre></div>
+<p>The condition reads what stands where the task runs: here <code>m</code>, the loop's item; elsewhere <code>round</code> and <code>previous(...)</code> in a <code>repeat</code>, and the values earlier steps made. On a <code>tool</code> line, <code>when</code> reads the call's arguments by name: <code>tool find_order when id == "B-2" returns ...</code>. The first line whose condition holds answers. A <code>when</code> line that never answered fails the test, since it was written for a case the run never reached. Write the condition as <code>m.contains("money")</code>, lower case, and the first message, which says "Money", no longer matches:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>FAIL  each message is sorted on its own
+        ./main.leash: the 1st `task sort` line never answered: its `when` held nowhere the task ran
+        ./main.leash:28: expected result == ["refund", "question"], it is false
+1 test(s), 1 failed</code></pre></div>
+<h2 id="judges"><a class="anchor" href="#judges">Judges</a></h2>
+<p>A task checked by <code>ensure judge "..."</code> asks a model whether the result holds. In a test, that model's verdicts are scripted too, with <code>judge</code> lines. Add a judge to the desk's <code>answer</code> task:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  reply: <span class="t-t">Text</span> = <span class="t-k">task</span> <span class="t-k">answer</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer the customer about order {order}: {message}"</span>
+    <span class="t-k">ensure</span> reply.contains(order)  <span class="t-k">else</span> <span class="t-s">"it names the order"</span>
+    <span class="t-k">ensure</span> reply.words &gt;= <span class="t-n">8</span>       <span class="t-k">else</span> <span class="t-s">"a sentence, not a number"</span>
+    <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">60</span>      <span class="t-k">else</span> <span class="t-s">"at most sixty words"</span>
+    <span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-s">"The reply is polite and promises nothing the shop has not done"</span>
+  }</code></pre></div>
+<p>and the test says what the judge answers to each attempt:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"the judge turns down a curt reply"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"When does it ship?"</span>) <span class="t-k">as</span> support
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"question"</span>
+  <span class="t-k">tool</span> find_order <span class="t-k">returns</span> <span class="t-t">Order</span> { id: <span class="t-s">"A-17"</span>, cents: <span class="t-n">4500</span>, delivered: <span class="t-k">false</span> }
+  <span class="t-k">task</span> <span class="t-k">answer</span>
+    <span class="t-k">returns</span> <span class="t-s">"A-17 ships when it ships, stop writing to us."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Your order A-17 leaves our workshop tomorrow; you will get the tracking link by email."</span>
+  <span class="t-k">judge</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-k">false</span> <span class="t-s">"it is rude"</span>
+  <span class="t-k">judge</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-k">true</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event <span class="t-k">ensure</span>.failed <span class="t-k">in</span> <span class="t-k">answer</span>
+}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    the judge turns down a curt reply  (27 events)
+1 test(s), 0 failed</code></pre></div>
+<p>Several <code>judge</code> lines for one task are its answers in turn, the last one for every question after. <code>judge t returns false "why"</code> gives the reason a real judge would give with its no. A task with a judge and no <code>judge</code> line fails the test ("no judge answered"), as a task with no <code>task</code> line does. Where a task names several judges (<code>ensure judge by critic ...</code>), <code>judge t by critic returns ...</code> answers for that one. The forms for cascades, <code>best of</code> pickers and sampled judges (<code>unsure</code>, <code>picks 2</code>, <code>trusted t since 3</code>) are in the <a href="appendix-01-reference.html#test">reference</a>; judges themselves are in <a href="ch06-03-judges.html">Judges</a>.</p>
+<h2 id="what-the-run-is-given-given-signal-tenant"><a class="anchor" href="#what-the-run-is-given-given-signal-tenant">What the run is given: <code>given</code>, <code>signal</code>, <code>tenant</code></a></h2>
+<p>Some runs read more than their inputs:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"a note that is too long goes up to the owner"</span> {
+  <span class="t-k">run</span> outreach(segment: <span class="t-t">Segment</span> { name: <span class="t-s">"SMEs"</span> }, n: <span class="t-n">1</span>) <span class="t-k">as</span> owner
+  <span class="t-k">given</span> quota = { week: <span class="t-n">120</span> }                 <span class="t-c">// a context value, a figure or a note, as the run begins</span>
+  <span class="t-k">signal</span> customer_replied(<span class="t-t">Reply</span> { thread: <span class="t-s">"t-1"</span>, text: <span class="t-s">"Thanks!"</span> })   <span class="t-c">// arrives while the run waits</span>
+  ...
+}</code></pre></div>
+<ul>
+<li><code>given name = value</code> sets a value of the run's context (<code>use context</code>), one of the team's figures, or a note, as it stands when the run begins.</li>
+<li><code>signal s(value)</code> delivers a signal while the run waits for it (<a href="ch11-02-waiting.html">Waiting</a>).</li>
+<li><code>rule refunds set auto [as owner] [when cents &lt;= 10000]</code> plays the run with one of the <a href="ch09-03-autonomy.html">rules the owner can adjust</a> set as the owner would have set it.</li>
+<li><code>tenant acme</code> plays the run for a tenant, its profile read from <code>tenants/acme.json</code>; <code>tenant acme = Shop { ... }</code> writes the profile in the test (<a href="ch15-04-tenants.html">Tenants</a>).</li>
+</ul>
+<h2 id="what-the-checks-would-let-through"><a class="anchor" href="#what-the-checks-would-let-through">What the checks would let through</a></h2>
+<p>A passing test shows that the right result is accepted. It does not show that a wrong one is refused. After the tests, <code>leash test</code> takes each text a test handed in, makes wrong results from it, and plays them against the task's checks, with no model:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Wrong result</th>
+<th>What is put in place of the text</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>an input given back</td>
+<td>each text the task read, one after the other</td>
+</tr>
+<tr class="even">
+<td>an answer beside the point</td>
+<td>"I'm sorry, I can't help with that."</td>
+</tr>
+<tr class="odd">
+<td>its first word alone</td>
+<td>when the right text has four words or more</td>
+</tr>
+<tr class="even">
+<td>the same said over and over</td>
+<td>the right text, repeated to a thousand words</td>
+</tr>
+</tbody>
+</table></div>
+<p>What gets through is said once for each task, as at the start of this section: <code>`reply` would pass as its input `order` given back (A-17)</code>. The desk's reply had to name the order and stay under sixty words, and <code>"A-17"</code> does both. The listing's last line says the four ways to close such a hole: say what the text must contain, bound its length, compare it with what the task read, or have a model read it. We bounded its length.</p>
+<p>Three flags change what <code>leash test</code> does with holes:</p>
+<div class="tablewrap"><table>
+<tbody>
+<tr class="odd">
+<td><code>leash test</code></td>
+<td>says them; the exit status is the tests'</td>
+</tr>
+<tr class="even">
+<td><code>leash test --holes fail</code></td>
+<td>also fails (exit 1) when a hole is open that no <code>judge</code> or <code>check</code> stands behind: for CI</td>
+</tr>
+<tr class="odd">
+<td><code>leash test --holes off</code></td>
+<td>says nothing of them</td>
+</tr>
+<tr class="even">
+<td><code>leash test --holes ask</code></td>
+<td>asks each judge, for real, whether it says no to the wrong results; needs the judge's model</td>
+</tr>
+</tbody>
+</table></div>
+<p>On Listing 14-1, <code>leash test . --holes fail</code> prints the same report and exits with 1; on Listing 14-3 it exits with 0.</p>
+<p>This search sees the task's type, its <code>ensure</code> checks that are computations, and the engine's own refusals (an empty text, the goal handed back). It does not see a workflow's own <code>ensure</code>, a <code>check</code> (whose tool is not called) or a way of being wrong that is none of the four. A task held only by a <code>judge</code> or a <code>check</code> is reported apart, as "held by a <code>judge</code> or a <code>check</code> alone".</p>
+<h2 id="seeing-what-a-model-would-be-sent"><a class="anchor" href="#seeing-what-a-model-would-be-sent">Seeing what a model would be sent</a></h2>
+<p>The scripted answers stand in for a model, but the engine still builds each message it would have sent. <code>leash explain</code> plays the tests and prints them: the system text, the message word for word, the shape the model must hand in, and what a second attempt is told after a refusal.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain . --test <span class="t-s">"a refund is approved, then the customer is answered"</span> --task answer</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>test "a refund is approved, then the customer is answered"
+
+main/answer  (agent clerk, attempt 1)
+  system
+    | `reply` is accepted only if every one of these holds:
+    | - reply.contains(order): it names the order
+    | - reply.words &gt;= 8: a sentence, not a number
+    | - reply.words &lt;= 60: at most sixty words
+  sent
+    | Answer the customer about order A-17: The lamp came broken, I want my money back.
+    | 
+    | What you can read:
+    | {
+    |   "order": "A-17",
+    |   "message": "The lamp came broken, I want my money back."
+    | }
+    | 
+    | Hand in `reply` when it is ready, and nothing else.
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  tools it may call: calc
+  the test has the agent answer
+    | submit({"reply":"A-17"})
+
+main/answer  (agent clerk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: reply.words &gt;= 8 (reply.words is 1): a sentence, not a number
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Your order A-17 is refunded: 45.00 will be back on your card within a week."})</code></pre></div>
+<p>The model is told its checks before its first answer, and a second attempt is told why the first was refused. That is the way to read the prompts of a program without spending a token. <code>leash explain . --unsaid yes</code> lists what the program leaves to the engine (who does a task when no agent is named, what happens when no <code>on fail</code> says), and needs no test.</p>
+<h2 id="tests-in-a-build"><a class="anchor" href="#tests-in-a-build">Tests in a build</a></h2>
+<p><code>leash test</code> exits with 0 when every test passed and with 1 otherwise, so it is a step of any CI pipeline. The image <code>leash docker</code> writes plays <code>leash check</code> and <code>leash test</code> while it is built, and is not built when one fails (<a href="ch16-01-deploy.html">Containers and <code>deploy.toml</code></a>). From Rust, <code>leash::build_check("flows")</code> in a <code>build.rs</code> makes <code>cargo build</code> fail on a refused program or a failed test.</p>
+<p>The full list of test lines is in the <a href="appendix-01-reference.html#test">reference</a>. The next section, <a href="ch14-02-evals.html">Evals</a>, plays the same desk with real models.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch14-00-testing.html" rel="prev"><small>Previous</small><b><span class="no">14.</span> Tests and evals</b></a><a class="next" href="ch14-02-evals.html" rel="next"><small>Next</small><b><span class="no">14.2.</span> Evals</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#the-desk-and-its-first-test">The desk and its first test</a></li><li class="l2"><a href="#the-form-of-a-test">The form of a test</a></li><li class="l3"><a href="#scripted-answers">Scripted answers</a></li><li class="l2"><a href="#a-test-cannot-pass-by-accident">A test cannot pass by accident</a></li><li class="l2"><a href="#several-attempts-then-returns">Several attempts: then returns</a></li><li class="l2"><a href="#how-a-run-can-end">How a run can end</a></li><li class="l2"><a href="#what-an-expect-can-say">What an expect can say</a></li><li class="l2"><a href="#a-task-in-a-loop-when">A task in a loop: when</a></li><li class="l2"><a href="#judges">Judges</a></li><li class="l2"><a href="#what-the-run-is-given-given-signal-tenant">What the run is given: given, signal, tenant</a></li><li class="l2"><a href="#what-the-checks-would-let-through">What the checks would let through</a></li><li class="l2"><a href="#seeing-what-a-model-would-be-sent">Seeing what a model would be sent</a></li><li class="l2"><a href="#tests-in-a-build">Tests in a build</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Tests
+
+A test says that a workflow does what it is written to do: which steps it
+plays, in which order, what it asks of people, which tools it calls with
+which values, and how it ends. It does this without a model. Wherever the
+real run would ask a model or a person, the test says what they answer, and
+the engine plays everything else for real.
+
+This section writes the tests of a small support desk, one at a time, and
+reads what `leash test` says about each.
+
+## The desk and its first test
+
+The desk takes an order number and a customer's message. A model sorts the
+message (a refund, a question, something else), the engine looks the order
+up in the shop's API, the owner approves any refund before it is made, and a
+model writes the answer to the customer.
+
+*Listing 14-1: the support desk and its first test (desk/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+type Order { id: Text, cents: Int, delivered: Bool }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -> Order            get  "/orders/{id}"        "One order, by its number."
+  tool refund(id: Text, cents: Int) -> Text once post "/orders/{id}/refund" "Refund an order."
+}
+
+workflow main(order: Text, message: Text) -> Text {
+  agent: clerk
+  access { run: [support, owner]  decide: [owner] }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+
+  call find_order(id: order) -> o: Order
+
+  if kind == "refund" {
+    ask owner -> ok: Approval { label: "Refund this order?"  show: o }
+    call refund(id: o.id, cents: o.cents) -> receipt: Text
+  }
+
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words <= 60      else "at most sixty words"
+  }
+  return reply
+}
+
+test "a refund is approved, then the customer is answered" {
+  run main(order: "A-17", message: "The lamp came broken, I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  tool refund returns "refunded 4500"
+  task answer returns "Your order A-17 is refunded: 45.00 will be back on your card within a week."
+  expect done
+  expect result.starts_with("Your order A-17")
+}
+```
+
+Everything above the `test` block is the program, as earlier chapters built
+programs: an agent, two types, an `api` with two tools, and one workflow.
+The test is the last nine lines. It plays this run:
+
+1. `main` is begun with these inputs, as the role `support`.
+2. Task `sort` asks the model what the message is. The test answers for the
+   model: `"refund"`.
+3. `call find_order` goes to the shop's API. The test answers for the API:
+   an `Order` of 4500 cents, delivered.
+4. The `if` takes its first branch, since `kind` is `"refund"`, and the run
+   asks the owner. The test answers for the owner: approve.
+5. `call refund` is answered by the test, then task `answer` is, with a
+   reply of sixteen words.
+6. The run ends. The test expects it ended `done`, and that its result
+   begins as it should.
+
+Run it with `leash test`, from the program's folder:
+
+```bash
+leash test .
+```
+
+```text
+ok    a refund is approved, then the customer is answered  (22 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/answer
+      `reply` would pass as its input `order` given back (A-17)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+The first line is the verdict: the test passed, and the run it played wrote
+22 events to its journal. The block after the count is about the program,
+not the test; it is explained in [What the checks would let
+through](#what-the-checks-would-let-through) below, and we will fix what it
+found.
+
+Notice what did not happen. `ANTHROPIC_API_KEY` and `SHOP_TOKEN` are not
+set, and `shop.example` does not exist: a test needs neither. The plan, the
+branch, the type checks on the order, the `ensure` checks on the reply and
+the question to the owner were all played by the engine that plays real
+runs.
+
+## The form of a test
+
+```leash,fragment
+test "<what it shows>" {
+  run <workflow>(<input>: <value>, ...) [as <role>]
+  <what the agents, tools and people answer>
+  expect <outcome or condition>
+  ...
+}
+```
+
+- **`test "..."`** names the test. The name is what `leash test` prints, so
+  write it as a sentence that says what the test shows.
+- **`run`** begins the run: the workflow, its inputs by name, and the role
+  it is begun as. The role is held to the workflow's `access` as for a real
+  run. A test has exactly one `run`.
+- **The scripted lines** say what each outside party answers when the run
+  reaches it: `task` for a model doing a task, `tool` for a tool, `answer`
+  for a person, `judge` for a model judging, and a few more below.
+- **`expect`** lines say what must hold once the run has gone as far as it
+  can. A test needs at least one.
+
+### Scripted answers
+
+`task sort returns "refund"` says what the agent of task `sort` hands in.
+The value is held to the task's type exactly as a model's would be: a
+`Kind` must be one of its three words, an `Order` must have its three
+fields. A value of the wrong type fails the test where a model's wrong
+answer would fail an attempt.
+
+`tool find_order returns Order { ... }` says what a tool answers when the
+run calls it, whether the engine calls it (`call`) or a model does from
+inside a task. No request leaves the machine.
+
+`answer ok with approve` answers the question named `ok`, the name after
+`->` in the `ask`. An `Approval` takes `approve`, `reject`, `retry` or
+`abort`; a question of another type takes `provide` and a value
+(`answer address with provide "12 rue Haute"`).
+
+Write the lines in the order the plan reaches them, as Listing 14-1 does:
+the test then reads as the story of the run. The engine does not need that
+order across names (a `task` line is found by its task, a `tool` line by its
+tool), so moving the `tool refund` line above `task sort` changes nothing.
+Order matters among lines of the same name: two `answer ok` lines answer
+the first and the second question named `ok`, in the order of the plan.
+
+## A test cannot pass by accident
+
+A test that passes because it checked nothing is worse than no test. Leash
+refuses or fails a test in each of the ways it could pass by accident.
+
+A test that names something the program does not have is refused before
+anything runs. Here the test speaks of a task `reply`, but the task is
+called `answer` (`reply` is the name of its result):
+
+*Listing 14-2: a test that names a task the program does not have*
+
+```leash,fails
+use roles { support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+workflow main(order: Text, message: Text) -> Text {
+  agent: clerk
+  access { run: [support] }
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+  }
+  return reply
+}
+
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task reply returns "Order A-17 leaves our workshop tomorrow."
+  expect done
+}
+```
+
+```text
+main.leash:21:8: test "a question is answered": no task `reply`
+      21 |   task reply returns "Order A-17 leaves our workshop tomorrow."
+         |        ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The same holds for a tool, an input, a role, a question, a step and an
+event name: `expect event ensure.failled` is refused with
+`` `ensure.failled` is not an event a run writes ``. Rename `task reply` to
+`task answer` and the test compiles.
+
+Three more mistakes compile and then fail. Each is shown here on the desk of
+Listing 14-1, with one test changed.
+
+**A step the test says nothing about.** A test for a question, that forgets
+to say what task `answer` hands in:
+
+```leash,fragment
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  expect done
+}
+```
+
+```text
+FAIL  a question is answered
+        ./main.leash: task `answer` ran, but the test does not say what it does
+        ./main.leash:47: expected done, the run is failed (main/answer: agent `clerk`: this test does not say what task `answer` does)
+1 test(s), 1 failed
+```
+
+The engine does not invent an answer for a model. A task that runs with no
+line for it fails, and the test says so.
+
+**An answer nobody asked for.** The same test with an `answer ok with
+approve` line, and a `task answer` line:
+
+```leash,fragment
+test "a question is answered" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  answer ok with approve
+  task answer returns "Order A-17 leaves our workshop tomorrow."
+  expect done
+}
+```
+
+```text
+FAIL  a question is answered
+        ./main.leash: `answer ok with approve` was never asked for
+1 test(s), 1 failed
+```
+
+The run ended `done`, as expected, but a question is never asked for a
+question message: the `if` took no branch. A line that was never used means
+the test's author believed the run went somewhere it did not, so the test
+fails.
+
+**A question left open.** A refund with no `answer` line:
+
+```leash,fragment
+test "a refund" {
+  run main(order: "A-17", message: "Broken. Money back please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  tool refund returns "refunded 4500"
+  task answer returns "Your order A-17 is refunded."
+  expect done
+}
+```
+
+```text
+FAIL  a refund
+        ./main.leash:49: expected done, the run is waiting (waiting on `ok`: Refund this order?)
+1 test(s), 1 failed
+```
+
+With nobody to answer, the run parks at the question, as a real run would,
+and ends the test `waiting`. Each failure names what was expected, what
+happened, and where.
+
+## Several attempts: `then returns`
+
+A task's `ensure` checks are the heart of a program, and a test should see
+them refuse something. `task t returns A then returns B` scripts two
+attempts: the first hands in `A`; if `A` is refused, the second attempt
+hands in `B`. With more `then returns`, each answers the next attempt, and
+the last answers every attempt after.
+
+The desk's `answer` task has two checks, and `leash test` told us above that
+they let a bad reply through: the order number alone, `"A-17"`, names the
+order and is under sixty words. Listing 14-3 adds the check that closes that
+hole, `ensure reply.words >= 8`, and a test whose model hands in exactly that
+bad reply first. It also gives the owner's question a timeout, and adds four
+tests for the other ways a run can end.
+
+*Listing 14-3: the desk with a closed hole, a reminder, and five tests (desk/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+type Order { id: Text, cents: Int, delivered: Bool }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_TOKEN
+  tool find_order(id: Text) -> Order            get  "/orders/{id}"        "One order, by its number."
+  tool refund(id: Text, cents: Int) -> Text once post "/orders/{id}/refund" "Refund an order."
+}
+
+workflow main(order: Text, message: Text) -> Text {
+  agent: clerk
+  access { run: [support, owner]  decide: [owner] }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+
+  call find_order(id: order) -> o: Order
+
+  if kind == "refund" {
+    ask owner -> ok: Approval {
+      label: "Refund this order?"
+      show:  o
+      timeout 48h then notify owner "A refund has waited two days for you"
+    }
+    call refund(id: o.id, cents: o.cents) -> receipt: Text
+  }
+
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words >= 8       else "a sentence, not a number"
+    ensure reply.words <= 60      else "at most sixty words"
+  }
+  return reply
+}
+
+test "a refund is approved, then the customer is answered" {
+  run main(order: "A-17", message: "The lamp came broken, I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with approve
+  tool refund returns "refunded 4500"
+  task answer
+    returns "A-17"
+    then returns "Your order A-17 is refunded: 45.00 will be back on your card within a week."
+  expect done
+  expect result.starts_with("Your order A-17")
+  expect event ensure.failed in answer
+  expect event tool.called
+}
+
+test "a question needs no one's yes" {
+  run main(order: "A-17", message: "When does my lamp arrive?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  task answer returns "Your order A-17 leaves our workshop tomorrow and reaches you on Friday."
+  expect done
+}
+
+test "a refund the owner turns down fails the run" {
+  run main(order: "A-17", message: "I want my money back.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  answer ok with reject
+  expect failed
+}
+
+test "two days without an answer: the owner is reminded" {
+  run main(order: "A-17", message: "Money back, please.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  later 49h
+  expect waiting
+  expect event notify.sent
+}
+
+test "the customer gives up before the owner answers" {
+  run main(order: "A-17", message: "Money back, now.") as support
+  task sort returns "refund"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: true }
+  cancel as support "the customer withdrew"
+  expect cancelled
+}
+```
+
+```bash
+leash test .
+```
+
+```text
+ok    a refund is approved, then the customer is answered  (29 events)
+ok    a question needs no one's yes  (17 events)
+ok    a refund the owner turns down fails the run  (14 events)
+ok    two days without an answer: the owner is reminded  (12 events)
+ok    the customer gives up before the owner answers  (12 events)
+5 test(s), 0 failed
+```
+
+The block about checks is gone: with the new `ensure`, every wrong result
+`leash test` tried is refused. In the first test, `"A-17"` is handed in,
+refused by `reply.words >= 8`, and the second attempt passes; `expect event
+ensure.failed in answer` holds because the refusal is in the journal. The
+run has 29 events now, against 22 before: the refused attempt is on record.
+
+`returns … then returns …` counts attempts of one execution of the task.
+Inside a `for` loop, each item begins the count again, so a line that is
+refused once is refused once for each item; inside a `repeat`, each round
+does.
+
+## How a run can end
+
+`expect done` is one of five outcomes, the same five a real run has:
+
+| Outcome | The run |
+|---|---|
+| `expect done` | returned its result |
+| `expect failed` | stopped on a failure: a task out of attempts, a no to an `Approval`, an `abort` |
+| `expect waiting` | is parked: a question nobody in the test answers, a `wait` that has not come |
+| `expect cancelled` | was told to stop (`cancel as`) |
+| `expect refused` | was never begun: the role, the inputs or the context were not allowed |
+
+The four new tests of Listing 14-3 each end one way:
+
+- **`answer ok with reject`**: a no to an `Approval` fails the step, and the
+  run with it. The refund is never called, and `expect failed` holds.
+- **`later 49h`**: time goes by in the test as it would on the server. The
+  question's `timeout 48h then notify owner ...` fires once the 48 hours
+  are past; the question stays open, so the run is still `waiting`, and the
+  journal holds a `notify.sent`. `later` also lets a `wait 3d` come, or a
+  `wait for signal ... timeout` run out.
+- **`cancel as support "the customer withdrew"`**: the run is told to stop
+  where it waits, as `leash cancel` would tell it
+  ([Runs and journals](ch15-01-runs.md)). A role that may not stop the
+  workflow is refused at compile time. `cancel as` is played when the run
+  waits on a person and the test has no answer left to give.
+- With no `answer` line at all, a refund ends `waiting`, as in the
+  failure we saw earlier; `expect waiting` makes that the point of a test.
+
+`clock "2026-03-02T10:00:00Z"` sets the run's clock where it begins, for a
+workflow that reads the time: `started` is that moment, and `today` its
+day, in the run and in the test's `expect` lines alike.
+
+## What an `expect` can say
+
+An outcome is one kind of expectation. The others read what the run left:
+
+| Line | Holds when |
+|---|---|
+| `expect result.starts_with("Your order")` | the condition holds; `result` is what the run returned |
+| `expect handled == 1` | a note, a figure or a queue the run wrote is so |
+| `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
+| `expect called archive_run` | a handler (a function of the application) was called |
+| `expect told answer "A-17"` | the agent of task `answer` was sent that text in its first message |
+| `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played) |
+| `expect emitted order_paid` | the run said that signal |
+| `expect loaded refunds` | the run loaded that skill |
+| `expect read refunds "references/windows.md"` | the run read that file of the skill |
+
+The events are the journal's names: `task.done`, `task.attempt_failed`,
+`task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
+`tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`,
+`branch.taken`, `memory.read`, `memory.written`, and the others listed in
+the [reference](appendix-01-reference.md#test).
+
+## A task in a loop: `when`
+
+A `task` line answers every execution of its task. When a task runs once
+for each item of a loop, the items usually need different answers. A line
+with `when` answers only where its condition holds; the line without one
+answers the rest.
+
+*Listing 14-4: one line for each kind of message (inbox/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow inbox(messages: List<Text>) -> List<Text> {
+  agent: clerk
+  kinds = for m in messages {
+    kind: Kind = task sort {
+      goal:      "What does this customer want? {m}"
+      unchecked: ok
+    }
+    yield kind
+  }
+  return kinds
+}
+
+test "each message is sorted on its own" {
+  run inbox(messages: ["Money back, please.", "When does it ship?"]) as support
+  task sort when m.contains("Money") returns "refund"
+  task sort returns "question"
+  expect done
+  expect result == ["refund", "question"]
+}
+```
+
+```text
+ok    each message is sorted on its own  (11 events)
+1 test(s), 0 failed
+```
+
+The condition reads what stands where the task runs: here `m`, the loop's
+item; elsewhere `round` and `previous(...)` in a `repeat`, and the values
+earlier steps made. On a `tool` line, `when` reads the call's arguments by
+name: `tool find_order when id == "B-2" returns ...`. The first line whose
+condition holds answers. A `when` line that never answered fails the test,
+since it was written for a case the run never reached. Write the condition
+as `m.contains("money")`, lower case, and the first message, which says
+"Money", no longer matches:
+
+```text
+FAIL  each message is sorted on its own
+        ./main.leash: the 1st `task sort` line never answered: its `when` held nowhere the task ran
+        ./main.leash:28: expected result == ["refund", "question"], it is false
+1 test(s), 1 failed
+```
+
+## Judges
+
+A task checked by `ensure judge "..."` asks a model whether the result
+holds. In a test, that model's verdicts are scripted too, with `judge`
+lines. Add a judge to the desk's `answer` task:
+
+```leash,fragment
+  reply: Text = task answer {
+    goal: "Answer the customer about order {order}: {message}"
+    ensure reply.contains(order)  else "it names the order"
+    ensure reply.words >= 8       else "a sentence, not a number"
+    ensure reply.words <= 60      else "at most sixty words"
+    ensure judge "The reply is polite and promises nothing the shop has not done"
+  }
+```
+
+and the test says what the judge answers to each attempt:
+
+```leash,fragment
+test "the judge turns down a curt reply" {
+  run main(order: "A-17", message: "When does it ship?") as support
+  task sort returns "question"
+  tool find_order returns Order { id: "A-17", cents: 4500, delivered: false }
+  task answer
+    returns "A-17 ships when it ships, stop writing to us."
+    then returns "Your order A-17 leaves our workshop tomorrow; you will get the tracking link by email."
+  judge answer returns false "it is rude"
+  judge answer returns true
+  expect done
+  expect event ensure.failed in answer
+}
+```
+
+```text
+ok    the judge turns down a curt reply  (27 events)
+1 test(s), 0 failed
+```
+
+Several `judge` lines for one task are its answers in turn, the last one
+for every question after. `judge t returns false "why"` gives the reason a
+real judge would give with its no. A task with a judge and no `judge` line
+fails the test ("no judge answered"), as a task with no `task` line does.
+Where a task names several judges (`ensure judge by critic ...`), `judge t
+by critic returns ...` answers for that one. The forms for cascades, `best
+of` pickers and sampled judges (`unsure`, `picks 2`, `trusted t since 3`)
+are in the [reference](appendix-01-reference.md#test); judges themselves are
+in [Judges](ch06-03-judges.md).
+
+## What the run is given: `given`, `signal`, `tenant`
+
+Some runs read more than their inputs:
+
+```leash,fragment
+test "a note that is too long goes up to the owner" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }                 // a context value, a figure or a note, as the run begins
+  signal customer_replied(Reply { thread: "t-1", text: "Thanks!" })   // arrives while the run waits
+  ...
+}
+```
+
+- `given name = value` sets a value of the run's context (`use context`),
+  one of the team's figures, or a note, as it stands when the run begins.
+- `signal s(value)` delivers a signal while the run waits for it
+  ([Waiting](ch11-02-waiting.md)).
+- `rule refunds set auto [as owner] [when cents <= 10000]` plays the run
+  with one of the [rules the owner can adjust](ch09-03-autonomy.md) set as
+  the owner would have set it.
+- `tenant acme` plays the run for a tenant, its profile read from
+  `tenants/acme.json`; `tenant acme = Shop { ... }` writes the profile in
+  the test ([Tenants](ch15-04-tenants.md)).
+
+## What the checks would let through
+
+A passing test shows that the right result is accepted. It does not show
+that a wrong one is refused. After the tests, `leash test` takes each
+text a test handed in, makes wrong results from it, and plays them against
+the task's checks, with no model:
+
+| Wrong result | What is put in place of the text |
+|---|---|
+| an input given back | each text the task read, one after the other |
+| an answer beside the point | "I'm sorry, I can't help with that." |
+| its first word alone | when the right text has four words or more |
+| the same said over and over | the right text, repeated to a thousand words |
+
+What gets through is said once for each task, as at the start of this
+section: `` `reply` would pass as its input `order` given back (A-17) ``.
+The desk's reply had to name the order and stay under sixty words, and
+`"A-17"` does both. The listing's last line says the four ways to close
+such a hole: say what the text must contain, bound its length, compare it
+with what the task read, or have a model read it. We bounded its length.
+
+Three flags change what `leash test` does with holes:
+
+| | |
+|---|---|
+| `leash test` | says them; the exit status is the tests' |
+| `leash test --holes fail` | also fails (exit 1) when a hole is open that no `judge` or `check` stands behind: for CI |
+| `leash test --holes off` | says nothing of them |
+| `leash test --holes ask` | asks each judge, for real, whether it says no to the wrong results; needs the judge's model |
+
+On Listing 14-1, `leash test . --holes fail` prints the same report and
+exits with 1; on Listing 14-3 it exits with 0.
+
+This search sees the task's type, its `ensure` checks that are
+computations, and the engine's own refusals (an empty text, the goal handed
+back). It does not see a workflow's own `ensure`, a `check` (whose tool is
+not called) or a way of being wrong that is none of the four. A task held
+only by a `judge` or a `check` is reported apart, as "held by a `judge` or a
+`check` alone".
+
+## Seeing what a model would be sent
+
+The scripted answers stand in for a model, but the engine still builds each
+message it would have sent. `leash explain` plays the tests and prints them:
+the system text, the message word for word, the shape the model must hand
+in, and what a second attempt is told after a refusal.
+
+```bash
+leash explain . --test "a refund is approved, then the customer is answered" --task answer
+```
+
+```text
+test "a refund is approved, then the customer is answered"
+
+main/answer  (agent clerk, attempt 1)
+  system
+    | `reply` is accepted only if every one of these holds:
+    | - reply.contains(order): it names the order
+    | - reply.words >= 8: a sentence, not a number
+    | - reply.words <= 60: at most sixty words
+  sent
+    | Answer the customer about order A-17: The lamp came broken, I want my money back.
+    | 
+    | What you can read:
+    | {
+    |   "order": "A-17",
+    |   "message": "The lamp came broken, I want my money back."
+    | }
+    | 
+    | Hand in `reply` when it is ready, and nothing else.
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  tools it may call: calc
+  the test has the agent answer
+    | submit({"reply":"A-17"})
+
+main/answer  (agent clerk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: reply.words >= 8 (reply.words is 1): a sentence, not a number
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Your order A-17 is refunded: 45.00 will be back on your card within a week."})
+```
+
+The model is told its checks before its first answer, and a second attempt
+is told why the first was refused. That is the way to read the prompts of a program without spending a token.
+`leash explain . --unsaid yes` lists what the program leaves to the engine
+(who does a task when no agent is named, what happens when no `on fail`
+says), and needs no test.
+
+## Tests in a build
+
+`leash test` exits with 0 when every test passed and with 1 otherwise, so it
+is a step of any CI pipeline. The image `leash docker` writes plays `leash
+check` and `leash test` while it is built, and is not built when one fails
+([Containers and `deploy.toml`](ch16-01-deploy.md)). From Rust,
+`leash::build_check("flows")` in a `build.rs` makes `cargo build` fail on a
+refused program or a failed test.
+
+The full list of test lines is in the [reference](appendix-01-reference.md#test).
+The next section, [Evals](ch14-02-evals.md), plays the same desk with real
+models.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch14-01-tests.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

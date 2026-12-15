@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kinds of failure - The Leash book</title>
+<meta name="description" content="Failures differ, and so do the cures.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch10-02-kinds.html" aria-current="page"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 10 &middot; Failures</div><h1>Kinds of failure</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch10-02-kinds.md">ch10-02-kinds.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#the-kinds">The kinds</a></li><li class="l2"><a href="#the-form">The form</a></li><li class="l2"><a href="#a-section-for-each-kind">A section for each kind</a></li><li class="l3"><a href="#an-expired-key-auth">An expired key: auth</a></li><li class="l3"><a href="#a-passing-outage-transient">A passing outage: transient</a></li><li class="l3"><a href="#a-used-up-quota-quota">A used-up quota: quota</a></li><li class="l2"><a href="#which-section-plays">Which section plays</a></li><li class="l2"><a href="#what-a-message-can-read">What a message can read</a></li><li class="l2"><a href="#a-tool-that-is-not-connected">A tool that is not connected</a></li><li class="l2"><a href="#a-tool-that-says-what-its-failures-mean">A tool that says what its failures mean</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>Failures differ, and so do the cures. A credential that expired needs a person to reconnect it; retrying is useless. A server that is briefly overloaded needs patience: try again in a few seconds. A quota that is used up for the hour needs a longer wait. A call that was written wrongly fails the same way however often it is made. A plain <code>on fail</code> treats all of these alike: it retries a 401 twice and then tells someone a message too vague to act on.</p>
+<p>So the engine reads every failure of a model or a tool into one of eight <em>kinds</em>, and <code>on fail &lt;kind&gt;</code> gives each kind its own handling. This section keeps the welcome note of <a href="ch10-01-on-fail.html">the previous section</a>, and points its agent at small local servers that answer every request with an error, so that each kind can be seen in a real run without a model.</p>
+<h2 id="the-kinds"><a class="anchor" href="#the-kinds">The kinds</a></h2>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Kind</th>
+<th>What it is</th>
+<th>Read from</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>transient</code></td>
+<td>passing: asked again later, it works</td>
+<td>408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded"</td>
+</tr>
+<tr class="even">
+<td><code>auth</code></td>
+<td>the credential is missing, expired or refused</td>
+<td>401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired"</td>
+</tr>
+<tr class="odd">
+<td><code>quota</code></td>
+<td>a limit is reached; there is room later, not now</td>
+<td>402, 429; "rate limit", "quota", "too many requests"</td>
+</tr>
+<tr class="even">
+<td><code>validation</code></td>
+<td>the call was malformed: the same call fails the same way</td>
+<td>400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request"</td>
+</tr>
+<tr class="odd">
+<td><code>capability</code></td>
+<td>the tool cannot do this</td>
+<td>404, 405, 410, 501; "not supported", "not implemented", "unknown tool"</td>
+</tr>
+<tr class="even">
+<td><code>unavailable</code></td>
+<td>the tool or model is not connected, or its server is not there</td>
+<td>"not connected", a connection refused, a host name not found</td>
+</tr>
+<tr class="odd">
+<td><code>output</code></td>
+<td>the model's own result was refused: not of its type, or an <code>ensure</code> did not hold</td>
+<td>the engine itself</td>
+</tr>
+<tr class="even">
+<td><code>other</code></td>
+<td>none of these: a gate that is shut, a person's no, a limit of the policy</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>The engine reads the HTTP status first, then the words of the answer: a 502 that says "not connected" is <code>unavailable</code>. What neither places is <code>other</code>. A model's failure is read the same way as a tool's: a model that answers 401 is <code>auth</code>, one that answers 429 is <code>quota</code>. <code>output</code> is the one kind that no service produces; it is the kind of an attempt that a task's <code>ensure</code> refused.</p>
+<p>The set is closed. Any other name after <code>on fail</code> is refused, with the list:</p>
+<figure class="listing"><figcaption>Listing 10-15: a kind that does not exist (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">on</span> <span class="t-k">fail</span> network { <span class="t-k">retry</span> <span class="t-n">2</span> }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span> <span class="t-k">notify</span> owner <span class="t-s">"x"</span> <span class="t-k">abort</span> }
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A note for {name}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, other)</code></pre></div>
+<h2 id="the-form"><a class="anchor" href="#the-form">The form</a></h2>
+<figure class="listing"><figcaption>Listing 10-16: the form of a section for a kind</figcaption><div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">on</span> <span class="t-k">fail</span> &lt;kind&gt;[, &lt;kind&gt;] {
+  <span class="t-k">retry</span> &lt;<span class="t-t">N</span>&gt;
+  <span class="t-k">backoff</span> &lt;duration&gt;
+  <span class="t-k">wait</span> [&lt;duration&gt;]
+  <span class="t-k">notify</span> &lt;role&gt; <span class="t-s">"&lt;message&gt;"</span>
+  <span class="t-k">ask</span> &lt;role&gt; <span class="t-s">"&lt;message&gt;"</span> { <span class="t-k">retry</span> | <span class="t-k">abort</span> } | <span class="t-k">abort</span>
+}</code></pre></div></figure>
+<p>A section is written beside the plain <code>on fail</code>, in a workflow, an agent or a task, in any order. Its parts:</p>
+<ul>
+<li><code>&lt;kind&gt;[, &lt;kind&gt;]</code>: one kind, or several that share the section (<code>on fail transient, quota { … }</code>). A kind has at most one section per level.</li>
+<li><code>retry &lt;N&gt;</code>: that many more attempts, counted for this kind alone. Three transient failures do not use up the retries of the plain <code>on fail</code>.</li>
+<li><code>backoff &lt;duration&gt;</code>: a pause before each retry, doubled each time: <code>backoff 2s</code> waits 2s, then 4s, then 8s, and never more than an hour.</li>
+<li><code>wait &lt;duration&gt;</code>: a pause before each retry, the same each time. <code>wait</code> with no duration waits as long as the service asked in its <code>Retry-After</code> header, or a minute if it did not say.</li>
+<li><code>notify</code> and <code>ask</code>/<code>abort</code>, as in a plain <code>on fail</code>. <code>escalate to</code> belongs to the plain block only.</li>
+</ul>
+<p><code>retry</code>, <code>backoff</code> and <code>wait</code> come first, in any order among themselves; then the <code>notify</code>s; then one <code>ask</code> or <code>abort</code>.</p>
+<p>Unlike the plain block, <strong>a section need not tell anyone</strong>. When its retries are spent and it says nothing more, the task fails with the reason, and the run tells whoever started it, as for any failure. The rule of the chapter holds: someone hears.</p>
+<h2 id="a-section-for-each-kind"><a class="anchor" href="#a-section-for-each-kind">A section for each kind</a></h2>
+<p>Here is the note with four sections and a plain <code>on fail</code> for the rest:</p>
+<figure class="listing"><figcaption>Listing 10-17: a policy by kind (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> clerk {
+  <span class="t-k">provider</span>: openai
+  url:      <span class="t-s">"http://127.0.0.1:7811/v1"</span>
+  model:    <span class="t-s">"qwen2.5:0.5b"</span>
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">on</span> <span class="t-k">fail</span> transient { <span class="t-k">retry</span> <span class="t-n">3</span> <span class="t-k">backoff</span> <span class="t-n">2s</span> }
+  <span class="t-k">on</span> <span class="t-k">fail</span> auth      { <span class="t-k">ask</span> owner <span class="t-s">"Reconnect {source}: {failure_reason}"</span> { <span class="t-k">retry</span> | <span class="t-k">abort</span> } }
+  <span class="t-k">on</span> <span class="t-k">fail</span> quota     { <span class="t-k">wait</span> <span class="t-n">1h</span>  <span class="t-k">retry</span> }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"The note for {name} failed"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">note</span>: <span class="t-t">Text</span> = <span class="t-k">task</span> draft {
+    <span class="t-k">goal</span>: <span class="t-s">"A welcome note for {name}"</span>
+    <span class="t-k">ensure</span> <span class="t-k">note</span>.contains(name) <span class="t-k">else</span> <span class="t-s">"the note names the person"</span>
+  }
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}</code></pre></div></figure>
+<p>Each section is the cure for its kind:</p>
+<ul>
+<li><strong><code>transient</code></strong>: try again soon, a little later each time.</li>
+<li><strong><code>auth</code></strong>: no retry would help; ask the owner to reconnect, and let them say <code>retry</code> once they have.</li>
+<li><strong><code>quota</code></strong>: wait an hour, then try once more.</li>
+<li>everything else (<code>validation</code>, <code>capability</code>, <code>unavailable</code>, <code>output</code>, <code>other</code>): the plain <code>on fail</code>.</li>
+</ul>
+<h3 id="an-expired-key-auth"><a class="anchor" href="#an-expired-key-auth">An expired key: <code>auth</code></a></h3>
+<p>The server at port 7811 answers every request with <code>401</code> and <code>{"error": {"message": "invalid api key"}}</code>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run . --view lines --journal run.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 90ad4495d21f…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed auth: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "in
+#5    1.1           draft            ask.waiting         owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"erro
+-- waiting for a human
+   fail:auth:openai  owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "invalid api key"}}</code></pre></div>
+<p>One attempt, read as <code>auth</code> (line 4), and the owner is asked at once: no retries were spent on a key that cannot work. The question's id is <code>fail:auth:openai</code>: the kind and the source. A question in a section is put <strong>once for a kind and a source</strong>, however many tasks meet the failure. If a loop of fifty tasks running side by side all meet the same lapsed credential, the owner gets one question, and its answer holds for each of them.</p>
+<h3 id="a-passing-outage-transient"><a class="anchor" href="#a-passing-outage-transient">A passing outage: <code>transient</code></a></h3>
+<p>Point the agent at port 7813, which answers <code>503</code> with <code>overloaded</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 6803d088bb20…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#5    1.1#retry1    draft            wait.started        for 2000ms
+#6    1.1#retry1    draft            wait.done           
+#7    1.1           draft            task.started        attempt 2  agent clerk
+#8    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#9    1.1#retry2    draft            wait.started        for 4000ms
+#10   1.1#retry2    draft            wait.done           
+#11   1.1           draft            task.started        attempt 3  agent clerk
+#12   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#13   1.1#retry3    draft            wait.started        for 8000ms
+#14   1.1#retry3    draft            wait.done           
+#15   1.1           draft            task.started        attempt 4  agent clerk
+#16   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#17   1.1           draft            task.failed         transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#18   1             main             workflow.failed     main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions:
+#19   1             main             notify.sent         -&gt; owner: `main` failed: main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#20   1             main             run.failed          main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: </code></pre></div>
+<p>Three retries, held 2, 4 and 8 seconds by the backoff (lines 5, 9 and 13). Each hold is written on the journal as it begins (<code>wait.started</code> at <code>1.1#retry1</code>), so a run killed while it waits waits only what is left. The <code>transient</code> section says nothing after its retries, so the task fails and the run tells the owner who started it (line 19), as the engine always does.</p>
+<p>This run took about a minute, more than the fourteen seconds of backoff. That is because <strong>the engine has its own patience</strong> before a failure reaches your policy: a service that answers 429, 500, 502, 503 or 529 is asked again by the engine itself, up to four tries for a model and six for an <code>api</code> tool, waiting as the service's <code>Retry-After</code> says or 2s, 4s, … (at most 20 seconds a try). Only what still fails after that is read as a kind. <code>backoff</code> is for the longer wait that follows.</p>
+<h3 id="a-used-up-quota-quota"><a class="anchor" href="#a-used-up-quota-quota">A used-up quota: <code>quota</code></a></h3>
+<p>Port 7812 answers <code>429</code> with <code>rate limit reached</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan a43740db290c…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed quota: agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "r
+#5    1.1#retry1    draft            wait.started        for 3600000ms
+-- waiting: a `wait` until 2026-12-14 20:42 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal run.jsonl`</code></pre></div>
+<p>The wait of an hour does not keep a process asleep. A hold of more than five minutes <strong>parks</strong> the run on its journal, as a long <code>wait</code> step does (<a href="ch11-02-waiting.html">Waiting</a>): the process ends, and <code>leash serve</code>, or <code>leash run --journal</code>, goes on with the run when the moment comes.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> status run.jsonl .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan a43740db290c   run: waiting   5 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused (1 quota), 0.0s busy
+1              ● main  running
+1.1              ↻ draft  retrying  [quota] agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "rate ...</code></pre></div>
+<p>The refused attempts are counted by kind on the <code>cost</code> line, and a step that failed or is being tried again says why, with its kind.</p>
+<p>One difference in the engine's own patience, for a program with an <code>on fail quota</code>: a service that asks for more than 20 seconds in its <code>Retry-After</code> is not waited for in the process. Its failure goes straight to the program, whose <code>wait</code> holds the work as long as it says. Programs with no <code>on fail quota</code> keep the engine's in-process waiting.</p>
+<p><code>wait</code> and <code>backoff</code> are refused where they mean nothing. In a plain <code>on fail</code> there is no kind to say how long to wait:</p>
+<figure class="listing"><figcaption>Listing 10-18: a wait in the plain <code>on fail</code> (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span> <span class="t-k">wait</span> <span class="t-n">1h</span> <span class="t-k">notify</span> owner <span class="t-s">"x"</span> <span class="t-k">abort</span> }
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A note for {name}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:21: `wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)</code></pre></div>
+<p>And for <code>output</code>, the failure is the model's own answer: waiting would not change it.</p>
+<figure class="listing"><figcaption>Listing 10-19: holding back a refused answer (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">on</span> <span class="t-k">fail</span> output { <span class="t-k">retry</span> <span class="t-n">2</span> <span class="t-k">backoff</span> <span class="t-n">2s</span> }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span> <span class="t-k">notify</span> owner <span class="t-s">"x"</span> <span class="t-k">abort</span> }
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A note for {name}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:3: `on fail output`: the model's own result is not held back: no `wait`, no `backoff`</code></pre></div>
+<p><code>escalate to</code> is the plain block's, since it decides who takes over the task, whatever went wrong:</p>
+<figure class="listing"><figcaption>Listing 10-20: escalating in a section (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">on</span> <span class="t-k">fail</span> quota { <span class="t-k">retry</span> <span class="t-n">1</span> <span class="t-k">escalate</span> <span class="t-k">to</span> writer }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span> <span class="t-k">notify</span> owner <span class="t-s">"x"</span> <span class="t-k">abort</span> }
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A note for {name}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:3: `on fail quota`: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own</code></pre></div>
+<h2 id="which-section-plays"><a class="anchor" href="#which-section-plays">Which section plays</a></h2>
+<p>A failure of some kind looks for its handling level by level, nearest first, as a plain <code>on fail</code> does: the task's own, its agent's, then the workflows around it. At each level:</p>
+<ol type="1">
+<li>A level with a section for the kind plays that section.</li>
+<li>A level with a plain <code>on fail</code> but no section for the kind plays the plain one, and the levels beyond it are not read.</li>
+<li>A level with only sections for other kinds says nothing about this one, and the next level is read.</li>
+</ol>
+<p>So a program that writes no section behaves exactly as before, and a section in a workflow does not take a task's plain <code>on fail</code> away from it.</p>
+<p>The same rule decides between the section and the plain block at one level. Here is the note pointed at an address where nothing listens, with a section for <code>unavailable</code> beside a plain policy that would retry twice:</p>
+<figure class="listing"><figcaption>Listing 10-21: a section beside the plain policy (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> clerk {
+  <span class="t-k">provider</span>: openai
+  url:      <span class="t-s">"http://127.0.0.1:9/v1"</span>
+  model:    <span class="t-s">"qwen2.5:0.5b"</span>
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">on</span> <span class="t-k">fail</span> unavailable { <span class="t-k">notify</span> owner <span class="t-s">"{source} is not there: {failure_reason}"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"The note for {name} failed"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">note</span>: <span class="t-t">Text</span> = <span class="t-k">task</span> draft {
+    <span class="t-k">goal</span>: <span class="t-s">"A welcome note for {name}"</span>
+    <span class="t-k">ensure</span> <span class="t-k">note</span>.contains(name) <span class="t-k">else</span> <span class="t-s">"the note names the person"</span>
+  }
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 50a61ce07fe5…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#5    1.1           draft            notify.sent         -&gt; owner: openai is not there: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#6    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#7    1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#8    1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)</code></pre></div>
+<p>One attempt, then the section's message. Compare <a href="ch10-01-on-fail.html#retry-then-tell-someone">Listing 10-3</a>: the same failure under the plain policy alone took three attempts.</p>
+<h2 id="what-a-message-can-read"><a class="anchor" href="#what-a-message-can-read">What a message can read</a></h2>
+<p>The <code>notify</code> and <code>ask</code> of an <code>on fail</code>, plain or by kind, can name five values that describe the failure:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Name</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>failure</code></td>
+<td>the kind, as text: <code>auth</code></td>
+</tr>
+<tr class="even">
+<td><code>source</code></td>
+<td>the tool set (<code>crm</code>), or the provider of a model (<code>openai</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>failed_tool</code></td>
+<td>the tool, <code>crm.find</code>; empty for a model</td>
+</tr>
+<tr class="even">
+<td><code>failure_status</code></td>
+<td>the HTTP status, empty if there was none</td>
+</tr>
+<tr class="odd">
+<td><code>failure_reason</code></td>
+<td>what the service said</td>
+</tr>
+</tbody>
+</table></div>
+<p>In Listing 10-21, <code>{source}</code> became <code>openai</code> and <code>{failure_reason}</code> the words of the refused connection. If the program has a value of its own by one of these names, the name means the program's value.</p>
+<p>The kind is also written on the journal (<code>task.attempt_failed</code>, <code>task.failed</code>, <code>tool.returned</code>) and in the run's trace. A loop that sets failed items aside can keep it: <code>isolated as lost with kind</code> makes each item of <code>lost</code> a <code>(Int, Text, Text)</code>: position, reason and kind.</p>
+<h2 id="a-tool-that-is-not-connected"><a class="anchor" href="#a-tool-that-is-not-connected">A tool that is not connected</a></h2>
+<p>A tool that said once that it is not connected (kind <code>unavailable</code>) will not be connected a second later. Calling it again in the same run only wastes time, and a model offered it keeps trying. So the first time a tool says it, <strong>the engine gives up on that tool for the rest of the run</strong>:</p>
+<ul>
+<li><code>tool.broken</code> is written on the journal;</li>
+<li>the tool is no longer offered to a model at the start of an attempt;</li>
+<li>a call to it anyway (from a model that was offered it earlier, or a <code>call</code> step) is answered by the engine without reaching the tool: <code>tool.denied</code>, "not connected in this run".</li>
+</ul>
+<p>Here a loop looks up two contacts with a tool whose server is not there:</p>
+<figure class="listing"><figcaption>Listing 10-22: a tool that is not connected (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">api</span> crm {
+  url: <span class="t-s">"http://127.0.0.1:9/v2"</span>
+  <span class="t-k">tool</span> find(email: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span>  get <span class="t-s">"/contacts/{email}"</span>  <span class="t-s">"Find a contact."</span>
+}
+
+<span class="t-k">main</span>(emails: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"ana@nord.example"</span>, <span class="t-s">"bo@nord.example"</span>]) {
+  names = <span class="t-k">for</span> e <span class="t-k">in</span> emails <span class="t-k">isolated</span> <span class="t-k">as</span> lost {
+    <span class="t-k">call</span> find(email: e) -&gt; who: <span class="t-t">Text</span>
+    <span class="t-k">yield</span> who
+  }
+  <span class="t-k">return</span> <span class="t-s">"{names.len} found, {lost.len} set aside"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">leash</span> run .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan cca6b41d20d9…
+#2    1             main             workflow.started    
+#3    1             main             loop.expanded       2 x e
+#4    1.1[0]        who[0]           tool.called         crm.find({"email":"ana@nord.example"})
+#5    1.1[0]        who[0]           tool.broken         crm.find is not called again in this run: http://127.0.0.1:9/v2/contacts/ana%40nord
+#6    1.1[0]        who[0]           tool.returned       error (unavailable)  http://127.0.0.1:9/v2/contacts/ana%40nord.example …
+#7    1.1[1]        who[1]           tool.denied         crm.find is not connected in this run
+#8    1             main             item.failed         `call find`: http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
+#9    1             main             item.failed         `call find`: not connected in this run (http://127.0.0.1:9/v2/contacts/ana%40nord.e
+#10   1             main             notify.sent         -&gt; owner: 2 of 2 items of `for e` (line 9) failed and were set aside: item 1 (`call
+#11   1             main             workflow.done       
+#12   1             main             run.done            0 found, 2 set aside
+-- done
+"0 found, 2 set aside"</code></pre></div>
+<p>The first call reached for the server and found nothing (line 5). The second never left the engine (line 7). The loop set both items aside, and the owner was told (line 10): a failure that a loop absorbs still reaches someone.</p>
+<p>This holds for one run. The next run tries the tool again: by then someone may have started its server. The journal holds <code>tool.broken</code>, so a run that is resumed, or played again from its journal, keeps it.</p>
+<h2 id="a-tool-that-says-what-its-failures-mean"><a class="anchor" href="#a-tool-that-says-what-its-failures-mean">A tool that says what its failures mean</a></h2>
+<p>The engine's reading is a default. Some services use statuses their own way: a 409 that means "this note is already there", or an error whose words say "plan limit" whatever its status. A tool's declaration can correct the reading with <code>fails</code>, a status or some words, then <code>as</code> a kind, or <code>as ok</code>:</p>
+<figure class="listing"><figcaption>Listing 10-23: a tool that reads its own failures (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> clerk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">api</span> crm {
+  url: <span class="t-s">"https://api.crm.example/v2"</span>
+  key: <span class="t-t">CRM_TOKEN</span>
+  <span class="t-k">tool</span> add_note(id: <span class="t-t">Int</span>, text: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span>  <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/notes/{id}"</span>  <span class="t-s">"Add a note."</span>
+    fails <span class="t-n">409</span> <span class="t-k">as</span> ok
+    fails <span class="t-s">"plan limit"</span> <span class="t-k">as</span> quota
+    fails <span class="t-n">423</span> <span class="t-k">as</span> transient
+}
+
+<span class="t-k">main</span>(id: <span class="t-t">Int</span> = <span class="t-n">7</span>) {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">on</span> <span class="t-k">fail</span> quota { <span class="t-k">wait</span>  <span class="t-k">retry</span> }
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No note on contact {id}"</span>  <span class="t-k">abort</span> }
+  said: <span class="t-t">Text</span> = <span class="t-k">task</span> write {
+    <span class="t-k">goal</span>:  <span class="t-s">"Add a one-line note to contact {id} with add_note, then say what you did"</span>
+    <span class="t-k">tools</span>: [add_note]
+    <span class="t-k">ensure</span> said.words &gt;= <span class="t-n">3</span>
+  }
+  <span class="t-k">return</span> said
+}</code></pre></div></figure>
+<p><code>fails 409 as ok</code> is not a failure at all: what the service said is the tool's answer. <code>fails "plan limit" as quota</code> matches those words anywhere in the answer, whatever the status, without regard to case. The first <code>fails</code> that matches holds, and it outranks the engine's reading. Here <code>wait</code> has no duration: the run waits as long as the service asked. <a href="ch08-01-declaring.html">Declaring tools</a> shows the rest of a tool's declaration.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<ul>
+<li>Every failure of a model or a tool has one of eight kinds, read from its status and its words; <code>output</code> is a refused answer.</li>
+<li><code>on fail &lt;kind&gt; { … }</code> handles a kind: its own retries, a <code>backoff</code> that doubles, a <code>wait</code>, then <code>notify</code> and <code>ask</code> or <code>abort</code>. It need not tell anyone; the run still does.</li>
+<li>Levels are read nearest first; a plain <code>on fail</code> ends the search.</li>
+<li>An <code>ask</code> in a section is one question per kind and source.</li>
+<li>A tool that is not connected is not called again in the same run.</li>
+</ul>
+<p>The chapter as a whole: a failure in Leash always reaches someone, said in the program's own words, with the cure that fits its kind. The next chapter, <a href="ch11-00-teams.html">Teams, signals and waiting</a>, lets several workflows work together, and lets a run wait for days for what it needs.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch10-01-on-fail.html" rel="prev"><small>Previous</small><b><span class="no">10.1.</span> <code>on fail</code></b></a><a class="next" href="ch11-00-teams.html" rel="next"><small>Next</small><b><span class="no">11.</span> Teams, signals and waiting</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#the-kinds">The kinds</a></li><li class="l2"><a href="#the-form">The form</a></li><li class="l2"><a href="#a-section-for-each-kind">A section for each kind</a></li><li class="l3"><a href="#an-expired-key-auth">An expired key: auth</a></li><li class="l3"><a href="#a-passing-outage-transient">A passing outage: transient</a></li><li class="l3"><a href="#a-used-up-quota-quota">A used-up quota: quota</a></li><li class="l2"><a href="#which-section-plays">Which section plays</a></li><li class="l2"><a href="#what-a-message-can-read">What a message can read</a></li><li class="l2"><a href="#a-tool-that-is-not-connected">A tool that is not connected</a></li><li class="l2"><a href="#a-tool-that-says-what-its-failures-mean">A tool that says what its failures mean</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Kinds of failure
+
+Failures differ, and so do the cures. A credential that expired needs a
+person to reconnect it; retrying is useless. A server that is briefly
+overloaded needs patience: try again in a few seconds. A quota that is used up
+for the hour needs a longer wait. A call that was written wrongly fails the
+same way however often it is made. A plain `on fail` treats all of these
+alike: it retries a 401 twice and then tells someone a message too vague to
+act on.
+
+So the engine reads every failure of a model or a tool into one of eight
+*kinds*, and `on fail <kind>` gives each kind its own handling. This section
+keeps the welcome note of [the previous section](ch10-01-on-fail.md), and
+points its agent at small local servers that answer every request with an
+error, so that each kind can be seen in a real run without a model.
+
+## The kinds
+
+| Kind | What it is | Read from |
+|---|---|---|
+| `transient` | passing: asked again later, it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
+| `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired" |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests" |
+| `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
+| `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
+| `unavailable` | the tool or model is not connected, or its server is not there | "not connected", a connection refused, a host name not found |
+| `output` | the model's own result was refused: not of its type, or an `ensure` did not hold | the engine itself |
+| `other` | none of these: a gate that is shut, a person's no, a limit of the policy | |
+
+The engine reads the HTTP status first, then the words of the answer: a 502
+that says "not connected" is `unavailable`. What neither places is `other`.
+A model's failure is read the same way as a tool's: a model that answers 401
+is `auth`, one that answers 429 is `quota`. `output` is the one kind that no
+service produces; it is the kind of an attempt that a task's `ensure`
+refused.
+
+The set is closed. Any other name after `on fail` is refused, with the list:
+
+*Listing 10-15: a kind that does not exist (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail network { retry 2 }
+  on fail { retry 1 notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, other)
+```
+
+## The form
+
+*Listing 10-16: the form of a section for a kind*
+
+```leash,fragment
+on fail <kind>[, <kind>] {
+  retry <N>
+  backoff <duration>
+  wait [<duration>]
+  notify <role> "<message>"
+  ask <role> "<message>" { retry | abort } | abort
+}
+```
+
+A section is written beside the plain `on fail`, in a workflow, an agent or
+a task, in any order. Its parts:
+
+- `<kind>[, <kind>]`: one kind, or several that share the section
+  (`on fail transient, quota { … }`). A kind has at most one section per
+  level.
+- `retry <N>`: that many more attempts, counted for this kind alone. Three
+  transient failures do not use up the retries of the plain `on fail`.
+- `backoff <duration>`: a pause before each retry, doubled each time:
+  `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour.
+- `wait <duration>`: a pause before each retry, the same each time. `wait`
+  with no duration waits as long as the service asked in its `Retry-After`
+  header, or a minute if it did not say.
+- `notify` and `ask`/`abort`, as in a plain `on fail`. `escalate to` belongs
+  to the plain block only.
+
+`retry`, `backoff` and `wait` come first, in any order among themselves; then
+the `notify`s; then one `ask` or `abort`.
+
+Unlike the plain block, **a section need not tell anyone**. When its retries
+are spent and it says nothing more, the task fails with the reason, and the
+run tells whoever started it, as for any failure. The rule of the chapter
+holds: someone hears.
+
+## A section for each kind
+
+Here is the note with four sections and a plain `on fail` for the rest:
+
+*Listing 10-17: a policy by kind (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:7811/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail transient { retry 3 backoff 2s }
+  on fail auth      { ask owner "Reconnect {source}: {failure_reason}" { retry | abort } }
+  on fail quota     { wait 1h  retry }
+  on fail { retry 2  notify owner "The note for {name} failed"  abort }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+Each section is the cure for its kind:
+
+- **`transient`**: try again soon, a little later each time.
+- **`auth`**: no retry would help; ask the owner to reconnect, and let them
+  say `retry` once they have.
+- **`quota`**: wait an hour, then try once more.
+- everything else (`validation`, `capability`, `unavailable`, `output`,
+  `other`): the plain `on fail`.
+
+### An expired key: `auth`
+
+The server at port 7811 answers every request with `401` and
+`{"error": {"message": "invalid api key"}}`.
+
+```bash
+$ leash run . --view lines --journal run.jsonl
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 90ad4495d21f…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed auth: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "in
+#5    1.1           draft            ask.waiting         owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"erro
+-- waiting for a human
+   fail:auth:openai  owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "invalid api key"}}
+```
+
+One attempt, read as `auth` (line 4), and the owner is asked at once: no
+retries were spent on a key that cannot work. The question's id is
+`fail:auth:openai`: the kind and the source. A question in a section is put
+**once for a kind and a source**, however many tasks meet the failure. If a
+loop of fifty tasks running side by side all meet the same lapsed credential,
+the owner gets one question, and its answer holds for each of them.
+
+### A passing outage: `transient`
+
+Point the agent at port 7813, which answers `503` with `overloaded`:
+
+```text
+#1    1             main             run.started         main by owner  plan 6803d088bb20…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#5    1.1#retry1    draft            wait.started        for 2000ms
+#6    1.1#retry1    draft            wait.done           
+#7    1.1           draft            task.started        attempt 2  agent clerk
+#8    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#9    1.1#retry2    draft            wait.started        for 4000ms
+#10   1.1#retry2    draft            wait.done           
+#11   1.1           draft            task.started        attempt 3  agent clerk
+#12   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#13   1.1#retry3    draft            wait.started        for 8000ms
+#14   1.1#retry3    draft            wait.done           
+#15   1.1           draft            task.started        attempt 4  agent clerk
+#16   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#17   1.1           draft            task.failed         transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#18   1             main             workflow.failed     main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions:
+#19   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#20   1             main             run.failed          main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+```
+
+Three retries, held 2, 4 and 8 seconds by the backoff (lines 5, 9 and 13).
+Each hold is written on the journal as it begins (`wait.started` at
+`1.1#retry1`), so a run killed while it waits waits only what is left. The
+`transient` section says nothing after its retries, so the task fails and the
+run tells the owner who started it (line 19), as the engine always does.
+
+This run took about a minute, more than the fourteen seconds of backoff.
+That is because **the engine has its own patience** before a failure reaches
+your policy: a service that answers 429, 500, 502, 503 or 529 is asked again
+by the engine itself, up to four tries for a model and six for an `api` tool,
+waiting as the service's `Retry-After` says or 2s, 4s, … (at most 20 seconds
+a try). Only what still fails after that is read as a kind. `backoff` is for
+the longer wait that follows.
+
+### A used-up quota: `quota`
+
+Port 7812 answers `429` with `rate limit reached`:
+
+```text
+#1    1             main             run.started         main by owner  plan a43740db290c…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed quota: agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "r
+#5    1.1#retry1    draft            wait.started        for 3600000ms
+-- waiting: a `wait` until 2026-12-14 20:42 UTC; `leash serve` goes on with it then, or play it again with `leash run <program> --journal run.jsonl`
+```
+
+The wait of an hour does not keep a process asleep. A hold of more than five
+minutes **parks** the run on its journal, as a long `wait` step does
+([Waiting](ch11-02-waiting.md)): the process ends, and `leash serve`, or
+`leash run --journal`, goes on with the run when the moment comes.
+
+```bash
+$ leash status run.jsonl .
+```
+
+```text
+plan a43740db290c   run: waiting   5 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused (1 quota), 0.0s busy
+1              ● main  running
+1.1              ↻ draft  retrying  [quota] agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "rate ...
+```
+
+The refused attempts are counted by kind on the `cost` line, and a step
+that failed or is being tried again says why, with its kind.
+
+One difference in the engine's own patience, for a program with an
+`on fail quota`: a service that asks for more than 20 seconds in its
+`Retry-After` is not waited for in the process. Its failure goes straight to
+the program, whose `wait` holds the work as long as it says. Programs with no
+`on fail quota` keep the engine's in-process waiting.
+
+`wait` and `backoff` are refused where they mean nothing. In a plain
+`on fail` there is no kind to say how long to wait:
+
+*Listing 10-18: a wait in the plain `on fail` (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { retry 1 wait 1h notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:21: `wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)
+```
+
+And for `output`, the failure is the model's own answer: waiting would not
+change it.
+
+*Listing 10-19: holding back a refused answer (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail output { retry 2 backoff 2s }
+  on fail { retry 1 notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:3: `on fail output`: the model's own result is not held back: no `wait`, no `backoff`
+```
+
+`escalate to` is the plain block's, since it decides who takes over the task,
+whatever went wrong:
+
+*Listing 10-20: escalating in a section (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail quota { retry 1 escalate to writer }
+  on fail { retry 1 notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:3: `on fail quota`: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own
+```
+
+## Which section plays
+
+A failure of some kind looks for its handling level by level, nearest first,
+as a plain `on fail` does: the task's own, its agent's, then the workflows
+around it. At each level:
+
+1. A level with a section for the kind plays that section.
+2. A level with a plain `on fail` but no section for the kind plays the plain
+   one, and the levels beyond it are not read.
+3. A level with only sections for other kinds says nothing about this one,
+   and the next level is read.
+
+So a program that writes no section behaves exactly as before, and a section
+in a workflow does not take a task's plain `on fail` away from it.
+
+The same rule decides between the section and the plain block at one level.
+Here is the note pointed at an address where nothing listens, with a section
+for `unavailable` beside a plain policy that would retry twice:
+
+*Listing 10-21: a section beside the plain policy (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail unavailable { notify owner "{source} is not there: {failure_reason}"  abort }
+  on fail { retry 2  notify owner "The note for {name} failed"  abort }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 50a61ce07fe5…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#5    1.1           draft            notify.sent         -> owner: openai is not there: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#6    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#7    1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#8    1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+```
+
+One attempt, then the section's message. Compare [Listing
+10-3](ch10-01-on-fail.md#retry-then-tell-someone): the same failure under
+the plain policy alone took three attempts.
+
+## What a message can read
+
+The `notify` and `ask` of an `on fail`, plain or by kind, can name five
+values that describe the failure:
+
+| Name | Holds |
+|---|---|
+| `failure` | the kind, as text: `auth` |
+| `source` | the tool set (`crm`), or the provider of a model (`openai`) |
+| `failed_tool` | the tool, `crm.find`; empty for a model |
+| `failure_status` | the HTTP status, empty if there was none |
+| `failure_reason` | what the service said |
+
+In Listing 10-21, `{source}` became `openai` and `{failure_reason}` the
+words of the refused connection. If the program has a value of its own by
+one of these names, the name means the program's value.
+
+The kind is also written on the journal (`task.attempt_failed`,
+`task.failed`, `tool.returned`) and in the run's trace. A loop that sets
+failed items aside can keep it: `isolated as lost with kind` makes each item
+of `lost` a `(Int, Text, Text)`: position, reason and kind.
+
+## A tool that is not connected
+
+A tool that said once that it is not connected (kind `unavailable`) will not
+be connected a second later. Calling it again in the same run only wastes
+time, and a model offered it keeps trying. So the first time a tool says it,
+**the engine gives up on that tool for the rest of the run**:
+
+- `tool.broken` is written on the journal;
+- the tool is no longer offered to a model at the start of an attempt;
+- a call to it anyway (from a model that was offered it earlier, or a `call`
+  step) is answered by the engine without reaching the tool: `tool.denied`,
+  "not connected in this run".
+
+Here a loop looks up two contacts with a tool whose server is not there:
+
+*Listing 10-22: a tool that is not connected (main.leash)*
+
+```leash
+use roles { owner }
+
+api crm {
+  url: "http://127.0.0.1:9/v2"
+  tool find(email: Text) -> Text  get "/contacts/{email}"  "Find a contact."
+}
+
+main(emails: List<Text> = ["ana@nord.example", "bo@nord.example"]) {
+  names = for e in emails isolated as lost {
+    call find(email: e) -> who: Text
+    yield who
+  }
+  return "{names.len} found, {lost.len} set aside"
+}
+```
+
+```bash
+$ leash run .
+```
+
+```text
+#1    1             main             run.started         main by owner  plan cca6b41d20d9…
+#2    1             main             workflow.started    
+#3    1             main             loop.expanded       2 x e
+#4    1.1[0]        who[0]           tool.called         crm.find({"email":"ana@nord.example"})
+#5    1.1[0]        who[0]           tool.broken         crm.find is not called again in this run: http://127.0.0.1:9/v2/contacts/ana%40nord
+#6    1.1[0]        who[0]           tool.returned       error (unavailable)  http://127.0.0.1:9/v2/contacts/ana%40nord.example …
+#7    1.1[1]        who[1]           tool.denied         crm.find is not connected in this run
+#8    1             main             item.failed         `call find`: http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
+#9    1             main             item.failed         `call find`: not connected in this run (http://127.0.0.1:9/v2/contacts/ana%40nord.e
+#10   1             main             notify.sent         -> owner: 2 of 2 items of `for e` (line 9) failed and were set aside: item 1 (`call
+#11   1             main             workflow.done       
+#12   1             main             run.done            0 found, 2 set aside
+-- done
+"0 found, 2 set aside"
+```
+
+The first call reached for the server and found nothing (line 5). The second
+never left the engine (line 7). The loop set both items aside, and the owner
+was told (line 10): a failure that a loop absorbs still reaches someone.
+
+This holds for one run. The next run tries the tool again: by then someone
+may have started its server. The journal holds `tool.broken`, so a run that
+is resumed, or played again from its journal, keeps it.
+
+## A tool that says what its failures mean
+
+The engine's reading is a default. Some services use statuses their own way:
+a 409 that means "this note is already there", or an error whose words say
+"plan limit" whatever its status. A tool's declaration can correct the reading with `fails`, a status
+or some words, then `as` a kind, or `as ok`:
+
+*Listing 10-23: a tool that reads its own failures (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool add_note(id: Int, text: Text) -> Text  once post "/notes/{id}"  "Add a note."
+    fails 409 as ok
+    fails "plan limit" as quota
+    fails 423 as transient
+}
+
+main(id: Int = 7) {
+  agent: clerk
+  on fail quota { wait  retry }
+  on fail { retry 1  notify owner "No note on contact {id}"  abort }
+  said: Text = task write {
+    goal:  "Add a one-line note to contact {id} with add_note, then say what you did"
+    tools: [add_note]
+    ensure said.words >= 3
+  }
+  return said
+}
+```
+
+`fails 409 as ok` is not a failure at all: what the service said is the
+tool's answer. `fails "plan limit" as quota` matches those words anywhere in
+the answer, whatever the status, without regard to case. The first `fails`
+that matches holds, and it outranks the engine's reading. Here `wait` has no
+duration: the run waits as long as the service asked. [Declaring
+tools](ch08-01-declaring.md) shows the rest of a tool's declaration.
+
+## Summary
+
+- Every failure of a model or a tool has one of eight kinds, read from its
+  status and its words; `output` is a refused answer.
+- `on fail <kind> { … }` handles a kind: its own retries, a `backoff` that
+  doubles, a `wait`, then `notify` and `ask` or `abort`. It need not tell
+  anyone; the run still does.
+- Levels are read nearest first; a plain `on fail` ends the search.
+- An `ask` in a section is one question per kind and source.
+- A tool that is not connected is not called again in the same run.
+
+The chapter as a whole: a failure in Leash always reaches someone, said in
+the program's own words, with the cure that fits its kind. The next chapter,
+[Teams, signals and waiting](ch11-00-teams.md), lets several workflows work
+together, and lets a run wait for days for what it needs.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch10-02-kinds.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

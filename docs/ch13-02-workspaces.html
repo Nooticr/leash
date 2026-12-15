@@ -1,0 +1,672 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Workspaces and the organisation - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch13-02-workspaces.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="workspaces-and-the-organisation"><a class="header" href="#workspaces-and-the-organisation">Workspaces and the organisation</a></h1>
+<p>A <a href="ch11-00-teams.html">team</a> is the workflows of one program: they share its
+agents, roles, policy and board. That is right for a few workflows with one
+owner. It is wrong for a shop whose care staff, finance and warehouse each
+have their own tools, their own rules about money, their own people to ask,
+and their own release schedule. Put them in one program and the finance
+policy is one typo away from the care agent; split them into unrelated
+programs and nobody checks that what one says, another hears.</p>
+<p>A <strong>workspace</strong> is the middle ground, as a Cargo workspace is for crates.
+It is a folder with a <code>workspace.leash</code> that lists its <em>members</em>. Each member
+is a program of its own, in a folder of its own, with its own agents, roles,
+policy, notes, tests and runs, and is run alone exactly as any program is.
+What a member makes <code>public</code> is its contract with the others; what it takes
+from another, it names with <code>use</code>; and the compiler checks that the whole
+organisation fits together.</p>
+<p>This section starts from the workspace that <code>leash new</code> writes, breaks it in
+the ways the compiler catches, serves it, and then reads the larger
+<a href="https://github.com/nooticr/leash/tree/main/examples/org/"><code>examples/org</code></a>.</p>
+<h2 id="a-workspace-to-start-from"><a class="header" href="#a-workspace-to-start-from">A workspace to start from</a></h2>
+<pre><code class="language-bash">$ leash new --workspace studio
+created studio/workspace.leash
+created studio/employees/writer/main.leash
+created studio/employees/editor/main.leash
+created studio/.gitignore
+  leash check studio              the members, and how they fit together
+  leash test studio               every member's tests: no model, no key, no network
+  leash org studio                how the whole organization works (--format mermaid|json)
+  leash serve studio              all members in one process, each with its own folder of runs
+</code></pre>
+<h3 id="the-workspace-file"><a class="header" href="#the-workspace-file">The workspace file</a></h3>
+<p><em>Listing 13-8: studio/workspace.leash</em></p>
+<pre><code class="language-leash fragment">// An organization: each member is a program of its own, in a folder of its
+// own, and runs alone as any program does. What passes between them is a
+// signal, typed and on record, and nothing else.
+//
+//   leash check .    the members, and how they fit together
+//   leash test .     every member's tests
+//   leash org .      how the whole thing works
+//   leash serve .    all of them in one process
+
+workspace studio {
+  goal:    "Drafts are written, then reviewed"
+  members: ["employees/writer", "employees/editor"]
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">workspace &lt;name&gt; {
+  goal:    "&lt;what the organisation works towards&gt;"
+  members: ["&lt;folder&gt;", ...]
+  outside: [&lt;signal&gt;, ...]
+}
+</code></pre>
+<ul>
+<li><code>goal</code> is for the people who read <code>leash org</code>.</li>
+<li><code>members</code> lists folders, each holding a <code>main.leash</code>. A member is named by
+the last folder of its path: <code>employees/writer</code> is <code>writer</code>. Two members of
+one name are refused.</li>
+<li><code>outside</code> (optional) lists the signals that no member says and the world
+does: a storefront's web hook, a contact form, <code>leash emit</code>.</li>
+</ul>
+<p>The file is Leash, read by the same compiler, not a second format. It is not
+a program: <code>leash check</code>, <code>test</code>, <code>org</code>, <code>serve</code> and <code>emit</code> take the
+workspace folder; every other command takes a member, which is a program.</p>
+<h3 id="the-members-and-their-contract"><a class="header" href="#the-members-and-their-contract">The members and their contract</a></h3>
+<p><em>Listing 13-9: studio/employees/writer/main.leash</em></p>
+<pre><code class="language-leash">// The writer says when a draft is ready. What a member makes `public` is its
+// contract with the others: the signal, and the type it carries.
+
+public type Draft { title: Text, words: Int }
+
+public signal draft_ready: Draft
+
+workflow write(title: Text = "Notes") -&gt; Text {
+  let draft = Draft { title: title, words: 120 }
+  say "draft ready: {title}"
+  emit draft_ready(draft)
+  return title
+}
+
+test "a draft is written and said to be ready" {
+  run write(title: "Spring menu")
+  expect done
+  expect emitted draft_ready
+}
+</code></pre>
+<p><em>Listing 13-10: studio/employees/editor/main.leash</em></p>
+<pre><code class="language-leash fragment">// The editor reviews each draft the writer says is ready. `use` names what
+// it takes from another member: only what that member made `public`.
+
+use roles { editor }
+use writer { draft_ready }
+
+workflow review(draft: Draft) -&gt; Text {
+  on signal draft_ready as editor
+  say "reviewing {draft.title} ({draft.words} words)"
+  return "reviewed: {draft.title}"
+}
+
+test "a draft is reviewed" {
+  run review(draft: Draft { title: "Spring menu", words: 120 }) as editor
+  expect done
+  expect result == "reviewed: Spring menu"
+}
+</code></pre>
+<p>(The writer is a whole program and is checked as one; the editor reads from
+the writer, so it is checked only inside its workspace.)</p>
+<p>The contract between the two is three lines:</p>
+<ul>
+<li><strong><code>public signal draft_ready: Draft</code></strong> and <strong><code>public type Draft</code></strong> in the
+writer: what it lets the others hear, and the shape of it. In a member,
+<code>public</code> on a signal or a type is what other members may name; the rest is
+the member's own. A workflow is never part of the contract: members do not
+start each other's workflows, they hear each other's signals.</li>
+<li><strong><code>use writer { draft_ready }</code></strong> in the editor: what it takes. The form is
+<code>use &lt;member&gt; { &lt;public signal or type&gt;, ... }</code>. A signal comes with its
+type, and with the types that type is made of, so <code>Draft</code> needs no <code>use</code>
+of its own. The names stay plain: <code>draft_ready</code>, <code>Draft</code>.</li>
+</ul>
+<p>What <code>use</code> brings in is the writer's own declaration, not a copy. The two
+sides of a signal hold the same type because they hold the same declaration,
+so they cannot drift apart. Two members may <code>use</code> each other.</p>
+<pre><code class="language-bash">$ leash check studio
+ok: workspace studio: 2 member(s), 1 signal(s), 1 between members
+  writer: 1 workflow(s), 0 agent(s), 1 test(s) in 1 file(s)
+  editor: 1 workflow(s), 0 agent(s), 1 test(s) in 1 file(s)
+$ leash test studio --holes off
+writer:
+  ok    a draft is written and said to be ready  (6 events)
+editor:
+  ok    a draft is reviewed  (5 events)
+2 test(s) in 2 member(s), 0 failed
+</code></pre>
+<p>A member's test plays that member alone. <code>expect emitted draft_ready</code> holds
+when the run said the signal, whether or not anything in the member
+listens: the listener is another program.</p>
+<h2 id="what-the-compiler-checks-across-members"><a class="header" href="#what-the-compiler-checks-across-members">What the compiler checks across members</a></h2>
+<p><code>leash check</code> on a workspace checks every member, then how they fit. Each
+check below is the real message, from the studio broken one way at a time.</p>
+<p>A public signal that carries a type that is not public, which the others
+could not read:</p>
+<pre><code class="language-text">studio/employees/writer/main.leash:6:15: member `writer`: public signal `draft_ready` is a Draft, and `Draft` is not public: the members that use the signal could not read what it carries. Write `public` before `Draft`
+</code></pre>
+<p>A <code>use</code> of a name the other member does not make public, or does not have:</p>
+<pre><code class="language-text">studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal or type `Note` (it makes public: Draft, draft_ready)
+</code></pre>
+<p>A signal a member hears that no member says, and that <code>outside</code> does not
+list. Here the writer no longer emits <code>draft_ready</code>:</p>
+<pre><code class="language-text">studio/employees/editor/main.leash:8:13: member `editor`: workflow `review` (on signal) hears `draft_ready`, and no member of workspace studio says it (it is declared by `writer`). A member must `emit draft_ready`, or studio/workspace.leash must list it in `outside: [draft_ready]` if it comes from outside (a webhook, `leash emit`)
+</code></pre>
+<p>A member that declares a name itself and also takes another by it:</p>
+<pre><code class="language-text">studio/employees/editor/main.leash:5:14: this program declares `draft_ready` itself, and `use writer` brings in another: rename one of them, or take the one `writer` declares and drop this program's own
+</code></pre>
+<p>A member that is not there:</p>
+<pre><code class="language-text">studio/workspace.leash:12:64: member `designer`: there is no program at "employees/designer" (no studio/employees/designer/main.leash)
+</code></pre>
+<p>And <strong>a ring of signals across members</strong>. The editor asks for changes with a
+signal of its own, <code>changes_asked</code>, and the writer, on hearing it, says
+<code>draft_ready</code> again, which begins a review, which asks for changes:</p>
+<p><em>Listing 13-11: the editor asks for changes (studio/employees/editor/main.leash)</em></p>
+<pre><code class="language-leash fragment">use roles { editor }
+use writer { draft_ready }
+
+public signal changes_asked: Draft
+
+workflow review(draft: Draft) -&gt; Text {
+  on signal draft_ready as editor
+  emit changes_asked(draft)
+  return "reviewed: {draft.title}"
+}
+</code></pre>
+<p><em>Listing 13-12: the writer rewrites on request (studio/employees/writer/main.leash)</em></p>
+<pre><code class="language-leash fragment">use roles { writer }
+use editor { changes_asked }
+
+public type Draft { title: Text, words: Int }
+
+public signal draft_ready: Draft
+
+workflow write(title: Text = "Notes") -&gt; Text {
+  emit draft_ready(Draft { title: title, words: 120 })
+  return title
+}
+
+workflow rewrite(draft: Draft) -&gt; Text {
+  on signal changes_asked as writer
+  emit draft_ready(draft)
+  return draft.title
+}
+</code></pre>
+<pre><code class="language-text">studio/employees/editor/main.leash:8:8: the signals between the members of workspace studio form a ring: `editor.review` says `changes_asked` (studio/employees/editor/main.leash:8), which begins `writer.rewrite`; `writer.rewrite` says `draft_ready` (studio/employees/writer/main.leash:15), which begins `editor.review`; and so on, without end. A signal that leads back to the workflow that said it would begin runs for ever
+</code></pre>
+<p>The message follows the ring from workflow to workflow. Inside one program,
+the same ring is refused as <a href="ch11-01-signals.html#what-the-compiler-refuses">Signals</a>
+showed. A real review loop needs a way out that the compiler can see: a
+condition, or a person.</p>
+<p>What is allowed: a signal a member says that nobody hears. It is on record,
+as in a program, and a member added later may listen.</p>
+<h2 id="running-an-organisation"><a class="header" href="#running-an-organisation">Running an organisation</a></h2>
+<h3 id="a-member-alone"><a class="header" href="#a-member-alone">A member alone</a></h3>
+<p>A member is a program, and runs alone:</p>
+<pre><code class="language-bash">$ leash run studio/employees/writer write title="Spring menu"
+</code></pre>
+<pre><code class="language-text">#1    1             write            run.started         write  plan 2ccc95e217cd…
+#2    1             write            workflow.started    
+#3    1.1           say              said                draft ready: Spring menu
+#4    1.2           draft_ready      signal.emitted      {"title":"Spring menu","words":120}  -&gt; nobody listens
+#5    1             write            workflow.done       
+#6    1             write            run.done            Spring menu
+-- done
+"Spring menu"
+</code></pre>
+<p>Run alone, the writer's signal reaches the listeners of its own program, and
+there are none: the editor is not running. What a member <code>use</code>s is still read
+from the workspace around it. A program that <code>use</code>s a member and is in no
+workspace is refused.</p>
+<h3 id="all-of-them-leash-serve"><a class="header" href="#all-of-them-leash-serve">All of them: <code>leash serve</code></a></h3>
+<p><code>leash serve</code> on the workspace runs every member in one process, on one
+address:</p>
+<pre><code class="language-bash">$ leash serve studio --port 7741 --runs sruns
+leash: serving workspace studio: 2 member(s) on http://127.0.0.1:7741  runs in sruns/&lt;member&gt;  (no LEASH_TOKEN: open to anyone who can reach it)
+leash: member `writer`: 1 workflow(s)  plan 2ccc95e217cd  http://127.0.0.1:7741/members/writer/
+leash: member `editor`: 1 workflow(s)  plan 16c5b1f69047  http://127.0.0.1:7741/members/editor/
+</code></pre>
+<p>Each member answers as a server would, under <code>/members/&lt;name&gt;/</code>. Start a
+draft at the writer:</p>
+<pre><code class="language-bash">$ curl -s -X POST http://127.0.0.1:7741/members/writer/runs \
+    -H 'Content-Type: application/json' -d '{"workflow":"write","input":{"title":"Spring menu"}}'
+{"id":"r1a27620dda2000","workflow":"write","plan":"2ccc95e217cd0d5385cc0eaf9df031cacbe993587675545fa39b407a378cb47f"}
+</code></pre>
+<p>and the editor's run, begun by the writer's signal, is in the editor's own
+folder:</p>
+<pre><code class="language-bash">$ find sruns -name "*.jsonl"
+sruns/editor/sig-draft_ready-cdb79f5a87b55bb6-review.jsonl
+sruns/writer/r1a27620dda2000.jsonl
+$ leash status sruns/editor/sig-draft_ready-cdb79f5a87b55bb6-review.jsonl studio/employees/editor
+</code></pre>
+<pre><code class="language-text">plan 16c5b1f69047   run: done   5 event(s)
+version: the newest
+begun by: signal draft_ready, from member writer (run 1a27620dda4-219d-0 at step 1_2)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ✓ review  done
+</code></pre>
+<p><strong>Each member keeps its own folder</strong> of journals, <code>&lt;runs&gt;/&lt;member&gt;/</code>, with
+its own inbox, board and kept versions, so its replay, its audit and its
+retention are what they would be for a program served alone. A signal one
+member emits is handed to the members that hear it as one from outside is:
+kept in the receiver's inbox, under an id made from the emitting member, run
+and step. A step played again after a crash hands the same signal over and
+begins nobody a second time.</p>
+<p>The server also answers <code>/org</code> (the data of <code>leash org</code>), <code>/members</code>, and
+<code>POST /signals</code>, which tells every member that hears the signal.</p>
+<h3 id="a-signal-from-outside"><a class="header" href="#a-signal-from-outside">A signal from outside</a></h3>
+<p><code>leash emit</code> on a workspace tells every member that hears the signal, each
+in its own folder:</p>
+<pre><code class="language-bash">$ leash emit studio draft_ready --as editor --value '{"title":"Autumn menu","words":300}' --runs eruns
+editor:
+began review as editor: eruns/editor/sig-draft_ready-ea44fa97d602c1af-review.jsonl
+</code></pre>
+<p>Members can also run on different machines, their signals going through
+NATS (<code>leash serve &lt;member&gt; --transport nats://host:4222</code>); the program does
+not change. <a href="ch16-02-nats.html">NATS and several machines</a> covers it.</p>
+<h2 id="the-whole-organisation-examplesorg"><a class="header" href="#the-whole-organisation-examplesorg">The whole organisation: <code>examples/org</code></a></h2>
+<p><a href="https://github.com/nooticr/leash/tree/main/examples/org/"><code>examples/org</code></a>
+is a small online shop with four members:</p>
+<pre><code class="language-text">workspace.leash
+shared/types/main.leash         a member with no workflow: the shapes the others read
+employees/care/main.leash       answers customers
+employees/finance/main.leash    bills orders, pays refunds, under a rule the owner adjusts
+employees/shipping/main.leash   packs what is paid
+</code></pre>
+<p><em>Listing 13-13: examples/org/workspace.leash</em></p>
+<pre><code class="language-leash fragment">workspace shop {
+  goal:    "Customers are answered, billed and shipped to, and nobody is refunded more than the owner allows"
+  members: ["shared/types", "employees/care", "employees/finance", "employees/shipping"]
+
+  // What the outside world tells the shop (a storefront's webhook, a contact
+  // form): said by no member, begun by `POST /signals` or `leash emit`.
+  outside: [order_placed, complaint_received]
+}
+</code></pre>
+<p><code>shared/types</code> declares <code>Customer</code>, <code>Order</code> and the signal <code>order_placed</code>,
+and has no workflow: a member with no workflow is a library. Finance takes
+what it needs and says what it lets others hear:</p>
+<p><em>Listing 13-14: the contract of finance (examples/org/employees/finance/main.leash, in part)</em></p>
+<pre><code class="language-leash fragment">use roles { owner, billing }
+
+use types { order_placed }
+use care  { refund_requested }
+
+public type Payment {
+  order:    Text
+  customer: Customer
+  cents:    Int
+}
+
+public signal order_paid:     Payment
+public signal refund_issued:  Refund
+</code></pre>
+<p>Care and finance use each other: care says <code>refund_requested</code>, finance hears
+it and says <code>refund_issued</code>, which care hears. That is not a ring, because
+the two workflows are different and neither leads back to itself.</p>
+<p><code>leash check examples/org</code> checks all four, and how they fit:</p>
+<pre><code class="language-text">ok: workspace shop: 4 member(s), 6 signal(s), 4 between members
+  types: 0 workflow(s), 0 agent(s), 0 test(s) in 1 file(s)
+  care: 4 workflow(s), 1 agent(s), 6 test(s) in 1 file(s)
+  finance: 3 workflow(s), 1 agent(s), 6 test(s) in 1 file(s)
+  shipping: 1 workflow(s), 1 agent(s), 2 test(s) in 1 file(s)
+</code></pre>
+<p>and <code>leash test examples/org</code> plays the fourteen tests of the members, with
+no model.</p>
+<h3 id="leash-org-how-the-whole-thing-works"><a class="header" href="#leash-org-how-the-whole-thing-works"><code>leash org</code>: how the whole thing works</a></h3>
+<p><code>leash org</code> says, on one page, what each member has (agents and their
+models, roles, its public contract and what it uses), what each workflow
+does (the signals it hears and says, where it asks a person, its schedules),
+the rules the owner may adjust, and, at the end, every signal with who says
+it and who hears it:</p>
+<pre><code class="language-bash">$ leash org examples/org
+</code></pre>
+<pre><code class="language-text">organization shop  (4 member(s), examples/org)
+goal: Customers are answered, billed and shipped to, and nobody is refunded more than the owner allows
+
+types  (shared/types)  shared: no workflow, only what the others read
+  public:    signal order_placed, type Customer, type Order
+
+care  (employees/care)
+  agents:    writer (anthropic claude-haiku-5-5)
+  roles:     owner, support
+  public:    signal refund_requested, type Refund
+  uses:      order_placed, Customer from types
+  uses:      order_shipped from shipping
+  uses:      refund_issued from finance
+  workflow confirm
+    agent:    writer
+    hears:    order_placed (on signal as support)
+  workflow announce
+    agent:    writer
+    hears:    order_shipped (on signal as support)
+  workflow triage
+    agent:    writer
+    hears:    complaint_received (on signal as support)
+    says:     refund_requested
+  workflow apologise
+    agent:    writer
+    hears:    refund_issued (on signal as support)
+
+finance  (employees/finance)
+  agents:    clerk (anthropic claude-sonnet-5-5)
+  roles:     billing, owner
+  public:    signal order_paid, signal refund_issued, type Payment
+  uses:      order_placed from types
+  uses:      refund_requested from care
+  workflow bill
+    hears:    order_placed (on signal as billing)
+    says:     order_paid
+    asks:     owner  "Bill this large order?"
+  workflow refund
+    agent:    clerk
+    hears:    refund_requested (on signal as billing)
+    says:     refund_issued
+  workflow close_day
+    schedule: cron "0 18 * * 1-5" zone "Europe/Paris" as owner
+  rule refunds for payments.refund: auto cents &lt;= 2000, notify cents &lt;= 10000, ask owner cents &lt;= 50000, never otherwise; may change: owner up to auto when cents &lt;= 20000
+
+shipping  (employees/shipping)
+  agents:    packer (anthropic claude-haiku-5-5)
+  roles:     owner, warehouse
+  public:    signal order_shipped, type Shipment
+  uses:      order_paid from finance
+  workflow pack
+    agent:    packer
+    hears:    order_paid (on signal as warehouse)
+    says:     order_shipped
+
+signals (who says it -&gt; who hears it)
+  complaint_received : Complaint  [care]
+    outside -&gt; care.triage (as support)
+  order_paid : Payment  [finance, public]
+    finance.bill -&gt; shipping.pack (as warehouse)
+  order_placed : Order  [types, public]
+    outside -&gt; care.confirm (as support), finance.bill (as billing)
+  order_shipped : Shipment  [shipping, public]
+    shipping.pack -&gt; care.announce (as support)
+  refund_issued : Refund  [finance, public]
+    finance.refund -&gt; care.apologise (as support)
+  refund_requested : Refund  [care, public]
+    care.triage -&gt; finance.refund (as billing)
+</code></pre>
+<p>This is the page to read before approving a change to an organisation: who
+may ask whom for money is in the last section, and it is computed from the
+code, not drawn by hand. <code>--format mermaid</code> draws the same as a graph, a box
+for each member and an arrow, named by the signal, from the workflow that
+says it to the one it begins:</p>
+<pre><code class="language-bash">$ leash org examples/org --format mermaid
+</code></pre>
+<pre><code class="language-text">graph LR
+  outside(("outside"))
+  subgraph care__member["care"]
+    care__confirm["confirm"]
+    care__announce["announce"]
+    care__triage["triage"]
+    care__apologise["apologise"]
+  end
+  subgraph finance__member["finance"]
+    finance__bill["bill&lt;br/&gt;asks owner"]
+    finance__refund["refund"]
+    finance__close_day["close_day&lt;br/&gt;cron '0 18 * * 1-5' zone 'Europe/Paris' as owner"]
+  end
+  subgraph shipping__member["shipping"]
+    shipping__pack["pack"]
+  end
+  outside -- "complaint_received" --&gt; care__triage
+  finance__bill -- "order_paid" --&gt; shipping__pack
+  outside -- "order_placed" --&gt; care__confirm
+  outside -- "order_placed" --&gt; finance__bill
+  shipping__pack -- "order_shipped" --&gt; care__announce
+  finance__refund -- "refund_issued" --&gt; care__apologise
+  care__triage -- "refund_requested" --&gt; finance__refund
+</code></pre>
+<p><code>--format json</code> gives the same data for a tool.</p>
+<h2 id="what-an-organisation-cannot-do"><a class="header" href="#what-an-organisation-cannot-do">What an organisation cannot do</a></h2>
+<p>No member calls another's workflow, reads another's notes, queues or figures,
+or answers another's questions. Nothing passes between members but a signal,
+typed and on record in both members' journals. A signal is not a message
+from one agent to another: it says that something happened, to whoever
+listens, and each listener acts under its own roles, policy and checks. That
+is what lets finance hold a rule about money that no other member can reach.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>The chapter in a few lines: a program is a folder of files; a file in a
+folder is a module, private unless it says <code>public</code>, reached by its path, or
+by the path alone for one declaration per file; texts come in with <code>import</code>,
+as templates whose inputs are checked. Several programs form a workspace,
+each a member that runs alone; <code>public</code> and <code>use</code> are the contracts between
+them, and <code>leash check</code> refuses an organisation that does not fit together.
+<code>leash org</code> shows it whole.</p>
+<p>The next chapter, <a href="ch14-00-testing.html">Tests and evals</a>, shows how to check
+a program, and how often its models get it right.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch13-01-files.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch14-00-testing.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch13-01-files.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch14-00-testing.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

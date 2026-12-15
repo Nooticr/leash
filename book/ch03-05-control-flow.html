@@ -1,0 +1,1132 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control flow - The Leash book</title>
+<meta name="description" content="A workflow is played from top to bottom, but most real work needs to choose (a refund goes one way, a question another) and to repeat (every line of an order, every message of an inbox, again until a draft is short enough).">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch03-05-control-flow.html" aria-current="page"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 3 &middot; Common concepts</div><h1>Control flow</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch03-05-control-flow.md">ch03-05-control-flow.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#if">if</a></li><li class="l3"><a href="#if-as-a-value">if as a value</a></li><li class="l3"><a href="#a-branch-that-holds-steps-and-yield">A branch that holds steps, and yield</a></li><li class="l2"><a href="#match">match</a></li><li class="l3"><a href="#every-value-has-an-arm">Every value has an arm</a></li><li class="l3"><a href="#a-match-that-holds-steps">A match that holds steps</a></li><li class="l2"><a href="#for">for</a></li><li class="l3"><a href="#taking-items-apart-counting-and-carrying-a-value">Taking items apart, counting, and carrying a value</a></li><li class="l3"><a href="#a-for-must-yield-to-give-a-value">A for must yield to give a value</a></li><li class="l3"><a href="#several-items-at-once">Several items at once</a></li><li class="l2"><a href="#repeat">repeat</a></li><li class="l3"><a href="#up-to-n-a-loop-with-a-ceiling">up to N: a loop with a ceiling</a></li><li class="l3"><a href="#repeat-until-no-ceiling-of-its-own-and-the-limits">repeat until: no ceiling of its own, and the limits</a></li><li class="l2"><a href="#why-there-is-no-while">Why there is no while</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>A workflow is played from top to bottom, but most real work needs to choose (a refund goes one way, a question another) and to repeat (every line of an order, every message of an inbox, again until a draft is short enough). Leash has four constructs for that: <code>if</code> and <code>match</code> choose, <code>for</code> goes over a list, and <code>repeat</code> goes round until a condition holds.</p>
+<p>Two things set them apart from their cousins in other languages. First, they are <strong>values</strong>: an <code>if</code> gives one of two values, a <code>match</code> one of several, a <code>for</code> the list of what each item handed out, a <code>repeat</code> what its last round handed out. Second, when they hold steps (a task, a question to a person), they are <strong>part of the plan</strong>: every branch is on it before the run begins, and the branch a run takes is written to the journal. And there is one construct they leave out on purpose: <code>while</code>.</p>
+<h2 id="if"><a class="anchor" href="#if"><code>if</code></a></h2>
+<p>The simplest use of <code>if</code> chooses which steps to play:</p>
+<figure class="listing"><figcaption>Listing 3-37: an <code>if</code> that chooses what to say (shipping/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(total_cents: <span class="t-t">Int</span> = <span class="t-n">3750</span>) {
+  <span class="t-k">if</span> total_cents &gt;= <span class="t-n">5000</span> {
+    <span class="t-k">say</span> <span class="t-s">"shipping is free"</span>
+  } <span class="t-k">else</span> <span class="t-k">if</span> total_cents &gt;= <span class="t-n">2000</span> {
+    <span class="t-k">say</span> <span class="t-s">"shipping is 5.00"</span>
+  } <span class="t-k">else</span> {
+    <span class="t-k">say</span> <span class="t-s">"shipping is 8.00"</span>
+  }
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run shipping --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 27bb8e2c3657…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        total_cents &gt;= 5000  (else branch)
+#4    1             main             branch.taken        total_cents &gt;= 2000  (then branch)
+#5    1.2           say              said                shipping is 5.00
+#6    1             main             workflow.done       
+#7    1             main             run.done            ok
+-- done
+"ok"</code></pre></div>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">if</span> &lt;condition&gt; { &lt;steps&gt; }
+<span class="t-k">if</span> &lt;condition&gt; { &lt;steps&gt; } <span class="t-k">else</span> { &lt;steps&gt; }
+<span class="t-k">if</span> &lt;condition&gt; { &lt;steps&gt; } <span class="t-k">else</span> <span class="t-k">if</span> &lt;condition&gt; { &lt;steps&gt; } <span class="t-k">else</span> { &lt;steps&gt; }</code></pre></div>
+<ul>
+<li>The <strong>condition</strong> is any expression that gives a <code>Bool</code>. It needs no brackets around it, and the braces around each branch are required. A number or a text is never taken as true or false: <code>if total_cents</code> is refused with "<code>if total_cents</code> is an Int: it must be true or false".</li>
+<li><code>else</code> is optional when the <code>if</code> only plays steps.</li>
+<li><code>else if</code> chains another choice, made only when every one before it said no. The run above shows it: the first condition is false, so the <code>else</code> is taken, and inside it the second condition is true.</li>
+</ul>
+<p>Each choice is an event of the journal, <code>branch.taken</code>, with the condition as written and the branch played. When you read a run later, you can see not only what it did but why it went that way.</p>
+<h3 id="if-as-a-value"><a class="anchor" href="#if-as-a-value"><code>if</code> as a value</a></h3>
+<p>Wherever a value goes, an <code>if</code> can give one:</p>
+<figure class="listing"><figcaption>Listing 3-38: <code>if</code> giving a value (shipping/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(total_cents: <span class="t-t">Int</span> = <span class="t-n">3750</span>) {
+  <span class="t-k">let</span> shipping = <span class="t-k">if</span> total_cents &gt;= <span class="t-n">5000</span> { <span class="t-n">0</span> } <span class="t-k">else</span> { <span class="t-n">500</span> }
+  <span class="t-k">let</span> tone = <span class="t-k">if</span> total_cents &gt;= <span class="t-n">10000</span> { <span class="t-s">"formal"</span> } <span class="t-k">else</span> <span class="t-k">if</span> total_cents &gt;= <span class="t-n">2000</span> { <span class="t-s">"warm"</span> } <span class="t-k">else</span> { <span class="t-s">"brief"</span> }
+  <span class="t-k">say</span> <span class="t-s">"shipping {shipping}, tone {tone}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>shipping 500, tone warm
+ok</code></pre></div>
+<p>Each branch holds a value, and the <code>if</code> gives the value of the branch that is taken. This replaces the <code>cond ? a : b</code> of other languages. Two rules follow from it being a value. It must have an <code>else</code>, since there must be a value either way:</p>
+<figure class="listing"><figcaption>Listing 3-39: an <code>if</code> that gives a value, with no <code>else</code> (shipping/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(total_cents: <span class="t-t">Int</span> = <span class="t-n">3750</span>) {
+  <span class="t-k">let</span> shipping = <span class="t-k">if</span> total_cents &lt; <span class="t-n">5000</span> { <span class="t-n">500</span> }
+  <span class="t-k">return</span> <span class="t-s">"{shipping}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:18: an `if` that gives a value has an `else`: there is a value either way
+       2 |   let shipping = if total_cents &lt; 5000 { 500 }
+         |                  ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>And both branches give the same type, since <code>shipping</code> has one type:</p>
+<figure class="listing"><figcaption>Listing 3-40: branches that give two types (shipping/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(total_cents: <span class="t-t">Int</span> = <span class="t-n">3750</span>) {
+  <span class="t-k">let</span> shipping = <span class="t-k">if</span> total_cents &gt;= <span class="t-n">5000</span> { <span class="t-s">"free"</span> } <span class="t-k">else</span> { <span class="t-n">500</span> }
+  <span class="t-k">return</span> <span class="t-s">"{shipping}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:18: the two branches of the `if` give a Text and an Int: a value has one type
+       2 |   let shipping = if total_cents &gt;= 5000 { "free" } else { 500 }
+         |                  ^^
+1 error(s): nothing was run</code></pre></div>
+<p>A branch may start with <code>let</code>s of its own before its value: <code>if big { let base = 500  base * 2 } else { 0 }</code>.</p>
+<h3 id="a-branch-that-holds-steps-and-yield"><a class="anchor" href="#a-branch-that-holds-steps-and-yield">A branch that holds steps, and <code>yield</code></a></h3>
+<p>A branch often does work before it has a value: it asks a person, or runs a task. Then the branch holds steps, and hands its value out with <strong><code>yield</code></strong>:</p>
+<figure class="listing"><figcaption>Listing 3-41: a branch with a question in it, giving a value (orders/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">main</span>(total_cents: <span class="t-t">Int</span> = <span class="t-n">3750</span>) {
+  <span class="t-k">note</span> = <span class="t-k">if</span> total_cents &gt; <span class="t-n">20000</span> {
+    <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Accept this large order?"</span>  show: total_cents }
+    <span class="t-k">yield</span> <span class="t-s">"accepted by the owner"</span>
+  } <span class="t-k">else</span> {
+    <span class="t-k">say</span> <span class="t-s">"a small order: accepted"</span>
+    <span class="t-k">yield</span> <span class="t-s">"accepted"</span>
+  }
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run orders total_cents=25000 --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 7e192f4c0729…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        total_cents &gt; 20000  (then branch)
+#4    1.1           ok               ask.waiting         owner: Accept this large order?  [approve | reject]
+-- waiting for a human
+   1.1  owner: Accept this large order?  [approve | reject]</code></pre></div>
+<p>The form is <code>&lt;name&gt; = if &lt;condition&gt; { &lt;steps&gt; yield &lt;value&gt; } else { &lt;steps&gt; yield &lt;value&gt; }</code>. The <code>if</code> is now a step of the plan, and <code>note</code> is what the branch played yields. (<code>let note = if ...</code> means the same.) You used this in the <a href="ch02-00-support-desk.html#answering-questions">support desk</a>.</p>
+<p>What a branch makes stays inside it. A name given in a branch is gone after the closing brace, since the other branch may not have made it:</p>
+<figure class="listing"><figcaption>Listing 3-42: a name made inside a branch, read outside it (orders/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(total_cents: <span class="t-t">Int</span> = <span class="t-n">3750</span>) {
+  <span class="t-k">if</span> total_cents &gt; <span class="t-n">20000</span> {
+    <span class="t-k">let</span> shipping = <span class="t-n">0</span>
+  }
+  <span class="t-k">return</span> <span class="t-s">"{shipping}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:5:12: `shipping` is read before anything produces it
+       5 |   return "{shipping}"
+         |            ^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p><code>yield</code> is the way out: name the <code>if</code>, and have each branch yield the value.</p>
+<h2 id="match"><a class="anchor" href="#match"><code>match</code></a></h2>
+<p><code>if</code> chooses by a condition. <code>match</code> chooses by a value, among as many arms as you need, and the compiler makes sure every possible value has an arm:</p>
+<figure class="listing"><figcaption>Listing 3-43: <code>match</code> on a choice, on a number, and on an optional value (triage/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"question"</span>, waiting_days: <span class="t-t">Int</span> = <span class="t-n">3</span>, order: <span class="t-t">Text</span>? = <span class="t-k">none</span>) {
+  <span class="t-k">let</span> hours = <span class="t-k">match</span> kind {
+    <span class="t-s">"refund"</span> =&gt; <span class="t-n">4</span>
+    <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span> =&gt; <span class="t-n">24</span>
+  }
+  <span class="t-k">let</span> age = <span class="t-k">match</span> waiting_days {
+    <span class="t-n">0</span> =&gt; <span class="t-s">"today"</span>
+    <span class="t-n">1</span> =&gt; <span class="t-s">"yesterday"</span>
+    n <span class="t-k">if</span> n &lt; <span class="t-n">7</span> =&gt; <span class="t-s">"{n} days ago"</span>
+    _ =&gt; <span class="t-s">"over a week ago"</span>
+  }
+  <span class="t-k">let</span> about = <span class="t-k">match</span> order {
+    <span class="t-k">none</span> =&gt; <span class="t-s">"no order"</span>
+    code =&gt; <span class="t-s">"order {code}"</span>
+  }
+  <span class="t-k">say</span> <span class="t-s">"answer within {hours}h; asked {age}; {about}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run triage --quiet yes
+<span class="t-p">leash</span> run triage kind=refund waiting_days=12 order=A-17 --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>answer within 24h; asked 3 days ago; no order
+ok
+answer within 4h; asked over a week ago; order A-17
+ok</code></pre></div>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">match</span> &lt;value&gt; {
+  &lt;pattern&gt; =&gt; &lt;value&gt;
+  &lt;pattern&gt; <span class="t-k">if</span> &lt;condition&gt; =&gt; &lt;value&gt;
+  ...
+}</code></pre></div>
+<p>Each line is an <strong>arm</strong>: a pattern, <code>=&gt;</code>, and the value the <code>match</code> gives when the pattern takes the value. The arms are tried from the top, and the first that takes the value is the one played. Arms go one to a line; on a single line, separate them with commas. The patterns used above:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Pattern</th>
+<th>Takes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>"refund"</code>, <code>0</code>, <code>true</code>, <code>none</code></td>
+<td>exactly that value</td>
+</tr>
+<tr class="even">
+<td><code>"question" | "complaint"</code></td>
+<td>either one</td>
+</tr>
+<tr class="odd">
+<td><code>n</code> (any name)</td>
+<td>anything, and calls it <code>n</code> in the arm</td>
+</tr>
+<tr class="even">
+<td><code>_</code></td>
+<td>anything, and names nothing</td>
+</tr>
+<tr class="odd">
+<td><code>n if n &lt; 7</code></td>
+<td>the pattern, when the condition after <code>if</code> also holds</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last arm of <code>match order</code> shows what a name does with an optional value: <code>none</code> takes the missing case, and <code>code</code> takes the rest, as a plain <code>Text</code>. Patterns can also take tuples and the shapes of an <code>enum</code> apart; that is the subject of <a href="ch07-03-match.html"><code>match</code> and patterns</a>.</p>
+<h3 id="every-value-has-an-arm"><a class="anchor" href="#every-value-has-an-arm">Every value has an arm</a></h3>
+<p>A <code>match</code> must cover every value it can be given. On a choice type, that means every word:</p>
+<figure class="listing"><figcaption>Listing 3-44: a <code>match</code> that leaves out a choice (triage/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"question"</span>) {
+  <span class="t-k">let</span> hours = <span class="t-k">match</span> kind {
+    <span class="t-s">"refund"</span> =&gt; <span class="t-n">4</span>
+    <span class="t-s">"question"</span> =&gt; <span class="t-n">24</span>
+  }
+  <span class="t-k">return</span> <span class="t-s">"{hours}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:4:15: this `match` on a Kind leaves out "complaint": give each an arm, or end with `_ =&gt; ...` for the rest
+       4 |   let hours = match kind {
+         |               ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>This is what makes choice types safe to grow. Add <code>"praise"</code> to <code>Kind</code>, and the compiler lists every <code>match</code> that must now say what to do with it. For numbers and free texts, which have too many values to list, the last arm is <code>_</code> or a name. An arm with an <code>if</code> covers nothing for this count, since its condition may be false. And an arm that no value can reach is refused too, as a sign of a mistake:</p>
+<figure class="listing"><figcaption>Listing 3-45: an arm below one that takes everything (triage/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"question"</span>) {
+  <span class="t-k">let</span> hours = <span class="t-k">match</span> kind {
+    <span class="t-s">"refund"</span> =&gt; <span class="t-n">4</span>
+    _ =&gt; <span class="t-n">24</span>
+    <span class="t-s">"complaint"</span> =&gt; <span class="t-n">1</span>
+  }
+  <span class="t-k">return</span> <span class="t-s">"{hours}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:5: this arm is never reached: an arm above it takes everything
+       7 |     "complaint" =&gt; 1
+         |     ^^^^^^^^^^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<h3 id="a-match-that-holds-steps"><a class="anchor" href="#a-match-that-holds-steps">A <code>match</code> that holds steps</a></h3>
+<p>As with <code>if</code>, an arm may hold steps between braces, and hand its value out with <code>yield</code>. Every arm is then a branch of the plan:</p>
+<figure class="listing"><figcaption>Listing 3-46: a <code>match</code> whose arms hold steps (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"refund"</span> | <span class="t-s">"question"</span> | <span class="t-s">"complaint"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"question"</span>, message: <span class="t-t">Text</span> = <span class="t-s">"My mug arrived broken."</span>) {
+  reply = <span class="t-k">match</span> kind {
+    <span class="t-s">"refund"</span> =&gt; {
+      <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Refund this customer?"</span>  show: message }
+      <span class="t-k">yield</span> <span class="t-s">"refund approved"</span>
+    }
+    <span class="t-s">"complaint"</span> =&gt; {
+      <span class="t-k">say</span> <span class="t-s">"a complaint: {message}"</span>
+      <span class="t-k">yield</span> <span class="t-s">"passed to the owner"</span>
+    }
+    <span class="t-s">"question"</span> =&gt; { <span class="t-k">yield</span> <span class="t-s">"answered"</span> }
+  }
+  <span class="t-k">return</span> reply
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk kind=complaint --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 45fd2a3db33d…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        kind is "refund"  (else branch)
+#4    1             main             branch.taken        kind is "complaint"  (then branch)
+#5    1.2           say              said                a complaint: My mug arrived broken.
+#6    1             main             workflow.done       
+#7    1             main             run.done            passed to the owner
+-- done
+"passed to the owner"</code></pre></div>
+<p>The journal records the arms tried and the one taken.</p>
+<h2 id="for"><a class="anchor" href="#for"><code>for</code></a></h2>
+<p><code>for</code> plays its body once for each item of a list. Like <code>if</code>, it can be a plain step, or give a value:</p>
+<figure class="listing"><figcaption>Listing 3-47: a <code>for</code> as a step, and a <code>for</code> that gives a list (lines/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Line</span> { item: <span class="t-t">Text</span>, quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span>(lines: <span class="t-t">List</span>&lt;<span class="t-t">Line</span>&gt; = [<span class="t-t">Line</span> { item: <span class="t-s">"blue mug"</span>, quantity: <span class="t-n">3</span>, unit_cents: <span class="t-n">1250</span> }, <span class="t-t">Line</span> { item: <span class="t-s">"teapot"</span>, quantity: <span class="t-n">1</span>, unit_cents: <span class="t-n">2400</span> }]) {
+  <span class="t-k">for</span> line <span class="t-k">in</span> lines {
+    <span class="t-k">say</span> <span class="t-s">"{line.quantity} x {line.item}"</span>
+  }
+  <span class="t-k">let</span> totals = <span class="t-k">for</span> line <span class="t-k">in</span> lines {
+    <span class="t-k">let</span> cents = line.quantity * line.unit_cents
+    <span class="t-k">yield</span> cents
+  }
+  <span class="t-k">say</span> <span class="t-s">"line totals: {totals}, in all {totals.sum.to_money}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run lines --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 029eafd9f368…
+#2    1             main             workflow.started    
+#3    1             main             loop.expanded       2 x line
+#4    1.1[0]        say[0]           said                3 x blue mug
+#5    1.1[1]        say[1]           said                1 x teapot
+#6    1             main             loop.expanded       2 x line
+#7    1.2           say              said                line totals: [3750,2400], in all 61.50
+#8    1             main             workflow.done       
+#9    1             main             run.done            ok
+-- done
+"ok"</code></pre></div>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">for</span> &lt;item&gt; <span class="t-k">in</span> &lt;list&gt; { &lt;steps&gt; }
+&lt;name&gt; = <span class="t-k">for</span> &lt;item&gt; <span class="t-k">in</span> &lt;list&gt; { &lt;steps&gt;  <span class="t-k">yield</span> &lt;value&gt; }</code></pre></div>
+<ul>
+<li><code>&lt;item&gt;</code> names each item in turn, inside the body.</li>
+<li><code>&lt;list&gt;</code> is any expression that gives a list.</li>
+<li>With a name in front, the <code>for</code> gives a <strong>list</strong>: one value for each item, what that item's body yielded, in the order of the list. Here <code>totals</code> is <code>[3750, 2400]</code>.</li>
+</ul>
+<p>When a <code>for</code> runs, the engine first expands it into one step for each item (<code>loop.expanded</code>, <code>2 x line</code>), and each item's steps get an address with the item's position in brackets: <code>1.1[0]</code> is the <code>say</code> of the first item. So each item of a loop is recorded, and a run that stops in the middle of a list of a hundred messages goes on at the message where it stopped.</p>
+<p>Each item makes its own names: <code>cents</code> above is made afresh for each line. This is the one place a name is given more than once, and it is safe for the same reason: each item is its own piece of the run.</p>
+<h3 id="taking-items-apart-counting-and-carrying-a-value"><a class="anchor" href="#taking-items-apart-counting-and-carrying-a-value">Taking items apart, counting, and carrying a value</a></h3>
+<figure class="listing"><figcaption>Listing 3-48: <code>enumerate</code>, <code>range</code>, and <code>previous</code> (count/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"ana"</span>, <span class="t-s">"louis"</span>, <span class="t-s">"mia"</span>]) {
+  <span class="t-k">for</span> (i, name) <span class="t-k">in</span> names.enumerate {
+    <span class="t-k">say</span> <span class="t-s">"{i}. {name.upper}"</span>
+  }
+  <span class="t-k">let</span> squares = <span class="t-k">for</span> n <span class="t-k">in</span> range(<span class="t-n">1</span>, <span class="t-n">4</span>) { <span class="t-k">yield</span> n * n }
+  <span class="t-k">let</span> running = <span class="t-k">for</span> n <span class="t-k">in</span> range(<span class="t-n">1</span>, <span class="t-n">4</span>) {
+    <span class="t-k">let</span> sum = (previous(sum) ?? <span class="t-n">0</span>) + n
+    <span class="t-k">yield</span> sum
+  }
+  <span class="t-k">say</span> <span class="t-s">"{squares} {running}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>1. ANA
+2. LOUIS
+3. MIA
+[1,4,9,16] [1,3,6,10]
+ok</code></pre></div>
+<ul>
+<li><code>.enumerate</code> turns a list into a list of <code>(position, item)</code> tuples, counted from 1, which <code>for (i, name) in ...</code> takes apart.</li>
+<li><code>range(a, b)</code> is the list of whole numbers from <code>a</code> to <code>b</code>, both included.</li>
+<li><code>previous(sum)</code> is what <code>sum</code> was at the end of the item before. The first time there is no item before, so it is none, and <code>?? 0</code> says what to start from. This is how a value is carried from one item to the next without assignment: <code>running</code> is a running total. <code>previous</code> is only allowed inside a loop.</li>
+</ul>
+<h3 id="a-for-must-yield-to-give-a-value"><a class="anchor" href="#a-for-must-yield-to-give-a-value">A <code>for</code> must yield to give a value</a></h3>
+<p>A <code>for</code> that is given a name must yield in every item. It cannot skip items by yielding in some branches only:</p>
+<figure class="listing"><figcaption>Listing 3-49: a <code>for</code> that yields only some of the time (names/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(names: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; = [<span class="t-s">"ana"</span>, <span class="t-s">"louis"</span>, <span class="t-s">"mia"</span>]) {
+  <span class="t-k">let</span> long = <span class="t-k">for</span> name <span class="t-k">in</span> names {
+    <span class="t-k">if</span> name.len &gt; <span class="t-n">3</span> { <span class="t-k">yield</span> name }
+  }
+  <span class="t-k">return</span> long.join(<span class="t-s">", "</span>)
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:14: this `for` is assigned to a name but never yields
+       2 |   let long = for name in names {
+         |              ^^^
+main.leash:3:5: this `if` yields a value: give it a name (`name = if ...`)
+       3 |     if name.len &gt; 3 { yield name }
+         |     ^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run</code></pre></div>
+<p>To keep some items, filter the list instead, with a lambda: <code>let long = names.filter(n =&gt; n.len &gt; 3)</code>. List methods like <code>filter</code>, <code>map</code>, <code>sum_by</code> and <code>group_by</code> do in one expression what a loop of plain computation would, and are listed in <a href="../std/list.html">List</a>. A <code>for</code> is for the loops that hold steps: a task for each message, a question for each refund.</p>
+<h3 id="several-items-at-once"><a class="anchor" href="#several-items-at-once">Several items at once</a></h3>
+<p>Two words after the list change how a <code>for</code> plays its items. <code>parallel N</code> plays up to N items at the same time, which matters when each item waits on a model or a person. <code>isolated as lost</code> lets an item fail alone: the loop gives what the other items yielded, and <code>lost</code> lists the positions and reasons of those that failed.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">notes</span> = <span class="t-k">for</span> name <span class="t-k">in</span> names <span class="t-k">parallel</span> <span class="t-n">4</span> <span class="t-k">isolated</span> <span class="t-k">as</span> lost {
+  ...
+}</code></pre></div>
+<p><code>previous</code> has no meaning in a <code>parallel</code> loop, whose items come in no order, and is refused there. Both are covered with failures in <a href="ch10-02-kinds.html">Kinds of failure</a>, and in the <a href="appendix-01-reference.html#for">Reference</a>.</p>
+<h2 id="repeat"><a class="anchor" href="#repeat"><code>repeat</code></a></h2>
+<p><code>for</code> goes over a list that is known when the loop starts. Sometimes the number of rounds is not known: shorten a draft until it is under a hundred words, pay a balance until nothing is left. That is <code>repeat</code>:</p>
+<figure class="listing"><figcaption>Listing 3-50: a loop that ends when a condition holds (balance/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(balance_cents: <span class="t-t">Int</span> = <span class="t-n">10000</span>, monthly_cents: <span class="t-t">Int</span> = <span class="t-n">3000</span>) {
+  months = <span class="t-k">repeat</span> <span class="t-k">until</span> left &lt;= <span class="t-n">0</span> {
+    <span class="t-k">let</span> left = (previous(left) ?? balance_cents) - monthly_cents
+    <span class="t-k">say</span> <span class="t-s">"month {round}: {left.max(0).to_money} left"</span>
+    <span class="t-k">yield</span> round
+  }
+  <span class="t-k">return</span> <span class="t-s">"paid off in {months} months"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>month 1: 70.00 left
+month 2: 40.00 left
+month 3: 10.00 left
+month 4: 0.00 left
+paid off in 4 months</code></pre></div>
+<p>The forms:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>&lt;name&gt; = <span class="t-k">repeat</span> <span class="t-k">up</span> <span class="t-k">to</span> &lt;<span class="t-t">N</span>&gt; <span class="t-k">until</span> &lt;condition&gt; { &lt;steps&gt;  <span class="t-k">yield</span> &lt;value&gt; }
+&lt;name&gt; = <span class="t-k">repeat</span> <span class="t-k">until</span> &lt;condition&gt; { &lt;steps&gt;  <span class="t-k">yield</span> &lt;value&gt; }</code></pre></div>
+<ul>
+<li>The body is played once per <strong>round</strong>. Inside it, <code>round</code> is the number of the current round, from 1.</li>
+<li>The <strong>condition</strong> after <code>until</code> is read at the <em>end</em> of each round, so the body always plays at least once, and the condition can read the names the round made (<code>left</code>). The loop ends the first time it holds.</li>
+<li><code>previous(left)</code> carries a value from one round to the next, as it does between the items of a <code>for</code>.</li>
+<li>The <code>repeat</code> gives what its <strong>last</strong> round yielded. Here that is the number of the last round.</li>
+</ul>
+<h3 id="up-to-n-a-loop-with-a-ceiling"><a class="anchor" href="#up-to-n-a-loop-with-a-ceiling"><code>up to N</code>: a loop with a ceiling</a></h3>
+<p><code>repeat up to N until</code> plays at most N rounds. If the condition still does not hold after the Nth, the workflow fails, and says so:</p>
+<figure class="listing"><figcaption>Listing 3-51: a loop with at most five rounds (double/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(start_cents: <span class="t-t">Int</span> = <span class="t-n">1000</span>) {
+  doubled = <span class="t-k">repeat</span> <span class="t-k">up</span> <span class="t-k">to</span> <span class="t-n">5</span> <span class="t-k">until</span> cents &gt;= <span class="t-n">10000</span> {
+    <span class="t-k">let</span> cents = (previous(cents) ?? start_cents) * <span class="t-n">2</span>
+    <span class="t-k">yield</span> cents
+  }
+  <span class="t-k">return</span> doubled.to_money
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run double --quiet yes
+<span class="t-p">leash</span> run double start_cents=100 --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>160.00
+#1    1             main             run.started         main  plan 4955190c9f1a…
+#2    1             main             workflow.started    
+#3    1             main             repeat.round        round 1 of 5: not yet
+#4    1             main             repeat.round        round 2 of 5: not yet
+#5    1             main             repeat.round        round 3 of 5: not yet
+#6    1             main             repeat.round        round 4 of 5: not yet
+#7    1             main             repeat.round        round 5 of 5: not yet
+#8    1             main             workflow.failed     after 5 round(s), still not: cents &gt;= 10000
+#9    1             main             run.failed          after 5 round(s), still not: cents &gt;= 10000
+-- failed: after 5 round(s), still not: cents &gt;= 10000</code></pre></div>
+<p>From 10.00, four doublings reach 160.00. From 1.00, five doublings reach only 32.00, the ceiling is reached, and the run fails with the condition that did not hold. Each round is an event of the journal.</p>
+<p>This is the loop to use around work done by a model: "shorten this draft, up to three times, until it is under a hundred words". When the body holds a task, the engine tells the model the condition, the round it is in, and what the earlier rounds handed in, so each attempt can do better than the last. Those loops are shown with tasks in <a href="ch06-04-learning.html">Best of N, lessons and learning</a> and in the <a href="appendix-01-reference.html#repeat">Reference</a>.</p>
+<h3 id="repeat-until-no-ceiling-of-its-own-and-the-limits"><a class="anchor" href="#repeat-until-no-ceiling-of-its-own-and-the-limits"><code>repeat until</code>: no ceiling of its own, and the limits</a></h3>
+<p>A <code>repeat until</code> with no <code>up to</code> goes on as long as the data says. It is still not unbounded: the program's <strong>policy</strong> holds it. A loop that only computes may take up to 1 000 000 rounds; one whose body calls a model, a tool or a person, up to 1 000. Past that, the run fails, and says which limit it reached. A program sets its own limit in a <code>policy</code> block:</p>
+<figure class="listing"><figcaption>Listing 3-52: a loop that never ends, held by the policy (forever/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">policy</span> {
+  <span class="t-k">limit</span> rounds <span class="t-n">100</span>
+}
+
+<span class="t-k">main</span>(balance_cents: <span class="t-t">Int</span> = <span class="t-n">10000</span>, monthly_cents: <span class="t-t">Int</span> = <span class="t-n">0</span>) {
+  months = <span class="t-k">repeat</span> <span class="t-k">until</span> left &lt;= <span class="t-n">0</span> {
+    <span class="t-k">let</span> left = (previous(left) ?? balance_cents) - monthly_cents
+    <span class="t-k">yield</span> round
+  }
+  <span class="t-k">return</span> <span class="t-s">"paid off in {months} months"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run forever --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>-- failed: `repeat until left &lt;= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 1000000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)</code></pre></div>
+<p>With nothing paid each month, the balance never reaches zero. Without the <code>policy</code> block the run would fail the same way after a million rounds. The policy has more limits of this kind (on model turns, on money, on the depth of recursion you met in <a href="ch03-03-functions.html#recursion">Functions</a>); the <a href="appendix-01-reference.html#policy">Reference</a> lists them.</p>
+<h2 id="why-there-is-no-while"><a class="anchor" href="#why-there-is-no-while">Why there is no <code>while</code></a></h2>
+<p>Leash has no <code>while</code> loop, and the compiler does not know the word:</p>
+<figure class="listing"><figcaption>Listing 3-53: a <code>while</code> loop (balance/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(balance_cents: <span class="t-t">Int</span> = <span class="t-n">10000</span>, monthly_cents: <span class="t-t">Int</span> = <span class="t-n">3000</span>) {
+  <span class="t-k">let</span> left = balance_cents
+  while left &gt; <span class="t-n">0</span> {
+    <span class="t-k">say</span> <span class="t-s">"paying"</span>
+  }
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+       3 |   while left &gt; 0 {
+         |   ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>The reason follows from <a href="ch03-01-values.html#a-name-is-given-once">Values and <code>let</code></a>: a name is given once, so nothing a <code>while</code> could test would ever change, and <code>while left &gt; 0</code> would either never run or never stop. The loop that can end is the one this section showed: <code>repeat until</code>, with the changing value carried by <code>previous</code>, and a limit that the policy holds. In pure code, a function that calls itself does the same (<a href="ch03-03-functions.html#recursion">Recursion</a>). Together, <code>repeat until</code> and recursion let Leash compute anything that needs an unknown number of steps, while every run still ends with a reason.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>This chapter covered the part of Leash that is common to programming languages, with the choices that make it fit for workflows. A <code>let</code> names a value once, and there is no assignment. Types are checked before the run, numbers are whole, values that may be missing are marked <code>?</code>, and choice types hold a text to a few words. A function is pure and typed at both ends. Comments are for people, and <code>///</code> descriptions for models. <code>if</code> and <code>match</code> give values and, when they hold steps, are branches of the plan recorded in the journal; <code>match</code> must cover every value. <code>for</code> gives the list of what its items yield, and <code>repeat</code> goes round until a condition holds, within a ceiling or the policy's limits. There is no <code>while</code>.</p>
+<p>With these, you can read the computing part of any Leash program. The next chapter turns to what is particular to Leash, starting with the container of all the steps you have written so far: <a href="ch04-00-workflows.html">workflows</a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch03-04-comments.html" rel="prev"><small>Previous</small><b><span class="no">3.4.</span> Comments</b></a><a class="next" href="ch04-00-workflows.html" rel="next"><small>Next</small><b><span class="no">4.</span> Workflows</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#if">if</a></li><li class="l3"><a href="#if-as-a-value">if as a value</a></li><li class="l3"><a href="#a-branch-that-holds-steps-and-yield">A branch that holds steps, and yield</a></li><li class="l2"><a href="#match">match</a></li><li class="l3"><a href="#every-value-has-an-arm">Every value has an arm</a></li><li class="l3"><a href="#a-match-that-holds-steps">A match that holds steps</a></li><li class="l2"><a href="#for">for</a></li><li class="l3"><a href="#taking-items-apart-counting-and-carrying-a-value">Taking items apart, counting, and carrying a value</a></li><li class="l3"><a href="#a-for-must-yield-to-give-a-value">A for must yield to give a value</a></li><li class="l3"><a href="#several-items-at-once">Several items at once</a></li><li class="l2"><a href="#repeat">repeat</a></li><li class="l3"><a href="#up-to-n-a-loop-with-a-ceiling">up to N: a loop with a ceiling</a></li><li class="l3"><a href="#repeat-until-no-ceiling-of-its-own-and-the-limits">repeat until: no ceiling of its own, and the limits</a></li><li class="l2"><a href="#why-there-is-no-while">Why there is no while</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Control flow
+
+A workflow is played from top to bottom, but most real work needs to choose
+(a refund goes one way, a question another) and to repeat (every line of an
+order, every message of an inbox, again until a draft is short enough).
+Leash has four constructs for that: `if` and `match` choose, `for` goes over
+a list, and `repeat` goes round until a condition holds.
+
+Two things set them apart from their cousins in other languages. First,
+they are **values**: an `if` gives one of two values, a `match` one of
+several, a `for` the list of what each item handed out, a `repeat` what its
+last round handed out. Second, when they hold steps (a task, a question to a
+person), they are **part of the plan**: every branch is on it before the run
+begins, and the branch a run takes is written to the journal. And there is
+one construct they leave out on purpose: `while`.
+
+## `if`
+
+The simplest use of `if` chooses which steps to play:
+
+*Listing 3-37: an `if` that chooses what to say (shipping/main.leash)*
+
+```leash
+main(total_cents: Int = 3750) {
+  if total_cents >= 5000 {
+    say "shipping is free"
+  } else if total_cents >= 2000 {
+    say "shipping is 5.00"
+  } else {
+    say "shipping is 8.00"
+  }
+  return "ok"
+}
+```
+
+```bash
+leash run shipping --view lines
+```
+
+```text
+#1    1             main             run.started         main  plan 27bb8e2c3657…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        total_cents >= 5000  (else branch)
+#4    1             main             branch.taken        total_cents >= 2000  (then branch)
+#5    1.2           say              said                shipping is 5.00
+#6    1             main             workflow.done       
+#7    1             main             run.done            ok
+-- done
+"ok"
+```
+
+The form:
+
+```leash,fragment
+if <condition> { <steps> }
+if <condition> { <steps> } else { <steps> }
+if <condition> { <steps> } else if <condition> { <steps> } else { <steps> }
+```
+
+- The **condition** is any expression that gives a `Bool`. It needs no
+  brackets around it, and the braces around each branch are required. A
+  number or a text is never taken as true or false: `if total_cents` is
+  refused with "`if total_cents` is an Int: it must be true or false".
+- `else` is optional when the `if` only plays steps.
+- `else if` chains another choice, made only when every one before it said
+  no. The run above shows it: the first condition is false, so the `else`
+  is taken, and inside it the second condition is true.
+
+Each choice is an event of the journal, `branch.taken`, with the condition
+as written and the branch played. When you read a run later, you can see not
+only what it did but why it went that way.
+
+### `if` as a value
+
+Wherever a value goes, an `if` can give one:
+
+*Listing 3-38: `if` giving a value (shipping/main.leash)*
+
+```leash
+main(total_cents: Int = 3750) {
+  let shipping = if total_cents >= 5000 { 0 } else { 500 }
+  let tone = if total_cents >= 10000 { "formal" } else if total_cents >= 2000 { "warm" } else { "brief" }
+  say "shipping {shipping}, tone {tone}"
+  return "ok"
+}
+```
+
+```text
+shipping 500, tone warm
+ok
+```
+
+Each branch holds a value, and the `if` gives the value of the branch that
+is taken. This replaces the `cond ? a : b` of other languages. Two rules
+follow from it being a value. It must have an `else`, since there must be a
+value either way:
+
+*Listing 3-39: an `if` that gives a value, with no `else` (shipping/main.leash)*
+
+```leash,fails
+main(total_cents: Int = 3750) {
+  let shipping = if total_cents < 5000 { 500 }
+  return "{shipping}"
+}
+```
+
+```text
+main.leash:2:18: an `if` that gives a value has an `else`: there is a value either way
+       2 |   let shipping = if total_cents < 5000 { 500 }
+         |                  ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+And both branches give the same type, since `shipping` has one type:
+
+*Listing 3-40: branches that give two types (shipping/main.leash)*
+
+```leash,fails
+main(total_cents: Int = 3750) {
+  let shipping = if total_cents >= 5000 { "free" } else { 500 }
+  return "{shipping}"
+}
+```
+
+```text
+main.leash:2:18: the two branches of the `if` give a Text and an Int: a value has one type
+       2 |   let shipping = if total_cents >= 5000 { "free" } else { 500 }
+         |                  ^^
+1 error(s): nothing was run
+```
+
+A branch may start with `let`s of its own before its value:
+`if big { let base = 500  base * 2 } else { 0 }`.
+
+### A branch that holds steps, and `yield`
+
+A branch often does work before it has a value: it asks a person, or runs a
+task. Then the branch holds steps, and hands its value out with **`yield`**:
+
+*Listing 3-41: a branch with a question in it, giving a value (orders/main.leash)*
+
+```leash
+use roles { owner }
+
+main(total_cents: Int = 3750) {
+  note = if total_cents > 20000 {
+    ask owner -> ok: Approval { label: "Accept this large order?"  show: total_cents }
+    yield "accepted by the owner"
+  } else {
+    say "a small order: accepted"
+    yield "accepted"
+  }
+  return note
+}
+```
+
+```bash
+leash run orders total_cents=25000 --view lines
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 7e192f4c0729…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        total_cents > 20000  (then branch)
+#4    1.1           ok               ask.waiting         owner: Accept this large order?  [approve | reject]
+-- waiting for a human
+   1.1  owner: Accept this large order?  [approve | reject]
+```
+
+The form is `<name> = if <condition> { <steps> yield <value> } else { <steps>
+yield <value> }`. The `if` is now a step of the plan, and `note` is what the
+branch played yields. (`let note = if ...` means the same.) You used this in
+the [support desk](ch02-00-support-desk.md#answering-questions).
+
+What a branch makes stays inside it. A name given in a branch is gone after
+the closing brace, since the other branch may not have made it:
+
+*Listing 3-42: a name made inside a branch, read outside it (orders/main.leash)*
+
+```leash,fails
+main(total_cents: Int = 3750) {
+  if total_cents > 20000 {
+    let shipping = 0
+  }
+  return "{shipping}"
+}
+```
+
+```text
+main.leash:5:12: `shipping` is read before anything produces it
+       5 |   return "{shipping}"
+         |            ^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+`yield` is the way out: name the `if`, and have each branch yield the value.
+
+## `match`
+
+`if` chooses by a condition. `match` chooses by a value, among as many
+arms as you need, and the compiler makes sure every possible value has an
+arm:
+
+*Listing 3-43: `match` on a choice, on a number, and on an optional value (triage/main.leash)*
+
+```leash
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question", waiting_days: Int = 3, order: Text? = none) {
+  let hours = match kind {
+    "refund" => 4
+    "question" | "complaint" => 24
+  }
+  let age = match waiting_days {
+    0 => "today"
+    1 => "yesterday"
+    n if n < 7 => "{n} days ago"
+    _ => "over a week ago"
+  }
+  let about = match order {
+    none => "no order"
+    code => "order {code}"
+  }
+  say "answer within {hours}h; asked {age}; {about}"
+  return "ok"
+}
+```
+
+```bash
+leash run triage --quiet yes
+leash run triage kind=refund waiting_days=12 order=A-17 --quiet yes
+```
+
+```text
+answer within 24h; asked 3 days ago; no order
+ok
+answer within 4h; asked over a week ago; order A-17
+ok
+```
+
+The form:
+
+```leash,fragment
+match <value> {
+  <pattern> => <value>
+  <pattern> if <condition> => <value>
+  ...
+}
+```
+
+Each line is an **arm**: a pattern, `=>`, and the value the `match` gives
+when the pattern takes the value. The arms are tried from the top, and the
+first that takes the value is the one played. Arms go one to a line; on a
+single line, separate them with commas. The patterns used above:
+
+| Pattern | Takes |
+|---|---|
+| `"refund"`, `0`, `true`, `none` | exactly that value |
+| `"question" \| "complaint"` | either one |
+| `n` (any name) | anything, and calls it `n` in the arm |
+| `_` | anything, and names nothing |
+| `n if n < 7` | the pattern, when the condition after `if` also holds |
+
+The last arm of `match order` shows what a name does with an optional value:
+`none` takes the missing case, and `code` takes the rest, as a plain `Text`.
+Patterns can also take tuples and the shapes of an `enum` apart; that is the
+subject of [`match` and patterns](ch07-03-match.md).
+
+### Every value has an arm
+
+A `match` must cover every value it can be given. On a choice type, that
+means every word:
+
+*Listing 3-44: a `match` that leaves out a choice (triage/main.leash)*
+
+```leash,fails
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question") {
+  let hours = match kind {
+    "refund" => 4
+    "question" => 24
+  }
+  return "{hours}"
+}
+```
+
+```text
+main.leash:4:15: this `match` on a Kind leaves out "complaint": give each an arm, or end with `_ => ...` for the rest
+       4 |   let hours = match kind {
+         |               ^^^^^
+1 error(s): nothing was run
+```
+
+This is what makes choice types safe to grow. Add `"praise"` to `Kind`, and
+the compiler lists every `match` that must now say what to do with it. For
+numbers and free texts, which have too many values to list, the last arm is
+`_` or a name. An arm with an `if` covers nothing for this count, since its
+condition may be false. And an arm that no value can reach is refused too,
+as a sign of a mistake:
+
+*Listing 3-45: an arm below one that takes everything (triage/main.leash)*
+
+```leash,fails
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question") {
+  let hours = match kind {
+    "refund" => 4
+    _ => 24
+    "complaint" => 1
+  }
+  return "{hours}"
+}
+```
+
+```text
+main.leash:7:5: this arm is never reached: an arm above it takes everything
+       7 |     "complaint" => 1
+         |     ^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+```
+
+### A `match` that holds steps
+
+As with `if`, an arm may hold steps between braces, and hand its value out
+with `yield`. Every arm is then a branch of the plan:
+
+*Listing 3-46: a `match` whose arms hold steps (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question", message: Text = "My mug arrived broken.") {
+  reply = match kind {
+    "refund" => {
+      ask owner -> ok: Approval { label: "Refund this customer?"  show: message }
+      yield "refund approved"
+    }
+    "complaint" => {
+      say "a complaint: {message}"
+      yield "passed to the owner"
+    }
+    "question" => { yield "answered" }
+  }
+  return reply
+}
+```
+
+```bash
+leash run desk kind=complaint --view lines
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 45fd2a3db33d…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        kind is "refund"  (else branch)
+#4    1             main             branch.taken        kind is "complaint"  (then branch)
+#5    1.2           say              said                a complaint: My mug arrived broken.
+#6    1             main             workflow.done       
+#7    1             main             run.done            passed to the owner
+-- done
+"passed to the owner"
+```
+
+The journal records the arms tried and the one taken.
+
+## `for`
+
+`for` plays its body once for each item of a list. Like `if`, it can be a
+plain step, or give a value:
+
+*Listing 3-47: a `for` as a step, and a `for` that gives a list (lines/main.leash)*
+
+```leash
+type Line { item: Text, quantity: Int, unit_cents: Int }
+
+main(lines: List<Line> = [Line { item: "blue mug", quantity: 3, unit_cents: 1250 }, Line { item: "teapot", quantity: 1, unit_cents: 2400 }]) {
+  for line in lines {
+    say "{line.quantity} x {line.item}"
+  }
+  let totals = for line in lines {
+    let cents = line.quantity * line.unit_cents
+    yield cents
+  }
+  say "line totals: {totals}, in all {totals.sum.to_money}"
+  return "ok"
+}
+```
+
+```bash
+leash run lines --view lines
+```
+
+```text
+#1    1             main             run.started         main  plan 029eafd9f368…
+#2    1             main             workflow.started    
+#3    1             main             loop.expanded       2 x line
+#4    1.1[0]        say[0]           said                3 x blue mug
+#5    1.1[1]        say[1]           said                1 x teapot
+#6    1             main             loop.expanded       2 x line
+#7    1.2           say              said                line totals: [3750,2400], in all 61.50
+#8    1             main             workflow.done       
+#9    1             main             run.done            ok
+-- done
+"ok"
+```
+
+The form:
+
+```leash,fragment
+for <item> in <list> { <steps> }
+<name> = for <item> in <list> { <steps>  yield <value> }
+```
+
+- `<item>` names each item in turn, inside the body.
+- `<list>` is any expression that gives a list.
+- With a name in front, the `for` gives a **list**: one value for each item,
+  what that item's body yielded, in the order of the list. Here `totals` is
+  `[3750, 2400]`.
+
+When a `for` runs, the engine first expands it into one step for each item
+(`loop.expanded`, `2 x line`), and each item's steps get an address with the
+item's position in brackets: `1.1[0]` is the `say` of the first item. So
+each item of a loop is recorded, and a run that stops in the middle of a
+list of a hundred messages goes on at the message where it stopped.
+
+Each item makes its own names: `cents` above is made afresh for each line.
+This is the one place a name is given more than once, and it is safe for
+the same reason: each item is its own piece of the run.
+
+### Taking items apart, counting, and carrying a value
+
+*Listing 3-48: `enumerate`, `range`, and `previous` (count/main.leash)*
+
+```leash
+main(names: List<Text> = ["ana", "louis", "mia"]) {
+  for (i, name) in names.enumerate {
+    say "{i}. {name.upper}"
+  }
+  let squares = for n in range(1, 4) { yield n * n }
+  let running = for n in range(1, 4) {
+    let sum = (previous(sum) ?? 0) + n
+    yield sum
+  }
+  say "{squares} {running}"
+  return "ok"
+}
+```
+
+```text
+1. ANA
+2. LOUIS
+3. MIA
+[1,4,9,16] [1,3,6,10]
+ok
+```
+
+- `.enumerate` turns a list into a list of `(position, item)` tuples,
+  counted from 1, which `for (i, name) in ...` takes apart.
+- `range(a, b)` is the list of whole numbers from `a` to `b`, both
+  included.
+- `previous(sum)` is what `sum` was at the end of the item before. The first
+  time there is no item before, so it is none, and `?? 0` says what to start
+  from. This is how a value is carried from one item to the next without
+  assignment: `running` is a running total. `previous` is only allowed
+  inside a loop.
+
+### A `for` must yield to give a value
+
+A `for` that is given a name must yield in every item. It cannot skip items
+by yielding in some branches only:
+
+*Listing 3-49: a `for` that yields only some of the time (names/main.leash)*
+
+```leash,fails
+main(names: List<Text> = ["ana", "louis", "mia"]) {
+  let long = for name in names {
+    if name.len > 3 { yield name }
+  }
+  return long.join(", ")
+}
+```
+
+```text
+main.leash:2:14: this `for` is assigned to a name but never yields
+       2 |   let long = for name in names {
+         |              ^^^
+main.leash:3:5: this `if` yields a value: give it a name (`name = if ...`)
+       3 |     if name.len > 3 { yield name }
+         |     ^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run
+```
+
+To keep some items, filter the list instead, with a lambda:
+`let long = names.filter(n => n.len > 3)`. List methods like `filter`,
+`map`, `sum_by` and `group_by` do in one expression what a loop of plain
+computation would, and are listed in [List](std/list.md). A `for` is for
+the loops that hold steps: a task for each message, a question for each
+refund.
+
+### Several items at once
+
+Two words after the list change how a `for` plays its items. `parallel N`
+plays up to N items at the same time, which matters when each item waits on
+a model or a person. `isolated as lost` lets an item fail alone: the loop
+gives what the other items yielded, and `lost` lists the positions and
+reasons of those that failed.
+
+```leash,fragment
+notes = for name in names parallel 4 isolated as lost {
+  ...
+}
+```
+
+`previous` has no meaning in a `parallel` loop, whose items come in no
+order, and is refused there. Both are covered with failures in
+[Kinds of failure](ch10-02-kinds.md), and in the
+[Reference](appendix-01-reference.md#for).
+
+## `repeat`
+
+`for` goes over a list that is known when the loop starts. Sometimes the
+number of rounds is not known: shorten a draft until it is under a hundred
+words, pay a balance until nothing is left. That is `repeat`:
+
+*Listing 3-50: a loop that ends when a condition holds (balance/main.leash)*
+
+```leash
+main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
+  months = repeat until left <= 0 {
+    let left = (previous(left) ?? balance_cents) - monthly_cents
+    say "month {round}: {left.max(0).to_money} left"
+    yield round
+  }
+  return "paid off in {months} months"
+}
+```
+
+```text
+month 1: 70.00 left
+month 2: 40.00 left
+month 3: 10.00 left
+month 4: 0.00 left
+paid off in 4 months
+```
+
+The forms:
+
+```leash,fragment
+<name> = repeat up to <N> until <condition> { <steps>  yield <value> }
+<name> = repeat until <condition> { <steps>  yield <value> }
+```
+
+- The body is played once per **round**. Inside it, `round` is the number
+  of the current round, from 1.
+- The **condition** after `until` is read at the *end* of each round, so
+  the body always plays at least once, and the condition can read the names
+  the round made (`left`). The loop ends the first time it holds.
+- `previous(left)` carries a value from one round to the next, as it does
+  between the items of a `for`.
+- The `repeat` gives what its **last** round yielded. Here that is the
+  number of the last round.
+
+### `up to N`: a loop with a ceiling
+
+`repeat up to N until` plays at most N rounds. If the condition still does
+not hold after the Nth, the workflow fails, and says so:
+
+*Listing 3-51: a loop with at most five rounds (double/main.leash)*
+
+```leash
+main(start_cents: Int = 1000) {
+  doubled = repeat up to 5 until cents >= 10000 {
+    let cents = (previous(cents) ?? start_cents) * 2
+    yield cents
+  }
+  return doubled.to_money
+}
+```
+
+```bash
+leash run double --quiet yes
+leash run double start_cents=100 --view lines
+```
+
+```text
+160.00
+#1    1             main             run.started         main  plan 4955190c9f1a…
+#2    1             main             workflow.started    
+#3    1             main             repeat.round        round 1 of 5: not yet
+#4    1             main             repeat.round        round 2 of 5: not yet
+#5    1             main             repeat.round        round 3 of 5: not yet
+#6    1             main             repeat.round        round 4 of 5: not yet
+#7    1             main             repeat.round        round 5 of 5: not yet
+#8    1             main             workflow.failed     after 5 round(s), still not: cents >= 10000
+#9    1             main             run.failed          after 5 round(s), still not: cents >= 10000
+-- failed: after 5 round(s), still not: cents >= 10000
+```
+
+From 10.00, four doublings reach 160.00. From 1.00, five doublings reach
+only 32.00, the ceiling is reached, and the run fails with the condition
+that did not hold. Each round is an event of the journal.
+
+This is the loop to use around work done by a model: "shorten this draft,
+up to three times, until it is under a hundred words". When the body holds a
+task, the engine tells the model the condition, the round it is in, and what
+the earlier rounds handed in, so each attempt can do better than the last.
+Those loops are shown with tasks in
+[Best of N, lessons and learning](ch06-04-learning.md) and in the
+[Reference](appendix-01-reference.md#repeat).
+
+### `repeat until`: no ceiling of its own, and the limits
+
+A `repeat until` with no `up to` goes on as long as the data says. It is
+still not unbounded: the program's **policy** holds it. A loop that only
+computes may take up to 1 000 000 rounds; one whose body calls a model, a
+tool or a person, up to 1 000. Past that, the run fails, and says which
+limit it reached. A program sets its own limit in a `policy` block:
+
+*Listing 3-52: a loop that never ends, held by the policy (forever/main.leash)*
+
+```leash
+policy {
+  limit rounds 100
+}
+
+main(balance_cents: Int = 10000, monthly_cents: Int = 0) {
+  months = repeat until left <= 0 {
+    let left = (previous(left) ?? balance_cents) - monthly_cents
+    yield round
+  }
+  return "paid off in {months} months"
+}
+```
+
+```bash
+leash run forever --quiet yes
+```
+
+```text
+-- failed: `repeat until left <= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 1000000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)
+```
+
+With nothing paid each month, the balance never reaches zero. Without the
+`policy` block the run would fail the same way after a million rounds. The
+policy has more limits of this kind (on model turns, on money, on the depth
+of recursion you met in [Functions](ch03-03-functions.md#recursion)); the
+[Reference](appendix-01-reference.md#policy) lists them.
+
+## Why there is no `while`
+
+Leash has no `while` loop, and the compiler does not know the word:
+
+*Listing 3-53: a `while` loop (balance/main.leash)*
+
+```leash,fails
+main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
+  let left = balance_cents
+  while left > 0 {
+    say "paying"
+  }
+  return "ok"
+}
+```
+
+```text
+main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+       3 |   while left > 0 {
+         |   ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The reason follows from [Values and `let`](ch03-01-values.md#a-name-is-given-once):
+a name is given once, so nothing a `while` could test would ever change, and
+`while left > 0` would either never run or never stop. The loop that can end
+is the one this section showed: `repeat until`, with the changing value
+carried by `previous`, and a limit that the policy holds. In pure code, a
+function that calls itself does the same ([Recursion](ch03-03-functions.md#recursion)).
+Together, `repeat until` and recursion let Leash compute anything that
+needs an unknown number of steps, while every run still ends with a reason.
+
+## Summary
+
+This chapter covered the part of Leash that is common to programming
+languages, with the choices that make it fit for workflows. A `let` names a
+value once, and there is no assignment. Types are checked before the run,
+numbers are whole, values that may be missing are marked `?`, and choice
+types hold a text to a few words. A function is pure and typed at both
+ends. Comments are for people, and `///` descriptions for models. `if` and
+`match` give values and, when they hold steps, are branches of the plan
+recorded in the journal; `match` must cover every value. `for` gives the
+list of what its items yield, and `repeat` goes round until a condition
+holds, within a ceiling or the policy's limits. There is no `while`.
+
+With these, you can read the computing part of any Leash program. The next
+chapter turns to what is particular to Leash, starting with the container
+of all the steps you have written so far:
+[workflows](ch04-00-workflows.md).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch03-05-control-flow.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

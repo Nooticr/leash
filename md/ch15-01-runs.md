@@ -1,0 +1,521 @@
+# Runs and journals
+
+A **run** is one playing of a workflow, from its inputs to its end. Its
+**journal** is the file that records it: one JSON line for each change of
+state, appended as it happens. This section plays a run from the command
+line and follows its journal through everything a run can go through:
+waiting for a person, being answered, being resumed after the process died,
+being stopped, and being audited afterwards.
+
+## A run that waits
+
+The program is a refund that the owner must approve. It has no model in it,
+so every output below can be reproduced on any machine.
+
+*Listing 15-1: a refund the owner approves (refund/main.leash)*
+
+```leash
+use roles { owner, support }
+
+workflow main(order: Text, cents: Int) -> Text {
+  access { run: [support, owner]  decide: [owner] }
+  on cancel { notify owner "The refund of {order} was stopped" }
+
+  say "{cents} cents asked back for {order}"
+  ask owner -> ok: Approval { label: "Refund this order?"  show: order }
+  say "approved: the refund of {order} goes out"
+  return "refunded {cents} cents on {order}"
+}
+```
+
+Before running it, look at its plan. `leash plan` prints every step with its
+**address**, the place of the step in the program, which the journal, the
+questions and the commands all use:
+
+```bash
+leash plan .
+```
+
+```text
+plan 70511fe4adf2
+1               main                       workflow  
+1.1               say                      say       
+1.2               ok                       ask       owner decides
+1.3               say                      say       
+```
+
+The first line is the program's **fingerprint**, the start of a hash of its
+words (blind to comments and layout). A run carries it, and it names the
+version of the program the run is on ([Versions and
+migration](ch15-03-versions.md)).
+
+Now play it, keeping the run in a journal:
+
+```bash
+leash run . order=A-17 cents=4500 --as support --journal run.jsonl
+```
+
+```text
+#1    1             main             run.started         main by support  plan 70511fe4adf2…
+#2    1             main             workflow.started    
+#3    1.1           say              said                4500 cents asked back for A-17
+#4    1.2           ok               ask.waiting         owner: Refund this order?  [approve | reject]
+-- waiting for a human
+   1.2  owner: Refund this order?  [approve | reject]
+```
+
+- `order=A-17 cents=4500` are the inputs, by name; `--input '{...}'` gives
+  them as JSON, and `name=@file.txt` gives a file's text.
+- `--as support` is the role the run is begun as, held to the workflow's
+  `access { run: ... }`.
+- `--journal run.jsonl` is where the run is kept. Without it, `leash run`
+  keeps the run under `.leash/runs/`, named for the workflow and the second
+  it began (`main-20261214-101500.jsonl`, with `-2`, `-3` after it for runs
+  begun in the same second), and says where.
+
+Each line printed is one event of the journal: its number, the step's
+address and name, the kind of event, and what it says. The run reached the
+question at `1.2` and stopped there. The process exited with status 2, which
+means "waiting for a human". Nothing is held in memory: the run is now the
+file, and any process can pick it up.
+
+In a terminal, `leash run` draws the run as a live tree of its plan instead,
+and a question can be answered right there with one key; `--view lines`
+prints one line an event as above, which is also what a pipe or a log gets.
+`--background yes` starts the run and returns at once; `--quiet yes` prints
+only what the program says.
+
+## What the journal holds
+
+One line of `run.jsonl`, the third, pretty-printed:
+
+```json
+{
+    "ts": 1797277699867,
+    "plan": "70511fe4adf209b43a9c39a89bb1aa2b9355808c484828d4069260308a057d1f",
+    "addr": "1.1",
+    "path": "main/say",
+    "kind": "said",
+    "k": "1.1|said|0|0",
+    "data": {
+        "text": "4500 cents asked back for A-17",
+        "def": 3765281806
+    },
+    "prev": "ab9ebc87561f57cd417c4b9994daea21abfb3a484c989543cb7b1632cfa2ea47",
+    "h": "974a281a80a4ddafcdbcfaa1ad117a00484d5889f2e7fda93a9e3e612b9aa4de"
+}
+```
+
+`ts` is when it happened, `plan` the version, `addr` and `path` the step,
+`kind` what happened, `k` a key that makes the line unique in the run, and
+`data` the rest. `prev` and `h` are the chain of hashes described
+[below](#a-journal-that-shows-when-it-was-edited). The first line,
+`run.started`, holds the workflow, the inputs, the role, the run's id and its
+tenant; a task's lines hold each model turn whole, with its tokens and cost.
+
+Beside the journal, the engine keeps two more things:
+
+- **`.versions/<plan>/`**: a copy of the program the run began on, so that
+  it can finish on it whatever happens to the program
+  ([Versions and migration](ch15-03-versions.md)).
+- **`run.jsonl.playing`**: while a process plays the run, a mark with its
+  process number and machine. A second process that tries to play the same
+  run is refused and told who holds it; a mark whose process is gone is
+  taken over.
+
+## Where a run stands: `leash status`
+
+```bash
+leash status run.jsonl .
+```
+
+```text
+plan 70511fe4adf2   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.2              ⏸ ok  waiting
+   1.2  owner: Refund this order?  [approve | reject]
+```
+
+`leash status <journal> [program]` reads the journal and says how the run
+stands, which version it is on, what it cost (model turns, tokens, tool
+calls, refused attempts, busy time and, where agents have a `price`, the
+money), each step, and the questions open. In a terminal it draws the same
+tree as `leash run`; `--watch yes` keeps it up to date until the run ends,
+which is how you follow a run that another process plays.
+
+## Answering: `leash answer`
+
+```bash
+leash answer run.jsonl 1.2 approve --as support
+```
+
+```text
+role `support` may not decide this: it is for owner
+```
+
+The question was put to `owner`, and the workflow's `access { decide:
+[owner] }` says so too. Answer as the owner:
+
+```bash
+leash answer run.jsonl 1.2 approve --as owner
+```
+
+```text
+recorded: owner answered `approve` to 1.2. Run again with the same journal to continue.
+```
+
+The form is `leash answer <journal> <ask-id> <answer> --as <role>`. The
+answer is one of `approve`, `reject`, `retry`, `provide` and `abort`, as the
+question allows; `provide` takes the value with `--value JSON`. `--who
+NAME` names the person, for a policy that keeps who asked apart from who
+approved ([Approvals and gates](ch09-02-approvals.md)). `--always` with
+`approve` also says "from now on, calls like this go alone", within what
+the program's rule allows ([Autonomy rules](ch09-03-autonomy.md)).
+
+Answering writes one line, `ask.answered`, to the journal, and plays
+nothing. Of two people answering the same question at once, one is recorded
+and the other is told it is no longer open.
+
+## Resuming
+
+The same command with the same journal goes on:
+
+```bash
+leash run . --journal run.jsonl
+```
+
+```text
+-- resuming: 5 event(s) already in the journal
+#6    1.2           ok               ask.done            
+#7    1.3           say              said                approved: the refund of A-17 goes out
+#8    1             main             workflow.done       
+#9    1             main             run.done            refunded 4500 cents on A-17
+-- done
+"refunded 4500 cents on A-17"
+```
+
+No inputs, no role: they are in the journal. Resuming walks the plan again
+from the start. What is on record is read back and not played again; a
+decision already written (a branch taken, a round judged, an `ensure`
+passed) is not made again; nothing is written twice. Played once more, the
+ended run does nothing at all:
+
+```text
+-- resuming: 9 event(s) already in the journal
+-- done
+"refunded 4500 cents on A-17"
+```
+
+A run belongs to what it was begun with. Resuming it with other inputs or
+another role is refused:
+
+```text
+-- resuming: 7 event(s) already in the journal
+this run was started with other inputs: resume it without any, or start a new run
+```
+
+### After a crash
+
+Because the journal is the run, a process that dies is a process that can be
+started again with the same command. What is in the journal stands; what is
+not is played. In detail:
+
+- **A half-written last line** was never recorded. It is cut off when the
+  run is next played, and the chain of hashes goes on from the last whole
+  line. Here a journal ends in the middle of a line, as it would if the
+  machine lost power while writing:
+
+  ```text
+  {"ts":1797277702823,"plan":"70511fe4adf209b43a9c39a89bb1aa2b9355808c484828d4069260308a057d1f","addr":"1.2","path":"main/
+  ```
+
+  and `leash run . --journal crash.jsonl` goes on as if it were not there:
+
+  ```text
+  -- resuming: 5 event(s) already in the journal
+  #6    1.2           ok               ask.done            
+  #7    1.3           say              said                approved: the refund of B-2 goes out
+  #8    1             main             workflow.done       
+  #9    1             main             run.done            refunded 1200 cents on B-2
+  -- done
+  "refunded 1200 cents on B-2"
+  ```
+
+- **A task cut short** is recorded as `task.attempt_interrupted` and its
+  attempt is played again in full, without counting as a failure. Each model
+  turn is recorded whole with a fingerprint of what it was asked, so a turn
+  the dead process had already been answered is read back, not asked again
+  (`"replayed": true`, no tokens counted). A task that worked over several
+  turns pays only for the turn it was cut in.
+- **A tool call** carries a key made of the run, the step, the tool and the
+  arguments. Played again, it is the same key (sent to an MCP server as
+  `_meta.idempotencyKey`), so a tool that writes can do the thing once.
+
+A `budget` holds across pauses and crashes, since what a run spent is
+counted from its journal.
+
+## Stopping a run: `leash cancel`
+
+A run that should not go on is told to stop, whoever plays it:
+
+```bash
+leash run . order=C-3 cents=800 --as support --journal c3.jsonl
+leash cancel . c3.jsonl --as support --reason "the customer withdrew"
+```
+
+```text
+cancelled: c3.jsonl
+```
+
+```bash
+leash status c3.jsonl .
+```
+
+```text
+plan 70511fe4adf2   run: cancelled   7 event(s)
+version: the newest
+stopped by: support (the customer withdrew)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ■ main  cancelled
+1.2              ■ ok  cancelled
+```
+
+The word to stop is a small file beside the journal (`c3.jsonl.stop`), so it
+reaches the run whoever plays it: this process, a server, another machine on
+the same disk. What it does:
+
+- **Nothing new begins**: no task, no model turn, no tool call, no question,
+  no `emit`, no `spawn`. What is already under way outside (a model
+  answering, a tool called) is let finish, because a call that left cannot
+  be unmade.
+- **Every workflow under way plays its `on cancel`**, then its `on
+  finalize`, innermost first. The refund's `on cancel` told the owner; the
+  journal ends with `workflow.cancelled`, `notify.sent` and `run.cancelled`.
+- **A stopped run is not a failed one.** Nothing is tried again, no `on
+  fail` is played. It ends `cancelled`, and is never played again: `leash
+  run` on it says who stopped it and exits with 3.
+
+  ```text
+  -- resuming: 7 event(s) already in the journal
+  -- cancelled by support: the customer withdrew
+  ```
+
+- **Its questions are closed.** `leash answer c3.jsonl 1.2 approve --as
+  owner` says `nothing is waiting under 1.2: the run was cancelled by
+  support: the customer withdrew`.
+
+Who may stop a run: whoever began it, a role that may run the workflow or
+one that decides in it. Others are refused and told who may:
+
+```text
+three.jsonl: role `nobody` may not stop `main`: that is for whoever began the run, runs the workflow or decides in it (support, owner)
+```
+
+A run that has ended cannot be stopped (`run.jsonl: the run has already
+ended: done`). Runs begun by this one with `spawn` or a signal go on unless
+`--spawned yes` stops them too.
+
+## Was everything played? `leash audit`
+
+Before writing `run.done`, the engine walks the plan and requires, for each
+step, the record of its end; a run with a step missing ends `failed`. `leash
+audit` does the same check at any time:
+
+```bash
+leash audit . run.jsonl
+```
+
+On the run while it waited:
+
+```text
+1 of 4 planned step(s) played
+  not played yet: 1 main
+  not played yet: 1.2 ok
+  not played yet: 1.3 say
+no call to a tool that acts
+chain: intact, 4 line(s) chained; head 77c4e4a29955b11f1392ee7743750c534735a7828fc2772325f7751c0c551039
+```
+
+And once it was done:
+
+```text
+4 of 4 planned step(s) played
+no call to a tool that acts
+chain: intact, 9 line(s) chained; head 67673deffae4a6b6447ca78209a151379105e0b0bbf8eb536f163b4ec26b1f34
+```
+
+The audit says three things:
+
+1. **How much of the plan was played**, and for a run in progress what is
+   left. The audit exits with 0 when the whole plan was played, with 2 for a
+   run that has not ended (its steps are not missing, only not reached yet),
+   and with 1 when something is wrong: a run that ended with steps missing,
+   a step that is not in the plan, or a broken chain.
+2. **Every call to a tool that acts** (one that changes the world: a
+   refund, an email), in order, with its arguments and, when a person was
+   asked, who said yes. A call that was refused did nothing and is not
+   listed. This refund program calls no tool, hence "no call to a tool that
+   acts".
+3. **How the chain of hashes stands**, and the **head**: the hash of the
+   last line.
+
+### A journal that shows when it was edited
+
+Each line carries the hash of the line before it (`prev`) and its own
+(`h`), SHA-256 over the line up to its `h`. The first line's `prev` is made
+from the plan's fingerprint, so the journal is bound to the program it was
+played on, and every line to every line before it.
+
+Change the result on the last line of `run.jsonl` from 4500 to 9500 cents,
+and audit it with `--verify`:
+
+```bash
+leash audit . edited.jsonl --verify
+```
+
+```text
+4 of 4 planned step(s) played
+no call to a tool that acts
+chain: BROKEN at line 9 (event 9, run.done 1): its hash does not match what it says: the line was edited
+  the 8 event(s) before it hold; nothing from it on can be trusted
+```
+
+The audit exits with 1 on the first line that does not hold: one that was
+edited, one that does not follow the line before it (a line removed,
+inserted or moved), one with no hash among lines that have. `--verify`
+holds the journal to more: a journal with no chain at all (one written
+before chaining) fails it too, and so does a signed one whose signatures
+cannot be checked. `--format json`
+gives the same as data. Write the head down elsewhere (a ticket, a
+timestamping service): it is what shows a journal cut short at its end,
+which a chain alone cannot show.
+
+### Signing journals
+
+A chain shows an edit to whoever checks it, but someone who can write the
+file can also rewrite it whole and chain it again. A signature cannot be
+remade without the key. The policy asks for one:
+
+*Listing 15-2: the refund, with signed journals (refund/main.leash)*
+
+```leash
+use roles { owner, support }
+
+policy {
+  sign journals with JOURNAL_KEY
+}
+
+workflow main(order: Text, cents: Int) -> Text {
+  access { run: [support, owner]  decide: [owner] }
+  on cancel { notify owner "The refund of {order} was stopped" }
+
+  say "{cents} cents asked back for {order}"
+  ask owner -> ok: Approval { label: "Refund this order?"  show: order }
+  say "approved: the refund of {order} goes out"
+  return "refunded {cents} cents on {order}"
+}
+```
+
+`JOURNAL_KEY` is the name of a variable holding an Ed25519 seed, 64
+hexadecimal characters (`openssl rand -hex 32`). A run is refused where it
+is not set:
+
+```text
+this machine is missing 1 variable(s):
+  the policy's `sign journals` needs the variable JOURNAL_KEY
+Set them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:
+  echo 'JOURNAL_KEY=...' >> /path/to/refund/.env
+(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)
+```
+
+(The path of the `.env` is printed whole; it is shortened here.)
+
+With the key set, every line carries a `sig`, the first line names the
+public key, and `--verify` checks every signature:
+
+```text
+4 of 4 planned step(s) played
+no call to a tool that acts
+chain: intact, 9 line(s) chained; head ea4fa05c2fdeedab4af26d83a2853cd182f3f1aa879ab27f17c3e914b0541e99
+signatures: 9 of 9 verified (ed25519, key b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb)
+```
+
+An auditor who does not hold the key gives the public key they trust with
+`--pubkey HEX`; the key a journal names itself proves nothing. Without
+either, `--verify` fails and says what to give:
+
+```text
+signatures: NOT CHECKED: this journal is signed (ed25519, key b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb); set JOURNAL_KEY to the key, or give --pubkey b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb
+```
+
+Lines added later by another process (an answer, a stop, a migration) are
+signed too. `leash prune` removing personal data from a finished run
+(`redact` in the policy) writes the journal again with a new chain, and its
+first line says so. Neither the chain nor the signature keeps anyone from
+editing a file: they make the edit show.
+
+## Going back: history, fork and trace
+
+`leash history` lists the points of a run worth going back to:
+
+```bash
+leash history run.jsonl
+```
+
+```text
+    4  1.2            ask.waiting     main/ok                      asks 1.2
+    5  1.2            ask.answered    main/ok                      approve by owner
+    8  1              workflow.done   main                         
+    9  1              run.done        main                         
+
+`leash fork <program> run.jsonl --to NEW.jsonl --at N` goes back to the run as it stood after event N.
+```
+
+`leash fork` writes a new run from one of these points. The old run is not
+touched:
+
+```bash
+leash fork . run.jsonl --to again.jsonl --at 4 --as owner
+leash run . --journal again.jsonl
+```
+
+```text
+again.jsonl: a new run, 4 event(s) of run.jsonl kept, 5 to be played again
+play it on with: leash run . --journal again.jsonl
+```
+
+```text
+-- resuming: 5 event(s) already in the journal
+-- waiting for a human
+   1.2  owner: Refund this order?  [approve | reject]
+```
+
+The fork stands where the run stood after event 4: the question is open
+again. `--set STEP=JSON` forks from the end of a step with its result
+replaced, to see what the rest of the run does with another value.
+
+`leash trace run.jsonl` writes the run as OpenTelemetry spans (OTLP/JSON):
+printed, written with `--out`, or sent to a collector with `--to
+http://collector:4318`; `leash run --trace URL` sends it when the run ends.
+What a model was sent and answered is not exported; it stays in the journal.
+
+## Exit codes
+
+Every command that plays a run says how it ended in its exit status, so a
+script can tell the cases apart:
+
+| Status | The run |
+|---|---|
+| 0 | is done |
+| 2 | waits for a person (or a `wait`) |
+| 3 | was cancelled |
+| 1 | failed, or was refused |
+
+`leash run --unchecked fail` adds a fifth: 4 when the run took a text that
+no check read ([`ensure`](ch06-02-ensure.md)).
+
+The next section, [Serving](ch15-02-serving.md), drives the same runs over
+HTTP. The full list of commands is in the [command line
+appendix](appendix-04-cli.md).

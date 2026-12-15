@@ -1,0 +1,532 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Files and modules - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch13-01-files.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="files-and-modules"><a class="header" href="#files-and-modules">Files and modules</a></h1>
+<p>A program is a folder. Every <code>.leash</code> file in it, at any depth, is part of
+the program, read as the program is read: there is no list of files to keep
+up to date and no import to write for Leash code. What the folder structure
+decides is <em>names</em>: where a declaration can be seen from, and how it is
+written when it is reached from elsewhere.</p>
+<p>This section splits a small support desk into files, one step at a time.</p>
+<h2 id="one-file"><a class="header" href="#one-file">One file</a></h2>
+<p>We start with everything in <code>main.leash</code>: a type, a task, a workflow that
+runs the task, and a test.</p>
+<p><em>Listing 13-1: the desk in one file (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent care { provider: local  model: hub::text::qwen_0_5b }
+
+type Ticket {
+  customer: Text
+  body:     Text untrusted
+}
+
+task classify(body: Text untrusted) -&gt; kind: Text {
+  goal: "Is this message about a refund, a delivery or something else? Answer refund, delivery or other. The message: {body}"
+  ensure kind == "refund" || kind == "delivery" || kind == "other" else "one of refund, delivery, other"
+}
+
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 2  notify owner "{ticket.customer} is waiting"  abort }
+  run classify(ticket.body) -&gt; kind
+  return "{ticket.customer}: {kind}"
+}
+
+test "a refund is recognised" {
+  run handle(ticket: Ticket { customer: "Ben", body: "I want my money back" }) as owner
+  task classify returns "refund"
+  expect done
+  expect result == "Ben: refund"
+}
+</code></pre>
+<p><code>task classify(…)</code> at the top of a file is a task declared on its own, with
+inputs, run from a workflow like a workflow is (<a href="ch06-01-tasks.html">Tasks</a>).</p>
+<h2 id="a-file-at-the-top-the-same-namespace"><a class="header" href="#a-file-at-the-top-the-same-namespace">A file at the top: the same namespace</a></h2>
+<p>Move the type to a file of its own, <code>types.leash</code>, beside <code>main.leash</code>:</p>
+<p><em>Listing 13-2: types.leash</em></p>
+<pre><code class="language-leash fragment">type Ticket {
+  customer: Text
+  body:     Text untrusted
+}
+</code></pre>
+<p>Nothing else changes. A file at the top of the program's folder shares the
+program's top namespace: <code>Ticket</code> is seen from <code>main.leash</code> as if it were
+written there. Use this for what every part of the program shares: types,
+roles, the agents.</p>
+<h2 id="a-file-in-a-folder-a-module"><a class="header" href="#a-file-in-a-folder-a-module">A file in a folder: a module</a></h2>
+<p>Now move the task into a folder of its own, <code>tasks/classify.leash</code>:</p>
+<p><em>Listing 13-3: tasks/classify.leash</em></p>
+<pre><code class="language-leash fragment">// What kind of message is it? One word, from a fixed list.
+public task classify(body: Text untrusted) -&gt; kind: Text {
+  goal: "Is this message about a refund, a delivery or something else? Answer refund, delivery or other. The message: {body}"
+  ensure kind == "refund" || kind == "delivery" || kind == "other" else "one of refund, delivery, other"
+}
+</code></pre>
+<p>and run it from <code>main.leash</code> by its path:</p>
+<p><em>Listing 13-4: main.leash, running a task of a module</em></p>
+<pre><code class="language-leash fragment">use roles { owner }
+
+agent care { provider: local  model: hub::text::qwen_0_5b }
+
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 2  notify owner "{ticket.customer} is waiting"  abort }
+  run tasks::classify(ticket.body) -&gt; kind
+  return "{ticket.customer}: {kind}"
+}
+
+test "a refund is recognised" {
+  run handle(ticket: Ticket { customer: "Ben", body: "I want my money back" }) as owner
+  task tasks::classify returns "refund"
+  expect done
+  expect result == "Ben: refund"
+}
+</code></pre>
+<p>The program is now three files:</p>
+<pre><code class="language-text">main.leash
+types.leash
+tasks/classify.leash
+</code></pre>
+<pre><code class="language-bash">$ leash check .
+ok: 2 workflow(s), 1 agent(s), 1 test(s) in 3 file(s)
+$ leash test . --holes off
+ok    a refund is recognised  (10 events)
+1 test(s), 0 failed
+</code></pre>
+<p>Three things changed, each for a reason.</p>
+<p><strong>The module's name is its path.</strong> A file in a folder is a module named by
+its path, with <code>::</code> between the parts: <code>tasks/classify.leash</code> is the module
+<code>tasks::classify</code>, and <code>workflows/email.leash</code> would be <code>workflows::email</code>.
+Anything a module declares is reached from elsewhere by its full path:
+<code>tasks::classify::classify</code>, the module, then the name.</p>
+<p><strong>The shortcut: one declaration per file.</strong> A file whose declaration has the
+file's own name is reached by the path alone. <code>tasks/classify.leash</code>
+declares <code>classify</code>, so <code>tasks::classify</code> names it, in a <code>run</code>
+(<code>run tasks::classify(ticket.body)</code>) and in a test
+(<code>task tasks::classify returns "refund"</code>). The long path still works, and it
+is the name the journal shows. The short one is read only where nothing is
+declared under that path itself. This is what makes "one task, or one
+workflow, per file" pleasant to write.</p>
+<p><strong><code>public</code>.</strong> What a module declares is seen by that module and the modules
+below it, and by nobody else, unless it says <code>public</code>. Take the word away:</p>
+<pre><code class="language-bash">$ leash check .
+./main.leash:8:14: `tasks::classify::classify` is private to `tasks::classify`: write `public` before its declaration to use it from the program's top
+       8 |   run tasks::classify(ticket.body) -&gt; kind
+         |              ^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>And a module is not searched without its path: <code>run classify(ticket.body)</code>
+from <code>main.leash</code> says <code>`run classify`: no such workflow</code>.</p>
+<h2 id="how-a-name-is-found"><a class="header" href="#how-a-name-is-found">How a name is found</a></h2>
+<p>From inside a module, a name is looked for in the module itself, then in each
+folder above it, up to the top. So <code>tasks/classify.leash</code> can read <code>Ticket</code>
+from <code>types.leash</code> without a path, because the top is above every module.
+What the top of the program declares is seen everywhere. Anything else is
+reached by its path, and only if it is <code>public</code>.</p>
+<p>The forms:</p>
+<pre><code class="language-leash fragment">public &lt;declaration&gt;
+private &lt;declaration&gt;
+&lt;module&gt;::&lt;path&gt;::&lt;name&gt;
+</code></pre>
+<p><code>public</code> may stand before a <code>workflow</code>, <code>task</code>, <code>agent</code>, <code>type</code>, <code>enum</code>,
+<code>rule</code>, <code>fn</code>, <code>trait</code>, <code>tools</code>, <code>api</code>, <code>signal</code>, <code>handlers</code> or a model's
+<code>let</code>. <code>private</code> says the default aloud. An <code>impl</code> is neither: a method goes
+wherever its type goes. Both words are accepted in a single-file program too,
+where they change nothing:</p>
+<p><em>Listing 13-5: <code>public</code> and <code>private</code> in one file (main.leash)</em></p>
+<pre><code class="language-leash">public workflow welcome_mail(name: Text) -&gt; Text {
+  return "Welcome, {name}."
+}
+
+private rule polite(t: Text) = t.words &gt;= 1
+
+main {
+  run welcome_mail("Ana") -&gt; mail
+  return mail
+}
+</code></pre>
+<p>From the command line and the server, only a workflow at the top of the
+program, or a <code>public</code> one of a module, can be started: a private workflow is
+an implementation detail of its module.</p>
+<h2 id="text-in-files-import"><a class="header" href="#text-in-files-import">Text in files: <code>import</code></a></h2>
+<p>Agents are given long texts: their instructions, and goals with blanks to
+fill. Written inside a <code>.leash</code> file, between triple quotes, they make the
+code hard to read, and the people who write them (support leads, lawyers,
+editors) should not have to edit code to change a word. So texts live in
+their own files, and <code>import</code> brings them in.</p>
+<p>Two files in a <code>prompts</code> folder. <code>prompts/care.md</code>:</p>
+<pre><code class="language-text">You answer the customers of a small shop that sells lamps.
+Be brief, warm and exact. Never promise a refund: a person decides those.
+</code></pre>
+<p>and <code>prompts/reply.md</code>, with blanks:</p>
+<pre><code class="language-text">Write a short reply to {customer}, whose message is about a {kind}.
+Their message: {body}
+</code></pre>
+<p><em>Listing 13-6: main.leash, importing the two texts</em></p>
+<pre><code class="language-leash fragment">use roles { owner }
+
+import "prompts/care.md" as care_voice
+import "prompts/reply.md" as reply_goal(customer: Text, kind: Text, body: Text)
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  system:   care_voice
+}
+
+workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 2  notify owner "{ticket.customer} is waiting"  abort }
+  run tasks::classify(ticket.body) -&gt; kind
+  reply: Text = task answer {
+    goal: reply_goal(ticket.customer, kind, ticket.body)
+    ensure reply.contains(ticket.customer) else "the reply names the customer"
+  }
+  return reply
+}
+
+test "a refund is recognised and answered" {
+  run handle(ticket: Ticket { customer: "Ben", body: "I want my money back" }) as owner
+  task tasks::classify returns "refund"
+  task answer returns "Hello Ben, a colleague will look at your refund today."
+  expect done
+  expect result.contains("Ben")
+}
+</code></pre>
+<pre><code class="language-bash">$ leash test . --holes off
+ok    a refund is recognised and answered  (14 events)
+1 test(s), 0 failed
+</code></pre>
+<p>The forms:</p>
+<pre><code class="language-leash fragment">import "&lt;file&gt;" as &lt;name&gt;
+import "&lt;file&gt;" as &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...)
+import "&lt;file&gt;.leash"
+</code></pre>
+<ul>
+<li><code>import "prompts/care.md" as care_voice</code> brings in the text of the file,
+as it is, under a name. It is a value like any other text: an agent's
+<code>system: care_voice</code>, or <code>{care_voice}</code> inside a text. Any kind of file
+works; Markdown is common.</li>
+<li>With inputs, the file is a <strong>template</strong>: <code>reply_goal(customer: Text, kind: Text, body: Text)</code> makes <code>reply_goal</code> something you call with three values,
+wherever a text goes. Inside the file, <code>{customer}</code> is an input, and <code>\{</code>
+writes a brace.</li>
+<li><code>import "x.leash"</code> still works for Leash files, but it is never needed:
+every <code>.leash</code> file of the folder is already read.</li>
+</ul>
+<p>The text is part of the program: a changed prompt is a changed plan, as a
+changed policy file is for <a href="ch12-02-knowledge.html#the-files-are-the-program-knowledgelock">knowledge</a>.</p>
+<p>The compiler holds a template and its use to each other. An input the file
+never reads is refused, since it is almost always a typo or a forgotten
+sentence:</p>
+<pre><code class="language-bash">$ leash check .
+./main.leash:4:9: `prompts/reply.md` is given `tone` and never reads it: write `{tone}` where it belongs in the file, or take the input away
+       4 | import "prompts/reply.md" as reply_goal(customer: Text, kind: Text, body: Text, tone: Text)
+         |         ^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>So is a name the file reads that is not an input. Here the import declares
+only <code>customer</code> and <code>kind</code>, but the file reads <code>{body}</code>:</p>
+<pre><code class="language-bash">$ leash check .
+./main.leash:4:9: `prompts/reply.md` reads `{body}`, and is given only `customer`, `kind`: a text with places for values sees what it is given and nothing else; add `body: Type` to `as reply_goal(...)` and give it where the text is used, or write `\{body\}` for the braces themselves
+       4 | import "prompts/reply.md" as reply_goal(customer: Text, kind: Text)
+         |         ^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>And an import stays inside the program's folder, so that the program is
+everything it reads:</p>
+<pre><code class="language-bash">$ leash check .
+./main.leash:3:1: import "../secrets.md" is outside the program's directory
+       3 | import "../secrets.md" as care_voice
+         | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<h2 id="a-larger-program-examplesmodules"><a class="header" href="#a-larger-program-examplesmodules">A larger program: <code>examples/modules</code></a></h2>
+<p><a href="https://github.com/nooticr/leash/tree/main/examples/modules/"><code>examples/modules</code></a>
+is the same desk, grown:</p>
+<pre><code class="language-text">main.leash                   the agent, the roles, the workflow that leads
+types.leash                  the shapes of data every file shares
+tests.leash                  the tests, in a file of their own
+tasks/classify.leash         public task classify
+tasks/summarise.leash        public task summarise
+tasks/answer.leash           public task answer
+workflows/refund_desk.leash  public workflow refund_desk, with a person in the loop
+</code></pre>
+<p>Its <code>main.leash</code> reads as a table of contents:</p>
+<p><em>Listing 13-7: examples/modules/main.leash (the workflow)</em></p>
+<pre><code class="language-leash fragment">workflow handle(ticket: Ticket) -&gt; Text {
+  agent: care
+  on fail { retry 2  then notify owner "{ticket.customer} is waiting"  then abort }
+  run tasks::classify(ticket.body) -&gt; kind
+  reply = if kind == "refund" {
+    run workflows::refund_desk(ticket) -&gt; done
+    yield done
+  } else {
+    run tasks::summarise(ticket.body) -&gt; short
+    run tasks::answer(ticket, short) -&gt; written
+    yield written
+  }
+  return reply
+}
+</code></pre>
+<p><code>workflows::refund_desk</code> is a whole workflow in its own file, with its own
+steps and its own question to a person, played where <code>handle</code> runs it. The
+tests sit in <code>tests.leash</code> and name the tasks by their short paths:</p>
+<pre><code class="language-bash">$ leash check examples/modules
+ok: 5 workflow(s), 1 agent(s), 2 test(s) in 7 file(s)
+$ leash test examples/modules --holes off
+ok    a delivery question is summarised and answered  (25 events)
+ok    a refund goes through the refund desk and a person  (30 events)
+2 test(s), 0 failed
+</code></pre>
+<p>(<code>leash check</code> counts a task declared on its own as a workflow.)</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<ul>
+<li>A program is a folder; every <code>.leash</code> file in it is read.</li>
+<li>A file at the top shares the program's namespace; a file in a folder is a
+module named by its path.</li>
+<li>What a module declares is private to it and the modules below, unless it
+is <code>public</code>; it is reached by its path, or by the path alone when the file
+declares its own name.</li>
+<li><code>import "file" as name</code> brings in a text; with inputs, a template whose
+inputs the compiler checks.</li>
+</ul>
+<p>The next section, <a href="ch13-02-workspaces.html">Workspaces and the organisation</a>,
+puts several programs together.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch13-00-modules.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch13-02-workspaces.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch13-00-modules.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch13-02-workspaces.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

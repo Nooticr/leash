@@ -1,0 +1,883 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>List - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/list.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="list"><a class="header" href="#list">List</a></h1>
+<p><code>List&lt;T&gt;</code> holds any number of values of one type <code>T</code>, in order. It is what
+a workflow goes through with <code>for</code>, what a tool hands back when it finds
+several things, what a task hands in when it is asked for several, and what a
+<code>for</code> loop gives when each round <code>yield</code>s a value. Its methods are the way a
+program works on many values at once without a loop: keep some, change each,
+count, add up, sort, group.</p>
+<p>Lists count from <strong>1</strong>: the first item is <code>.at(1)</code>, <code>enumerate</code> numbers the
+items 1, 2, 3, and <code>position</code> and <code>find</code> say where something stands in the
+same way. This is how a person counts, and how a model counts in its answers.</p>
+<h2 id="making-a-list"><a class="header" href="#making-a-list">Making a list</a></h2>
+<p>A list is written between square brackets, its items separated by commas
+(or by line breaks). Its type is written <code>List&lt;T&gt;</code>: <code>List&lt;Text&gt;</code>,
+<code>List&lt;Int&gt;</code>, <code>List&lt;Lead&gt;</code>, <code>List&lt;(Text, Int)&gt;</code>. The empty list is <code>[]</code>; where
+nothing says what it holds, give the type (<code>let tags: List&lt;Text&gt; = []</code>).
+<code>+</code> puts two lists of the same type end to end.</p>
+<pre><code class="language-leash">type Lead { name: Text, size: Int }
+
+main {
+  let names = ["Ana", "Louis"]
+  let more = names + ["Mia"]
+  let none_yet: List&lt;Text&gt; = []
+  let leads = [
+    Lead { name: "Nord", size: 40 }
+    Lead { name: "Sud", size: 3 }
+  ]
+  say "{more.len} {none_yet.len} {leads.len}"
+}
+
+test "lists are written in brackets" {
+  run main()
+  expect ["Ana", "Louis"] + ["Mia"] == ["Ana", "Louis", "Mia"]
+  expect [1, 2] != [2, 1]
+  expect range(1, 3) == [1, 2, 3]
+}
+</code></pre>
+<p>Two lists are equal when they hold equal items in the same order. A list of
+numbers from one to another is made by <a href="functions.html#rangefrom-int-to-int---listint"><code>range</code></a>.
+A list is never changed in place: every method gives a new one.</p>
+<h2 id="lambdas"><a class="header" href="#lambdas">Lambdas</a></h2>
+<p>Many methods take a <strong>lambda</strong>: a small function written in the call,
+<code>x =&gt; &lt;expression&gt;</code>. It is worked out once for each item, with the item
+named <code>x</code> (any name will do). <code>(a, b) =&gt; …</code> takes apart a list of tuples.
+The body may be a block: its <code>let</code>s, then the value on its last line.</p>
+<pre><code class="language-leash">type Line { qty: Int, unit_cents: Int }
+
+main {
+  let lines = [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }]
+  let totals = lines.map(l =&gt; {
+    let cents = l.qty * l.unit_cents
+    cents.to_money
+  })
+  let shown = [("Nord", 40), ("Sud", 3)].map((name, size) =&gt; "{name}: {size}")
+  say "{totals.join(", ")} / {shown.join(", ")}"
+}
+
+test "a lambda is worked out for each item" {
+  run main()
+  expect [1, 2, 3].map(x =&gt; x * 10) == [10, 20, 30]
+  expect [("Nord", 40)].map((name, size) =&gt; "{name}: {size}") == ["Nord: 40"]
+}
+</code></pre>
+<p>A lambda is written only as the argument of one of the list methods below; a
+program's own <code>fn</code> and methods do not take lambdas. See
+<a href="../ch03-03-functions.html">Functions</a> and the
+<a href="../appendix-01-reference.html#lambdas">Reference</a>.</p>
+<h2 id="how-methods-are-written"><a class="header" href="#how-methods-are-written">How methods are written</a></h2>
+<p>A method is written after the list: <code>leads.len</code>, <code>leads.filter(l =&gt; l.size &gt; 10)</code>.
+One that takes nothing is written with empty brackets or without:
+<code>list.len</code> and <code>list.len()</code> are the same. Methods
+chain from left to right. In the headings, <code>self</code> is the list, <code>T</code> the type
+of its items, and <code>f: T =&gt; U</code> a lambda that takes an item and gives a <code>U</code>.</p>
+<hr />
+<h2 id="size"><a class="header" href="#size">Size</a></h2>
+<h3 id="lenself---int"><a class="header" href="#lenself---int"><code>len(self) -&gt; Int</code></a></h3>
+<p>How many items the list holds. <code>[].len</code> is 0.</p>
+<pre><code class="language-leash">main(tags: List&lt;Text&gt; = ["billing", "urgent"]) {
+  say "{tags.len} tags"
+}
+
+test "len" {
+  run main()
+  expect ["billing", "urgent"].len == 2
+  expect [[1, 2]].len == 1
+}
+</code></pre>
+<h3 id="is_emptyself---bool"><a class="header" href="#is_emptyself---bool"><code>is_empty(self) -&gt; Bool</code></a></h3>
+<p>Whether the list holds no item.</p>
+<pre><code class="language-leash">main(found: List&lt;Text&gt; = []) {
+  let shown = if found.is_empty { "nothing found" } else { found.join(", ") }
+  say shown
+}
+
+test "is_empty" {
+  run main()
+  expect [1].is_empty == false
+  expect range(1, 0).is_empty
+}
+</code></pre>
+<h3 id="existsself---bool"><a class="header" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p>On a list, whether it holds at least one item: the opposite of <code>is_empty</code>.
+See <a href="index.html#methods-on-every-value">Methods on every value</a>.</p>
+<pre><code class="language-leash">main(found: List&lt;Int&gt; = [3]) {
+  say "{found.exists}"
+}
+
+test "exists on a list" {
+  run main()
+  expect [3].exists
+  expect !range(1, 0).exists
+}
+</code></pre>
+<hr />
+<h2 id="reading-items"><a class="header" href="#reading-items">Reading items</a></h2>
+<h3 id="firstself---t"><a class="header" href="#firstself---t"><code>first(self) -&gt; T?</code></a></h3>
+<p>The first item, or <code>none</code> when the list is empty: a <code>T?</code>, so the compiler
+holds it like any value that may be none. Follow it with <code>??</code> to say what
+stands for none (<code>names.first ?? "nobody"</code>), read it with <code>?.</code>
+(<code>names.first?.len</code>), or ask <code>names.first != none</code> first. <code>names.first.len</code>
+is refused.</p>
+<pre><code class="language-leash">main(queue: List&lt;Text&gt; = []) {
+  say queue.first ?? "nobody waiting"
+}
+
+test "first, or what stands for none" {
+  run main()
+  expect ["Ana", "Louis"].first == "Ana"
+  expect (range(1, 0).first ?? 0) == 0
+}
+</code></pre>
+<h3 id="lastself---t"><a class="header" href="#lastself---t"><code>last(self) -&gt; T?</code></a></h3>
+<p>The last item, or <code>none</code> when the list is empty: a <code>T?</code>, as
+<a href="#firstself---t"><code>first</code></a> is.</p>
+<pre><code class="language-leash">main(steps: List&lt;Text&gt; = ["drafted", "checked", "sent"]) {
+  say steps.last ?? "not started"
+}
+
+test "last" {
+  run main()
+  expect ["drafted", "checked", "sent"].last == "sent"
+  expect (range(1, 0).last ?? -1) == -1
+}
+</code></pre>
+<h3 id="atself-n-int---t"><a class="header" href="#atself-n-int---t"><code>at(self, n: Int) -&gt; T</code></a></h3>
+<p>The item at place <code>n</code>, counting from 1: a <code>T</code>, never none. A place below 1 or
+past the end stops the run: <code>.at(3)`: the list has 2 item(s), numbered from 1</code>. Check
+<code>n &lt;= list.len</code> first when it may be out of range, or use
+<a href="#takeself-n-int---listt"><code>take</code></a> and <a href="#skipself-n-int---listt"><code>skip</code></a>, which
+never stop.</p>
+<pre><code class="language-leash">main(podium: List&lt;Text&gt; = ["Ana", "Louis", "Mia"]) {
+  say "second: {podium.at(2)}"
+}
+
+test "at counts from 1" {
+  run main()
+  expect ["Ana", "Louis", "Mia"].at(1) == "Ana"
+  expect ["Ana", "Louis", "Mia"].at(3) == "Mia"
+}
+</code></pre>
+<h3 id="containsself-item-t---bool"><a class="header" href="#containsself-item-t---bool"><code>contains(self, item: T) -&gt; Bool</code></a></h3>
+<p>Whether an item equal to <code>item</code> is in the list. Records and lists are equal
+when all they hold is.</p>
+<pre><code class="language-leash">type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  let mine: List&lt;Kind&gt; = ["bug", "question"]
+  say "{mine.contains(kind)}"
+}
+
+test "contains" {
+  run main()
+  expect ["bug", "question"].contains("bug")
+  expect ![1, 2].contains(3)
+}
+</code></pre>
+<h3 id="findself-f-t--bool---t"><a class="header" href="#findself-f-t--bool---t"><code>find(self, f: T =&gt; Bool) -&gt; T?</code></a></h3>
+<p>The first item for which <code>f</code> is true, or <code>none</code>. It stops at the first.</p>
+<pre><code class="language-leash">type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Nord", size: 40 }, Lead { name: "Sud", size: 3 }]
+  say leads.find(l =&gt; l.size &lt; 10)?.name ?? "no small lead"
+}
+
+test "find" {
+  run main()
+  expect [1, 2, 3].find(x =&gt; x &gt; 1) == 2
+  expect [1, 2, 3].find(x =&gt; x &gt; 5) == none
+}
+</code></pre>
+<h3 id="positionself-f-t--bool---int"><a class="header" href="#positionself-f-t--bool---int"><code>position(self, f: T =&gt; Bool) -&gt; Int?</code></a></h3>
+<p>Where the first item for which <code>f</code> is true stands, counting from 1, or
+<code>none</code>.</p>
+<pre><code class="language-leash">main(steps: List&lt;Text&gt; = ["drafted", "checked", "sent"]) {
+  say "{steps.position(s =&gt; s == "checked") ?? 0}"
+}
+
+test "position counts from 1" {
+  run main()
+  expect ["drafted", "checked", "sent"].position(s =&gt; s == "checked") == 2
+  expect [1, 2].position(x =&gt; x &gt; 5) == none
+}
+</code></pre>
+<hr />
+<h2 id="numbers-in-a-list"><a class="header" href="#numbers-in-a-list">Numbers in a list</a></h2>
+<h3 id="sumself---int"><a class="header" href="#sumself---int"><code>sum(self) -&gt; Int</code></a></h3>
+<p>The items of a <code>List&lt;Int&gt;</code> added up. The empty list sums to 0, and a sum too
+large for an <code>Int</code> stops the run, as <code>+</code> does: it is a plain <code>Int</code>, never
+<code>none</code>. Asked only of a list of numbers.</p>
+<pre><code class="language-leash">main(cents: List&lt;Int&gt; = [1250, 899, 40]) {
+  say cents.sum.to_money
+}
+
+test "sum" {
+  run main()
+  expect [1250, 899, 40].sum == 2189
+  expect range(1, 0).sum == 0
+}
+</code></pre>
+<h3 id="minself---int"><a class="header" href="#minself---int"><code>min(self) -&gt; Int?</code></a></h3>
+<p>The smallest item of a <code>List&lt;Int&gt;</code>, or <code>none</code> when it is empty. Asked of
+any other list, it is refused: <code>.min` is asked of a list of numbers</code>. For
+the item that gives the least, use <a href="#min_byself-f-t--u---t"><code>min_by</code></a>.</p>
+<pre><code class="language-leash">main(quotes: List&lt;Int&gt; = [1200, 990, 1100]) {
+  say "{quotes.min ?? 0}"
+}
+
+test "min" {
+  run main()
+  expect [1200, 990, 1100].min == 990
+  expect range(1, 0).min == none
+}
+</code></pre>
+<h3 id="maxself---int"><a class="header" href="#maxself---int"><code>max(self) -&gt; Int?</code></a></h3>
+<p>The largest item of a <code>List&lt;Int&gt;</code>, or <code>none</code> when it is empty.</p>
+<pre><code class="language-leash">main(waits: List&lt;Int&gt; = [3, 12, 7]) {
+  say "{waits.max ?? 0} days at most"
+}
+
+test "max" {
+  run main()
+  expect [3, 12, 7].max == 12
+  expect range(1, 0).max == none
+}
+</code></pre>
+<h3 id="sum_byself-f-t--int---int"><a class="header" href="#sum_byself-f-t--int---int"><code>sum_by(self, f: T =&gt; Int) -&gt; Int</code></a></h3>
+<p>What <code>f</code> gives for each item, added up. 0 for the empty list. A sum too large
+stops the run.</p>
+<pre><code class="language-leash">type Line { qty: Int, unit_cents: Int }
+
+main {
+  let lines = [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }]
+  say lines.sum_by(l =&gt; l.qty * l.unit_cents).to_money
+}
+
+test "sum_by" {
+  run main()
+  expect [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }].sum_by(l =&gt; l.qty * l.unit_cents) == 1299
+}
+</code></pre>
+<h3 id="countself-f-t--bool---int"><a class="header" href="#countself-f-t--bool---int"><code>count(self, f: T =&gt; Bool) -&gt; Int</code></a></h3>
+<p>How many items <code>f</code> is true for. For all of them, use
+<a href="#lenself---int"><code>len</code></a>.</p>
+<pre><code class="language-leash">main(scores: List&lt;Int&gt; = [4, 9, 2, 8]) {
+  say "{scores.count(s =&gt; s &gt;= 8)} passed"
+}
+
+test "count" {
+  run main()
+  expect [4, 9, 2, 8].count(s =&gt; s &gt;= 8) == 2
+  expect range(1, 0).count(s =&gt; true) == 0
+}
+</code></pre>
+<h3 id="max_byself-f-t--u---t"><a class="header" href="#max_byself-f-t--u---t"><code>max_by(self, f: T =&gt; U) -&gt; T?</code></a></h3>
+<p>The item for which <code>f</code> gives the most, or <code>none</code> for the empty list. <code>f</code>
+gives a number or a text (texts are compared character by character, by
+their Unicode order). Of several items that give the most, the first wins.</p>
+<pre><code class="language-leash">type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Nord", size: 40 }, Lead { name: "Sud", size: 3 }]
+  say leads.max_by(l =&gt; l.size)?.name ?? "nobody"
+}
+
+test "max_by" {
+  run main()
+  expect ["aa", "b", "ccc"].max_by(t =&gt; t.len) == "ccc"
+  expect ["a", "b"].max_by(t =&gt; 1) == "a"
+}
+</code></pre>
+<h3 id="min_byself-f-t--u---t"><a class="header" href="#min_byself-f-t--u---t"><code>min_by(self, f: T =&gt; U) -&gt; T?</code></a></h3>
+<p>The item for which <code>f</code> gives the least, or <code>none</code> for the empty list. Of
+several, the first wins.</p>
+<pre><code class="language-leash">main(offers: List&lt;(Text, Int)&gt; = [("Nord", 1200), ("Sud", 990)]) {
+  say offers.min_by(o =&gt; o.1)?.0 ?? "none"
+}
+
+test "min_by" {
+  run main()
+  expect ["aa", "b", "ccc"].min_by(t =&gt; t.len) == "b"
+}
+</code></pre>
+<hr />
+<h2 id="all-any"><a class="header" href="#all-any">All, any</a></h2>
+<h3 id="allself-f-t--bool---bool"><a class="header" href="#allself-f-t--bool---bool"><code>all(self, f: T =&gt; Bool) -&gt; Bool</code></a></h3>
+<p>Whether <code>f</code> is true for every item. True for the empty list. It stops at the
+first item that fails.</p>
+<pre><code class="language-leash">main(lines: List&lt;Text&gt; = ["- one", "- two"]) {
+  say "{lines.all(l =&gt; l.starts_with("- "))}"
+}
+
+test "all" {
+  run main()
+  expect ["- one", "- two"].all(l =&gt; l.starts_with("- "))
+  expect range(1, 0).all(x =&gt; x &gt; 100)
+}
+</code></pre>
+<h3 id="anyself-f-t--bool---bool"><a class="header" href="#anyself-f-t--bool---bool"><code>any(self, f: T =&gt; Bool) -&gt; Bool</code></a></h3>
+<p>Whether <code>f</code> is true for at least one item. False for the empty list. It stops
+at the first item that passes.</p>
+<pre><code class="language-leash">main(words: List&lt;Text&gt; = ["fine", "URGENT"]) {
+  say "{words.any(w =&gt; w.is_upper)}"
+}
+
+test "any" {
+  run main()
+  expect ["fine", "URGENT"].any(w =&gt; w.is_upper)
+  expect !range(1, 0).any(x =&gt; true)
+}
+</code></pre>
+<hr />
+<h2 id="making-a-list-from-another"><a class="header" href="#making-a-list-from-another">Making a list from another</a></h2>
+<h3 id="mapself-f-t--u---listu"><a class="header" href="#mapself-f-t--u---listu"><code>map(self, f: T =&gt; U) -&gt; List&lt;U&gt;</code></a></h3>
+<p>What <code>f</code> gives for each item, in order.</p>
+<pre><code class="language-leash">main(names: List&lt;Text&gt; = ["ana", "louis"]) {
+  say names.map(n =&gt; n.upper).join(", ")
+}
+
+test "map" {
+  run main()
+  expect ["ana", "louis"].map(n =&gt; n.upper) == ["ANA", "LOUIS"]
+  expect ["a", "bb"].map(t =&gt; t.len) == [1, 2]
+}
+</code></pre>
+<h3 id="filterself-f-t--bool---listt"><a class="header" href="#filterself-f-t--bool---listt"><code>filter(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items for which <code>f</code> is true, in order.</p>
+<pre><code class="language-leash">main(sizes: List&lt;Int&gt; = [40, 3, 12]) {
+  say "{sizes.filter(s =&gt; s &gt;= 10)}"
+}
+
+test "filter" {
+  run main()
+  expect [40, 3, 12].filter(s =&gt; s &gt;= 10) == [40, 12]
+}
+</code></pre>
+<h3 id="filter_mapself-f-t--u---listu"><a class="header" href="#filter_mapself-f-t--u---listu"><code>filter_map(self, f: T =&gt; U?) -&gt; List&lt;U&gt;</code></a></h3>
+<p>What <code>f</code> gives for each item, the <code>none</code>s left out. It turns a list of texts
+into the numbers some of them spell, in one step.</p>
+<pre><code class="language-leash">main(cells: List&lt;Text&gt; = ["12", "n/a", "7"]) {
+  say "{cells.filter_map(c =&gt; c.to_int).sum}"
+}
+
+test "filter_map drops the nones" {
+  run main()
+  expect ["12", "n/a", "7"].filter_map(c =&gt; c.to_int) == [12, 7]
+}
+</code></pre>
+<h3 id="flat_mapself-f-t--listu---listu"><a class="header" href="#flat_mapself-f-t--listu---listu"><code>flat_map(self, f: T =&gt; List&lt;U&gt;) -&gt; List&lt;U&gt;</code></a></h3>
+<p>The lists <code>f</code> gives for each item, end to end.</p>
+<pre><code class="language-leash">main(lines: List&lt;Text&gt; = ["a b", "c"]) {
+  say "{lines.flat_map(l =&gt; l.to_words).len} words"
+}
+
+test "flat_map" {
+  run main()
+  expect ["a b", "c"].flat_map(l =&gt; l.to_words) == ["a", "b", "c"]
+  expect [1, 2].flat_map(x =&gt; [x, x]) == [1, 1, 2, 2]
+}
+</code></pre>
+<h3 id="flattenself---listu"><a class="header" href="#flattenself---listu"><code>flatten(self) -&gt; List&lt;U&gt;</code></a></h3>
+<p>Asked of a <code>List&lt;List&lt;U&gt;&gt;</code>: its lists, end to end. <code>[[1], [2, 3]].flatten</code> is
+<code>[1, 2, 3]</code>. Asked of a list that does not hold lists, it is refused.</p>
+<pre><code class="language-leash">main {
+  let pages = [["a", "b"], ["c"]]
+  say pages.flatten.join("")
+}
+
+test "flatten" {
+  run main()
+  expect [[1], [2, 3]].flatten == [1, 2, 3]
+}
+</code></pre>
+<h3 id="enumerateself---listint-t"><a class="header" href="#enumerateself---listint-t"><code>enumerate(self) -&gt; List&lt;(Int, T)&gt;</code></a></h3>
+<p>Each item with its place, from 1, as a tuple. Take it apart in a <code>for</code>:
+<code>for (i, item) in list.enumerate</code>.</p>
+<pre><code class="language-leash">main(names: List&lt;Text&gt; = ["Ana", "Louis"]) {
+  for (i, name) in names.enumerate {
+    say "{i}. {name}"
+  }
+}
+
+test "enumerate counts from 1" {
+  run main()
+  expect ["Ana", "Louis"].enumerate == [(1, "Ana"), (2, "Louis")]
+}
+</code></pre>
+<h3 id="zipself-other-listu---listt-u"><a class="header" href="#zipself-other-listu---listt-u"><code>zip(self, other: List&lt;U&gt;) -&gt; List&lt;(T, U)&gt;</code></a></h3>
+<p>The two lists side by side, as pairs, as far as the shorter goes.</p>
+<pre><code class="language-leash">main(names: List&lt;Text&gt; = ["Ana", "Louis"], scores: List&lt;Int&gt; = [9, 7, 5]) {
+  say names.zip(scores).map((n, s) =&gt; "{n}={s}").join(" ")
+}
+
+test "zip stops at the shorter" {
+  run main()
+  expect [1, 2, 3].zip(["a", "b"]) == [(1, "a"), (2, "b")]
+}
+</code></pre>
+<hr />
+<h2 id="order"><a class="header" href="#order">Order</a></h2>
+<h3 id="sortself---listt"><a class="header" href="#sortself---listt"><code>sort(self) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items in order: numbers from the smallest, texts by the Unicode order of
+their characters, so capitals come before small letters and <code>"é"</code> after
+<code>"z"</code>. A list of anything else (records, lists, <code>Bool</code>s) has no order of its
+own, and <code>.sort</code> of it is refused (<code>`.sort` puts numbers or texts in order, and this is a list of Bool: say by what with `.sort_by(x =&gt; ...)`</code>):
+sort those with <a href="#sort_byself-f-t--u---listt"><code>sort_by</code></a>.</p>
+<pre><code class="language-leash">main(names: List&lt;Text&gt; = ["louis", "Ana", "mia"]) {
+  say names.sort.join(", ")
+}
+
+test "sort" {
+  run main()
+  expect [3, 1, 2].sort == [1, 2, 3]
+  expect ["b", "B", "a"].sort == ["B", "a", "b"]
+  expect ["louis", "Ana", "mia"].map(n =&gt; n.lower).sort == ["ana", "louis", "mia"]
+}
+</code></pre>
+<h3 id="sort_byself-f-t--u---listt"><a class="header" href="#sort_byself-f-t--u---listt"><code>sort_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items in the order of what <code>f</code> gives for each: a number (smallest first)
+or a text. Items that give the same keep their order. For the largest first,
+give the opposite number (<code>l =&gt; -l.size</code>) or <a href="#reverseself---listt"><code>reverse</code></a>
+the result.</p>
+<pre><code class="language-leash">type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Sud", size: 3 }, Lead { name: "Nord", size: 40 }]
+  say leads.sort_by(l =&gt; -l.size).map(l =&gt; l.name).join(", ")
+}
+
+test "sort_by" {
+  run main()
+  expect ["aa", "b", "ccc"].sort_by(t =&gt; t.len) == ["b", "aa", "ccc"]
+  expect ["bb", "a", "cc"].sort_by(t =&gt; t.len) == ["a", "bb", "cc"]
+}
+</code></pre>
+<h3 id="reverseself---listt"><a class="header" href="#reverseself---listt"><code>reverse(self) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items in the opposite order.</p>
+<pre><code class="language-leash">main(steps: List&lt;Text&gt; = ["drafted", "checked", "sent"]) {
+  say steps.reverse.join(" &lt; ")
+}
+
+test "reverse" {
+  run main()
+  expect [3, 1, 2].reverse == [2, 1, 3]
+}
+</code></pre>
+<h3 id="uniqueself---listt"><a class="header" href="#uniqueself---listt"><code>unique(self) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items without repeats, each kept where it first appears.</p>
+<pre><code class="language-leash">main(tags: List&lt;Text&gt; = ["bug", "vip", "bug"]) {
+  say tags.unique.join(", ")
+}
+
+test "unique keeps the first" {
+  run main()
+  expect [1, 1, 2, 1].unique == [1, 2]
+}
+</code></pre>
+<h3 id="unique_byself-f-t--u---listt"><a class="header" href="#unique_byself-f-t--u---listt"><code>unique_by(self, f: T =&gt; U) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items without those for which <code>f</code> gives what it gave for an item before;
+each first one is kept.</p>
+<pre><code class="language-leash">main(emails: List&lt;Text&gt; = ["Ana@Nord.example", "ana@nord.example", "mia@sud.example"]) {
+  say "{emails.unique_by(e =&gt; e.lower).len} people"
+}
+
+test "unique_by" {
+  run main()
+  expect ["Ana@x.io", "ana@x.io", "mia@x.io"].unique_by(e =&gt; e.lower) == ["Ana@x.io", "mia@x.io"]
+}
+</code></pre>
+<hr />
+<h2 id="parts-of-a-list"><a class="header" href="#parts-of-a-list">Parts of a list</a></h2>
+<h3 id="takeself-n-int---listt"><a class="header" href="#takeself-n-int---listt"><code>take(self, n: Int) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The first <code>n</code> items; the whole list when it has fewer; none for <code>n</code> of 0 or
+below. It never stops the run.</p>
+<pre><code class="language-leash">main(results: List&lt;Text&gt; = ["a", "b", "c", "d"]) {
+  say results.take(3).join(", ")
+}
+
+test "take" {
+  run main()
+  expect [1, 2, 3, 4].take(2) == [1, 2]
+  expect [1, 2].take(9) == [1, 2]
+  expect [1, 2].take(-1) == []
+}
+</code></pre>
+<h3 id="skipself-n-int---listt"><a class="header" href="#skipself-n-int---listt"><code>skip(self, n: Int) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items after the first <code>n</code>; the empty list when it has <code>n</code> or fewer; the
+whole list for <code>n</code> of 0 or below.</p>
+<pre><code class="language-leash">main(rows: List&lt;Text&gt; = ["header", "a", "b"]) {
+  say rows.skip(1).join(", ")
+}
+
+test "skip" {
+  run main()
+  expect [1, 2, 3, 4].skip(3) == [4]
+  expect [1, 2].skip(5) == []
+  expect [1, 2].skip(-1) == [1, 2]
+}
+</code></pre>
+<h3 id="take_whileself-f-t--bool---listt"><a class="header" href="#take_whileself-f-t--bool---listt"><code>take_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items from the start, as long as <code>f</code> is true for them; it stops at the
+first for which it is false.</p>
+<pre><code class="language-leash">main(lines: List&lt;Text&gt; = ["# title", "# more", "body", "# late"]) {
+  say "{lines.take_while(l =&gt; l.starts_with("#")).len}"
+}
+
+test "take_while" {
+  run main()
+  expect [1, 2, 3, 1].take_while(x =&gt; x &lt; 3) == [1, 2]
+}
+</code></pre>
+<h3 id="skip_whileself-f-t--bool---listt"><a class="header" href="#skip_whileself-f-t--bool---listt"><code>skip_while(self, f: T =&gt; Bool) -&gt; List&lt;T&gt;</code></a></h3>
+<p>The items from the first for which <code>f</code> is false, to the end.</p>
+<pre><code class="language-leash">main(lines: List&lt;Text&gt; = ["", "", "Dear Ana,", ""]) {
+  say "{lines.skip_while(l =&gt; l.is_blank).len}"
+}
+
+test "skip_while" {
+  run main()
+  expect [1, 2, 3, 1].skip_while(x =&gt; x &lt; 3) == [3, 1]
+}
+</code></pre>
+<h3 id="chunksself-n-int---listlistt"><a class="header" href="#chunksself-n-int---listlistt"><code>chunks(self, n: Int) -&gt; List&lt;List&lt;T&gt;&gt;</code></a></h3>
+<p>The list cut into lists of <code>n</code> items; the last may hold fewer. <code>n</code> below 1
+stops the run.</p>
+<pre><code class="language-leash">main(ids: List&lt;Int&gt; = [1, 2, 3, 4, 5]) {
+  for batch in ids.chunks(2) {
+    say "{batch}"
+  }
+}
+
+test "chunks" {
+  run main()
+  expect [1, 2, 3, 4, 5].chunks(2) == [[1, 2], [3, 4], [5]]
+  expect [1, 2].chunks(5) == [[1, 2]]
+}
+</code></pre>
+<h3 id="partitionself-f-t--bool---listt-listt"><a class="header" href="#partitionself-f-t--bool---listt-listt"><code>partition(self, f: T =&gt; Bool) -&gt; (List&lt;T&gt;, List&lt;T&gt;)</code></a></h3>
+<p>Two lists: the items for which <code>f</code> is true, and the others, each in order.
+Take the tuple apart with <code>let (kept, left) = …</code>.</p>
+<pre><code class="language-leash">main(sizes: List&lt;Int&gt; = [40, 3, 12, 1]) {
+  let (big, small) = sizes.partition(s =&gt; s &gt;= 10)
+  say "{big.len} big, {small.len} small"
+}
+
+test "partition" {
+  run main()
+  expect [1, 2, 3, 4].partition(x =&gt; x % 2 == 0) == ([2, 4], [1, 3])
+}
+</code></pre>
+<h3 id="group_byself-f-t--k---listk-listt"><a class="header" href="#group_byself-f-t--k---listk-listt"><code>group_by(self, f: T =&gt; K) -&gt; List&lt;(K, List&lt;T&gt;)&gt;</code></a></h3>
+<p>The items grouped by what <code>f</code> gives: one pair for each key, with the items
+that gave it, in the order the keys first appear. This is Leash's way of
+building what other languages hold in a map; see <a href="map.html">Map</a>.</p>
+<pre><code class="language-leash">type Ticket { id: Text, kind: Text }
+
+main {
+  let tickets = [
+    Ticket { id: "1", kind: "bug" }
+    Ticket { id: "2", kind: "billing" }
+    Ticket { id: "3", kind: "bug" }
+  ]
+  for (kind, group) in tickets.group_by(t =&gt; t.kind) {
+    say "{kind}: {group.len}"
+  }
+}
+
+test "group_by keeps the order keys come in" {
+  run main()
+  expect ["ab", "ac", "b"].group_by(t =&gt; t.len) == [(2, ["ab", "ac"]), (1, ["b"])]
+}
+</code></pre>
+<hr />
+<h2 id="writing-a-list"><a class="header" href="#writing-a-list">Writing a list</a></h2>
+<h3 id="joinself-sep-text---text"><a class="header" href="#joinself-sep-text---text"><code>join(self, sep: Text) -&gt; Text</code></a></h3>
+<p>The items written as text, <code>sep</code> between each. Numbers and other values are
+written as <code>"{x}"</code> would write them. The empty list gives <code>""</code>.</p>
+<pre><code class="language-leash">main(names: List&lt;Text&gt; = ["Ana", "Louis", "Mia"]) {
+  say names.join(", ")
+}
+
+test "join" {
+  run main()
+  expect ["Ana", "Louis", "Mia"].join(", ") == "Ana, Louis, Mia"
+  expect [1, 2, 3].join("-") == "1-2-3"
+  expect range(1, 0).join(", ") == ""
+}
+</code></pre>
+<p>A list written into a text with braces is written as JSON:
+<code>"{[1, 2]}"</code> is <code>"[1,2]"</code>. Use <code>join</code> to write it for a person.</p>
+<h3 id="to_textself---text"><a class="header" href="#to_textself---text"><code>to_text(self) -&gt; Text</code></a></h3>
+<p>The list as <code>"{list}"</code> writes it: JSON on one line.</p>
+<pre><code class="language-leash">main(ids: List&lt;Int&gt; = [1, 2]) {
+  say ids.to_text
+}
+
+test "to_text" {
+  run main()
+  expect [1, 2].to_text == "[1,2]"
+  expect ["a"].to_text == "[\"a\"]"
+}
+</code></pre>
+<h3 id="to_jsonself---text"><a class="header" href="#to_jsonself---text"><code>to_json(self) -&gt; Text</code></a></h3>
+<p>The list as JSON, laid out over several lines with an indent, as the
+built-in <a href="functions.html#jsonvalue-t---text"><code>json</code></a> writes it.</p>
+<pre><code class="language-leash">main(ids: List&lt;Int&gt; = []) {
+  say ids.to_json
+}
+
+test "to_json" {
+  run main()
+  expect range(1, 0).to_json == "[]"
+  expect [1].to_json.contains("1")
+}
+</code></pre>
+<hr />
+<h2 id="methods-every-value-has"><a class="header" href="#methods-every-value-has">Methods every value has</a></h2>
+<p>A list also has <code>or</code> and <code>vouch</code>, described in
+<a href="index.html#methods-on-every-value">the standard library's index</a>.
+<code>.or(other)</code> on a list stands in for <code>none</code> and for the empty list, as
+<code>.exists</code> says neither is there: <code>range(1, 0).or([1])</code> is <code>[1]</code>.</p>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../ch03-05-control-flow.html">Control flow</a> for <code>for</code>, <code>for … parallel</code>
+and loops that <code>yield</code> a list.</li>
+<li><a href="map.html">Map</a> for looking items up by a key.</li>
+<li><a href="../appendix-01-reference.html#methods-on-lists">Reference: Methods on lists</a>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../std/bool.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../std/map.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../std/bool.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../std/map.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

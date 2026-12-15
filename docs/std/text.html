@@ -1,0 +1,1250 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Text - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/text.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="text"><a class="header" href="#text">Text</a></h1>
+<p><code>Text</code> is the type of every piece of writing a program handles: a name typed
+by a person, the answer a model hands in, the body of an email a tool
+fetched, the line a <code>say</code> prints. Most of what a workflow checks about a
+model's work is a question about a text: is it short enough, does it name the
+customer, does it hold the amount, is it in French. The methods on this page
+are how those questions are written, so that the engine, not the model,
+answers them.</p>
+<p>A text is a sequence of Unicode characters. It never changes: every method
+that seems to change a text gives a new one and leaves the old one as it was.</p>
+<h2 id="making-a-text"><a class="header" href="#making-a-text">Making a text</a></h2>
+<p>A text is written between double quotes. Inside it, <code>{...}</code> holds any
+expression, and its value is written in. A text between three quotes spans
+several lines; the margin its lines share is not part of it. <code>+</code> puts two
+texts end to end, and a text and any other value too (<code>"n=" + 3</code> is
+<code>"n=3"</code>).</p>
+<pre><code class="language-leash">main(name: Text = "Ana", count: Int = 3) {
+  let greeting = "Hello, {name}! You have {count * 2} messages."
+  let joined = "Dear " + name + ","
+  let letter = """
+    {joined}
+    Your order has shipped.
+    """
+  say greeting
+  say letter
+}
+
+test "texts are made by quotes, braces and +" {
+  run main()
+  expect "Hello, {"Ana"}!" == "Hello, Ana!"
+  expect "Dear " + "Ana" + "," == "Dear Ana,"
+  expect "n=" + 3 == "n=3"
+}
+</code></pre>
+<p>The escapes a text knows are <code>\n</code> (a new line), <code>\"</code> (a quote), <code>\\</code> (a
+backslash), and <code>\{</code> and <code>\}</code> (braces that hold no value). Any other
+backslash, <code>\t</code> included, is refused by the compiler.</p>
+<p>Two texts are compared with <code>==</code> and <code>!=</code>, letter for letter, capitals
+included. They cannot be ordered: <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code> and <code>&gt;=</code> take whole numbers
+only, and <code>"b" &gt; "a"</code> is refused. To put texts in order, use
+<a href="list.html#sortself---listt"><code>sort</code></a> on a list of them.</p>
+<h2 id="url-audio-and-image"><a class="header" href="#url-audio-and-image">Url, Audio and Image</a></h2>
+<p>Three built-in types are texts underneath, and have every method on this
+page:</p>
+<ul>
+<li><code>Url</code> is a web address. It reads as a text, and adds
+<a href="#hostself---text"><code>host</code></a>.</li>
+<li><code>Audio</code> and <code>Image</code> are a recording and a picture, known by the path of
+their file (<code>"memo.wav"</code>, <code>"out/r1/cover.png"</code>). A model that hears, speaks
+or draws takes or hands in one of them; see
+<a href="builtin-types.html">Approval and other built-in types</a>.</li>
+</ul>
+<p>A text stands where a <code>Url</code>, an <code>Audio</code> or an <code>Image</code> is wanted, and the
+other way round. A recording never stands where a picture is wanted.</p>
+<h2 id="how-methods-are-written"><a class="header" href="#how-methods-are-written">How methods are written</a></h2>
+<p>A method is written after the value, with a dot: <code>name.upper</code>. A method that
+takes nothing may be written with empty brackets or without: <code>t.len</code> and
+<code>t.len()</code> are the same, as are <code>t.is_empty</code> and <code>t.is_empty()</code>. Methods chain from left to right:
+<code>raw.trim.lower.to_words</code>. The headings below give each method's
+signature as Rust writes one: <code>self</code> is the text the method is asked of,
+then what it takes, then, after <code>-&gt;</code>, what it gives. <code>Int?</code> and <code>Text?</code> are
+values that may be <code>none</code>; see <a href="optional.html">Optional values</a>.</p>
+<hr />
+<h2 id="size-and-emptiness"><a class="header" href="#size-and-emptiness">Size and emptiness</a></h2>
+<h3 id="lenself---int"><a class="header" href="#lenself---int"><code>len(self) -&gt; Int</code></a></h3>
+<p>The number of characters in the text. A character is a Unicode scalar value,
+not a byte: <code>"héllo".len</code> is 5, though <code>é</code> takes two bytes. The empty text
+has length 0.</p>
+<pre><code class="language-leash">fn fits(subject: Text) -&gt; Bool {
+  subject.len &lt;= 60
+}
+
+main(subject: Text = "Your invoice for March") {
+  say "{fits(subject)}"
+}
+
+test "len counts characters, not bytes" {
+  run main()
+  expect "héllo".len == 5
+  expect "".len == 0
+  expect fits("Your invoice for March")
+}
+</code></pre>
+<h3 id="wordsself---int"><a class="header" href="#wordsself---int"><code>words(self) -&gt; Int</code></a></h3>
+<p>How many words the text holds: the runs of characters between spaces, tabs
+and line breaks. Punctuation stays with its word, so <code>"Hello, world!"</code> has
+two. A text of spaces only has none. This is the count to use in an <code>ensure</code>
+that limits a model's answer.</p>
+<pre><code class="language-leash">main(reply: Text = "Thanks, Ana. Your refund is on its way.") {
+  say "{reply.words} words"
+}
+
+test "words counts what spaces set apart" {
+  run main()
+  expect "Thanks, Ana. Your refund is on its way.".words == 8
+  expect "one\ntwo  three".words == 3
+  expect "   ".words == 0
+}
+</code></pre>
+<h3 id="is_emptyself---bool"><a class="header" href="#is_emptyself---bool"><code>is_empty(self) -&gt; Bool</code></a></h3>
+<p>Whether the text has no character at all. A text of one space is not empty;
+use <a href="#is_blankself---bool"><code>is_blank</code></a> to treat spaces as nothing.</p>
+<pre><code class="language-leash">main(note: Text = "") {
+  say "{note.is_empty}"
+}
+
+test "is_empty is true only for the empty text" {
+  run main()
+  expect "".is_empty
+  expect !" ".is_empty
+}
+</code></pre>
+<h3 id="is_blankself---bool"><a class="header" href="#is_blankself---bool"><code>is_blank(self) -&gt; Bool</code></a></h3>
+<p>Whether the text holds nothing but spaces, tabs and line breaks. The empty
+text is blank. Use it on what a person typed, where a few spaces mean
+nothing was said.</p>
+<pre><code class="language-leash">main(comment: Text = "  \n ") {
+  say "{comment.is_blank}"
+}
+
+test "is_blank ignores spaces and line breaks" {
+  run main()
+  expect " \n ".is_blank
+  expect "".is_blank
+  expect !" a ".is_blank
+}
+</code></pre>
+<h3 id="existsself---bool"><a class="header" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p>On a text, whether it is not empty: <code>"".exists</code> is false, <code>" ".exists</code> is
+true. <code>exists</code> is asked of every value; see
+<a href="index.html#methods-on-every-value">Methods on every value</a>.</p>
+<pre><code class="language-leash">main(name: Text = "Ana") {
+  say "{name.exists}"
+}
+
+test "exists is false for the empty text" {
+  run main()
+  expect "Ana".exists
+  expect !"".exists
+}
+</code></pre>
+<hr />
+<h2 id="case-and-spaces"><a class="header" href="#case-and-spaces">Case and spaces</a></h2>
+<h3 id="upperself---text"><a class="header" href="#upperself---text"><code>upper(self) -&gt; Text</code></a></h3>
+<p>The text in capitals, by Unicode's rules: a letter may become two
+(<code>"Straße".upper</code> is <code>"STRASSE"</code>). Characters that are not letters stay as
+they are. <code>to_upper</code> is the same method under another name.</p>
+<pre><code class="language-leash">main(code: Text = "eur") {
+  say code.upper
+}
+
+test "upper writes capitals" {
+  run main()
+  expect "eur".upper == "EUR"
+  expect "Straße".upper == "STRASSE"
+  expect "a-1".upper == "A-1"
+}
+</code></pre>
+<h3 id="lowerself---text"><a class="header" href="#lowerself---text"><code>lower(self) -&gt; Text</code></a></h3>
+<p>The text in small letters, by Unicode's rules. Compare two texts
+capitals aside by lowering both: <code>a.lower == b.lower</code>. <code>to_lower</code> is the same
+method under another name.</p>
+<pre><code class="language-leash">fn same_email(a: Text, b: Text) -&gt; Bool {
+  a.trim.lower == b.trim.lower
+}
+
+main {
+  say "{same_email("Ana@Nord.example", " ana@nord.example")}"
+}
+
+test "lower writes small letters" {
+  run main()
+  expect "ÉTÉ".lower == "été"
+  expect same_email("Ana@Nord.example", " ana@nord.example")
+}
+</code></pre>
+<h3 id="to_upperself---text"><a class="header" href="#to_upperself---text"><code>to_upper(self) -&gt; Text</code></a></h3>
+<p>The same as <a href="#upperself---text"><code>upper</code></a>.</p>
+<pre><code class="language-leash">main {
+  say "{"eur".to_upper}"
+}
+
+test "to_upper is upper" {
+  run main()
+  expect "eur".to_upper == "eur".upper
+}
+</code></pre>
+<h3 id="to_lowerself---text"><a class="header" href="#to_lowerself---text"><code>to_lower(self) -&gt; Text</code></a></h3>
+<p>The same as <a href="#lowerself---text"><code>lower</code></a>.</p>
+<pre><code class="language-leash">main {
+  say "{"EUR".to_lower}"
+}
+
+test "to_lower is lower" {
+  run main()
+  expect "EUR".to_lower == "eur"
+}
+</code></pre>
+<h3 id="is_upperself---bool"><a class="header" href="#is_upperself---bool"><code>is_upper(self) -&gt; Bool</code></a></h3>
+<p>Whether the text has letters, and all of them are capitals. Digits and signs
+do not count either way, so <code>"ABC 12"</code> is upper, and <code>"123"</code>, which has no
+letter, is not.</p>
+<pre><code class="language-leash">main(subject: Text = "URGENT: CALL BACK") {
+  say "{subject.is_upper}"
+}
+
+test "is_upper needs letters, all capitals" {
+  run main()
+  expect "ABC 12".is_upper
+  expect !"Abc".is_upper
+  expect !"123".is_upper
+}
+</code></pre>
+<h3 id="is_lowerself---bool"><a class="header" href="#is_lowerself---bool"><code>is_lower(self) -&gt; Bool</code></a></h3>
+<p>Whether the text has letters, and none of them is a capital. <code>"123"</code>, with
+no letter, is not lower.</p>
+<pre><code class="language-leash">main(slug: Text = "spring-sale-2027") {
+  say "{slug.is_lower}"
+}
+
+test "is_lower needs letters, no capitals" {
+  run main()
+  expect "spring-sale-2027".is_lower
+  expect !"Spring".is_lower
+  expect !"123".is_lower
+}
+</code></pre>
+<h3 id="trimself---text"><a class="header" href="#trimself---text"><code>trim(self) -&gt; Text</code></a></h3>
+<p>The text without the spaces, tabs and line breaks at its two ends. Those
+inside stay. Trim what a person typed before checking or storing it.</p>
+<pre><code class="language-leash">main(name: Text = "  Ana Lima \n") {
+  say "[{name.trim}]"
+}
+
+test "trim takes the spaces off both ends" {
+  run main()
+  expect "  Ana Lima \n".trim == "Ana Lima"
+  expect "   ".trim == ""
+}
+</code></pre>
+<h3 id="trim_startself---text"><a class="header" href="#trim_startself---text"><code>trim_start(self) -&gt; Text</code></a></h3>
+<p>The text without the spaces at its start; those at its end stay.</p>
+<pre><code class="language-leash">main {
+  say "[{"  a  ".trim_start}]"
+}
+
+test "trim_start keeps the end" {
+  run main()
+  expect "  a  ".trim_start == "a  "
+}
+</code></pre>
+<h3 id="trim_endself---text"><a class="header" href="#trim_endself---text"><code>trim_end(self) -&gt; Text</code></a></h3>
+<p>The text without the spaces at its end; those at its start stay.</p>
+<pre><code class="language-leash">main {
+  say "[{"  a  ".trim_end}]"
+}
+
+test "trim_end keeps the start" {
+  run main()
+  expect "  a  ".trim_end == "  a"
+}
+</code></pre>
+<hr />
+<h2 id="looking-inside-a-text"><a class="header" href="#looking-inside-a-text">Looking inside a text</a></h2>
+<h3 id="containsself-part-text---bool"><a class="header" href="#containsself-part-text---bool"><code>contains(self, part: Text) -&gt; Bool</code></a></h3>
+<p>Whether <code>part</code> appears in the text, letter for letter, capitals included.
+Every text contains the empty text. To ignore capitals, lower both sides
+first.</p>
+<pre><code class="language-leash">fn names(reply: Text, customer: Text) -&gt; Bool {
+  reply.lower.contains(customer.lower)
+}
+
+main(reply: Text = "Hello Ana, your parcel left today.") {
+  say "{names(reply, "ana")}"
+}
+
+test "contains looks for a part, letter for letter" {
+  run main()
+  expect "Hello Ana".contains("Ana")
+  expect !"Hello Ana".contains("ana")
+  expect names("Hello Ana", "ana")
+  expect "abc".contains("")
+}
+</code></pre>
+<h3 id="contains_anyself-parts-listtext---bool"><a class="header" href="#contains_anyself-parts-listtext---bool"><code>contains_any(self, parts: List&lt;Text&gt;) -&gt; Bool</code></a></h3>
+<p>Whether the text holds at least one of the texts of the list, letter for
+letter. Empty texts in the list are passed over, so <code>contains_any([""])</code> and
+<code>contains_any([])</code> are false. Use it for a list of words a reply must not
+use, or of which it must use one.</p>
+<pre><code class="language-leash">main(reply: Text = "We will refund by Friday.") {
+  say "{reply.lower.contains_any(["refund by", "money back"])}"
+}
+
+test "contains_any is true when one part is there" {
+  run main()
+  expect "We will refund by Friday.".lower.contains_any(["refund by", "money back"])
+  expect !"Thanks".contains_any(["refund"])
+  expect !"abc".contains_any([""])
+}
+</code></pre>
+<h3 id="starts_withself-prefix-text---bool"><a class="header" href="#starts_withself-prefix-text---bool"><code>starts_with(self, prefix: Text) -&gt; Bool</code></a></h3>
+<p>Whether the text begins with <code>prefix</code>, letter for letter. Every text starts
+with the empty text.</p>
+<pre><code class="language-leash">main(subject: Text = "Re: your order") {
+  say "{subject.starts_with("Re:")}"
+}
+
+test "starts_with" {
+  run main()
+  expect "Re: your order".starts_with("Re:")
+  expect !"re: your order".starts_with("Re:")
+  expect "x".starts_with("")
+}
+</code></pre>
+<h3 id="ends_withself-suffix-text---bool"><a class="header" href="#ends_withself-suffix-text---bool"><code>ends_with(self, suffix: Text) -&gt; Bool</code></a></h3>
+<p>Whether the text ends with <code>suffix</code>, letter for letter. Every text ends with
+the empty text.</p>
+<pre><code class="language-leash">main(file: Text = "report.pdf") {
+  say "{file.ends_with(".pdf")}"
+}
+
+test "ends_with" {
+  run main()
+  expect "report.pdf".ends_with(".pdf")
+  expect !"report.PDF".ends_with(".pdf")
+}
+</code></pre>
+<h3 id="findself-part-text---int"><a class="header" href="#findself-part-text---int"><code>find(self, part: Text) -&gt; Int?</code></a></h3>
+<p>Where <code>part</code> first starts in the text, counted in characters <strong>from 1</strong>, as
+lists are; <code>none</code> when it is not there. <code>"héllo".find("l")</code> is 3: the count is
+in characters, not bytes.</p>
+<pre><code class="language-leash">main(line: Text = "Order 1042: shipped") {
+  say "{line.find(":") ?? 0}"
+}
+
+test "find counts from 1, and gives none when absent" {
+  run main()
+  expect "Order 1042: shipped".find(":") == 11
+  expect "abcabc".find("c") == 3
+  expect "abc".find("z") == none
+  expect "héllo".find("l") == 3
+}
+</code></pre>
+<h3 id="count_ofself-part-text---int"><a class="header" href="#count_ofself-part-text---int"><code>count_of(self, part: Text) -&gt; Int</code></a></h3>
+<p>How many times <code>part</code> appears in the text, without overlaps, read from the
+left: <code>"aaaa".count_of("aa")</code> is 2, not 3. The empty part is counted 0 times.</p>
+<pre><code class="language-leash">main(reply: Text = "Sorry. Sorry again. Very sorry.") {
+  say "{reply.lower.count_of("sorry")}"
+}
+
+test "count_of counts without overlaps" {
+  run main()
+  expect "Sorry. Sorry again. Very sorry.".lower.count_of("sorry") == 3
+  expect "aaaa".count_of("aa") == 2
+  expect "abc".count_of("") == 0
+}
+</code></pre>
+<h3 id="strip_prefixself-prefix-text---text"><a class="header" href="#strip_prefixself-prefix-text---text"><code>strip_prefix(self, prefix: Text) -&gt; Text?</code></a></h3>
+<p>What follows <code>prefix</code>, when the text begins with it; <code>none</code> when it does not.
+The <code>?</code> is the point: the compiler makes the program say what happens when
+the text does not begin so.</p>
+<pre><code class="language-leash">fn topic(subject: Text) -&gt; Text {
+  subject.strip_prefix("Re: ") ?? subject
+}
+
+main(subject: Text = "Re: invoice 1042") {
+  say topic(subject)
+}
+
+test "strip_prefix gives what follows, or none" {
+  run main()
+  expect topic("Re: invoice 1042") == "invoice 1042"
+  expect topic("invoice 1042") == "invoice 1042"
+  expect "hi".strip_prefix("Re: ") == none
+}
+</code></pre>
+<h3 id="strip_suffixself-suffix-text---text"><a class="header" href="#strip_suffixself-suffix-text---text"><code>strip_suffix(self, suffix: Text) -&gt; Text?</code></a></h3>
+<p>What comes before <code>suffix</code>, when the text ends with it; <code>none</code> when it does
+not.</p>
+<pre><code class="language-leash">main(file: Text = "notes.txt") {
+  say file.strip_suffix(".txt") ?? file
+}
+
+test "strip_suffix gives what comes before, or none" {
+  run main()
+  expect "notes.txt".strip_suffix(".txt") == "notes"
+  expect "notes.md".strip_suffix(".txt") == none
+}
+</code></pre>
+<h3 id="labelledself-label-text---text"><a class="header" href="#labelledself-label-text---text"><code>labelled(self, label: Text) -&gt; Text?</code></a></h3>
+<p>What follows a label on the first line that starts with it, the way emails
+and forms write fields: <code>"Received: 2027-03-09"</code> labelled <code>"Received"</code> is
+<code>"2027-03-09"</code>. Spaces before the line are passed over. The label is matched
+whole, letter for letter, capitals included: after it come spaces, if any,
+then a <code>:</code> or a <code>=</code>, which is taken off (a <code>:</code> written at the end of the
+label itself is the same one). So the label <code>"Received"</code> takes neither
+<code>"ReceivedAt: 5"</code> nor <code>"Received by: Ana"</code>. <code>none</code> when no line has the
+label. The built-in function
+<a href="functions.html#labelledtext-text-label-text---text"><code>labelled(text, label)</code></a>
+is the same.</p>
+<pre><code class="language-leash">main(email: Text = "From: ana@nord.example\nReceived: 2027-03-09\nSubject: refund") {
+  say email.labelled("Received") ?? "no date"
+}
+
+test "labelled reads a field of a line" {
+  run main()
+  expect "From: a\nReceived: 2027-03-09".labelled("Received") == "2027-03-09"
+  expect "  Total = 42".labelled("Total") == "42"
+  expect "From: a".labelled("Received") == none
+  expect "Received by: Ana\nReceived: 2027-03-09".labelled("Received") == "2027-03-09"
+}
+</code></pre>
+<hr />
+<h2 id="cutting-a-text-into-parts"><a class="header" href="#cutting-a-text-into-parts">Cutting a text into parts</a></h2>
+<h3 id="splitself-sep-text---listtext"><a class="header" href="#splitself-sep-text---listtext"><code>split(self, sep: Text) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The parts of the text between each <code>sep</code>. Two separators side by side give an
+empty part between them, and so does a separator at either end. The empty
+text gives a list of one empty text. An empty <code>sep</code> cuts the text into its
+characters.</p>
+<pre><code class="language-leash">fn tags(typed: Text) -&gt; List&lt;Text&gt; {
+  typed.split(",").map(t =&gt; t.trim).filter(t =&gt; !t.is_empty)
+}
+
+main(typed: Text = "billing, urgent,,  vip") {
+  say tags(typed).join(" | ")
+}
+
+test "split keeps empty parts" {
+  run main()
+  expect "a,b,,c".split(",") == ["a", "b", "", "c"]
+  expect "".split(",") == [""]
+  expect "ab".split("") == ["a", "b"]
+  expect tags("billing, urgent,,  vip") == ["billing", "urgent", "vip"]
+}
+</code></pre>
+<h3 id="linesself---listtext"><a class="header" href="#linesself---listtext"><code>lines(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The lines of the text, without their line breaks (<code>\n</code>, or <code>\r\n</code>). A line
+break at the very end does not make an empty last line. The empty text has
+no lines.</p>
+<pre><code class="language-leash">main(notes: Text = "sales up\none outage\n") {
+  say "{notes.lines.len} lines"
+}
+
+test "lines cuts at line breaks" {
+  run main()
+  expect "sales up\none outage\n".lines == ["sales up", "one outage"]
+  expect "a\n\nb".lines == ["a", "", "b"]
+  expect "".lines == []
+}
+</code></pre>
+<h3 id="to_wordsself---listtext"><a class="header" href="#to_wordsself---listtext"><code>to_words(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The words of the text, cut at spaces, tabs and line breaks, the empty runs
+left out. Its length is <a href="#wordsself---int"><code>words</code></a>.</p>
+<pre><code class="language-leash">fn initials(name: Text) -&gt; Text {
+  name.to_words.map(w =&gt; w.to_chars.first ?? "").join("")
+}
+
+main(name: Text = "Ana  Maria Lima") {
+  say initials(name)
+}
+
+test "to_words cuts at spaces" {
+  run main()
+  expect "Ana  Maria\nLima".to_words == ["Ana", "Maria", "Lima"]
+  expect initials("Ana Maria Lima") == "AML"
+  expect "  ".to_words == []
+}
+</code></pre>
+<h3 id="to_charsself---listtext"><a class="header" href="#to_charsself---listtext"><code>to_chars(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The characters of the text, each as a text of one. A letter with an accent
+written as one character is one item.</p>
+<pre><code class="language-leash">main(code: Text = "été") {
+  say code.to_chars.join(" ")
+}
+
+test "to_chars gives each character" {
+  run main()
+  expect "été".to_chars == ["é", "t", "é"]
+  expect "".to_chars == []
+}
+</code></pre>
+<h3 id="first_wordsself-n-int---text"><a class="header" href="#first_wordsself-n-int---text"><code>first_words(self, n: Int) -&gt; Text</code></a></h3>
+<p>The first <code>n</code> words of the text, joined by single spaces. Line breaks and
+runs of spaces between them become one space. A text with fewer words is
+given whole (with its spaces made single); <code>n</code> of 0 or below gives <code>""</code>.</p>
+<pre><code class="language-leash">main(summary: Text = "The supplier confirmed the delivery for Monday morning.") {
+  say summary.first_words(4)
+}
+
+test "first_words cuts to a number of words" {
+  run main()
+  expect "The supplier confirmed the delivery".first_words(3) == "The supplier confirmed"
+  expect "a\nb  c".first_words(10) == "a b c"
+  expect "a b".first_words(0) == ""
+}
+</code></pre>
+<hr />
+<h2 id="changing-a-text"><a class="header" href="#changing-a-text">Changing a text</a></h2>
+<h3 id="replaceself-from-text-to-text---text"><a class="header" href="#replaceself-from-text-to-text---text"><code>replace(self, from: Text, to: Text) -&gt; Text</code></a></h3>
+<p>The text with every <code>from</code> replaced by <code>to</code>, from left to right, without
+overlaps. An empty <code>from</code> changes nothing.</p>
+<pre><code class="language-leash">main(template: Text = "Dear NAME, thank you, NAME.") {
+  say template.replace("NAME", "Ana")
+}
+
+test "replace changes every one" {
+  run main()
+  expect "Dear NAME, thank you, NAME.".replace("NAME", "Ana") == "Dear Ana, thank you, Ana."
+  expect "abc".replace("", "X") == "abc"
+}
+</code></pre>
+<h3 id="withoutself-chars-text---text"><a class="header" href="#withoutself-chars-text---text"><code>without(self, chars: Text) -&gt; Text</code></a></h3>
+<p>The text without any of the characters of <code>chars</code>, wherever they are.
+<code>chars</code> is a set of characters, not a word: <code>"1 060,00".without(" ,")</code> takes
+out every space and every comma.</p>
+<pre><code class="language-leash">main(phone: Text = "+44 (0)20 7946-0018") {
+  say phone.without(" ()-")
+}
+
+test "without takes out each character given" {
+  run main()
+  expect "+44 (0)20 7946-0018".without(" ()-") == "+4402079460018"
+  expect "1 060,00".without(" ,") == "106000"
+}
+</code></pre>
+<h3 id="digitsself---text"><a class="header" href="#digitsself---text"><code>digits(self) -&gt; Text</code></a></h3>
+<p>The digits <code>0</code> to <code>9</code> of the text, in order, and nothing else. A sign and a
+decimal mark are dropped too: read an amount with
+<a href="#to_centsself---int"><code>to_cents</code></a> instead.</p>
+<pre><code class="language-leash">main(reference: Text = "INV-2027/0042") {
+  say reference.digits
+}
+
+test "digits keeps 0 to 9" {
+  run main()
+  expect "INV-2027/0042".digits == "20270042"
+  expect "no digits".digits == ""
+}
+</code></pre>
+<h3 id="repeatself-n-int---text"><a class="header" href="#repeatself-n-int---text"><code>repeat(self, n: Int) -&gt; Text</code></a></h3>
+<p>The text <code>n</code> times over. <code>n</code> of 0 gives <code>""</code>. A number below zero stops the
+run with <code>.repeat` takes a number from 0</code>, and so does a result over a
+million characters.</p>
+<pre><code class="language-leash">main(title: Text = "Report") {
+  say title
+  say "{"=".repeat(title.len)}"
+}
+
+test "repeat" {
+  run main()
+  expect "=".repeat(6) == "======"
+  expect "ab".repeat(0) == ""
+}
+</code></pre>
+<hr />
+<h2 id="reading-numbers-and-amounts"><a class="header" href="#reading-numbers-and-amounts">Reading numbers and amounts</a></h2>
+<p>Leash has no decimal numbers (see <a href="numbers.html">Int</a>). An amount is held as a
+whole number of its smallest unit, cents for a euro. These methods read a
+number out of a text however a person or a model wrote it.</p>
+<h3 id="to_intself---int"><a class="header" href="#to_intself---int"><code>to_int(self) -&gt; Int?</code></a></h3>
+<p>The whole number the text spells, spaces around it allowed, a <code>+</code> or <code>-</code> in
+front allowed; <code>none</code> when it spells anything else (<code>"4.2"</code>, <code>"12 apples"</code>,
+or a number too large for an <code>Int</code>).</p>
+<pre><code class="language-leash">main(typed: Text = " 42 ") {
+  say "{typed.to_int ?? 0}"
+}
+
+test "to_int reads a whole number, or none" {
+  run main()
+  expect " 42 ".to_int == 42
+  expect "-7".to_int == -7
+  expect "4.2".to_int == none
+  expect "12 apples".to_int == none
+}
+</code></pre>
+<h3 id="intself---int"><a class="header" href="#intself---int"><code>int(self) -&gt; Int?</code></a></h3>
+<p>The same reading as <a href="#to_intself---int"><code>to_int</code></a>, under an older name: an
+<code>Int?</code>, none when the text spells no number. <code>typed.int ?? 0</code> says what
+stands for none. <code>.int</code> is also asked of an <code>Int</code>, and gives it back, an
+<code>Int</code>.</p>
+<pre><code class="language-leash">main(typed: Text = "x") {
+  say "{typed.int ?? 0}"
+}
+
+test "int gives none when there is no number" {
+  run main()
+  expect " 7".int == 7
+  expect "x".int.or(0) == 0
+}
+</code></pre>
+<h3 id="is_intself---bool"><a class="header" href="#is_intself---bool"><code>is_int(self) -&gt; Bool</code></a></h3>
+<p>Whether <a href="#to_intself---int"><code>to_int</code></a> would read a number.</p>
+<pre><code class="language-leash">main(typed: Text = "+42") {
+  say "{typed.is_int}"
+}
+
+test "is_int" {
+  run main()
+  expect "+42".is_int
+  expect " 42 ".is_int
+  expect !"4.2".is_int
+}
+</code></pre>
+<h3 id="is_digitsself---bool"><a class="header" href="#is_digitsself---bool"><code>is_digits(self) -&gt; Bool</code></a></h3>
+<p>Whether the text is one digit or more and nothing else: no sign, no space,
+no mark. The empty text is not digits. Use it for codes, where <code>"007"</code> is
+not the number 7.</p>
+<pre><code class="language-leash">main(code: Text = "0042") {
+  say "{code.is_digits}"
+}
+
+test "is_digits" {
+  run main()
+  expect "0042".is_digits
+  expect !"-12".is_digits
+  expect !"".is_digits
+}
+</code></pre>
+<h3 id="is_numberself---bool"><a class="header" href="#is_numberself---bool"><code>is_number(self) -&gt; Bool</code></a></h3>
+<p>Whether the text holds a number, however written: with a currency, spaces
+between thousands, a comma or a dot for decimals (<code>"1 060,00 €"</code>,
+<code>"£1,340.00"</code>). Words around the number are allowed.</p>
+<pre><code class="language-leash">main(cell: Text = "1 060,00 €") {
+  say "{cell.is_number}"
+}
+
+test "is_number" {
+  run main()
+  expect "1 060,00 €".is_number
+  expect "Total: 12".is_number
+  expect !"abc".is_number
+}
+</code></pre>
+<h3 id="is_decimalself-places-int---bool"><a class="header" href="#is_decimalself-places-int---bool"><code>is_decimal(self, places: Int) -&gt; Bool</code></a></h3>
+<p>Whether the text is digits, then perhaps a dot and at most <code>places</code> digits:
+the shape of an amount typed in a form. No sign, no comma, no space.</p>
+<pre><code class="language-leash">main(price: Text = "18.50") {
+  say "{price.is_decimal(2)}"
+}
+
+test "is_decimal" {
+  run main()
+  expect "18.50".is_decimal(2)
+  expect "18".is_decimal(0)
+  expect !"18.505".is_decimal(2)
+  expect !"-1.5".is_decimal(2)
+}
+</code></pre>
+<h3 id="to_centsself---int"><a class="header" href="#to_centsself---int"><code>to_cents(self) -&gt; Int?</code></a></h3>
+<p>The amount the text writes, in hundredths, however it is written: a
+currency sign or code around it is passed over, spaces and apostrophes
+between thousands too, and a minus before it is kept. Of a comma and a dot,
+the last one written is the decimal mark. A single mark followed by exactly
+three digits groups thousands: <code>"1,340"</code> is 134000 cents, and so is
+<code>"1.340"</code>; write <code>"1.340,00"</code> to be read without doubt. <code>none</code> when the text
+writes no number, or one with more than two decimals. The same as
+<code>to_scaled(2)</code>.</p>
+<pre><code class="language-leash">main(line: Text = "Total due: 1 060,00 €") {
+  let cents = line.to_cents ?? 0
+  say cents.to_money
+}
+
+test "to_cents reads an amount however written" {
+  run main()
+  expect "1 060,00 €".to_cents == 106000
+  expect "£1,340.00".to_cents == 134000
+  expect "12,90".to_cents == 1290
+  expect "-€3.50".to_cents == -350
+  expect "1,340".to_cents == 134000
+  expect "no amount".to_cents == none
+}
+</code></pre>
+<h3 id="to_scaledself-places-int---int"><a class="header" href="#to_scaledself-places-int---int"><code>to_scaled(self, places: Int) -&gt; Int?</code></a></h3>
+<p>The number the text writes, read as <code>to_cents</code> reads it, times ten to
+<code>places</code>: <code>"1.5".to_scaled(2)</code> is 150, <code>"0.125".to_scaled(3)</code> is 125. <code>none</code>
+when the text writes no number, when it has more decimals than <code>places</code>
+(it would have to be rounded, and that is the program's to say), or when
+<code>places</code> is outside 0 to 12. The built-in function
+<a href="functions.html#scaledtext-text-places-int---int"><code>scaled(text, places)</code></a> is
+the same.</p>
+<pre><code class="language-leash">main(rate: Text = "0.125") {
+  say "{rate.to_scaled(3) ?? 0}"
+}
+
+test "to_scaled" {
+  run main()
+  expect "1.5".to_scaled(2) == 150
+  expect "0.125".to_scaled(3) == 125
+  expect "1.5".to_scaled(0) == none
+}
+</code></pre>
+<h3 id="numbersself---listtext"><a class="header" href="#numbersself---listtext"><code>numbers(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>Every number the text holds, in order, each written as its value: thousands
+commas taken out, zeros in front of the whole part and after the decimal part
+dropped. A sign or a currency glued to a number is not part of it. Compare
+the figures of a model's summary with those of its source this way: one
+number written two ways reads the same.</p>
+<pre><code class="language-leash">main(source: Text = "EUR 21,280.00 on 2027-02-09") {
+  say source.numbers.join(" ")
+}
+
+test "numbers lists each number as its value" {
+  run main()
+  expect "EUR 21,280.00 on 2027-02-09".numbers == ["21280", "2027", "2", "9"]
+  expect "€11.80 and 024".numbers == ["11.8", "24"]
+  expect "none here".numbers == []
+}
+</code></pre>
+<h3 id="currenciesself---listtext"><a class="header" href="#currenciesself---listtext"><code>currencies(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The currencies the text mentions, by their ISO codes, each once, in the
+order they first appear. It reads <code>€</code>, <code>£</code>, <code>¥</code>, <code>₹</code>, <code>$</code> (a dollar of the
+United States, unless a letter is glued before it), <code>CA$</code>, <code>A$</code>, <code>NZ$</code>,
+<code>HK$</code>, <code>S$</code>, <code>US$</code>, and 33 codes written out (<code>EUR</code>, <code>CHF</code>, <code>JPY</code>…) when they
+stand as a word.</p>
+<pre><code class="language-leash">main(line: Text = "£1,340.00 (EUR 1,567.80)") {
+  say line.currencies.join(", ")
+}
+
+test "currencies by code" {
+  run main()
+  expect "£1,340.00 (EUR 1,567.80)".currencies == ["GBP", "EUR"]
+  expect "$5 and CA$3".currencies == ["USD", "CAD"]
+  expect "EURO".currencies == []
+}
+</code></pre>
+<hr />
+<h2 id="dates-written-in-a-text"><a class="header" href="#dates-written-in-a-text">Dates written in a text</a></h2>
+<p>Leash has no date type: a date is a text written <code>YYYY-MM-DD</code>, which sorts,
+compares and reads the same everywhere. See <a href="time.html">Time and durations</a>
+for the whole picture.</p>
+<h3 id="to_dateself---text"><a class="header" href="#to_dateself---text"><code>to_date(self) -&gt; Text?</code></a></h3>
+<p>The first date the text writes, however written, as <code>YYYY-MM-DD</code>. It reads
+<code>2027-03-08</code>, <code>20.3.2027</code> (a dot is day first), <code>03/30/2027</code>, <code>8 mars 2027</code>,
+<code>March 28, 2027</code>, <code>28th of March 2027</code>, <code>15 de mayo de 2027</code>, with month
+names in English, French, German, Spanish, Italian and Finnish. A date like
+<code>05/04/2027</code>, which could be April or May, is passed over. <code>none</code> when it
+finds none. The built-in function
+<a href="functions.html#date_intext-text---text"><code>date_in(text)</code></a> is the same.</p>
+<pre><code class="language-leash">main(email: Text = "The goods arrived on 8 mars 2027, as agreed.") {
+  say email.to_date ?? "no date"
+}
+
+test "to_date reads a date however written" {
+  run main()
+  expect "arrived on 8 mars 2027".to_date == "2027-03-08"
+  expect "20.3.2027".to_date == "2027-03-20"
+  expect "03/30/2027".to_date == "2027-03-30"
+  expect "05/04/2027".to_date == none
+  expect "no date".to_date == none
+}
+</code></pre>
+<h3 id="is_dateself---bool"><a class="header" href="#is_dateself---bool"><code>is_date(self) -&gt; Bool</code></a></h3>
+<p>Whether the text is a date written exactly <code>YYYY-MM-DD</code> (spaces around it
+allowed), and a real one: <code>"2027-02-29"</code> is not, <code>"2028-02-29"</code> is.</p>
+<pre><code class="language-leash">main(due: Text = "2028-02-29") {
+  say "{due.is_date}"
+}
+
+test "is_date checks the calendar" {
+  run main()
+  expect "2028-02-29".is_date
+  expect !"2027-02-29".is_date
+  expect !"29/02/2028".is_date
+}
+</code></pre>
+<h3 id="add_daysself-days-int---text"><a class="header" href="#add_daysself-days-int---text"><code>add_days(self, days: Int) -&gt; Text</code></a></h3>
+<p>The date <code>days</code> after this one, <code>YYYY-MM-DD</code>; before it, for a number below
+zero. Months and years are crossed as the calendar does. The text must be a
+date written <code>YYYY-MM-DD</code>: on anything else, it stops the run
+(<code>add_days`: "x" is not a date written YYYY-MM-DD</code>).</p>
+<pre><code class="language-leash">main(invoiced: Text = "2027-03-30") {
+  say "due {invoiced.add_days(15)}"
+}
+
+test "add_days moves a date" {
+  run main()
+  expect "2027-03-30".add_days(15) == "2027-04-14"
+  expect "2027-03-01".add_days(-1) == "2027-02-28"
+  expect "2028-12-31".add_days(1) == "2029-01-01"
+}
+</code></pre>
+<h3 id="days_untilself-other-text---int"><a class="header" href="#days_untilself-other-text---int"><code>days_until(self, other: Text) -&gt; Int</code></a></h3>
+<p>How many days from this date to <code>other</code>; below zero when <code>other</code> comes
+first. Both are written <code>YYYY-MM-DD</code>.</p>
+<pre><code class="language-leash">main(sent: Text = "2027-03-30", paid: Text = "2027-04-05") {
+  say "{sent.days_until(paid)} days"
+}
+
+test "days_until counts days" {
+  run main()
+  expect "2027-03-30".days_until("2027-04-05") == 6
+  expect "2027-04-05".days_until("2027-03-30") == -6
+}
+</code></pre>
+<h3 id="weekdayself---text"><a class="header" href="#weekdayself---text"><code>weekday(self) -&gt; Text</code></a></h3>
+<p>The day of the week of the date, in English: <code>"Monday"</code>.</p>
+<p>On a text that is not a date, <code>"x".weekday</code> stops the run with the reason,
+written with brackets or without: a wrong date does not pass unseen.</p>
+<pre><code class="language-leash">main(day: Text = "2027-04-05") {
+  say day.weekday()
+}
+
+test "weekday" {
+  run main()
+  expect "2027-04-05".weekday() == "Monday"
+  expect "2027-04-10".weekday == "Saturday"
+}
+</code></pre>
+<hr />
+<h2 id="checking-a-shape"><a class="header" href="#checking-a-shape">Checking a shape</a></h2>
+<h3 id="is_emailself---bool"><a class="header" href="#is_emailself---bool"><code>is_email(self) -&gt; Bool</code></a></h3>
+<p>Whether the text has the shape of an email address: one <code>@</code>, something
+before it, a dot after it (not first, not last), and no space. It does not
+ask whether the address exists.</p>
+<pre><code class="language-leash">main(email: Text = "ana@nord.example") {
+  say "{email.is_email}"
+}
+
+test "is_email" {
+  run main()
+  expect "ana@nord.example".is_email
+  expect !"ana@nord".is_email
+  expect !"ana @nord.example".is_email
+}
+</code></pre>
+<h3 id="is_urlself---bool"><a class="header" href="#is_urlself---bool"><code>is_url(self) -&gt; Bool</code></a></h3>
+<p>Whether the text begins with <code>http://</code> or <code>https://</code>, has something after
+it, and has no space.</p>
+<pre><code class="language-leash">main(link: Text = "https://nord.example/about") {
+  say "{link.is_url}"
+}
+
+test "is_url" {
+  run main()
+  expect "https://nord.example/about".is_url
+  expect !"nord.example".is_url
+  expect !"http://x".is_url
+}
+</code></pre>
+<h3 id="hostself---text"><a class="header" href="#hostself---text"><code>host(self) -&gt; Text</code></a></h3>
+<p>The host of a web address: what follows <code>://</code>, up to the first <code>/</code>, <code>?</code> or
+<code>#</code>, without a <code>user@</code> in front or a <code>:port</code> behind. A text with no <code>://</code> is
+read from its start. Asked of a <code>Url</code> or a <code>Text</code>.</p>
+<pre><code class="language-leash">main(site: Url = "https://ana@nord.example:8080/about?x=1") {
+  say site.host
+}
+
+test "host" {
+  run main()
+  expect "https://ana@nord.example:8080/about?x=1".host == "nord.example"
+  expect "nord.example/x".host == "nord.example"
+}
+</code></pre>
+<hr />
+<h2 id="language"><a class="header" href="#language">Language</a></h2>
+<h3 id="languageself---text"><a class="header" href="#languageself---text"><code>language(self) -&gt; Text</code></a></h3>
+<p>The language the text is written in, as a code: <code>"en"</code>, <code>"fr"</code>, <code>"de"</code>…,
+or <code>"und"</code> when it is too short or too mixed to tell. It is worked out from
+the text's script and its common little words, the same way on every
+machine, with no model.</p>
+<pre><code class="language-leash">main(reply: Text = "Ceci est une phrase en français, avec des mots.") {
+  say reply.language
+}
+
+test "language" {
+  run main()
+  expect "Ceci est une phrase en français, avec des mots.".language == "fr"
+  expect "The cat sat on the mat and looked at the dog.".language == "en"
+  expect "hi".language == "und"
+}
+</code></pre>
+<h3 id="in_languageself-code-text---bool"><a class="header" href="#in_languageself-code-text---bool"><code>in_language(self, code: Text) -&gt; Bool</code></a></h3>
+<p>Whether the text is not written in another language than <code>code</code>: true when
+<a href="#languageself---text"><code>language</code></a> is <code>code</code>, and true when it is <code>"und"</code>. A
+two-word reply passes; a reply in German to a French customer does not. This
+is the check to use in an <code>ensure</code>.</p>
+<pre><code class="language-leash">main(reply: Text = "Merci, votre remboursement est en route.") {
+  say "{reply.in_language("fr")}"
+}
+
+test "in_language lets short texts pass" {
+  run main()
+  expect "Ceci est une phrase en français, avec des mots.".in_language("fr")
+  expect !"The cat sat on the mat and looked at the dog.".in_language("fr")
+  expect "ok".in_language("fr")
+}
+</code></pre>
+<hr />
+<h2 id="ibans"><a class="header" href="#ibans">IBANs</a></h2>
+<h3 id="is_ibanself---bool"><a class="header" href="#is_ibanself---bool"><code>is_iban(self) -&gt; Bool</code></a></h3>
+<p>Whether the text is an IBAN, spaces and dashes aside, capitals or not: its
+country is one that has IBANs, its length is that country's, and its check
+digits hold (mod 97).</p>
+<pre><code class="language-leash">main(account: Text = "GB82 WEST 1234 5698 7654 32") {
+  say "{account.is_iban}"
+}
+
+test "is_iban checks the digits" {
+  run main()
+  expect "GB82 WEST 1234 5698 7654 32".is_iban
+  expect !"GB82 WEST 1234 5698 7654 33".is_iban
+}
+</code></pre>
+<h3 id="to_ibanself---text"><a class="header" href="#to_ibanself---text"><code>to_iban(self) -&gt; Text?</code></a></h3>
+<p>The first IBAN the text writes, checked, in capitals and without spaces;
+<code>none</code> if it writes none that holds.</p>
+<pre><code class="language-leash">main(email: Text = "Please pay to IBAN: gb82 west 1234 5698 7654 32, thanks") {
+  say email.to_iban ?? "no IBAN"
+}
+
+test "to_iban finds one in a text" {
+  run main()
+  expect "IBAN: gb82 west 1234 5698 7654 32 thanks".to_iban == "GB82WEST12345698765432"
+  expect "no account here".to_iban == none
+}
+</code></pre>
+<h3 id="iban_countryself---text"><a class="header" href="#iban_countryself---text"><code>iban_country(self) -&gt; Text?</code></a></h3>
+<p>The country of an IBAN, its first two letters in capitals; <code>none</code> when the
+text is not an IBAN.</p>
+<pre><code class="language-leash">main(account: Text = "GB82WEST12345698765432") {
+  say account.iban_country ?? "?"
+}
+
+test "iban_country" {
+  run main()
+  expect "GB82WEST12345698765432".iban_country == "GB"
+  expect "nope".iban_country == none
+}
+</code></pre>
+<h3 id="iban_printedself---text"><a class="header" href="#iban_printedself---text"><code>iban_printed(self) -&gt; Text?</code></a></h3>
+<p>An IBAN as it is printed, in groups of four; <code>none</code> when the text is not an
+IBAN.</p>
+<pre><code class="language-leash">main(account: Text = "gb82west12345698765432") {
+  say account.iban_printed ?? "?"
+}
+
+test "iban_printed" {
+  run main()
+  expect "gb82west12345698765432".iban_printed == "GB82 WEST 1234 5698 7654 32"
+}
+</code></pre>
+<hr />
+<h2 id="large-texts"><a class="header" href="#large-texts">Large texts</a></h2>
+<p>A long text to read is read in pieces; a long text to write is held by its
+parts. These methods are how a workflow does both. The
+<a href="../appendix-01-reference.html#large-texts">Reference</a> shows them in a whole
+workflow with tasks.</p>
+<h3 id="paragraphsself---listtext"><a class="header" href="#paragraphsself---listtext"><code>paragraphs(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The parts of the text that blank lines set apart, each without the spaces
+around it. Several blank lines in a row count as one.</p>
+<pre><code class="language-leash">main(doc: Text = "First part.\n\n\nSecond part,\nstill second.") {
+  say "{doc.paragraphs.len} paragraphs"
+}
+
+test "paragraphs" {
+  run main()
+  expect "a\n\n\nb\nc".paragraphs == ["a", "b\nc"]
+  expect "".paragraphs == []
+}
+</code></pre>
+<h3 id="headingsself---listtext"><a class="header" href="#headingsself---listtext"><code>headings(self) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The titles of the text's Markdown headings, in order: a line of one to six
+<code>#</code>, a space, then the title. <code>"## Risks ##"</code> is <code>"Risks"</code>. A <code>#</code> with no
+space after it (<code>#tag</code>) is not a heading.</p>
+<pre><code class="language-leash">main(report: Text = "# Summary\nAll good.\n## Risks\nNone.\n#tag") {
+  say report.headings.join(", ")
+}
+
+test "headings" {
+  run main()
+  expect "# Summary\nAll good.\n## Risks\nNone.\n#tag".headings == ["Summary", "Risks"]
+}
+</code></pre>
+<h3 id="sectionself-title-text---text"><a class="header" href="#sectionself-title-text---text"><code>section(self, title: Text) -&gt; Text</code></a></h3>
+<p>What stands under the heading of that title, up to the next heading of the
+same rank or above, trimmed. The title is matched capitals aside, whatever
+the heading's rank. <code>""</code> when the text has no such heading.</p>
+<pre><code class="language-leash">main(report: Text = "# Summary\nAll good.\n## Risks\nNone known.\n# Next\nShip it.") {
+  say report.section("risks")
+}
+
+test "section reads under a heading" {
+  run main()
+  expect "# Summary\nAll good.\n## Risks\nNone known.\n# Next\nShip it.".section("risks") == "None known."
+  expect "# A\ntext\n## B\nmore\n# C".section("A") == "text\n## B\nmore"
+  expect "no headings".section("A") == ""
+}
+</code></pre>
+<h3 id="piecesself-n-int---listtext"><a class="header" href="#piecesself-n-int---listtext"><code>pieces(self, n: Int) -&gt; List&lt;Text&gt;</code></a></h3>
+<p>The text cut into pieces of at most <code>n</code> words. Paragraphs are kept whole and
+put together while they fit; one too long alone is cut between its lines, and
+a line too long alone between its words. <code>n</code> below 1 stops the run.</p>
+<pre><code class="language-leash">main(doc: Text = "a b c\n\nd e\n\nf") {
+  say "{doc.pieces(3).len} pieces"
+}
+
+test "pieces keeps paragraphs whole where it can" {
+  run main()
+  expect "a b c\n\nd e\n\nf".pieces(3) == ["a b c", "d e\n\nf"]
+  expect "a b c d e".pieces(2) == ["a b", "c d", "e"]
+}
+</code></pre>
+<hr />
+<h2 id="methods-every-value-has"><a class="header" href="#methods-every-value-has">Methods every value has</a></h2>
+<p>A text also has the methods every value has: <a href="#existsself---bool"><code>exists</code></a>,
+<code>or</code>, <code>to_text</code>, <code>to_json</code> and <code>vouch</code>. They are described once, in
+<a href="index.html#methods-on-every-value">the standard library's index</a>.</p>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="functions.html">Built-in functions</a> for <code>scaled</code>, <code>date_in</code>, <code>labelled</code> and
+the others written as functions.</li>
+<li><a href="optional.html">Optional values</a> for what to do with a <code>Text?</code>.</li>
+<li><a href="../appendix-01-reference.html#text-and-interpolation">Reference: Text and interpolation</a>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../std/index.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../std/numbers.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../std/index.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../std/numbers.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

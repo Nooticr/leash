@@ -1,0 +1,645 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Generics, traits and methods - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch07-04-traits.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="generics-traits-and-methods"><a class="header" href="#generics-traits-and-methods">Generics, traits and methods</a></h1>
+<p>The types so far hold values. This section gives them behaviour, and lets
+one piece of code serve several types. It covers four things Leash takes
+from Rust, each for a reason that shows up as soon as a program grows:</p>
+<ul>
+<li><strong>methods</strong> (<code>impl</code>): functions that belong to a type, called with a dot,
+so that what a ticket can say about itself is written next to the ticket;</li>
+<li><strong>traits</strong> (<code>trait</code>): what several types can do, so that one function can
+list tickets and verdicts alike;</li>
+<li><strong>generics</strong> (<code>Page&lt;T&gt;</code>, <code>fn first&lt;T&gt;</code>): types and functions that take a
+type, so that a page of tickets and a page of orders are one declaration;</li>
+<li><strong>rules</strong> (<code>rule</code>): a condition with a name, written once and asked in
+every <code>ensure</code>, <code>if</code>, gate or tool <code>require</code> that needs it.</li>
+</ul>
+<p>All four are settled by the compiler. When a run is played there are only
+plain values and plain functions: nothing is looked up while it runs, and a
+run played again from its journal calls exactly the same code.</p>
+<h2 id="methods-impl"><a class="header" href="#methods-impl">Methods: <code>impl</code></a></h2>
+<p>The desk's tickets have things to say about themselves: a label for a list,
+whether they waited too long. Listing 7-32 writes them as methods:</p>
+<p><em>Listing 7-32: methods of a record, and of <code>Text</code> (main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "billing" | "bug" | "question"
+type Ticket { id: Text, kind: Kind, waited: Int }
+
+impl Ticket {
+  fn label(self) -&gt; Text = "{self.id} ({self.kind})"
+  fn late(self, after: Int = 24) -&gt; Bool = self.waited &gt; after
+  fn sooner(self, other: Self) -&gt; Bool = self.waited &gt; other.waited
+}
+
+impl Text {
+  fn shout(self) -&gt; Text = "{self.upper}!"
+}
+
+main {
+  let a = Ticket { id: "T-1", kind: "billing", waited: 30 }
+  let b = Ticket { id: "T-2", kind: "bug", waited: 5 }
+  let tickets = [a, b]
+  let late = tickets.filter(t =&gt; t.late()).map(t =&gt; t.label())
+  say "{late.join(", ")} {b.late(4)} {a.sooner(b)} {"late".shout()}"
+}
+</code></pre>
+<pre><code class="language-text">T-1 (billing) true true LATE!
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">impl &lt;Type&gt; {
+  fn &lt;name&gt;(self, &lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; = &lt;value&gt;
+  fn &lt;name&gt;(self, ...) -&gt; &lt;type&gt; {
+    let &lt;name&gt; = &lt;value&gt;
+    &lt;value&gt;
+  }
+}
+</code></pre>
+<ul>
+<li><code>impl Ticket</code> opens the methods of <code>Ticket</code>. A type may have several
+<code>impl</code> blocks; their methods add up.</li>
+<li>A method is an <code>fn</code> whose first input is <code>self</code>: the value it is called
+on. Everything else about it is an <code>fn</code> (<a href="ch03-03-functions.html">Functions</a>):
+it is pure, it is typed at both ends, it may call itself, and its body is
+one value (<code>= ...</code>) or a block of <code>let</code>s ending in a value.</li>
+<li><code>Self</code>, with a capital, is the type of the <code>impl</code>. <code>sooner</code> takes another
+ticket.</li>
+<li>A method is called with a dot: <code>a.label()</code>. Its other values are given in
+order, after the dot, and one with a default may be left out:
+<code>t.late()</code> is <code>t.late(24)</code>. Unlike an <code>fn</code>, a method is not given values by
+name; <code>b.late(after: 4)</code> is refused with the form to use.</li>
+<li><code>impl</code> is for a type or an enum of the program, or for <code>Text</code>, <code>Int</code>,
+<code>Bool</code> and <code>Url</code>. <code>impl Text</code> gives every text a <code>shout</code>.</li>
+</ul>
+<p>A method may share its name with a field: <code>t.name</code> reads the field and
+<code>t.name()</code> calls the method. It may not take the name of one of the
+language's own methods (<code>map</code>, <code>filter</code>, <code>len</code>...), which every value of a
+list or a text already answers to:</p>
+<p><em>Listing 7-33: a method named like the language's own</em></p>
+<pre><code class="language-leash fails">type Ticket { id: Text, waited: Int }
+
+impl Ticket {
+  fn filter(self) -&gt; Bool = self.waited &gt; 24
+}
+
+main { say "x" }
+</code></pre>
+<pre><code class="language-text">main.leash:3:1: `.filter(...)` is the language's own: give the method another name
+       3 | impl Ticket {
+         | ^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>A method that leaves out <code>self</code> is refused too, with the form it needs:
+<code>a method is given the value it is called on, first and by the name self: fn label(self, ...)</code>.</p>
+<h2 id="traits-what-several-types-can-do"><a class="header" href="#traits-what-several-types-can-do">Traits: what several types can do</a></h2>
+<p>The desk lists tickets in its report, and verdicts, and counts. Each of
+those can be said in one line, each in its own way, and each list is then
+written the same way: a dash and the line. A <strong>trait</strong> names that
+capability once:</p>
+<p><em>Listing 7-34: a trait, three types that answer to it, and a function that
+asks for it (main.leash)</em></p>
+<pre><code class="language-leash">type Ticket { id: Text, subject: Text, waited: Int }
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+trait Summary {
+  fn line(self) -&gt; Text
+  fn bullet(self) -&gt; Text = "- {self.line()}"
+}
+
+impl Summary for Ticket {
+  fn line(self) -&gt; Text = "{self.id}: {self.subject}, {self.waited}h"
+}
+
+impl Summary for Verdict {
+  fn line(self) -&gt; Text = match self {
+    Answer(_) =&gt; "answered"
+    Refund(amount, _) =&gt; "refund of {amount} EUR"
+    Escalate(to, _) =&gt; "sent to {to}"
+  }
+}
+
+impl Summary for Int {
+  fn line(self) -&gt; Text = "{self} waiting"
+}
+
+fn listed&lt;T: Summary&gt;(items: List&lt;T&gt;) -&gt; Text = items.map(i =&gt; i.bullet()).join("\n")
+
+main {
+  let tickets = [Ticket { id: "T-1", subject: "Charged twice", waited: 30 },
+                 Ticket { id: "T-2", subject: "Crash on start", waited: 5 }]
+  let verdicts = [Refund(20, "A-17"), Escalate("engineering", "crash")]
+  say listed(tickets)
+  say listed(verdicts)
+  say listed([tickets.len])
+}
+</code></pre>
+<pre><code class="language-text">- T-1: Charged twice, 30h
+- T-2: Crash on start, 5h
+- refund of 20 EUR
+- sent to engineering
+- 2 waiting
+</code></pre>
+<p>The forms:</p>
+<pre><code class="language-leash fragment">trait &lt;Name&gt; {
+  fn &lt;name&gt;(self, ...) -&gt; &lt;type&gt;
+  fn &lt;name&gt;(self, ...) -&gt; &lt;type&gt; = &lt;value&gt;
+}
+
+impl &lt;Trait&gt; for &lt;Type&gt; {
+  fn &lt;name&gt;(self, ...) -&gt; &lt;type&gt; = &lt;value&gt;
+}
+
+fn &lt;name&gt;&lt;T: &lt;Trait&gt; + &lt;Trait&gt;&gt;(&lt;input&gt;: T, ...) -&gt; &lt;type&gt; = &lt;value&gt;
+</code></pre>
+<ul>
+<li><strong><code>trait Summary</code></strong> names methods. A method with no body (<code>line</code>) is one
+each type writes. A method with a body (<code>bullet</code>) is written once, here,
+and every type that answers to the trait has it.</li>
+<li><strong><code>impl Summary for Ticket</code></strong> says that <code>Ticket</code> answers to <code>Summary</code>, and
+writes each method the trait leaves open, with the same inputs and result.
+It may also write its own <code>bullet</code>, which then replaces the trait's. A
+type answers to a trait once.</li>
+<li><strong><code>&lt;T: Summary&gt;</code></strong> after an <code>fn</code>'s name says that the <code>fn</code> takes a type,
+called <code>T</code> inside it, and that <code>T</code> must answer to <code>Summary</code>. Inside, a <code>T</code>
+may be asked <code>line()</code> and <code>bullet()</code>, and nothing else. <code>+</code> asks for
+several traits: <code>&lt;T: Summary + Rank&gt;</code>.</li>
+</ul>
+<p>The compiler holds each of these where it is written. A call of <code>listed</code>
+with a type that does not answer is refused at the call:</p>
+<p><em>Listing 7-35: a type that does not answer to the trait</em></p>
+<pre><code class="language-leash fails">trait Summary {
+  fn line(self) -&gt; Text
+  fn bullet(self) -&gt; Text = "- {self.line()}"
+}
+
+impl Summary for Int {
+  fn line(self) -&gt; Text = "{self} waiting"
+}
+
+fn listed&lt;T: Summary&gt;(items: List&lt;T&gt;) -&gt; Text = items.map(i =&gt; i.bullet()).join("\n")
+
+main {
+  say listed([true, false])
+}
+</code></pre>
+<pre><code class="language-text">main.leash:13:7: `listed` needs a Summary, and a Bool is not one: there is no `impl Summary for Bool`
+      13 |   say listed([true, false])
+         |       ^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>An <code>impl</code> that leaves out a method the trait only names is refused, naming
+it (<code>impl Summary for Ticket leaves out line</code>). And a trait is not a type: a
+list holds values of one type, so <code>List&lt;Summary&gt;</code> is refused, with the
+<code>&lt;T: Summary&gt;</code> form to use instead. A value that may be one of several
+types is an <a href="ch07-02-enums.html">enum</a>.</p>
+<p>For each type <code>listed</code> is used with, the compiler writes <code>listed</code> out with
+that type's <code>line</code> in place. That is why a <code>T</code> may only be asked what its
+traits say, and why nothing is left to look up when the run is played.</p>
+<h2 id="generics-types-that-take-types"><a class="header" href="#generics-types-that-take-types">Generics: types that take types</a></h2>
+<p>A report shows the first few tickets and says how many more there are. The
+same page could hold orders, or texts. Rather than a <code>TicketPage</code>, an
+<code>OrderPage</code> and a <code>TextPage</code>, one declaration takes the type of its items:</p>
+<p><em>Listing 7-36: a generic record, a generic enum and a generic function
+(main.leash)</em></p>
+<pre><code class="language-leash">type Page&lt;T&gt; { items: List&lt;T&gt;, more: Int }
+
+enum Checked&lt;T&gt; {
+  Fine(value: T)
+  Off(why: Text)
+}
+
+type Ticket { id: Text, waited: Int }
+
+fn first_page&lt;T&gt;(all: List&lt;T&gt;, n: Int) -&gt; Page&lt;T&gt; = Page { items: all.take(n), more: max(all.len - n, 0) }
+
+fn checked(p: Page&lt;Ticket&gt;) -&gt; Checked&lt;Page&lt;Ticket&gt;&gt; =
+  if p.items.is_empty { Off("nothing to show") } else { Fine(p) }
+
+main {
+  let tickets = [Ticket { id: "T-1", waited: 30 }, Ticket { id: "T-2", waited: 5 }, Ticket { id: "T-3", waited: 1 }]
+  let page = first_page(tickets, 2)
+  let ids = first_page(["a", "b", "c"], 1)
+  let said = match checked(page) {
+    Fine(p) =&gt; "{p.items.len} shown, {p.more} more"
+    Off(why) =&gt; why
+  }
+  say "{said}; {ids.items.join(",")} and {ids.more} more"
+}
+</code></pre>
+<pre><code class="language-text">2 shown, 1 more; a and 2 more
+</code></pre>
+<ul>
+<li><code>type Page&lt;T&gt;</code> declares a record that takes one type, named <code>T</code> between
+<code>&lt;</code> and <code>&gt;</code>. Inside, <code>T</code> is used wherever a type goes: <code>List&lt;T&gt;</code>.</li>
+<li><code>Page&lt;T&gt;</code> alone is not a type yet. <code>Page&lt;Ticket&gt;</code> is one: a <code>Page</code> with
+<code>Ticket</code> wherever <code>T</code> was written. It is checked, shown to a model and
+described to the outside like a type written out by hand.</li>
+<li><code>enum Checked&lt;T&gt;</code> does the same for an enum. <code>Checked&lt;Page&lt;Ticket&gt;&gt;</code> is a
+verdict on a page of tickets.</li>
+<li><code>fn first_page&lt;T&gt;</code> takes any list and gives a page of the same type. Which
+type <code>T</code> is in a call is worked out from the values: <code>first_page(tickets, 2)</code> is a <code>Page&lt;Ticket&gt;</code>, <code>first_page(["a", "b", "c"], 1)</code> a <code>Page&lt;Text&gt;</code>.</li>
+</ul>
+<p>Where you write a type (an input, a field, an <code>fn</code>'s result, a <code>let x: ...</code>)
+you write it whole. <code>Page</code> without its type is refused:</p>
+<p><em>Listing 7-37: a type that takes a type, written without it</em></p>
+<pre><code class="language-leash fails">type Page&lt;T&gt; { items: List&lt;T&gt;, more: Int }
+
+fn count(p: Page) -&gt; Int = p.more
+
+main { say "x" }
+</code></pre>
+<pre><code class="language-text">main.leash:3:13: `Page` takes 1 type(s): write which, `Page&lt;Text&gt;`
+       3 | fn count(p: Page) -&gt; Int = p.more
+         |             ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>Inside a generic <code>fn</code>, nothing is known of a <code>T</code>: it could be any type, so
+<code>x.name</code> or <code>x + 1</code> is refused (<code>T could be any type: `.name` is not read of it</code>). It may be held, passed on, put in a list or given back. To ask more
+of it, ask for a trait: <code>&lt;T: Summary&gt;</code>. And <code>T</code> is one type in one call: a
+<code>fn same&lt;T&gt;(a: T, b: T)</code> given a number and a text is refused.</p>
+<p>Methods of a generic type are written for every one of its types at once:</p>
+<pre><code class="language-leash fragment">impl&lt;T&gt; Page&lt;T&gt; {
+  fn head(self) -&gt; T? = self.items.first
+  fn full(self) -&gt; Bool = self.more == 0
+}
+</code></pre>
+<p><code>impl&lt;T&gt; Page&lt;T&gt;</code> is for every page; <code>impl Page&lt;Ticket&gt;</code> alone is refused. A
+trait may be answered by a generic type the same way:
+<code>impl&lt;T&gt; Summary for Page&lt;T&gt; { ... }</code>.</p>
+<h3 id="generics-and-models-the-outline-example"><a class="header" href="#generics-and-models-the-outline-example">Generics and models: the outline example</a></h3>
+<p><a href="https://github.com/nooticr/leash/blob/main/examples/outline/main.leash"><code>examples/outline</code></a>
+puts all of this together around a value a model writes. Its agent hands in
+the outline of a report:</p>
+<pre><code class="language-leash fragment">type Section { title: Text, parts: List&lt;Section&gt; }
+</code></pre>
+<p>A section holds sections, to any depth (<a href="ch07-01-records.html">Records</a>
+showed a type that holds itself). The program then measures what the model
+wrote with methods that call themselves, lists sections and sources with a
+trait, takes the first parts with <code>first_page&lt;T&gt;</code>, and judges the outline
+with a <code>Checked&lt;Section&gt;</code>:</p>
+<pre><code class="language-leash fragment">impl Section {
+  fn size(self) -&gt; Int = 1 + self.parts.map(p =&gt; p.size()).sum
+  fn depth(self) -&gt; Int = 1 + highest(self.parts.map(p =&gt; p.depth()))
+}
+
+task draft -&gt; outline: Section {
+  goal: "Write the outline of a short report on {topic}: ..."
+  ensure outline.parts.len &gt;= 2 else "it has at least two parts"
+  ensure outline.depth() &lt;= 3 else "it is at most three levels deep"
+}
+</code></pre>
+<p>An <code>ensure</code> may call a method: <code>outline.depth() &lt;= 3</code> is computed by the
+engine on whatever the model handed in, at every depth. Its tests hand in
+outlines too thin, too deep, and with a part missing its title; each is
+refused and the task tried again. Run on a copy of the example:</p>
+<pre><code class="language-bash">leash test outline
+</code></pre>
+<pre><code class="language-text">ok    an outline is measured however deep it goes  (10 events)
+ok    an outline that is too deep or too thin is handed back  (20 events)
+ok    a part with no title is not a section  (14 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/draft
+      nothing computed reads what `outline.title`, `outline.parts[].title`, `outline.parts[].parts[].title` says: an answer beside the point passes there, and so do a thousand words
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<h2 id="rules-a-condition-with-a-name"><a class="header" href="#rules-a-condition-with-a-name">Rules: a condition with a name</a></h2>
+<p>The desk holds every reply to the same few conditions: short, no shouting,
+and a word of thanks. Written out in each <code>ensure</code> they drift apart. A
+<strong>rule</strong> gives a condition a name:</p>
+<p><em>Listing 7-38: rules, asked in an <code>ensure</code> (main.leash)</em></p>
+<pre><code class="language-leash">agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+rule brief(t: Text, most: Int) = t.words &lt;= most &amp;&amp; !t.contains("!!")
+rule polite(t: Text) = t.lower.contains("thank") &amp;&amp; brief(t, 60)
+
+main(question: Text) -&gt; Text {
+  agent: desk
+  reply: Text = task answer {
+    goal: "Answer this customer: {question}"
+    ensure polite(reply)   else "a short reply that thanks the customer"
+  }
+  return reply
+}
+
+test "a reply" {
+  run main(question: "When do you open?")
+  task answer returns "We open at nine!! Thanks." then returns "Thank you for asking: we open at nine."
+  expect done
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">rule &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) = &lt;condition&gt;
+</code></pre>
+<ul>
+<li><code>rule</code> is declared at the top level of a file, like an <code>fn</code>.</li>
+<li>Its inputs are typed, and its body is one condition: a <code>Bool</code>.</li>
+<li>It reads its inputs and nothing else, calls no model and no tool, and may
+ask other rules (<code>polite</code> asks <code>brief</code>).</li>
+</ul>
+<p>A rule is asked wherever a condition goes: an <code>ensure</code>, an <code>if</code>, a <code>repeat ... until</code>, a <code>gate</code>, a tool's <code>require</code>, another rule. Where an <code>fn</code> could
+return a <code>Bool</code> as well, a rule says more: an agent held to a rule is <em>told</em>
+what the rule says. <code>leash explain</code> shows it:</p>
+<pre><code class="language-bash">leash explain . --test "a reply"
+</code></pre>
+<pre><code class="language-text">test "a reply"
+
+main/answer  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "question": "When do you open?"
+    | }
+    | 
+    | `reply` is accepted only if every one of these holds:
+    | - a short reply that thanks the customer
+    |   where polite(t) means: t.lower.contains("thank") &amp;&amp; brief(t, 60)
+    | 
+    | Your task: Answer this customer: When do you open?
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  the test has the agent answer
+    | submit({"reply":"We open at nine!! Thanks."})
+
+main/answer  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: polite(reply) (polite(t) means: t.lower.contains("thank") &amp;&amp; brief(t, 60)): a short reply that thanks the customer
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"reply":"Thank you for asking: we open at nine."})
+</code></pre>
+<p>The first reply shouts (<code>!!</code>), so <code>brief</code> fails inside <code>polite</code>, and the
+model is told the rule's meaning along with the refusal.</p>
+<p>The compiler holds a rule to being a condition, and its calls to its inputs:</p>
+<p><em>Listing 7-39: a rule that is not a condition</em></p>
+<pre><code class="language-leash fails">rule brief(t: Text) = t.words + 3
+
+main(x: Text = "a") { if brief(x) { say "ok" } }
+</code></pre>
+<pre><code class="language-text">main.leash:1:6: the rule `brief` is an Int: it must be true or false
+       1 | rule brief(t: Text) = t.words + 3
+         |      ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>A rule asked with the wrong number of values is refused (<code>rule brief takes 2 value(s), got 1</code>), and so is a rule that reads a name it was not given.
+<a href="ch08-01-declaring.html">Declaring tools</a> uses rules in a tool's <code>require</code>,
+and <a href="ch09-02-approvals.html">Approvals and gates</a> in a gate.</p>
+<p>The word <code>rule</code> has a second use, inside a <code>policy</code>: <code>rule refunds for shop.refund { ... }</code> says how far an agent may act alone on a tool. That is
+a different construct, described in <a href="ch09-03-autonomy.html">Autonomy rules</a>.</p>
+<p>The Reference lists the exact rules of <a href="appendix-01-reference.html#impl">impl</a>,
+<a href="appendix-01-reference.html#trait">trait</a>,
+<a href="appendix-01-reference.html#generics">Generics</a> and
+<a href="appendix-01-reference.html#rule">rule</a>.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>Custom types are how a Leash program says what its values are, so that the
+compiler can check every line before a run and the engine can hold every
+model to the same shape while it runs. Records group named fields, some
+optional and each with a description a model reads. Choice types and enums
+say that a value is one of a few words or shapes, and their JSON form is what
+a model hands in. <code>match</code> takes those values apart, case by case, and the
+compiler names any case it leaves out. Methods, traits, generics and rules
+let that code be written once, settled entirely before the run.</p>
+<p>The values a program acts on often come from outside: from tools, which
+can also act on the world. The next chapter, <a href="ch08-00-tools.html">Tools</a>,
+declares them and keeps what comes back from them in its place.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch07-03-match.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch08-00-tools.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch07-03-match.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch08-00-tools.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

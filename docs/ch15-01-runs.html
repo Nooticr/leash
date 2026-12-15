@@ -1,0 +1,630 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Runs and journals - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch15-01-runs.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="runs-and-journals"><a class="header" href="#runs-and-journals">Runs and journals</a></h1>
+<p>A <strong>run</strong> is one playing of a workflow, from its inputs to its end. Its
+<strong>journal</strong> is the file that records it: one JSON line for each change of
+state, appended as it happens. This section plays a run from the command
+line and follows its journal through everything a run can go through:
+waiting for a person, being answered, being resumed after the process died,
+being stopped, and being audited afterwards.</p>
+<h2 id="a-run-that-waits"><a class="header" href="#a-run-that-waits">A run that waits</a></h2>
+<p>The program is a refund that the owner must approve. It has no model in it,
+so every output below can be reproduced on any machine.</p>
+<p><em>Listing 15-1: a refund the owner approves (refund/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+workflow main(order: Text, cents: Int) -&gt; Text {
+  access { run: [support, owner]  decide: [owner] }
+  on cancel { notify owner "The refund of {order} was stopped" }
+
+  say "{cents} cents asked back for {order}"
+  ask owner -&gt; ok: Approval { label: "Refund this order?"  show: order }
+  say "approved: the refund of {order} goes out"
+  return "refunded {cents} cents on {order}"
+}
+</code></pre>
+<p>Before running it, look at its plan. <code>leash plan</code> prints every step with its
+<strong>address</strong>, the place of the step in the program, which the journal, the
+questions and the commands all use:</p>
+<pre><code class="language-bash">leash plan .
+</code></pre>
+<pre><code class="language-text">plan 70511fe4adf2
+1               main                       workflow  
+1.1               say                      say       
+1.2               ok                       ask       owner decides
+1.3               say                      say       
+</code></pre>
+<p>The first line is the program's <strong>fingerprint</strong>, the start of a hash of its
+words (blind to comments and layout). A run carries it, and it names the
+version of the program the run is on (<a href="ch15-03-versions.html">Versions and
+migration</a>).</p>
+<p>Now play it, keeping the run in a journal:</p>
+<pre><code class="language-bash">leash run . order=A-17 cents=4500 --as support --journal run.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by support  plan 70511fe4adf2…
+#2    1             main             workflow.started    
+#3    1.1           say              said                4500 cents asked back for A-17
+#4    1.2           ok               ask.waiting         owner: Refund this order?  [approve | reject]
+-- waiting for a human
+   1.2  owner: Refund this order?  [approve | reject]
+</code></pre>
+<ul>
+<li><code>order=A-17 cents=4500</code> are the inputs, by name; <code>--input '{...}'</code> gives
+them as JSON, and <code>name=@file.txt</code> gives a file's text.</li>
+<li><code>--as support</code> is the role the run is begun as, held to the workflow's
+<code>access { run: ... }</code>.</li>
+<li><code>--journal run.jsonl</code> is where the run is kept. Without it, <code>leash run</code>
+keeps the run under <code>.leash/runs/</code>, named for the workflow and the second
+it began (<code>main-20261214-101500.jsonl</code>, with <code>-2</code>, <code>-3</code> after it for runs
+begun in the same second), and says where.</li>
+</ul>
+<p>Each line printed is one event of the journal: its number, the step's
+address and name, the kind of event, and what it says. The run reached the
+question at <code>1.2</code> and stopped there. The process exited with status 2, which
+means "waiting for a human". Nothing is held in memory: the run is now the
+file, and any process can pick it up.</p>
+<p>In a terminal, <code>leash run</code> draws the run as a live tree of its plan instead,
+and a question can be answered right there with one key; <code>--view lines</code>
+prints one line an event as above, which is also what a pipe or a log gets.
+<code>--background yes</code> starts the run and returns at once; <code>--quiet yes</code> prints
+only what the program says.</p>
+<h2 id="what-the-journal-holds"><a class="header" href="#what-the-journal-holds">What the journal holds</a></h2>
+<p>One line of <code>run.jsonl</code>, the third, pretty-printed:</p>
+<pre><code class="language-json">{
+    "ts": 1797277699867,
+    "plan": "70511fe4adf209b43a9c39a89bb1aa2b9355808c484828d4069260308a057d1f",
+    "addr": "1.1",
+    "path": "main/say",
+    "kind": "said",
+    "k": "1.1|said|0|0",
+    "data": {
+        "text": "4500 cents asked back for A-17",
+        "def": 3765281806
+    },
+    "prev": "ab9ebc87561f57cd417c4b9994daea21abfb3a484c989543cb7b1632cfa2ea47",
+    "h": "974a281a80a4ddafcdbcfaa1ad117a00484d5889f2e7fda93a9e3e612b9aa4de"
+}
+</code></pre>
+<p><code>ts</code> is when it happened, <code>plan</code> the version, <code>addr</code> and <code>path</code> the step,
+<code>kind</code> what happened, <code>k</code> a key that makes the line unique in the run, and
+<code>data</code> the rest. <code>prev</code> and <code>h</code> are the chain of hashes described
+<a href="#a-journal-that-shows-when-it-was-edited">below</a>. The first line,
+<code>run.started</code>, holds the workflow, the inputs, the role, the run's id and its
+tenant; a task's lines hold each model turn whole, with its tokens and cost.</p>
+<p>Beside the journal, the engine keeps two more things:</p>
+<ul>
+<li><strong><code>.versions/&lt;plan&gt;/</code></strong>: a copy of the program the run began on, so that
+it can finish on it whatever happens to the program
+(<a href="ch15-03-versions.html">Versions and migration</a>).</li>
+<li><strong><code>run.jsonl.playing</code></strong>: while a process plays the run, a mark with its
+process number and machine. A second process that tries to play the same
+run is refused and told who holds it; a mark whose process is gone is
+taken over.</li>
+</ul>
+<h2 id="where-a-run-stands-leash-status"><a class="header" href="#where-a-run-stands-leash-status">Where a run stands: <code>leash status</code></a></h2>
+<pre><code class="language-bash">leash status run.jsonl .
+</code></pre>
+<pre><code class="language-text">plan 70511fe4adf2   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.2              ⏸ ok  waiting
+   1.2  owner: Refund this order?  [approve | reject]
+</code></pre>
+<p><code>leash status &lt;journal&gt; [program]</code> reads the journal and says how the run
+stands, which version it is on, what it cost (model turns, tokens, tool
+calls, refused attempts, busy time and, where agents have a <code>price</code>, the
+money), each step, and the questions open. In a terminal it draws the same
+tree as <code>leash run</code>; <code>--watch yes</code> keeps it up to date until the run ends,
+which is how you follow a run that another process plays.</p>
+<h2 id="answering-leash-answer"><a class="header" href="#answering-leash-answer">Answering: <code>leash answer</code></a></h2>
+<pre><code class="language-bash">leash answer run.jsonl 1.2 approve --as support
+</code></pre>
+<pre><code class="language-text">role `support` may not decide this: it is for owner
+</code></pre>
+<p>The question was put to <code>owner</code>, and the workflow's <code>access { decide: [owner] }</code> says so too. Answer as the owner:</p>
+<pre><code class="language-bash">leash answer run.jsonl 1.2 approve --as owner
+</code></pre>
+<pre><code class="language-text">recorded: owner answered `approve` to 1.2. Run again with the same journal to continue.
+</code></pre>
+<p>The form is <code>leash answer &lt;journal&gt; &lt;ask-id&gt; &lt;answer&gt; --as &lt;role&gt;</code>. The
+answer is one of <code>approve</code>, <code>reject</code>, <code>retry</code>, <code>provide</code> and <code>abort</code>, as the
+question allows; <code>provide</code> takes the value with <code>--value JSON</code>. <code>--who NAME</code> names the person, for a policy that keeps who asked apart from who
+approved (<a href="ch09-02-approvals.html">Approvals and gates</a>). <code>--always</code> with
+<code>approve</code> also says "from now on, calls like this go alone", within what
+the program's rule allows (<a href="ch09-03-autonomy.html">Autonomy rules</a>).</p>
+<p>Answering writes one line, <code>ask.answered</code>, to the journal, and plays
+nothing. Of two people answering the same question at once, one is recorded
+and the other is told it is no longer open.</p>
+<h2 id="resuming"><a class="header" href="#resuming">Resuming</a></h2>
+<p>The same command with the same journal goes on:</p>
+<pre><code class="language-bash">leash run . --journal run.jsonl
+</code></pre>
+<pre><code class="language-text">-- resuming: 5 event(s) already in the journal
+#6    1.2           ok               ask.done            
+#7    1.3           say              said                approved: the refund of A-17 goes out
+#8    1             main             workflow.done       
+#9    1             main             run.done            refunded 4500 cents on A-17
+-- done
+"refunded 4500 cents on A-17"
+</code></pre>
+<p>No inputs, no role: they are in the journal. Resuming walks the plan again
+from the start. What is on record is read back and not played again; a
+decision already written (a branch taken, a round judged, an <code>ensure</code>
+passed) is not made again; nothing is written twice. Played once more, the
+ended run does nothing at all:</p>
+<pre><code class="language-text">-- resuming: 9 event(s) already in the journal
+-- done
+"refunded 4500 cents on A-17"
+</code></pre>
+<p>A run belongs to what it was begun with. Resuming it with other inputs or
+another role is refused:</p>
+<pre><code class="language-text">-- resuming: 7 event(s) already in the journal
+this run was started with other inputs: resume it without any, or start a new run
+</code></pre>
+<h3 id="after-a-crash"><a class="header" href="#after-a-crash">After a crash</a></h3>
+<p>Because the journal is the run, a process that dies is a process that can be
+started again with the same command. What is in the journal stands; what is
+not is played. In detail:</p>
+<ul>
+<li>
+<p><strong>A half-written last line</strong> was never recorded. It is cut off when the
+run is next played, and the chain of hashes goes on from the last whole
+line. Here a journal ends in the middle of a line, as it would if the
+machine lost power while writing:</p>
+<pre><code class="language-text">{"ts":1797277702823,"plan":"70511fe4adf209b43a9c39a89bb1aa2b9355808c484828d4069260308a057d1f","addr":"1.2","path":"main/
+</code></pre>
+<p>and <code>leash run . --journal crash.jsonl</code> goes on as if it were not there:</p>
+<pre><code class="language-text">-- resuming: 5 event(s) already in the journal
+#6    1.2           ok               ask.done            
+#7    1.3           say              said                approved: the refund of B-2 goes out
+#8    1             main             workflow.done       
+#9    1             main             run.done            refunded 1200 cents on B-2
+-- done
+"refunded 1200 cents on B-2"
+</code></pre>
+</li>
+<li>
+<p><strong>A task cut short</strong> is recorded as <code>task.attempt_interrupted</code> and its
+attempt is played again in full, without counting as a failure. Each model
+turn is recorded whole with a fingerprint of what it was asked, so a turn
+the dead process had already been answered is read back, not asked again
+(<code>"replayed": true</code>, no tokens counted). A task that worked over several
+turns pays only for the turn it was cut in.</p>
+</li>
+<li>
+<p><strong>A tool call</strong> carries a key made of the run, the step, the tool and the
+arguments. Played again, it is the same key (sent to an MCP server as
+<code>_meta.idempotencyKey</code>), so a tool that writes can do the thing once.</p>
+</li>
+</ul>
+<p>A <code>budget</code> holds across pauses and crashes, since what a run spent is
+counted from its journal.</p>
+<h2 id="stopping-a-run-leash-cancel"><a class="header" href="#stopping-a-run-leash-cancel">Stopping a run: <code>leash cancel</code></a></h2>
+<p>A run that should not go on is told to stop, whoever plays it:</p>
+<pre><code class="language-bash">leash run . order=C-3 cents=800 --as support --journal c3.jsonl
+leash cancel . c3.jsonl --as support --reason "the customer withdrew"
+</code></pre>
+<pre><code class="language-text">cancelled: c3.jsonl
+</code></pre>
+<pre><code class="language-bash">leash status c3.jsonl .
+</code></pre>
+<pre><code class="language-text">plan 70511fe4adf2   run: cancelled   7 event(s)
+version: the newest
+stopped by: support (the customer withdrew)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ■ main  cancelled
+1.2              ■ ok  cancelled
+</code></pre>
+<p>The word to stop is a small file beside the journal (<code>c3.jsonl.stop</code>), so it
+reaches the run whoever plays it: this process, a server, another machine on
+the same disk. What it does:</p>
+<ul>
+<li>
+<p><strong>Nothing new begins</strong>: no task, no model turn, no tool call, no question,
+no <code>emit</code>, no <code>spawn</code>. What is already under way outside (a model
+answering, a tool called) is let finish, because a call that left cannot
+be unmade.</p>
+</li>
+<li>
+<p><strong>Every workflow under way plays its <code>on cancel</code></strong>, then its <code>on finalize</code>, innermost first. The refund's <code>on cancel</code> told the owner; the
+journal ends with <code>workflow.cancelled</code>, <code>notify.sent</code> and <code>run.cancelled</code>.</p>
+</li>
+<li>
+<p><strong>A stopped run is not a failed one.</strong> Nothing is tried again, no <code>on fail</code> is played. It ends <code>cancelled</code>, and is never played again: <code>leash run</code> on it says who stopped it and exits with 3.</p>
+<pre><code class="language-text">-- resuming: 7 event(s) already in the journal
+-- cancelled by support: the customer withdrew
+</code></pre>
+</li>
+<li>
+<p><strong>Its questions are closed.</strong> <code>leash answer c3.jsonl 1.2 approve --as owner</code> says <code>nothing is waiting under 1.2: the run was cancelled by support: the customer withdrew</code>.</p>
+</li>
+</ul>
+<p>Who may stop a run: whoever began it, a role that may run the workflow or
+one that decides in it. Others are refused and told who may:</p>
+<pre><code class="language-text">three.jsonl: role `nobody` may not stop `main`: that is for whoever began the run, runs the workflow or decides in it (support, owner)
+</code></pre>
+<p>A run that has ended cannot be stopped (<code>run.jsonl: the run has already ended: done</code>). Runs begun by this one with <code>spawn</code> or a signal go on unless
+<code>--spawned yes</code> stops them too.</p>
+<h2 id="was-everything-played-leash-audit"><a class="header" href="#was-everything-played-leash-audit">Was everything played? <code>leash audit</code></a></h2>
+<p>Before writing <code>run.done</code>, the engine walks the plan and requires, for each
+step, the record of its end; a run with a step missing ends <code>failed</code>. <code>leash audit</code> does the same check at any time:</p>
+<pre><code class="language-bash">leash audit . run.jsonl
+</code></pre>
+<p>On the run while it waited:</p>
+<pre><code class="language-text">1 of 4 planned step(s) played
+  not played yet: 1 main
+  not played yet: 1.2 ok
+  not played yet: 1.3 say
+no call to a tool that acts
+chain: intact, 4 line(s) chained; head 77c4e4a29955b11f1392ee7743750c534735a7828fc2772325f7751c0c551039
+</code></pre>
+<p>And once it was done:</p>
+<pre><code class="language-text">4 of 4 planned step(s) played
+no call to a tool that acts
+chain: intact, 9 line(s) chained; head 67673deffae4a6b6447ca78209a151379105e0b0bbf8eb536f163b4ec26b1f34
+</code></pre>
+<p>The audit says three things:</p>
+<ol>
+<li><strong>How much of the plan was played</strong>, and for a run in progress what is
+left. The audit exits with 0 when the whole plan was played, with 2 for a
+run that has not ended (its steps are not missing, only not reached yet),
+and with 1 when something is wrong: a run that ended with steps missing,
+a step that is not in the plan, or a broken chain.</li>
+<li><strong>Every call to a tool that acts</strong> (one that changes the world: a
+refund, an email), in order, with its arguments and, when a person was
+asked, who said yes. A call that was refused did nothing and is not
+listed. This refund program calls no tool, hence "no call to a tool that
+acts".</li>
+<li><strong>How the chain of hashes stands</strong>, and the <strong>head</strong>: the hash of the
+last line.</li>
+</ol>
+<h3 id="a-journal-that-shows-when-it-was-edited"><a class="header" href="#a-journal-that-shows-when-it-was-edited">A journal that shows when it was edited</a></h3>
+<p>Each line carries the hash of the line before it (<code>prev</code>) and its own
+(<code>h</code>), SHA-256 over the line up to its <code>h</code>. The first line's <code>prev</code> is made
+from the plan's fingerprint, so the journal is bound to the program it was
+played on, and every line to every line before it.</p>
+<p>Change the result on the last line of <code>run.jsonl</code> from 4500 to 9500 cents,
+and audit it with <code>--verify</code>:</p>
+<pre><code class="language-bash">leash audit . edited.jsonl --verify
+</code></pre>
+<pre><code class="language-text">4 of 4 planned step(s) played
+no call to a tool that acts
+chain: BROKEN at line 9 (event 9, run.done 1): its hash does not match what it says: the line was edited
+  the 8 event(s) before it hold; nothing from it on can be trusted
+</code></pre>
+<p>The audit exits with 1 on the first line that does not hold: one that was
+edited, one that does not follow the line before it (a line removed,
+inserted or moved), one with no hash among lines that have. <code>--verify</code>
+holds the journal to more: a journal with no chain at all (one written
+before chaining) fails it too, and so does a signed one whose signatures
+cannot be checked. <code>--format json</code>
+gives the same as data. Write the head down elsewhere (a ticket, a
+timestamping service): it is what shows a journal cut short at its end,
+which a chain alone cannot show.</p>
+<h3 id="signing-journals"><a class="header" href="#signing-journals">Signing journals</a></h3>
+<p>A chain shows an edit to whoever checks it, but someone who can write the
+file can also rewrite it whole and chain it again. A signature cannot be
+remade without the key. The policy asks for one:</p>
+<p><em>Listing 15-2: the refund, with signed journals (refund/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+policy {
+  sign journals with JOURNAL_KEY
+}
+
+workflow main(order: Text, cents: Int) -&gt; Text {
+  access { run: [support, owner]  decide: [owner] }
+  on cancel { notify owner "The refund of {order} was stopped" }
+
+  say "{cents} cents asked back for {order}"
+  ask owner -&gt; ok: Approval { label: "Refund this order?"  show: order }
+  say "approved: the refund of {order} goes out"
+  return "refunded {cents} cents on {order}"
+}
+</code></pre>
+<p><code>JOURNAL_KEY</code> is the name of a variable holding an Ed25519 seed, 64
+hexadecimal characters (<code>openssl rand -hex 32</code>). A run is refused where it
+is not set:</p>
+<pre><code class="language-text">this machine is missing 1 variable(s):
+  the policy's `sign journals` needs the variable JOURNAL_KEY
+Set them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:
+  echo 'JOURNAL_KEY=...' &gt;&gt; /path/to/refund/.env
+(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)
+</code></pre>
+<p>(The path of the <code>.env</code> is printed whole; it is shortened here.)</p>
+<p>With the key set, every line carries a <code>sig</code>, the first line names the
+public key, and <code>--verify</code> checks every signature:</p>
+<pre><code class="language-text">4 of 4 planned step(s) played
+no call to a tool that acts
+chain: intact, 9 line(s) chained; head ea4fa05c2fdeedab4af26d83a2853cd182f3f1aa879ab27f17c3e914b0541e99
+signatures: 9 of 9 verified (ed25519, key b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb)
+</code></pre>
+<p>An auditor who does not hold the key gives the public key they trust with
+<code>--pubkey HEX</code>; the key a journal names itself proves nothing. Without
+either, <code>--verify</code> fails and says what to give:</p>
+<pre><code class="language-text">signatures: NOT CHECKED: this journal is signed (ed25519, key b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb); set JOURNAL_KEY to the key, or give --pubkey b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb
+</code></pre>
+<p>Lines added later by another process (an answer, a stop, a migration) are
+signed too. <code>leash prune</code> removing personal data from a finished run
+(<code>redact</code> in the policy) writes the journal again with a new chain, and its
+first line says so. Neither the chain nor the signature keeps anyone from
+editing a file: they make the edit show.</p>
+<h2 id="going-back-history-fork-and-trace"><a class="header" href="#going-back-history-fork-and-trace">Going back: history, fork and trace</a></h2>
+<p><code>leash history</code> lists the points of a run worth going back to:</p>
+<pre><code class="language-bash">leash history run.jsonl
+</code></pre>
+<pre><code class="language-text">    4  1.2            ask.waiting     main/ok                      asks 1.2
+    5  1.2            ask.answered    main/ok                      approve by owner
+    8  1              workflow.done   main                         
+    9  1              run.done        main                         
+
+`leash fork &lt;program&gt; run.jsonl --to NEW.jsonl --at N` goes back to the run as it stood after event N.
+</code></pre>
+<p><code>leash fork</code> writes a new run from one of these points. The old run is not
+touched:</p>
+<pre><code class="language-bash">leash fork . run.jsonl --to again.jsonl --at 4 --as owner
+leash run . --journal again.jsonl
+</code></pre>
+<pre><code class="language-text">again.jsonl: a new run, 4 event(s) of run.jsonl kept, 5 to be played again
+play it on with: leash run . --journal again.jsonl
+</code></pre>
+<pre><code class="language-text">-- resuming: 5 event(s) already in the journal
+-- waiting for a human
+   1.2  owner: Refund this order?  [approve | reject]
+</code></pre>
+<p>The fork stands where the run stood after event 4: the question is open
+again. <code>--set STEP=JSON</code> forks from the end of a step with its result
+replaced, to see what the rest of the run does with another value.</p>
+<p><code>leash trace run.jsonl</code> writes the run as OpenTelemetry spans (OTLP/JSON):
+printed, written with <code>--out</code>, or sent to a collector with <code>--to http://collector:4318</code>; <code>leash run --trace URL</code> sends it when the run ends.
+What a model was sent and answered is not exported; it stays in the journal.</p>
+<h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
+<p>Every command that plays a run says how it ended in its exit status, so a
+script can tell the cases apart:</p>
+<div class="table-wrapper"><table><thead><tr><th>Status</th><th>The run</th></tr></thead><tbody>
+<tr><td>0</td><td>is done</td></tr>
+<tr><td>2</td><td>waits for a person (or a <code>wait</code>)</td></tr>
+<tr><td>3</td><td>was cancelled</td></tr>
+<tr><td>1</td><td>failed, or was refused</td></tr>
+</tbody></table>
+</div>
+<p><code>leash run --unchecked fail</code> adds a fifth: 4 when the run took a text that
+no check read (<a href="ch06-02-ensure.html"><code>ensure</code></a>).</p>
+<p>The next section, <a href="ch15-02-serving.html">Serving</a>, drives the same runs over
+HTTP. The full list of commands is in the <a href="appendix-04-cli.html">command line
+appendix</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch15-00-running.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch15-02-serving.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch15-00-running.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch15-02-serving.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

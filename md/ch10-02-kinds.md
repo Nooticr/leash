@@ -1,0 +1,496 @@
+# Kinds of failure
+
+Failures differ, and so do the cures. A credential that expired needs a
+person to reconnect it; retrying is useless. A server that is briefly
+overloaded needs patience: try again in a few seconds. A quota that is used up
+for the hour needs a longer wait. A call that was written wrongly fails the
+same way however often it is made. A plain `on fail` treats all of these
+alike: it retries a 401 twice and then tells someone a message too vague to
+act on.
+
+So the engine reads every failure of a model or a tool into one of eight
+*kinds*, and `on fail <kind>` gives each kind its own handling. This section
+keeps the welcome note of [the previous section](ch10-01-on-fail.md), and
+points its agent at small local servers that answer every request with an
+error, so that each kind can be seen in a real run without a model.
+
+## The kinds
+
+| Kind | What it is | Read from |
+|---|---|---|
+| `transient` | passing: asked again later, it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
+| `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired" |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests" |
+| `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
+| `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
+| `unavailable` | the tool or model is not connected, or its server is not there | "not connected", a connection refused, a host name not found |
+| `output` | the model's own result was refused: not of its type, or an `ensure` did not hold | the engine itself |
+| `other` | none of these: a gate that is shut, a person's no, a limit of the policy | |
+
+The engine reads the HTTP status first, then the words of the answer: a 502
+that says "not connected" is `unavailable`. What neither places is `other`.
+A model's failure is read the same way as a tool's: a model that answers 401
+is `auth`, one that answers 429 is `quota`. `output` is the one kind that no
+service produces; it is the kind of an attempt that a task's `ensure`
+refused.
+
+The set is closed. Any other name after `on fail` is refused, with the list:
+
+*Listing 10-15: a kind that does not exist (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail network { retry 2 }
+  on fail { retry 1 notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, other)
+```
+
+## The form
+
+*Listing 10-16: the form of a section for a kind*
+
+```leash,fragment
+on fail <kind>[, <kind>] {
+  retry <N>
+  backoff <duration>
+  wait [<duration>]
+  notify <role> "<message>"
+  ask <role> "<message>" { retry | abort } | abort
+}
+```
+
+A section is written beside the plain `on fail`, in a workflow, an agent or
+a task, in any order. Its parts:
+
+- `<kind>[, <kind>]`: one kind, or several that share the section
+  (`on fail transient, quota { … }`). A kind has at most one section per
+  level.
+- `retry <N>`: that many more attempts, counted for this kind alone. Three
+  transient failures do not use up the retries of the plain `on fail`.
+- `backoff <duration>`: a pause before each retry, doubled each time:
+  `backoff 2s` waits 2s, then 4s, then 8s, and never more than an hour.
+- `wait <duration>`: a pause before each retry, the same each time. `wait`
+  with no duration waits as long as the service asked in its `Retry-After`
+  header, or a minute if it did not say.
+- `notify` and `ask`/`abort`, as in a plain `on fail`. `escalate to` belongs
+  to the plain block only.
+
+`retry`, `backoff` and `wait` come first, in any order among themselves; then
+the `notify`s; then one `ask` or `abort`.
+
+Unlike the plain block, **a section need not tell anyone**. When its retries
+are spent and it says nothing more, the task fails with the reason, and the
+run tells whoever started it, as for any failure. The rule of the chapter
+holds: someone hears.
+
+## A section for each kind
+
+Here is the note with four sections and a plain `on fail` for the rest:
+
+*Listing 10-17: a policy by kind (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:7811/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail transient { retry 3 backoff 2s }
+  on fail auth      { ask owner "Reconnect {source}: {failure_reason}" { retry | abort } }
+  on fail quota     { wait 1h  retry }
+  on fail { retry 2  notify owner "The note for {name} failed"  abort }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+Each section is the cure for its kind:
+
+- **`transient`**: try again soon, a little later each time.
+- **`auth`**: no retry would help; ask the owner to reconnect, and let them
+  say `retry` once they have.
+- **`quota`**: wait an hour, then try once more.
+- everything else (`validation`, `capability`, `unavailable`, `output`,
+  `other`): the plain `on fail`.
+
+### An expired key: `auth`
+
+The server at port 7811 answers every request with `401` and
+`{"error": {"message": "invalid api key"}}`.
+
+```bash
+$ leash run . --view lines --journal run.jsonl
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 90ad4495d21f…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed auth: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "in
+#5    1.1           draft            ask.waiting         owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"erro
+-- waiting for a human
+   fail:auth:openai  owner: Reconnect openai: agent `clerk`: HTTP 401 from http://127.0.0.1:7811/v1/chat/completions: {"error": {"message": "invalid api key"}}
+```
+
+One attempt, read as `auth` (line 4), and the owner is asked at once: no
+retries were spent on a key that cannot work. The question's id is
+`fail:auth:openai`: the kind and the source. A question in a section is put
+**once for a kind and a source**, however many tasks meet the failure. If a
+loop of fifty tasks running side by side all meet the same lapsed credential,
+the owner gets one question, and its answer holds for each of them.
+
+### A passing outage: `transient`
+
+Point the agent at port 7813, which answers `503` with `overloaded`:
+
+```text
+#1    1             main             run.started         main by owner  plan 6803d088bb20…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#5    1.1#retry1    draft            wait.started        for 2000ms
+#6    1.1#retry1    draft            wait.done           
+#7    1.1           draft            task.started        attempt 2  agent clerk
+#8    1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#9    1.1#retry2    draft            wait.started        for 4000ms
+#10   1.1#retry2    draft            wait.done           
+#11   1.1           draft            task.started        attempt 3  agent clerk
+#12   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#13   1.1#retry3    draft            wait.started        for 8000ms
+#14   1.1#retry3    draft            wait.done           
+#15   1.1           draft            task.started        attempt 4  agent clerk
+#16   1.1           draft            task.attempt_failed transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#17   1.1           draft            task.failed         transient: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#18   1             main             workflow.failed     main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions:
+#19   1             main             notify.sent         -> owner: `main` failed: main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+#20   1             main             run.failed          main/draft: agent `clerk`: HTTP 503 from http://127.0.0.1:7813/v1/chat/completions: 
+```
+
+Three retries, held 2, 4 and 8 seconds by the backoff (lines 5, 9 and 13).
+Each hold is written on the journal as it begins (`wait.started` at
+`1.1#retry1`), so a run killed while it waits waits only what is left. The
+`transient` section says nothing after its retries, so the task fails and the
+run tells the owner who started it (line 19), as the engine always does.
+
+This run took about a minute, more than the fourteen seconds of backoff.
+That is because **the engine has its own patience** before a failure reaches
+your policy: a service that answers 429, 500, 502, 503 or 529 is asked again
+by the engine itself, up to four tries for a model and six for an `api` tool,
+waiting as the service's `Retry-After` says or 2s, 4s, … (at most 20 seconds
+a try). Only what still fails after that is read as a kind. `backoff` is for
+the longer wait that follows.
+
+### A used-up quota: `quota`
+
+Port 7812 answers `429` with `rate limit reached`:
+
+```text
+#1    1             main             run.started         main by owner  plan a43740db290c…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed quota: agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "r
+#5    1.1#retry1    draft            wait.started        for 3600000ms
+-- waiting: a `wait` until 2026-12-14 20:42 UTC; `leash serve` goes on with it then, or play it again with `leash run <program> --journal run.jsonl`
+```
+
+The wait of an hour does not keep a process asleep. A hold of more than five
+minutes **parks** the run on its journal, as a long `wait` step does
+([Waiting](ch11-02-waiting.md)): the process ends, and `leash serve`, or
+`leash run --journal`, goes on with the run when the moment comes.
+
+```bash
+$ leash status run.jsonl .
+```
+
+```text
+plan a43740db290c   run: waiting   5 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused (1 quota), 0.0s busy
+1              ● main  running
+1.1              ↻ draft  retrying  [quota] agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "rate ...
+```
+
+The refused attempts are counted by kind on the `cost` line, and a step
+that failed or is being tried again says why, with its kind.
+
+One difference in the engine's own patience, for a program with an
+`on fail quota`: a service that asks for more than 20 seconds in its
+`Retry-After` is not waited for in the process. Its failure goes straight to
+the program, whose `wait` holds the work as long as it says. Programs with no
+`on fail quota` keep the engine's in-process waiting.
+
+`wait` and `backoff` are refused where they mean nothing. In a plain
+`on fail` there is no kind to say how long to wait:
+
+*Listing 10-18: a wait in the plain `on fail` (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { retry 1 wait 1h notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:21: `wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)
+```
+
+And for `output`, the failure is the model's own answer: waiting would not
+change it.
+
+*Listing 10-19: holding back a refused answer (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail output { retry 2 backoff 2s }
+  on fail { retry 1 notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:3: `on fail output`: the model's own result is not held back: no `wait`, no `backoff`
+```
+
+`escalate to` is the plain block's, since it decides who takes over the task,
+whatever went wrong:
+
+*Listing 10-20: escalating in a section (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+main(name: Text = "Ana") {
+  agent: writer
+  on fail quota { retry 1 escalate to writer }
+  on fail { retry 1 notify owner "x" abort }
+  return task "A note for {name}"
+}
+```
+
+```text
+main.leash:5:3: `on fail quota`: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own
+```
+
+## Which section plays
+
+A failure of some kind looks for its handling level by level, nearest first,
+as a plain `on fail` does: the task's own, its agent's, then the workflows
+around it. At each level:
+
+1. A level with a section for the kind plays that section.
+2. A level with a plain `on fail` but no section for the kind plays the plain
+   one, and the levels beyond it are not read.
+3. A level with only sections for other kinds says nothing about this one,
+   and the next level is read.
+
+So a program that writes no section behaves exactly as before, and a section
+in a workflow does not take a task's plain `on fail` away from it.
+
+The same rule decides between the section and the plain block at one level.
+Here is the note pointed at an address where nothing listens, with a section
+for `unavailable` beside a plain policy that would retry twice:
+
+*Listing 10-21: a section beside the plain policy (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+main(name: Text = "Ana") {
+  agent: clerk
+  on fail unavailable { notify owner "{source} is not there: {failure_reason}"  abort }
+  on fail { retry 2  notify owner "The note for {name} failed"  abort }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name) else "the note names the person"
+  }
+  return note
+}
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 50a61ce07fe5…
+#2    1             main             workflow.started    
+#3    1.1           draft            task.started        attempt 1  agent clerk
+#4    1.1           draft            task.attempt_failed unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#5    1.1           draft            notify.sent         -> owner: openai is not there: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#6    1.1           draft            task.failed         unavailable: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#7    1             main             workflow.failed     main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+#8    1             main             run.failed          main/draft: agent `clerk`: http://127.0.0.1:9/v1/chat/completions could not be reached (Connection Failed: Connect error: Connection refused (os error 111)): nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)
+```
+
+One attempt, then the section's message. Compare [Listing
+10-3](ch10-01-on-fail.md#retry-then-tell-someone): the same failure under
+the plain policy alone took three attempts.
+
+## What a message can read
+
+The `notify` and `ask` of an `on fail`, plain or by kind, can name five
+values that describe the failure:
+
+| Name | Holds |
+|---|---|
+| `failure` | the kind, as text: `auth` |
+| `source` | the tool set (`crm`), or the provider of a model (`openai`) |
+| `failed_tool` | the tool, `crm.find`; empty for a model |
+| `failure_status` | the HTTP status, empty if there was none |
+| `failure_reason` | what the service said |
+
+In Listing 10-21, `{source}` became `openai` and `{failure_reason}` the
+words of the refused connection. If the program has a value of its own by
+one of these names, the name means the program's value.
+
+The kind is also written on the journal (`task.attempt_failed`,
+`task.failed`, `tool.returned`) and in the run's trace. A loop that sets
+failed items aside can keep it: `isolated as lost with kind` makes each item
+of `lost` a `(Int, Text, Text)`: position, reason and kind.
+
+## A tool that is not connected
+
+A tool that said once that it is not connected (kind `unavailable`) will not
+be connected a second later. Calling it again in the same run only wastes
+time, and a model offered it keeps trying. So the first time a tool says it,
+**the engine gives up on that tool for the rest of the run**:
+
+- `tool.broken` is written on the journal;
+- the tool is no longer offered to a model at the start of an attempt;
+- a call to it anyway (from a model that was offered it earlier, or a `call`
+  step) is answered by the engine without reaching the tool: `tool.denied`,
+  "not connected in this run".
+
+Here a loop looks up two contacts with a tool whose server is not there:
+
+*Listing 10-22: a tool that is not connected (main.leash)*
+
+```leash
+use roles { owner }
+
+api crm {
+  url: "http://127.0.0.1:9/v2"
+  tool find(email: Text) -> Text  get "/contacts/{email}"  "Find a contact."
+}
+
+main(emails: List<Text> = ["ana@nord.example", "bo@nord.example"]) {
+  names = for e in emails isolated as lost {
+    call find(email: e) -> who: Text
+    yield who
+  }
+  return "{names.len} found, {lost.len} set aside"
+}
+```
+
+```bash
+$ leash run .
+```
+
+```text
+#1    1             main             run.started         main by owner  plan cca6b41d20d9…
+#2    1             main             workflow.started    
+#3    1             main             loop.expanded       2 x e
+#4    1.1[0]        who[0]           tool.called         crm.find({"email":"ana@nord.example"})
+#5    1.1[0]        who[0]           tool.broken         crm.find is not called again in this run: http://127.0.0.1:9/v2/contacts/ana%40nord
+#6    1.1[0]        who[0]           tool.returned       error (unavailable)  http://127.0.0.1:9/v2/contacts/ana%40nord.example …
+#7    1.1[1]        who[1]           tool.denied         crm.find is not connected in this run
+#8    1             main             item.failed         `call find`: http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
+#9    1             main             item.failed         `call find`: not connected in this run (http://127.0.0.1:9/v2/contacts/ana%40nord.e
+#10   1             main             notify.sent         -> owner: 2 of 2 items of `for e` (line 9) failed and were set aside: item 1 (`call
+#11   1             main             workflow.done       
+#12   1             main             run.done            0 found, 2 set aside
+-- done
+"0 found, 2 set aside"
+```
+
+The first call reached for the server and found nothing (line 5). The second
+never left the engine (line 7). The loop set both items aside, and the owner
+was told (line 10): a failure that a loop absorbs still reaches someone.
+
+This holds for one run. The next run tries the tool again: by then someone
+may have started its server. The journal holds `tool.broken`, so a run that
+is resumed, or played again from its journal, keeps it.
+
+## A tool that says what its failures mean
+
+The engine's reading is a default. Some services use statuses their own way:
+a 409 that means "this note is already there", or an error whose words say
+"plan limit" whatever its status. A tool's declaration can correct the reading with `fails`, a status
+or some words, then `as` a kind, or `as ok`:
+
+*Listing 10-23: a tool that reads its own failures (main.leash)*
+
+```leash
+use roles { owner }
+
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool add_note(id: Int, text: Text) -> Text  once post "/notes/{id}"  "Add a note."
+    fails 409 as ok
+    fails "plan limit" as quota
+    fails 423 as transient
+}
+
+main(id: Int = 7) {
+  agent: clerk
+  on fail quota { wait  retry }
+  on fail { retry 1  notify owner "No note on contact {id}"  abort }
+  said: Text = task write {
+    goal:  "Add a one-line note to contact {id} with add_note, then say what you did"
+    tools: [add_note]
+    ensure said.words >= 3
+  }
+  return said
+}
+```
+
+`fails 409 as ok` is not a failure at all: what the service said is the
+tool's answer. `fails "plan limit" as quota` matches those words anywhere in
+the answer, whatever the status, without regard to case. The first `fails`
+that matches holds, and it outranks the engine's reading. Here `wait` has no
+duration: the run waits as long as the service asked. [Declaring
+tools](ch08-01-declaring.md) shows the rest of a tool's declaration.
+
+## Summary
+
+- Every failure of a model or a tool has one of eight kinds, read from its
+  status and its words; `output` is a refused answer.
+- `on fail <kind> { … }` handles a kind: its own retries, a `backoff` that
+  doubles, a `wait`, then `notify` and `ask` or `abort`. It need not tell
+  anyone; the run still does.
+- Levels are read nearest first; a plain `on fail` ends the search.
+- An `ask` in a section is one question per kind and source.
+- A tool that is not connected is not called again in the same run.
+
+The chapter as a whole: a failure in Leash always reaches someone, said in
+the program's own words, with the cure that fits its kind. The next chapter,
+[Teams, signals and waiting](ch11-00-teams.md), lets several workflows work
+together, and lets a run wait for days for what it needs.

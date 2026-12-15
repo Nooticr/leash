@@ -1,0 +1,630 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Approvals and gates - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch09-02-approvals.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="approvals-and-gates"><a class="header" href="#approvals-and-gates">Approvals and gates</a></h1>
+<p>An <code>ask</code> is written at one place in one workflow. Many decisions are not
+about a place but about an <em>action</em>: every refund, from whichever workflow,
+by whichever agent, through a <code>call</code> or a model's choice, should be seen by
+someone in finance first. Writing an <code>ask</code> before each of them would miss
+the one written next month. The <strong>policy</strong> says it once, for every run:</p>
+<pre><code class="language-leash fragment">policy {
+  approve tool_call shop.refund by owner timeout 24h
+}
+</code></pre>
+<p>A program has one <code>policy</code> block, at the top level of a file; files it
+imports add their lines to it. This section covers its lines about people
+and conditions: <strong>approvals</strong>, which put a person before each call;
+<strong>gates</strong>, which hold each call to a condition; <strong>limits</strong>, which cap what a
+run may do; and <strong>policies for one agent</strong>, which narrow what that agent may
+touch. Its lines about data and the network are in
+<a href="ch08-03-data.html">Protecting data</a>, and its rules the owner can move are in
+the <a href="ch09-03-autonomy.html">next section</a>.</p>
+<h2 id="a-person-says-yes-to-each-call-approve"><a class="header" href="#a-person-says-yes-to-each-call-approve">A person says yes to each call: <code>approve</code></a></h2>
+<p><em>Listing 9-8: every refund waits for the owner (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, clerk }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -&gt; Order                get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -&gt; Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+policy {
+  approve tool_call shop.refund by owner timeout 24h
+}
+
+main(order: Text = "A-17") -&gt; Text {
+  access { run: [owner, clerk]  decide: [owner] }
+  call find_order(order: order) -&gt; found: Order
+  call refund(order: found.number, cents: found.cents) -&gt; receipt: Text
+  return receipt
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">approve tool_call &lt;set&gt;.&lt;tool | *&gt; by &lt;role&gt; [, not starter] [, quorum &lt;N&gt; of [&lt;role&gt;, ...]] [timeout &lt;duration&gt;]
+</code></pre>
+<ul>
+<li><code>tool_call shop.refund</code> names the calls: one tool, or every tool of a
+set with <code>shop.*</code>.</li>
+<li><code>by owner</code> is the role that answers.</li>
+<li><code>timeout 24h</code>: a question nobody answers in that time is a no, given in
+the engine's name. A run does not wait on a forgotten question for ever.</li>
+<li>The same line may be written as a sentence: <code>owner approves shop.refund within 24h</code>.</li>
+</ul>
+<p>No such call goes out before a person of that role has said yes to <em>that
+very call</em>, tool and arguments. Against the test server of
+<a href="ch08-01-declaring.html">Declaring tools</a>, the run looks the order up, then
+stops before the refund:</p>
+<pre><code class="language-bash">leash run . --as clerk --journal run.jsonl --view lines
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by clerk  plan 0836eb779860…
+#2    1             main             workflow.started    
+#3    1.1           found            tool.called         shop.find_order({"order":"A-17"})
+#4    1.1           found            tool.returned       ok  {"number":"A-17","cents":4500,"email":"ana@example…
+#5    1.1           found            call.done           
+#6    1.2           receipt          ask.waiting         owner: Allow this call to shop.refund? {"order":"A-17","cents":4500}  [approve | reject]
+-- waiting for a human
+   1.2!55244a7b  owner: Allow this call to shop.refund? {"order":"A-17","cents":4500}  [approve | reject]
+</code></pre>
+<p>The question shows the arguments. Its id, <code>1.2!55244a7b</code>, is the step and a
+mark of the call: asked again with other arguments, it would be another
+call and another question.</p>
+<pre><code class="language-bash">leash answer run.jsonl '1.2!55244a7b' approve --as owner
+leash run . --journal run.jsonl --view lines
+</code></pre>
+<pre><code class="language-text">recorded: owner answered `approve` to 1.2!55244a7b. Run again with the same journal to continue.
+-- resuming: 7 event(s) already in the journal
+#8    1.2           receipt          tool.called         shop.refund({"order":"A-17","cents":4500})
+#9    1.2           receipt          tool.returned       ok  refunded A-17
+#10   1.2           receipt          call.done           
+#11   1             main             workflow.done       
+#12   1             main             run.done            refunded A-17
+-- done
+"refunded A-17"
+</code></pre>
+<p><code>leash audit</code> reads the journal afterwards and lists every call that acted,
+and who said yes:</p>
+<pre><code class="language-bash">leash audit . run.jsonl
+</code></pre>
+<pre><code class="language-text">3 of 3 planned step(s) played
+1 call(s) to tools that act:
+  1.2  shop.refund(order: A-17, cents: 4500)  approved by owner
+chain: intact, 12 line(s) chained; head efa0097f58dd2d4c52474bd65a21bfdfc412ff0cc479dcf98d668dad6343e364
+</code></pre>
+<p>When an agent makes the call, the same happens in the middle of its task:
+the run waits, and <em>no model is called while it waits</em>. On a yes, the agent
+is told which call was let through and makes it. On a no, the task fails
+there and then: nothing is sent, no model is called to hear it, and nothing
+is tried again, since another attempt would only ask the same question.</p>
+<p>An approval is also one of the four ways to let untrusted text reach a tool
+that acts (<a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>): a
+person sees each call before it is made.</p>
+<h2 id="who-may-say-yes-separation-of-duties"><a class="header" href="#who-may-say-yes-separation-of-duties">Who may say yes: separation of duties</a></h2>
+<p>Some yeses should come from someone other than the person who asked, or
+from two people. Two more parts of <code>approve</code> say so:</p>
+<ul>
+<li><strong><code>not starter</code></strong>: the person who started the run cannot say yes to its
+calls.</li>
+<li><strong><code>quorum 2 of [finance, owner]</code></strong>: two different people, each of one of
+those roles, must say yes. The engine asks one question for each.</li>
+</ul>
+<p>A person is named with <code>--who</code>, when a run starts and when a question is
+answered (<code>leash run --as clerk --who ana</code>, <code>leash answer ... --as finance --who dana</code>). Without a name, the person is the role.</p>
+<p>A gate may read the clock, through <code>business_hours</code>, true on a weekday from
+09:00 to 17:00 in a time zone (or the hours given). Listing 9-9 puts these
+together, with a limit:</p>
+<p><em>Listing 9-9: two people, neither the starter, in office hours, and 500.00
+a run at most (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, finance, clerk }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, cents: Int) -&gt; Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+policy {
+  approve tool_call shop.refund by finance, not starter, quorum 2 of [finance, owner] timeout 4h
+  gate tool_call shop.refund { require business_hours("Europe/Berlin") }
+  limit total shop.refund.cents to 50000
+}
+
+main(order: Text = "A-17", cents: Int = 1500) -&gt; Text {
+  agent: desk
+  access { run: [owner, clerk, finance]  decide: [owner, finance] }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for {cents} cents with refund, then say it is done"
+    tools: [refund]
+    ensure receipt.contains(order)   else "it names the order"
+  }
+  return receipt
+}
+
+test "two people, neither the starter, in office hours" {
+  clock "2026-03-02T10:00:00Z"
+  run main() as clerk who ana
+  task pay calls refund(order: "A-17", cents: 1500) returns "A-17 refunded"
+  tool refund returns "ok"
+  answer pay with approve as finance who dana
+  answer pay with approve as owner who omar
+  expect done
+}
+
+test "on a Sunday the gate is shut" {
+  clock "2026-03-01T10:00:00Z"
+  run main() as clerk
+  task pay calls refund(order: "A-17", cents: 1500) returns "A-17 refunded"
+  expect failed
+  expect event gate.blocked in pay
+}
+
+test "more than 500.00 in one run is refused" {
+  clock "2026-03-02T10:00:00Z"
+  run main(cents: 60000) as clerk
+  task pay calls refund(order: "A-17", cents: 60000) returns "A-17 refunded"
+  expect failed
+  expect event gate.blocked in pay
+}
+</code></pre>
+<p>In a test, <code>clock "..."</code> sets the moment the run begins, <code>as clerk who ana</code>
+names the starter, and <code>answer pay with approve as finance who dana</code> is one
+person's yes.</p>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    two people, neither the starter, in office hours  (22 events)
+ok    on a Sunday the gate is shut  (12 events)
+ok    more than 500.00 in one run is refused  (12 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/pay
+      `receipt` would pass as its input `order` given back (A-17); the same said over and over, a thousand words long
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<p>A yes the policy does not take is refused where it is given. A test in
+which <code>dana</code> starts the run and then approves it fails with:</p>
+<pre><code class="language-text">answer `pay`: `dana` began this run and may not approve its call (the policy says `not starter`): someone else must say yes
+</code></pre>
+<h2 id="a-condition-on-every-call-gate"><a class="header" href="#a-condition-on-every-call-gate">A condition on every call: <code>gate</code></a></h2>
+<p>A gate holds every matching call to a condition, with no person:</p>
+<pre><code class="language-leash fragment">gate tool_call &lt;set&gt;.&lt;tool | *&gt; { require &lt;condition&gt; }
+</code></pre>
+<p>A call that does not meet it is refused to the agent (<code>gate.blocked</code>), and
+the task fails on it at once, with no retry. Written in the policy, a gate
+holds for every run. Written in a workflow, it holds for everything inside
+that workflow. Its condition reads what stands at the moment of the call:
+the context, the team's figures, the clock through <code>business_hours</code>.</p>
+<p>The <strong>context</strong> is a set of values given when a run starts, by the
+application that starts it (<code>leash run --context JSON</code>, or <code>context</code> in
+<code>POST /runs</code>), declared with <code>use context</code>. Listing 9-10 stops sending mail
+once the week's quota is used:</p>
+<p><em>Listing 9-10: a gate in a workflow, on a context value (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+use context { quota }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools mail {
+  url: "https://tools.example/mcp"
+  tool send(to: Text, text: Text) -&gt; Text once   "Send a mail."
+}
+
+main(to: Text = "ana@nord.example") -&gt; Text {
+  agent: writer
+  gate tool_call mail.* { require quota.week &lt; 400 }
+  sent: Text = task write {
+    goal:  "Write and send, with send, a two-line welcome to {to}"
+    tools: [send]
+    ensure sent.contains(to)   else "it says who it went to"
+  }
+  return sent
+}
+
+test "under the week's quota the mail goes" {
+  run main() as owner
+  given quota = { week: 120 }
+  task write calls send(to: "ana@nord.example", text: "Welcome!\nGlad you are here.") returns "Sent to ana@nord.example."
+  tool send returns "sent"
+  expect done
+}
+
+test "past it, the gate is shut" {
+  run main() as owner
+  given quota = { week: 400 }
+  task write calls send(to: "ana@nord.example", text: "Welcome!") returns "Sent to ana@nord.example."
+  expect failed
+  expect event gate.blocked in write
+}
+</code></pre>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    under the week's quota the mail goes  (11 events)
+ok    past it, the gate is shut  (10 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/write
+      `sent` would pass as its input `to` given back (ana@nord.example); the same said over and over, a thousand words long
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<p><code>given quota = { ... }</code> sets the context in a test. A gate's condition may
+ask a <a href="ch07-04-traits.html#rules-a-condition-with-a-name">rule</a>. A gate that
+matches no declared tool is refused, since it would guard nothing:</p>
+<p><em>Listing 9-11: a gate on tools that do not exist</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+tools mail {
+  url: "https://tools.example/mcp"
+  tool send(to: Text, text: Text) -&gt; Text once   "Send a mail."
+}
+policy { gate tool_call crm.* { require true } }
+main { say "x" }
+</code></pre>
+<pre><code class="language-text">main.leash:6:25: policy: `crm.*` matches no declared tool (write `set.tool` or `set.*`)
+       6 | policy { gate tool_call crm.* { require true } }
+         |                         ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>The same holds for every line of the policy: a line that could never apply,
+naming a tool or a role that does not exist, is refused.</p>
+<h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
+<p>A limit caps what a run, or every run together, may do:</p>
+<div class="table-wrapper"><table><thead><tr><th>Line</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>limit tool_call shop.* to 20</code></td><td>calls per run; the one too many is refused</td></tr>
+<tr><td><code>limit total shop.refund.cents to 50000</code></td><td>the sum of one <code>Int</code> input over a run's calls</td></tr>
+<tr><td><code>limit tool_call mail.send to 3 per day per customer(to)</code></td><td>per window, and per value of one input</td></tr>
+<tr><td><code>limit turns 300</code>, <code>limit tokens input 200000</code></td><td>model turns, tokens per run</td></tr>
+<tr><td><code>limit money "2.00" USD</code>, <code>limit money "20.00" USD per day</code></td><td>money per run, per day for all runs; every agent needs a <code>price</code></td></tr>
+</tbody></table>
+</div>
+<p>A limit reached is refused like a shut gate: <code>gate.blocked</code>, and the task
+fails without a retry. A call is counted by its key: made again after a
+crash, it counts once. A <code>require</code> holds one call; a <code>limit total</code> holds the
+run: together they say "at most 200.00 a refund, and 500.00 in all". The
+full list, with the windows and keys, is in the Reference under
+<a href="appendix-01-reference.html#policy">policy</a> and
+<a href="appendix-01-reference.html#limits-over-time-and-by-key">Limits over time and by key</a>.</p>
+<h2 id="the-strictest-wins"><a class="header" href="#the-strictest-wins">The strictest wins</a></h2>
+<p>Approvals, gates, limits and the <a href="ch09-03-autonomy.html">autonomy rules</a> of the
+next section each hold a call on their own. A call goes out only if every
+one of them lets it: a gate that is shut refuses a call a person would have
+approved, and an <code>approve</code> still asks where a rule says the agent may act
+alone.</p>
+<h2 id="policy-for-one-agent"><a class="header" href="#policy-for-one-agent">Policy for one agent</a></h2>
+<p>Different agents deserve different reach. The agent that answers customers
+should find orders and reply, and never refund; the billing agent refunds,
+with finance's yes, and never writes to customers. A <code>policy for &lt;agent&gt;</code>
+block says what holds for that agent, on top of the program's policy:</p>
+<p><em>Listing 9-12: what each of two agents may do (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, finance }
+
+agent care    { provider: local  model: hub::text::qwen_0_5b }
+agent billing { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool find_order(order: Text) -&gt; Order               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -&gt; Text once   post "/orders/{order}/refund"  "Refund an order, in cents."
+  tool reply(to: Text, text: Text) -&gt; Text once       post "/mail/reply"             "Send a reply to a customer."
+}
+
+policy {
+  limit tool_call shop.reply to 5
+}
+
+policy for care {
+  allow tools [shop.find_order, shop.reply]
+}
+
+policy for billing {
+  deny tools shop.reply
+  approve tool_call shop.refund by finance
+}
+
+main(order: Text = "A-17") -&gt; Text {
+  agent: billing
+  access { decide: [owner, finance] }
+  said: Text = task settle {
+    goal:  "Find order {order} and refund it"
+    tools: [find_order, refund]
+    ensure said.contains(order)   else "it names the order"
+  }
+  return said
+}
+</code></pre>
+<pre><code class="language-leash fragment">policy for &lt;agent&gt; {
+  allow tools [&lt;set&gt;.&lt;tool&gt;, ...]
+  deny tools &lt;set&gt;.&lt;tool | *&gt;, ...
+  approve tool_call ...
+  gate tool_call ...
+  limit ...
+}
+</code></pre>
+<ul>
+<li><code>allow tools [...]</code>: every tool the list does not name is <code>never</code> for
+this agent.</li>
+<li><code>deny tools ...</code>: these are <code>never</code>. A <code>deny</code> beats an <code>allow</code>.</li>
+<li><code>approve</code>, <code>gate</code>, <code>limit</code> and the autonomy rules are as in the program's
+policy, for this agent's calls.</li>
+</ul>
+<p>A policy for an agent can only tighten: the rule for a call is the
+strictest of the program's policy and the agent's. It also holds for every
+agent that starts from this one (<code>agent b from a</code>). <code>leash check</code> prints
+what each agent may do with each tool:</p>
+<pre><code class="language-bash">leash check .
+</code></pre>
+<pre><code class="language-text">ok: 1 workflow(s), 2 agent(s), 0 test(s) in 1 file(s)
+  what each agent may do with each tool (strictest of the program's policy and the agent's):
+    agent    shop.find_order  shop.refund  shop.reply
+    care     auto             never        auto
+    billing  auto             ask finance  never
+  policy for care (line 19):
+    allow tools [shop.find_order, shop.reply]
+  policy for billing (line 23):
+    deny tools shop.reply
+    approve tool_call shop.refund by finance
+</code></pre>
+<p><code>leash policy show .</code> prints the same table at any time. The compiler
+follows every agent that may perform a task (the one it names, those an
+<code>Agent</code> value may hold, those an <code>escalate to</code> may hand it to) and refuses a
+task offered a tool one of them is denied. With <code>agent: care</code> in place of
+<code>agent: billing</code>, Listing 9-12 is refused:</p>
+<pre><code class="language-text">main.leash:31:21: task `settle` of `main` is offered `shop.refund`, and agent `care` may perform it: the policy for care allows only [shop.find_order, shop.reply]. Take `shop.refund` out of the task's tools, give the task another agent (`by:`), or change the policy
+      31 |   said: Text = task settle {
+         |                     ^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<h2 id="trying-a-policy-on-past-runs"><a class="header" href="#trying-a-policy-on-past-runs">Trying a policy on past runs</a></h2>
+<p>A change to the policy is a change to what agents may do, and it can be
+tried before it is adopted. Every call a run made is in its journal, so
+<code>leash policy check new/ --against runs/</code> puts a new policy to the journals
+of real runs and says which calls it would now refuse, ask about, notify or
+let through, against what happened, calling no model and no tool. It exits
+1 when any call would be treated differently, which makes it a check for a
+review or a pipeline. See <a href="ch15-01-runs.html">Runs and journals</a>.</p>
+<p>The Reference lists every line under <a href="appendix-01-reference.html#policy">policy</a>,
+<a href="appendix-01-reference.html#gate">gate</a>,
+<a href="appendix-01-reference.html#separation-of-duties">Separation of duties</a> and
+<a href="appendix-01-reference.html#policy-for-one-agent">Policy for one agent</a>.</p>
+<p>The next section, <a href="ch09-03-autonomy.html">Autonomy rules</a>, replaces the single
+<code>approve</code> for refunds with a scale: small ones alone, larger ones told,
+large ones asked, and the owner free to move the lines.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch09-01-ask.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch09-03-autonomy.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch09-01-ask.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch09-03-autonomy.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installation - The Leash book</title>
+<meta name="description" content="Leash is one program, leash.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch current"><div class="sb-row"><a href="ch01-01-installation.html" aria-current="page"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 1 &middot; Getting started</div><h1>Installation</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch01-01-installation.md">ch01-01-installation.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#installing-with-the-installer">Installing with the installer</a></li><li class="l3"><a href="#options-of-the-installer">Options of the installer</a></li><li class="l3"><a href="#other-platforms">Other platforms</a></li><li class="l3"><a href="#windows">Windows</a></li><li class="l3"><a href="#without-the-installer">Without the installer</a></li><li class="l2"><a href="#building-from-source">Building from source</a></li><li class="l2"><a href="#checking-the-installation">Checking the installation</a></li><li class="l3"><a href="#an-editor">An editor</a></li><li class="l2"><a href="#what-a-real-run-needs">What a real run needs</a></li><li class="l3"><a href="#a-hosted-model-needs-a-key">A hosted model needs a key</a></li><li class="l3"><a href="#a-local-model-is-fetched-the-first-time">A local model is fetched the first time</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>Leash is one program, <code>leash</code>. It is the compiler, the engine that plays runs, the test runner, the HTTP server and the auditor, all in one binary with nothing else to install beside it. This section installs it, checks that it works, and explains the two things a <em>real</em> run may need later: a key for a hosted model, and the first download of a model that runs on your own machine.</p>
+<p>Nothing in the first chapters needs either of those. <code>leash check</code>, <code>leash test</code> and every program that asks no model work with no key and no network.</p>
+<h2 id="installing-with-the-installer"><a class="anchor" href="#installing-with-the-installer">Installing with the installer</a></h2>
+<p>The current release of Leash, <strong>v2.1.0</strong>, ships a binary for <strong>Linux on x86_64</strong>. On such a machine, run this in a terminal:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">curl</span> --proto <span class="t-s">'=https'</span> --tlsv1.2 -sSf https://nooticr.github.io/<span class="t-p">leash</span>/install.sh | sh</code></pre></div>
+<p>The command downloads the installer over HTTPS only (<code>--proto '=https'</code>), with TLS 1.2 or later (<code>--tlsv1.2</code>), failing on any HTTP error (<code>-f</code>) and quietly (<code>-sS</code>), and hands it to <code>sh</code>. The installer then does five things:</p>
+<ol type="1">
+<li>It works out which platform you are on (Linux or macOS, x86_64 or aarch64), and the name of the archive for it, such as <code>leash-x86_64-unknown-linux-musl.tar.gz</code>.</li>
+<li>It downloads that archive from the latest release on GitHub, and the release's <code>SHA256SUMS</code> file beside it.</li>
+<li>It checks the archive's SHA-256 hash against the line for it in <code>SHA256SUMS</code>. If they differ it stops and installs nothing.</li>
+<li>It puts <code>leash</code> in <code>~/.leash/bin</code>, and writes <code>~/.leash/env</code>, a small script that puts that folder on your <code>PATH</code>.</li>
+<li>It adds a line that reads <code>~/.leash/env</code> to your shell profile (<code>~/.profile</code>, and <code>~/.bashrc</code> and <code>~/.zshenv</code> if you have them), so that <code>leash</code> works in every new terminal.</li>
+</ol>
+<p>In the terminal you installed from, the profile has not been read again yet. Either open a new terminal or read the file yourself:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>. ~/.<span class="t-p">leash</span>/env</code></pre></div>
+<p>The Linux binary is built with musl and linked statically, so it runs on any distribution with no library to install. The installer needs <code>curl</code> or <code>wget</code>, <code>tar</code>, and one of <code>sha256sum</code>, <code>shasum</code> or <code>openssl</code> to check the hash. It refuses to run as root unless you pass <code>--allow-root</code>, because a program installed in root's home is rarely what you meant.</p>
+<h3 id="options-of-the-installer"><a class="anchor" href="#options-of-the-installer">Options of the installer</a></h3>
+<p>Through a pipe, options for the script follow <code>sh -s --</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">curl</span> --proto <span class="t-s">'=https'</span> --tlsv1.2 -sSf https://nooticr.github.io/<span class="t-p">leash</span>/install.sh | sh -s -- --no-modify-path</code></pre></div>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Option or variable</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>(none)</td>
+<td>installs, and adds Leash to your <code>PATH</code> in your shell profile</td>
+</tr>
+<tr class="even">
+<td><code>--no-modify-path</code></td>
+<td>leaves your profile alone, and only prints the line to add</td>
+</tr>
+<tr class="odd">
+<td><code>--uninstall</code></td>
+<td>removes <code>leash</code>, and the <code>PATH</code> lines the installer added</td>
+</tr>
+<tr class="even">
+<td><code>--allow-root</code></td>
+<td>lets the script run as root</td>
+</tr>
+<tr class="odd">
+<td><code>--help</code></td>
+<td>prints what the script does and its options</td>
+</tr>
+<tr class="even">
+<td><code>LEASH_HOME</code></td>
+<td>where Leash goes, instead of <code>~/.leash</code></td>
+</tr>
+<tr class="odd">
+<td><code>LEASH_VERSION</code></td>
+<td>a version to install, such as <code>1.0.0</code>, instead of the latest</td>
+</tr>
+<tr class="even">
+<td><code>LEASH_DOWNLOAD_URL</code></td>
+<td>a base address that holds the archives and <code>SHA256SUMS</code>, instead of the GitHub release (a mirror inside a company network, for instance)</td>
+</tr>
+<tr class="odd">
+<td><code>LEASH_TARGET</code></td>
+<td>the platform to fetch, instead of the one detected</td>
+</tr>
+</tbody>
+</table></div>
+<p>The variables go before <code>sh</code>: <code>curl ... | LEASH_VERSION=1.0.0 sh</code>.</p>
+<h3 id="other-platforms"><a class="anchor" href="#other-platforms">Other platforms</a></h3>
+<p>The installer already knows the names of the macOS archives (<code>x86_64-apple-darwin</code>, <code>aarch64-apple-darwin</code>) and of Linux on ARM (<code>aarch64-unknown-linux-musl</code>), but v2.1.0 does not ship them yet. On those machines the installer stops with a message that names the archive it could not find; build from source instead, as described below.</p>
+<h3 id="windows"><a class="anchor" href="#windows">Windows</a></h3>
+<p>On Windows, the installer is a PowerShell script, <code>install.ps1</code>. In PowerShell 5.1 or later:</p>
+<div class="code"><div class="code-bar"><span class="lbl">powershell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>irm https://nooticr.github.io/leash/install.ps1 | iex</code></pre></div>
+<p><code>irm</code> (<code>Invoke-RestMethod</code>) downloads the script and <code>iex</code> (<code>Invoke-Expression</code>) runs it. It takes the same steps as the Linux installer: it downloads the archive (a <code>.zip</code> on Windows) and <code>SHA256SUMS</code>, checks the hash, puts <code>leash.exe</code> in <code>%USERPROFILE%\.leash\bin</code>, and adds that folder to your user <code>PATH</code>.</p>
+<p>A script piped to <code>iex</code> has no arguments, so its options are environment variables, set before the command:</p>
+<div class="code"><div class="code-bar"><span class="lbl">powershell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$env:LEASH_NO_MODIFY_PATH = "yes"   # leave the user PATH alone
+irm https://nooticr.github.io/leash/install.ps1 | iex</code></pre></div>
+<p><code>$env:LEASH_UNINSTALL = "yes"</code> removes Leash, and <code>$env:LEASH_ALLOW_ROOT = "yes"</code> lets the script run in an elevated (administrator) shell, which it otherwise refuses. <code>LEASH_HOME</code>, <code>LEASH_VERSION</code> and <code>LEASH_DOWNLOAD_URL</code> work as on Linux. Saved as a file, the script takes the same options as switches: <code>.\install.ps1 -NoModifyPath</code>.</p>
+<p>The Windows archive (<code>x86_64-pc-windows-msvc</code>) is not part of v2.1.0 either; until it is, build from source.</p>
+<h3 id="without-the-installer"><a class="anchor" href="#without-the-installer">Without the installer</a></h3>
+<p>Every archive, and the <code>SHA256SUMS</code> file, are on the <a href="https://github.com/nooticr/leash/releases">releases page</a>. An archive <code>leash-&lt;target&gt;.tar.gz</code> holds a folder with the binary, both licences and the README. You can download one, check its hash yourself with <code>sha256sum</code>, and put <code>leash</code> anywhere on your <code>PATH</code>.</p>
+<h2 id="building-from-source"><a class="anchor" href="#building-from-source">Building from source</a></h2>
+<p>Leash is written in Rust, and builds with Cargo, Rust's build tool. If you do not have Rust, install it with <a href="https://rustup.rs">rustup</a>. Then:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>git clone https://github.com/nooticr/<span class="t-p">leash</span>.git
+cd <span class="t-p">leash</span>
+<span class="t-p">cargo</span> install --path .</code></pre></div>
+<p><code>cargo install --path .</code> builds Leash in release mode and copies the binary to <code>~/.cargo/bin</code>, which rustup has already put on your <code>PATH</code>. If you would rather keep the binary in the repository, build it there:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">cargo</span> build --release</code></pre></div>
+<p>The binary is then <code>target/release/leash</code>. The build compiles nearly two hundred crates the first time and takes several minutes; on a machine with little memory, <code>cargo build --release -j 2</code> builds with two jobs at a time instead of one per processor.</p>
+<h2 id="checking-the-installation"><a class="anchor" href="#checking-the-installation">Checking the installation</a></h2>
+<p>Whichever way you installed it, ask Leash for its version:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> --version</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>leash 2.1.0 (37c254a9c 2026-12-15)</code></pre></div>
+<p>The line holds the version, and in brackets the commit the binary was built from. A binary from a release also prints the day it was built; one built with a plain <code>cargo build</code>, like the one above, has no day to print. If you see the version, Leash is installed. If the shell says <code>command not found</code>, the folder that holds <code>leash</code> is not on your <code>PATH</code> yet: open a new terminal, or read <code>~/.leash/env</code> as above.</p>
+<p><code>leash</code> with no arguments lists every command, with a line on what each one does:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span></code></pre></div>
+<p>The same list, with every flag explained, is <a href="appendix-04-cli.html">Appendix D</a>.</p>
+<h3 id="an-editor"><a class="anchor" href="#an-editor">An editor</a></h3>
+<p>The analyzer runs in VS Code (the <em>Leashlang</em> extension), Vim, Neovim, Emacs, Helix, Zed and any editor that speaks the Language Server Protocol: <a href="ch01-04-editors.html">Setting up an editor</a> says how.</p>
+<h2 id="what-a-real-run-needs"><a class="anchor" href="#what-a-real-run-needs">What a real run needs</a></h2>
+<p>A program that asks no model needs nothing more: no key, no network, no model. Neither do <code>leash check</code>, <code>leash plan</code>, <code>leash test</code> and <code>leash explain</code>, whatever the program asks, because the compiler calls no model and a test scripts the models' answers. You can read the whole of <a href="ch02-00-support-desk.html">Chapter 2</a> and most of the book on a machine with no network at all.</p>
+<p>A <em>run</em> of a program that asks a model needs that model. There are two kinds, and each agent of a program says which kind it uses with its <code>provider</code> (<a href="ch05-00-agents.html">Chapter 5</a>).</p>
+<h3 id="a-hosted-model-needs-a-key"><a class="anchor" href="#a-hosted-model-needs-a-key">A hosted model needs a key</a></h3>
+<p>A hosted model (<code>provider: anthropic</code>, <code>provider: openai</code>) is reached over the network and needs an API key from that provider. A Leash program never holds the key itself. An agent names the <em>variable</em> that holds it:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-haiku-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+}</code></pre></div>
+<p>The compiler refuses a key written into the file (<code>key: "sk-..."</code>), because a program is meant to be committed and shared and a key is not. The value comes, in this order, from a file named with <code>--env-file</code>, from the environment of the shell, or from a file named <code>.env</code> in the program's directory, one <code>NAME=value</code> a line:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ANTHROPIC_API_KEY=...</code></pre></div>
+<p>Keep <code>.env</code> out of version control. <code>leash new --agent anthropic</code> writes a <code>.gitignore</code> that already leaves it out.</p>
+<p>To know what a program needs before you run it, ask <code>leash doctor</code>. For the program that <code>leash new note --agent anthropic</code> writes (you will meet it in <a href="ch01-03-hello-agent.html">Hello, agent!</a>), on a machine with no key set:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> doctor note</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>agent writer             ANTHROPIC_API_KEY          MISSING
+agent writer             anthropic claude-haiku-5-5</code></pre></div>
+<p><code>leash doctor</code> lists every key and address the program reads, and whether this machine holds each one; it exits with status 1 when one is missing. <code>leash run</code> makes the same check before anything begins, and refuses to start a run that would fail at its first model call:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>this machine is missing 1 variable(s):
+  agent writer needs the variable ANTHROPIC_API_KEY
+Set them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:
+  echo 'ANTHROPIC_API_KEY=...' &gt;&gt; /home/ana/note/.env
+(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)</code></pre></div>
+<p>(The path in the last lines is the program's own directory, written out in full; here it is shortened to a home folder.)</p>
+<h3 id="a-local-model-is-fetched-the-first-time"><a class="anchor" href="#a-local-model-is-fetched-the-first-time">A local model is fetched the first time</a></h3>
+<p>A local model (<code>provider: local</code>) runs on your own machine, with no account and no key. The agent names a model from the engine's catalogue:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer {
+  <span class="t-k">provider</span>: local
+  model:    hub::text::qwen_0_5b
+}</code></pre></div>
+<p><code>leash models</code> prints the catalogue: each model's name, its size on disk, and what it is good for. The smallest that follows an instruction, <code>qwen_0_5b</code>, is 491 MB; the larger ones run to several gigabytes.</p>
+<p>Nothing has to be installed for a local model, but the first run of one does two slow things, once:</p>
+<ol type="1">
+<li><strong>It downloads the model</strong> from the Hugging Face hub into a cache, <code>~/.cache/leash/models</code> (or the folder <code>LEASH_MODELS</code> names). A file already in the cache is used as it is, and a download is kept only if its size is the one the hub announced.</li>
+<li><strong>It builds the model's server.</strong> The engine has no model runtime of its own: it starts llama.cpp's <code>llama-server</code> and talks to it. If the machine already has a <code>llama-server</code>, the engine uses it. If not, the engine fetches the sources at a fixed version and builds them with CMake, into <code>~/.cache/leash/servers</code>. A machine with no CMake or no C++ compiler is not asked to install them: the engine fetches its own (CMake, Ninja and Zig's compiler, about 500 MB, checked against checksums it carries) and keeps them with what it builds. The server is built for the graphics card where the machine can build for one (Metal, CUDA, Vulkan), and for the processor otherwise. On four processors this takes about four minutes.</li>
+</ol>
+<p>Both are kept, so every later run starts at once. The run's screen shows a progress bar while the model downloads and says how long the build has been going. To do the waiting before the first run, rather than during it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> prepare note</code></pre></div>
+<p><code>leash prepare</code> fetches every model the program names and builds every server it needs, then stops. After it, the machine can go offline and the program still runs. For the same program with a local agent, <code>leash doctor</code> says whether the server is there yet:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>this program names no key and no variable
+agent writer             local Qwen/Qwen2.5-0.5B-Instruct-GGUF (q4_k_m), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)</code></pre></div>
+<p>Models take room. <code>leash clean</code> removes every downloaded model (with <code>--keep &lt;program&gt;</code>, all but those that program names; with <code>--dry-run yes</code>, it only says what it would free).</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>You have <code>leash</code> on your <code>PATH</code>, from the installer, a release archive or a build from source. You know that the compiler, the tests and any program that asks no model need nothing more; that a hosted model needs a key, named in the program and held in <code>.env</code>; and that a local model is downloaded and its server built once, at the first run or with <code>leash prepare</code>. Next, write <a href="ch01-02-hello-world.html">your first program</a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch01-00-getting-started.html" rel="prev"><small>Previous</small><b><span class="no">1.</span> Getting started</b></a><a class="next" href="ch01-02-hello-world.html" rel="next"><small>Next</small><b><span class="no">1.2.</span> Hello, world!</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#installing-with-the-installer">Installing with the installer</a></li><li class="l3"><a href="#options-of-the-installer">Options of the installer</a></li><li class="l3"><a href="#other-platforms">Other platforms</a></li><li class="l3"><a href="#windows">Windows</a></li><li class="l3"><a href="#without-the-installer">Without the installer</a></li><li class="l2"><a href="#building-from-source">Building from source</a></li><li class="l2"><a href="#checking-the-installation">Checking the installation</a></li><li class="l3"><a href="#an-editor">An editor</a></li><li class="l2"><a href="#what-a-real-run-needs">What a real run needs</a></li><li class="l3"><a href="#a-hosted-model-needs-a-key">A hosted model needs a key</a></li><li class="l3"><a href="#a-local-model-is-fetched-the-first-time">A local model is fetched the first time</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Installation
+
+Leash is one program, `leash`. It is the compiler, the engine that plays
+runs, the test runner, the HTTP server and the auditor, all in one binary
+with nothing else to install beside it. This section installs it, checks
+that it works, and explains the two things a *real* run may need later: a
+key for a hosted model, and the first download of a model that runs on your
+own machine.
+
+Nothing in the first chapters needs either of those. `leash check`,
+`leash test` and every program that asks no model work with no key and no
+network.
+
+## Installing with the installer
+
+The current release of Leash, **v2.1.0**, ships a binary for **Linux on
+x86_64**. On such a machine, run this in a terminal:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
+```
+
+The command downloads the installer over HTTPS only (`--proto '=https'`),
+with TLS 1.2 or later (`--tlsv1.2`), failing on any HTTP error (`-f`) and
+quietly (`-sS`), and hands it to `sh`. The installer then does five things:
+
+1. It works out which platform you are on (Linux or macOS, x86_64 or
+   aarch64), and the name of the archive for it, such as
+   `leash-x86_64-unknown-linux-musl.tar.gz`.
+2. It downloads that archive from the latest release on GitHub, and the
+   release's `SHA256SUMS` file beside it.
+3. It checks the archive's SHA-256 hash against the line for it in
+   `SHA256SUMS`. If they differ it stops and installs nothing.
+4. It puts `leash` in `~/.leash/bin`, and writes `~/.leash/env`, a small
+   script that puts that folder on your `PATH`.
+5. It adds a line that reads `~/.leash/env` to your shell profile
+   (`~/.profile`, and `~/.bashrc` and `~/.zshenv` if you have them), so that
+   `leash` works in every new terminal.
+
+In the terminal you installed from, the profile has not been read again
+yet. Either open a new terminal or read the file yourself:
+
+```bash
+. ~/.leash/env
+```
+
+The Linux binary is built with musl and linked statically, so it runs on any
+distribution with no library to install. The installer needs `curl` or
+`wget`, `tar`, and one of `sha256sum`, `shasum` or `openssl` to check the
+hash. It refuses to run as root unless you pass `--allow-root`, because a
+program installed in root's home is rarely what you meant.
+
+### Options of the installer
+
+Through a pipe, options for the script follow `sh -s --`:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh -s -- --no-modify-path
+```
+
+| Option or variable | What it does |
+|---|---|
+| (none) | installs, and adds Leash to your `PATH` in your shell profile |
+| `--no-modify-path` | leaves your profile alone, and only prints the line to add |
+| `--uninstall` | removes `leash`, and the `PATH` lines the installer added |
+| `--allow-root` | lets the script run as root |
+| `--help` | prints what the script does and its options |
+| `LEASH_HOME` | where Leash goes, instead of `~/.leash` |
+| `LEASH_VERSION` | a version to install, such as `1.0.0`, instead of the latest |
+| `LEASH_DOWNLOAD_URL` | a base address that holds the archives and `SHA256SUMS`, instead of the GitHub release (a mirror inside a company network, for instance) |
+| `LEASH_TARGET` | the platform to fetch, instead of the one detected |
+
+The variables go before `sh`: `curl ... | LEASH_VERSION=1.0.0 sh`.
+
+### Other platforms
+
+The installer already knows the names of the macOS archives
+(`x86_64-apple-darwin`, `aarch64-apple-darwin`) and of Linux on ARM
+(`aarch64-unknown-linux-musl`), but v2.1.0 does not ship them yet. On those
+machines the installer stops with a message that names the archive it could
+not find; build from source instead, as described below.
+
+### Windows
+
+On Windows, the installer is a PowerShell script, `install.ps1`. In
+PowerShell 5.1 or later:
+
+```powershell
+irm https://nooticr.github.io/leash/install.ps1 | iex
+```
+
+`irm` (`Invoke-RestMethod`) downloads the script and `iex`
+(`Invoke-Expression`) runs it. It takes the same steps as the Linux
+installer: it downloads the archive (a `.zip` on Windows) and
+`SHA256SUMS`, checks the hash, puts `leash.exe` in
+`%USERPROFILE%\.leash\bin`, and adds that folder to your user `PATH`.
+
+A script piped to `iex` has no arguments, so its options are environment
+variables, set before the command:
+
+```powershell
+$env:LEASH_NO_MODIFY_PATH = "yes"   # leave the user PATH alone
+irm https://nooticr.github.io/leash/install.ps1 | iex
+```
+
+`$env:LEASH_UNINSTALL = "yes"` removes Leash, and `$env:LEASH_ALLOW_ROOT =
+"yes"` lets the script run in an elevated (administrator) shell, which it
+otherwise refuses. `LEASH_HOME`, `LEASH_VERSION` and `LEASH_DOWNLOAD_URL`
+work as on Linux. Saved as a file, the script takes the same options as
+switches: `.\install.ps1 -NoModifyPath`.
+
+The Windows archive (`x86_64-pc-windows-msvc`) is not part of v2.1.0 either;
+until it is, build from source.
+
+### Without the installer
+
+Every archive, and the `SHA256SUMS` file, are on the
+[releases page](https://github.com/nooticr/leash/releases). An archive
+`leash-<target>.tar.gz` holds a folder with the binary, both licences and the
+README. You can download one, check its hash yourself with `sha256sum`, and
+put `leash` anywhere on your `PATH`.
+
+## Building from source
+
+Leash is written in Rust, and builds with Cargo, Rust's build tool. If you
+do not have Rust, install it with [rustup](https://rustup.rs). Then:
+
+```bash
+git clone https://github.com/nooticr/leash.git
+cd leash
+cargo install --path .
+```
+
+`cargo install --path .` builds Leash in release mode and copies the binary
+to `~/.cargo/bin`, which rustup has already put on your `PATH`. If you would
+rather keep the binary in the repository, build it there:
+
+```bash
+cargo build --release
+```
+
+The binary is then `target/release/leash`. The build compiles nearly two hundred
+crates the first time and takes several minutes; on a machine with little
+memory, `cargo build --release -j 2` builds with two jobs at a time instead
+of one per processor.
+
+## Checking the installation
+
+Whichever way you installed it, ask Leash for its version:
+
+```bash
+leash --version
+```
+
+```text
+leash 2.1.0 (37c254a9c 2026-12-15)
+```
+
+The line holds the version, and in brackets the commit the binary was
+built from. A binary from a release also prints the day it was built; one
+built with a plain `cargo build`, like the one above, has no day to print. If
+you see the version, Leash is installed. If the shell says `command not
+found`, the folder that holds `leash` is not on your `PATH` yet: open a new
+terminal, or read `~/.leash/env` as above.
+
+`leash` with no arguments lists every command, with a line on what each one
+does:
+
+```bash
+leash
+```
+
+The same list, with every flag explained, is
+[Appendix D](appendix-04-cli.md).
+
+### An editor
+
+The analyzer runs in VS Code (the *Leashlang* extension), Vim, Neovim,
+Emacs, Helix, Zed and any editor that speaks the Language Server Protocol:
+[Setting up an editor](ch01-04-editors.md) says how.
+
+## What a real run needs
+
+A program that asks no model needs nothing more: no key, no network, no
+model. Neither do `leash check`, `leash plan`, `leash test` and
+`leash explain`, whatever the program asks, because the compiler calls no
+model and a test scripts the models' answers. You can read the whole of
+[Chapter 2](ch02-00-support-desk.md) and most of the book on a machine with
+no network at all.
+
+A *run* of a program that asks a model needs that model. There are two kinds,
+and each agent of a program says which kind it uses with its `provider`
+([Chapter 5](ch05-00-agents.md)).
+
+### A hosted model needs a key
+
+A hosted model (`provider: anthropic`, `provider: openai`) is reached over
+the network and needs an API key from that provider. A Leash program never
+holds the key itself. An agent names the *variable* that holds it:
+
+```leash,fragment
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+```
+
+The compiler refuses a key written into the file
+(`key: "sk-..."`), because a program is meant to be committed and shared
+and a key is not. The value comes, in this order, from a file named with
+`--env-file`, from the environment of the shell, or from a file named
+`.env` in the program's directory, one `NAME=value` a line:
+
+```text
+ANTHROPIC_API_KEY=...
+```
+
+Keep `.env` out of version control. `leash new --agent anthropic` writes a
+`.gitignore` that already leaves it out.
+
+To know what a program needs before you run it, ask `leash doctor`. For the
+program that `leash new note --agent anthropic` writes (you will meet it in
+[Hello, agent!](ch01-03-hello-agent.md)), on a machine with no key set:
+
+```bash
+leash doctor note
+```
+
+```text
+agent writer             ANTHROPIC_API_KEY          MISSING
+agent writer             anthropic claude-haiku-5-5
+```
+
+`leash doctor` lists every key and address the program reads, and whether
+this machine holds each one; it exits with status 1 when one is missing.
+`leash run` makes the same check before anything begins, and refuses to
+start a run that would fail at its first model call:
+
+```text
+this machine is missing 1 variable(s):
+  agent writer needs the variable ANTHROPIC_API_KEY
+Set them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:
+  echo 'ANTHROPIC_API_KEY=...' >> /home/ana/note/.env
+(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)
+```
+
+(The path in the last lines is the program's own directory, written out in
+full; here it is shortened to a home folder.)
+
+### A local model is fetched the first time
+
+A local model (`provider: local`) runs on your own machine, with no account
+and no key. The agent names a model from the engine's catalogue:
+
+```leash,fragment
+agent writer {
+  provider: local
+  model:    hub::text::qwen_0_5b
+}
+```
+
+`leash models` prints the catalogue: each model's name, its size on disk,
+and what it is good for. The smallest that follows an instruction,
+`qwen_0_5b`, is 491 MB; the larger ones run to several gigabytes.
+
+Nothing has to be installed for a local model, but the first run of one does
+two slow things, once:
+
+1. **It downloads the model** from the Hugging Face hub into a cache,
+   `~/.cache/leash/models` (or the folder `LEASH_MODELS` names). A file
+   already in the cache is used as it is, and a download is kept only if
+   its size is the one the hub announced.
+2. **It builds the model's server.** The engine has no model runtime of its
+   own: it starts llama.cpp's `llama-server` and talks to it. If the
+   machine already has a `llama-server`, the engine uses it. If not, the
+   engine fetches the sources at a fixed version and builds them with CMake,
+   into `~/.cache/leash/servers`. A machine with no CMake or no C++ compiler
+   is not asked to install them: the engine fetches its own (CMake, Ninja
+   and Zig's compiler, about 500 MB, checked against checksums it carries)
+   and keeps them with what it builds. The server is built for the graphics
+   card where the machine can build for one (Metal, CUDA, Vulkan), and for
+   the processor otherwise. On four processors this takes about four
+   minutes.
+
+Both are kept, so every later run starts at once. The run's screen shows a
+progress bar while the model downloads and says how long the build has
+been going. To do the waiting before the first run, rather than during it:
+
+```bash
+leash prepare note
+```
+
+`leash prepare` fetches every model the program names and builds every
+server it needs, then stops. After it, the machine can go offline and the
+program still runs. For the same program with a local agent, `leash doctor`
+says whether the server is there yet:
+
+```text
+this program names no key and no variable
+agent writer             local Qwen/Qwen2.5-0.5B-Instruct-GGUF (q4_k_m), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+```
+
+Models take room. `leash clean` removes every downloaded model (with
+`--keep <program>`, all but those that program names; with `--dry-run yes`,
+it only says what it would free).
+
+## Summary
+
+You have `leash` on your `PATH`, from the installer, a release archive or a
+build from source. You know that the compiler, the tests and any program
+that asks no model need nothing more; that a hosted model needs a key, named
+in the program and held in `.env`; and that a local model is downloaded and
+its server built once, at the first run or with `leash prepare`. Next, write
+[your first program](ch01-02-hello-world.md).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch01-01-installation.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

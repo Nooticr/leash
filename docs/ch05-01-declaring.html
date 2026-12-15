@@ -1,0 +1,721 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Declaring an agent - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch05-01-declaring.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="declaring-an-agent"><a class="header" href="#declaring-an-agent">Declaring an agent</a></h1>
+<p>An <code>agent</code> block says, in one place, which model does a program's work and on
+what terms. This section declares one for the order desk of
+<a href="ch04-00-workflows.html">Workflows</a>: an agent that writes a customer a
+thank-you sentence. It starts with two lines and grows a setting at a time.</p>
+<h2 id="the-smallest-agent"><a class="header" href="#the-smallest-agent">The smallest agent</a></h2>
+<p><em>Listing 5-1: one agent, one task (desk/main.leash)</em></p>
+<pre><code class="language-leash">agent writer {
+  provider: local
+  model:    hub::text::qwen_0_5b
+}
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<ul>
+<li><code>agent writer</code> declares an agent named <code>writer</code>. Agent names are lowercase,
+like workflow names.</li>
+<li><code>provider:</code> is the door the agent plugs in through. <code>local</code> means a model
+the engine fetches once, keeps in a cache, and serves on this machine.</li>
+<li><code>model:</code> says which model. <code>hub::text::qwen_0_5b</code> is Qwen2.5 0.5B, the
+smallest entry of the engine's catalogue: about 500 MB, and it runs on a
+laptop with no graphics card.</li>
+</ul>
+<p><code>main</code> names no agent, and its task names none either. That is allowed in one
+case: when the program has exactly one agent and that agent takes no inputs,
+every task is that agent's. A second agent makes the choice yours, and the
+compiler asks you to make it:</p>
+<p><em>Listing 5-2: two agents, and nobody named</em></p>
+<pre><code class="language-leash fails">agent a { provider: local  model: hub::text::qwen_0_5b }
+agent b { provider: local  model: hub::text::qwen3_4b }
+
+main(name: Text = "Ana") {
+  return task "A welcome note for {name}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: task `answer` has no agent: add `by: name`, or `agent: name` on a workflow above
+</code></pre>
+<p><code>agent: a</code> on the workflow gives every task inside it to <code>a</code>; <code>by: b</code> on a
+task gives that task to <code>b</code>. Both are covered with tasks in
+<a href="ch06-01-tasks.html">Tasks</a> and with several agents in
+<a href="ch05-03-variants.html">Variants, fallbacks and agent values</a>.</p>
+<p>The form of the block:</p>
+<pre><code class="language-leash fragment">agent &lt;name&gt;[(&lt;input&gt;: &lt;type&gt; [= &lt;default&gt;], ...)] [from &lt;base&gt;] {
+  provider: &lt;provider&gt;
+  model:    "&lt;model id&gt;" | hub::&lt;kind&gt;::&lt;name&gt; | &lt;model name&gt; | &lt;input&gt;
+  &lt;setting&gt;: &lt;value&gt;
+  ...
+  price { input: "&lt;per million&gt;"  output: "&lt;per million&gt;"  currency: &lt;CODE&gt; }
+  on fail { ... }
+}
+</code></pre>
+<p>Inputs are below, in <a href="#agent-inputs">Agent inputs</a>; <code>from</code> is in
+<a href="ch05-03-variants.html">Variants, fallbacks and agent values</a>.</p>
+<h2 id="a-hosted-model-and-its-key"><a class="header" href="#a-hosted-model-and-its-key">A hosted model, and its key</a></h2>
+<p>Most programs in production use a hosted model. Here is the same writer on
+Claude Haiku, through Anthropic's API:</p>
+<p><em>Listing 5-3: an agent with a key (desk/main.leash)</em></p>
+<pre><code class="language-leash">agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<p><code>model:</code> is now the provider's own id for the model, in quotes. <code>key:</code> is the
+<strong>name of a variable</strong> that holds the key, never the key: the program is a
+file you commit, review and share, and a key does not belong in it. The engine
+reads the variable from the environment, from a <code>.env</code> file beside the
+program (lines of <code>NAME=value</code>), or from the file <code>--env-file</code> names. A key
+written as text is refused:</p>
+<p><em>Listing 5-4: a key written in the file</em></p>
+<pre><code class="language-leash fails">agent writer { provider: anthropic  model: "claude-haiku-5-5"  key: "sk-123" }
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:64: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
+</code></pre>
+<p><code>leash doctor</code> lists what a program needs from the machine and what is
+missing, before you try a run:</p>
+<pre><code class="language-bash">leash doctor desk
+</code></pre>
+<pre><code class="language-text">agent writer             ANTHROPIC_API_KEY          MISSING
+agent writer             anthropic claude-haiku-5-5
+</code></pre>
+<p><code>url:</code> works the same way. It takes an address in quotes, or the name of a
+variable that holds one (<code>url: MODEL_URL</code>), so that one program can talk to a
+server on <code>127.0.0.1</code> on your laptop and to another host in production with
+nothing rewritten.</p>
+<h2 id="settings"><a class="header" href="#settings">Settings</a></h2>
+<p>An agent takes the settings below. Each changes what the engine sends the
+model, or what it checks before it sends anything. Leave a setting out and
+the provider's or the model's own default stands.</p>
+<p><strong>Who and where.</strong></p>
+<div class="table-wrapper"><table><thead><tr><th>Setting</th><th>Value</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>provider:</code></td><td><code>anthropic</code>, <code>openai</code>, <code>http</code>, <code>local</code>, <code>remote</code></td><td>The door; see <a href="ch05-02-providers.html">Providers and models</a>.</td></tr>
+<tr><td><code>model:</code></td><td><code>"id"</code>, <code>hub::text::name</code>, <code>hub::text("owner/repo", "file")</code>, a model named with <code>let</code></td><td>Which model.</td></tr>
+<tr><td><code>key:</code></td><td>a VARIABLE</td><td>The name of the variable that holds the key.</td></tr>
+<tr><td><code>url:</code></td><td><code>"https://..."</code>, or a VARIABLE</td><td>An endpoint other than the provider's default.</td></tr>
+</tbody></table>
+</div>
+<p><strong>What the model is told and how it answers.</strong></p>
+<div class="table-wrapper"><table><thead><tr><th>Setting</th><th>Value</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>system:</code></td><td><code>"text {input}"</code>, or an imported text</td><td>The system prompt. It may read the agent's inputs.</td></tr>
+<tr><td><code>thinking:</code></td><td><code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code>, <code>max</code></td><td>How much the model thinks before it answers. Unset keeps the model's default.</td></tr>
+<tr><td><code>temperature:</code>, <code>top_p:</code></td><td><code>0.3</code>, <code>0.9</code> (three decimals at most)</td><td>Sampling, sent with every turn.</td></tr>
+<tr><td><code>stop:</code></td><td><code>["###"]</code></td><td>Words that end the reply.</td></tr>
+<tr><td><code>seed:</code></td><td><code>7</code></td><td>A seed, for providers that take one.</td></tr>
+<tr><td><code>max_tokens:</code></td><td>a number</td><td>The longest reply.</td></tr>
+<tr><td><code>max_turns:</code></td><td>a number</td><td>Model turns in one attempt at a task (a turn that calls a tool and then answers is two).</td></tr>
+</tbody></table>
+</div>
+<p><strong>What the model can hold and do.</strong></p>
+<div class="table-wrapper"><table><thead><tr><th>Setting</th><th>Value</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>context:</code></td><td>a number</td><td>The tokens the model holds, what it reads and writes together. A turn that cannot fit is not sent, and the attempt fails at once.</td></tr>
+<tr><td><code>tools: none</code></td><td></td><td>A model that cannot call tools. It is asked for its result directly.</td></tr>
+<tr><td><code>tool_calls:</code></td><td><code>native</code>, <code>json</code></td><td><code>json</code> for a server with no tool calls of its own: the engine describes the tools in words and reads one JSON object a turn.</td></tr>
+<tr><td><code>skills:</code></td><td><code>[name, ...]</code>, or <code>none</code></td><td>The <a href="#skills">skills</a> the agent may load.</td></tr>
+</tbody></table>
+</div>
+<p><strong>Money and failure.</strong></p>
+<div class="table-wrapper"><table><thead><tr><th>Setting</th><th>Value</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>price { ... }</code></td><td><code>input</code>, <code>output</code>, optional <code>cached</code>, <code>currency</code></td><td>Per million tokens, so that runs report money and money limits can hold.</td></tr>
+<tr><td><code>on fail { ... }</code></td><td>actions</td><td>What happens when a task of this agent runs out of attempts.</td></tr>
+<tr><td><code>timeout:</code></td><td>a duration</td><td>For a <code>remote</code> agent only: how long a task waits (10m if unset).</td></tr>
+</tbody></table>
+</div>
+<p><strong>Rules and trust</strong>, each with a section below: <code>rules:</code> and the house-rule
+lines (<code>persona</code>, <code>ensure</code>, <code>forbid</code>, <code>fix:</code>, <code>disclose:</code>), <code>quarantined</code>,
+and <code>spotlight:</code>.</p>
+<p><strong>Models that are not about words</strong>, covered in
+<a href="ch05-02-providers.html">Providers and models</a>: <code>does:</code>, <code>voice:</code>, <code>size:</code>,
+<code>language:</code>, and <code>serve:</code>, the command that serves a <code>local</code> model.</p>
+<p>There is no <code>effort:</code> setting. How hard a model works is <code>thinking:</code>, and
+how long it may go on is <code>max_tokens</code> and <code>max_turns</code>. The compiler lists what
+an agent takes when it meets a word it does not know:</p>
+<p><em>Listing 5-5: a setting that does not exist</em></p>
+<pre><code class="language-leash fails">agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  effort:   high
+}
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+</code></pre>
+<p>The compiler also knows which provider takes which setting. Anthropic's API
+has no seed:</p>
+<p><em>Listing 5-6: a seed for a provider that takes none</em></p>
+<pre><code class="language-leash fails">agent writer { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  seed: 7 }
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:7: agent `writer`: `seed` is not taken by the Anthropic provider (the Messages API has no seed): leave it out, or give the agent a provider that takes it (`openai`, `local`)
+</code></pre>
+<p>and a <code>max_tokens</code> at or over <code>context</code> leaves nothing to read:</p>
+<p><em>Listing 5-7: a reply larger than the model</em></p>
+<pre><code class="language-leash fails">agent writer { provider: local  model: hub::text::qwen_0_5b  max_tokens: 9000  context: 4096 }
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:7: agent `writer`: `max_tokens: 9000` leaves no room to read in a `context` of 4096 tokens
+</code></pre>
+<h2 id="agent-inputs"><a class="header" href="#agent-inputs">Agent inputs</a></h2>
+<p>A program that writes for several shops wants one agent whose system prompt
+names the shop. An agent takes <strong>inputs</strong>, written as a workflow's are, and
+whoever names the agent gives them:</p>
+<p><em>Listing 5-8: an agent with inputs, settings, a price and an on fail (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent writer(shop: Text, tone: Text = "warm") {
+  provider:    anthropic
+  model:       "claude-haiku-5-5"
+  key:         ANTHROPIC_API_KEY
+  system:      "You write for the customers of {shop}. Your tone is {tone}."
+  thinking:    off
+  temperature: 0.3
+  max_tokens:  400
+  max_turns:   4
+  price { input: "1.00" output: "5.00" currency: USD }
+  on fail { retry 2  notify owner "Nothing was written for {shop}"  abort }
+}
+
+main(name: Text = "Ana") {
+  agent: writer("Atelier Nord")
+  note: Text = task thanks {
+    goal: "One friendly sentence thanking {name} for an order"
+    ensure note.contains(name)   else "the sentence names the customer"
+    ensure note.words &gt;= 5       else "a sentence, not a name"
+  }
+  return note
+}
+
+test "a thank-you note" {
+  run main(name: "Ana")
+  task thanks returns "Thank you, Ana, for your order!"
+  expect done
+}
+</code></pre>
+<p>What changed from Listing 5-3:</p>
+<ul>
+<li><code>writer(shop: Text, tone: Text = "warm")</code> declares two inputs. <code>shop</code> has no
+default, so it must be given; <code>tone</code> may be.</li>
+<li><code>system:</code> reads them: <code>{shop}</code> and <code>{tone}</code> are written in when the agent is
+named.</li>
+<li><code>agent: writer("Atelier Nord")</code> on the workflow gives them. Values go in the
+order the agent declares its inputs (<code>writer("Atelier Nord", "plain")</code>), by
+name (<code>writer(shop: "Atelier Nord", tone: "plain")</code>), or the first ones in
+order and the rest by name. A task may name the agent with its own values
+(<code>by: writer("Sud")</code>), worked out where the task stands, so it can use what
+an earlier task found.</li>
+<li><code>price { }</code> says what a million tokens cost. Runs then report money, and a
+policy can set a ceiling on it.</li>
+<li><code>on fail { }</code> on the agent is the policy for every task this agent does:
+two more tries, then the owner is told and the run stops. A task's own
+<code>on fail</code> would come first, and the workflow's after. The actions are the
+subject of <a href="ch10-01-on-fail.html"><code>on fail</code></a>. The agent's <code>on fail</code> reads the
+agent's inputs (<code>{shop}</code>) and nothing else of the workflows that use it.</li>
+<li>The task now has a name, <code>thanks</code>, a typed result and two checks; these are
+the subject of <a href="ch06-00-tasks.html">Tasks and <code>ensure</code></a>. The <code>test</code> plays the
+program with a scripted answer instead of a model.</li>
+</ul>
+<p>An input may also be the whole value of six settings, <code>model</code>, <code>url</code>,
+<code>thinking</code>, <code>max_tokens</code>, <code>max_turns</code> and <code>system</code>, so that a workflow can
+say, say, how hard the agent thinks (<code>agent writer(effort: Text = "low") { thinking: effort ... }</code>). Nothing else takes an input. The provider, the key
+and the price belong to the program, not to a run:</p>
+<p><em>Listing 5-9: a key given by an input</em></p>
+<pre><code class="language-leash fails">agent writer(shop: Text) { provider: anthropic  model: "claude-haiku-5-5"  key: shop }
+
+main(name: Text = "Ana") {
+  agent: writer("Atelier Nord")
+  return task "One friendly sentence thanking {name} for an order"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:1:7: agent `writer`: `key` is written out: an input can give `system`, `model`, `url`, `thinking`, `max_tokens` and `max_turns`
+</code></pre>
+<p>An agent with an input that has no default cannot be named bare where nothing
+gives it one: <code>agent: writer</code> alone is refused with <code>agent `writer` takes inputs and nothing here gives them</code>.</p>
+<p><code>leash explain</code> shows what the agent is sent, word for word, as the tests play
+it. Here the system prompt has the shop's name written in, followed by the
+task's checks:</p>
+<pre><code class="language-bash">leash explain desk
+</code></pre>
+<pre><code class="language-text">what this program leaves to the engine: no line of it says these
+
+  every task
+      the model is sent the task's goal, the values the goal names, the checks in words
+      and the shape of what to hand in (below, word for word, as the tests play it)
+      an answer is refused when it is not of the task's type (another shape, a value its
+      type does not list, a text with nothing in it) or when an `ensure` does not hold
+      a refused answer is said back to the model with the reason, and that attempt is over
+  
+  workflow main
+    thanks
+        when it fails, agent `writer`'s `on fail`: 3 attempts in all, then `owner` is told, then the run fails
+
+test "a thank-you note"
+
+main/thanks  (agent writer, attempt 1)
+  system
+    | You write for the customers of Atelier Nord. Your tone is warm.
+    | 
+    | `note` is accepted only if every one of these holds:
+    | - note.contains(name): the sentence names the customer
+    | - note.words &gt;= 5: a sentence, not a name
+  sent
+    | One friendly sentence thanking Ana for an order
+    | 
+    | What you can read:
+    | {
+    |   "name": "Ana"
+    | }
+    | 
+    | Hand in `note` when it is ready, and nothing else.
+  to hand in (the shape the model is held to)
+    | {"note":{"type":"string","minLength":1}}
+  tools it may call: calc
+  the test has the agent answer
+    | submit({"note":"Thank you, Ana, for your order!"})
+</code></pre>
+<p>Two things are worth seeing. The agent reads only what its task mentions: the
+goal names <code>name</code>, so <code>name</code> is all it is shown. And it is offered <code>calc</code>, the
+engine's own calculator, unless the task says <code>tools: []</code>.</p>
+<h2 id="house-rules"><a class="header" href="#house-rules">House rules</a></h2>
+<p>Some rules belong to the house, not to one task: "answer in English", "never
+promise a delivery date", "say that an AI helped". Written on every task they
+drift apart. Written once, as a named <code>rules</code> set or on the agent itself,
+they hold for every task the agent does.</p>
+<p><em>Listing 5-10: a set of house rules, attached to the agent (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+rules shop {
+  persona { role: "the care desk of a small pottery shop"  voice: "warm, plain"  language: en }
+  forbid out.lower.contains_any(["tomorrow", "guaranteed"])   else "never promise a date"
+  ensure out.words &lt;= 40                                       else "at most forty words"
+  fix: out.trim
+  disclose: "(Written with an AI assistant.)"
+}
+
+agent writer {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  rules:    [shop]
+  forbid out.contains("IBAN")   else "never write a bank account"
+  on fail { retry 2  notify owner "No reply was written"  abort }
+}
+
+main(message: Text = "Where is my order?") {
+  agent: writer
+  return task "A short reply to this customer: {message}"
+}
+
+test "the promise is refused, the disclosure added" {
+  run main()
+  task answer
+    returns "Your order arrives tomorrow, guaranteed."
+    then returns "Your order is on its way and should reach you in a few days."
+  expect done
+  expect result.ends_with("(Written with an AI assistant.)")
+  expect event ensure.failed in answer
+}
+</code></pre>
+<p>A rule reads the result as <code>out</code>. The lines:</p>
+<div class="table-wrapper"><table><thead><tr><th>Line</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>persona { role  voice  language }</code></td><td>Told to the model in its system prompt. The <code>language</code> is also checked: the engine tells a text's language from its script and its small words, the same on every machine.</td></tr>
+<tr><td><code>ensure &lt;condition&gt;</code></td><td>As a task's <code>ensure</code>: the result must meet it.</td></tr>
+<tr><td><code>forbid &lt;condition&gt;</code></td><td><code>ensure !(&lt;condition&gt;)</code>, read the way the rule is meant.</td></tr>
+<tr><td><code>fix: &lt;expression&gt;</code></td><td>Applied by the engine to the result before it is checked.</td></tr>
+<tr><td><code>disclose: "..."</code></td><td>Added at the end of every text, when it is not already there.</td></tr>
+</tbody></table>
+</div>
+<p><code>rules: [shop]</code> attaches a set; an agent may attach several, and add lines of
+its own (the <code>forbid</code> on <code>writer</code>). They only add up. The compiler writes the
+rules into each task of the agent whose result is a <code>Text</code>, as that task's
+own checks and fixes: the same retries, the same <code>else</code> words told to the
+model, the same lines on the journal. A rule's text starts with where it came
+from, so a refusal says which:</p>
+<pre><code class="language-text">main/answer  (agent writer, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: rules shop: forbid out.lower.contains_any(["tomorrow", "guaranteed"]): never promise a date (the task's `fix` had made `answer` into Your order arrives tomorrow, guaranteed.  (Written with an AI assistant.))
+    | The result must get past all of these at once.
+</code></pre>
+<p>That is part of <code>leash explain desk</code>; the first attempt's system prompt
+reads <code>You are the care desk of a small pottery shop. Write in this voice: warm, plain. Always answer in English. The engine adds these words to the end of your reply, so do not write them yourself: "(Written with an AI assistant.)"</code>. A rule on an agent none of whose tasks gives a <code>Text</code> is
+refused: a rule that silently skipped every task would be a rule that lies.
+The full rules are in <a href="appendix-01-reference.html#house-rules">House rules</a>.</p>
+<h2 id="skills"><a class="header" href="#skills">Skills</a></h2>
+<p>A <strong>skill</strong> is a folder of instructions an agent loads when it decides it
+needs them, in the format of Anthropic's Agent Skills: a <code>SKILL.md</code> whose
+front matter gives a <code>name</code> and a <code>description</code>, then instructions, and any
+files beside it. A prompt stays small however many skills an agent has: the
+agent is told only each skill's name and description, and loads the rest
+with the engine's <code>load_skill</code> and <code>read_skill_file</code> tools.</p>
+<p><em>Listing 5-11: an agent with two skills (from examples/skills/main.leash)</em></p>
+<pre><code class="language-leash fragment">skill refunds  from "skills/refunds"
+skill shipping from "skills/shipping"
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_3b
+  system:   "You answer customers of an online shop, briefly and kindly."
+  skills:   [refunds, shipping]
+}
+</code></pre>
+<p><code>skill &lt;name&gt; from "&lt;folder&gt;"</code> declares one, with a folder inside the
+program's directory. Every file of that folder is part of the program: it is
+read with the program, and the plan's fingerprint covers it, so editing a
+skill is a new version. Nothing in a skill is ever run; a script in it is
+text the agent may read. To let an agent run a script, declare it as a tool
+(see <a href="ch08-01-declaring.html">Declaring tools</a>). A test says what was loaded:
+<code>expect loaded refunds</code>, <code>expect read refunds "references/windows.md"</code>. The
+example is <a href="https://github.com/nooticr/leash/tree/main/examples/skills/"><code>examples/skills</code></a>,
+and the rules are in <a href="appendix-01-reference.html#skill">skill</a>.</p>
+<h2 id="quarantined"><a class="header" href="#quarantined"><code>quarantined</code></a></h2>
+<p>An agent that reads text written by a stranger, such as a customer's email,
+can be talked into things by that text. The safe shape is two models: one
+reads the untrusted text and can only answer in words the program chose; the
+program, not that model, decides what to do. <code>quarantined</code> declares the first
+one, and the compiler holds it to its part:</p>
+<ul>
+<li>it may not be offered any tool, not even <code>calc</code>;</li>
+<li>its result may hold no free text: a choice type, a <code>Bool</code>, or a record
+whose text fields are marked <code>untrusted</code>;</li>
+<li>it may not be <code>remote</code>, have skills, or <code>escalate to</code> another agent.</li>
+</ul>
+<p><em>Listing 5-12: a quarantined agent given a free text to write</em></p>
+<pre><code class="language-leash fails">agent reader { provider: local  model: hub::text::qwen_0_5b  quarantined }
+
+main(mail: Text untrusted = "Please refund order A-1") {
+  agent: reader
+  let gist = task "What does this customer want? {mail}"
+  return gist
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:7: task `gist` of `main` may be performed by `reader`, which is `quarantined`, and its result `gist` is a Text: a Text can hold any text. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it
+</code></pre>
+<p>Give the task a choice type, <code>type Wish = "refund" | "question" | "other"</code>,
+and it compiles: the program may then act on <code>wish == "refund"</code>, because that
+word is the program's own. <code>spotlight: datamark</code> or <code>spotlight: delimit</code> on
+an agent marks the text from outside in what its model reads. Both are part
+of <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>.</p>
+<h2 id="a-policy-for-one-agent"><a class="header" href="#a-policy-for-one-agent">A policy for one agent</a></h2>
+<p>The program's <code>policy</code> says what holds for every run: which tool calls need a
+person's yes, which are limited, which hosts may be reached (see
+<a href="ch08-00-tools.html">Tools</a> and <a href="ch09-00-people.html">People and approvals</a>).
+<code>policy for &lt;agent&gt;</code> adds rules for one agent. It can only tighten: the rule
+for a call is the strictest of the program's and the agent's.</p>
+<p><em>Listing 5-13: two agents, two policies (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, finance }
+
+agent care    { provider: local  model: hub::text::qwen_0_5b }
+agent billing { provider: local  model: hub::text::qwen3_4b }
+
+api crm {
+  url: "https://crm.example/api"
+  tool find(email: Text) -&gt; Text get "/contacts/{email}" "Find a contact."
+}
+
+api mail {
+  url: "https://mail.example/api"
+  tool draft(to: Text, text: Text) -&gt; Text post "/drafts" "Write a draft."
+  tool send(to: Text, text: Text) -&gt; Text post "/mail" "Send a message."
+}
+
+policy for care {
+  allow tools [crm.find, mail.draft]
+}
+
+policy for billing {
+  deny tools mail.send
+  approve tool_call crm.find by finance
+}
+
+main(email: Text = "ana@example.com") {
+  agent: care
+  on fail { retry 1  notify owner "No draft for {email}"  abort }
+  text: Text = task draft {
+    goal:  "Find {email} and write a draft"
+    tools: [find, draft]
+    ensure text.words &gt;= 5
+  }
+  return text
+}
+</code></pre>
+<p><code>allow tools [...]</code> makes every tool it does not name off limits to <code>care</code>;
+<code>deny tools</code> takes tools away; <code>approve</code>, <code>gate</code>, <code>limit</code> and <code>rule</code> work as in
+the program's policy, for this agent's calls. <code>leash check</code> prints the result,
+agent by agent and tool by tool:</p>
+<pre><code class="language-bash">leash check desk
+</code></pre>
+<pre><code class="language-text">ok: 1 workflow(s), 2 agent(s), 0 test(s) in 1 file(s)
+  what each agent may do with each tool (strictest of the program's policy and the agent's):
+    agent    crm.find     mail.draft  mail.send
+    care     auto         auto        never
+    billing  ask finance  auto        never
+  policy for care (line 17):
+    allow tools [crm.find, mail.draft]
+  policy for billing (line 21):
+    deny tools mail.send
+    approve tool_call crm.find by finance
+</code></pre>
+<p>The compiler follows every agent a task may be done by, and refuses a task
+offered a tool one of them may not use. Offer <code>send</code> to the draft task and:</p>
+<pre><code class="language-text">main.leash:29:21: task `draft` of `main` is offered `mail.send`, and agent `care` may perform it: the policy for care allows only [crm.find, mail.draft]. Take `mail.send` out of the task's tools, give the task another agent (`by:`), or change the policy
+</code></pre>
+<p>A policy for an agent holds for every agent written <code>from</code> it. The full table
+is in <a href="appendix-01-reference.html#policy-for-one-agent">Policy for one agent</a>.</p>
+<p>Every agent so far had a <code>provider</code> of <code>local</code> or <code>anthropic</code>. The
+<a href="ch05-02-providers.html">next section</a> goes through all five, and the models each
+can reach.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch05-00-agents.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch05-02-providers.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch05-00-agents.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch05-02-providers.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

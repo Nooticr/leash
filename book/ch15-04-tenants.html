@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tenants - The Leash book</title>
+<meta name="description" content="The same program often works for many businesses.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch15-04-tenants.html" aria-current="page"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 15 &middot; Running</div><h1>Tenants</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch15-04-tenants.md">ch15-04-tenants.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#what-the-program-must-know-of-each-client-tenant">What the program must know of each client: tenant</a></li><li class="l3"><a href="#in-a-test">In a test</a></li><li class="l2"><a href="#a-folder-for-each-tenant">A folder for each tenant</a></li><li class="l3"><a href="#the-commands-for-one-tenant">The commands, for one tenant</a></li><li class="l2"><a href="#quotas-and-the-fair-queue">Quotas and the fair queue</a></li><li class="l2"><a href="#on-the-server">On the server</a></li><li class="l2"><a href="#between-members">Between members</a></li><li class="l2"><a href="#what-tenants-do-not-do">What tenants do not do</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>The same program often works for many businesses. A support desk sold to a hundred shops is one program, with one set of workflows, checks and tests, but each shop has its own name, its own refund limit, its own customers, its own owner to ask, its own runs. Each must never see another's, and one busy shop must not hold the others back.</p>
+<p>Each such client business is a <strong>tenant</strong>. A run belongs to exactly one tenant, from its first line to its last, and everything the program keeps (journals, notes, figures, memory, lessons, questions, versions, the owner's settings of rules, the windows of its limits) is that tenant's and no other's. A program that says nothing of tenants serves one, called <code>default</code>, and is exactly as the previous sections described.</p>
+<p>This section turns the refund program into one that serves two shops.</p>
+<h2 id="what-the-program-must-know-of-each-client-tenant"><a class="anchor" href="#what-the-program-must-know-of-each-client-tenant">What the program must know of each client: <code>tenant</code></a></h2>
+<figure class="listing"><figcaption>Listing 15-7: a refund desk for many shops (shops/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
+
+tenant <span class="t-t">Shop</span> {
+  name:               <span class="t-t">Text</span>
+  refund_limit_cents: <span class="t-t">Int</span> = <span class="t-n">5000</span>
+}
+
+quota {
+  runs <span class="t-n">120</span> <span class="t-k">per</span> hour
+  concurrent <span class="t-n">3</span>
+  weight <span class="t-n">1</span>
+}
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [support, owner]  <span class="t-k">decide</span>: [owner] }
+  <span class="t-k">notes</span> { refunds: <span class="t-t">Int</span> = <span class="t-n">0</span> }
+
+  <span class="t-k">if</span> cents &gt; tenant.refund_limit_cents {
+    <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Above this shop's limit. Refund?"</span>  show: order }
+  }
+  <span class="t-k">note</span> refunds += <span class="t-n">1</span>
+  <span class="t-k">return</span> <span class="t-s">"{tenant.name}: {cents} cents refunded on {order}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"acme refunds up to its own limit without asking"</span> {
+  tenant acme
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-1"</span>, cents: <span class="t-n">6000</span>) <span class="t-k">as</span> support
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"Atelier Acme: 6000 cents refunded on A-1"</span>
+  <span class="t-k">expect</span> refunds == <span class="t-n">1</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"bolt keeps the default limit, and the owner is asked"</span> {
+  tenant bolt
+  <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"B-1"</span>, cents: <span class="t-n">6000</span>) <span class="t-k">as</span> support
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">expect</span> done
+}</code></pre></div></figure>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>tenant &lt;<span class="t-t">Name</span>&gt; {
+  &lt;field&gt;: &lt;<span class="t-t">Type</span>&gt; [= &lt;default&gt;]
+  ...
+  [<span class="t-k">from</span> <span class="t-k">tool</span> &lt;<span class="t-k">tool</span>&gt;]
+}</code></pre></div>
+<p><code>tenant Shop { ... }</code> declares the <strong>profile</strong>: what the program must know of each client. It is a record type named <code>Shop</code>, and <code>tenant.field</code> reads it anywhere a value can be read: in a workflow, a gate, a rule, a test. Here the refund limit is no longer the program's: it is each shop's, with 5000 cents for a shop that says nothing.</p>
+<p>The values are the operator's, not the program's. By default they are a file for each tenant, <code>tenants/&lt;id&gt;.json</code>, beside the program:</p>
+<div class="code"><div class="code-bar"><span class="lbl">json</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{ <span class="t-s">"name"</span>: <span class="t-s">"Atelier Acme"</span>, <span class="t-s">"refund_limit_cents"</span>: 8000 }</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">json</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{ <span class="t-s">"name"</span>: <span class="t-s">"Bolt Cycles"</span> }</code></pre></div>
+<p><code>LEASH_TENANTS</code> names another folder. With <code>from tool crm.client</code> in the declaration, the profile is instead the answer of a tool of your application, called with <code>{"tenant": id}</code>, so the settings can live in your own database.</p>
+<p>The profile is read once, as a run begins, held to the declaration (a missing field with no default, an unknown field or a value of the wrong type refuses the run, naming the tenant and the field), and written on the run's first line. A run played again reads it from there and calls nothing, so a profile changed in the middle of a run does not change that run.</p>
+<p><code>leash check</code> holds every <code>tenants/*.json</code> to the declaration:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> check .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok: 1 workflow(s), 0 agent(s), 2 test(s) in 1 file(s)
+  tenants: 2 profile(s) hold</code></pre></div>
+<p>and <code>leash tenants</code> lists and checks them:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> tenants . list
+<span class="t-p">leash</span> tenants . check</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>acme  runs 0  profile ok
+bolt  runs 0  profile ok
+default  runs 0  profile: none (the default tenant: runs that name no tenant)</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok: tenant `acme`
+ok: tenant `bolt`</code></pre></div>
+<h3 id="in-a-test"><a class="anchor" href="#in-a-test">In a test</a></h3>
+<p>A program that declares <code>tenant</code> is tested for one. <code>tenant acme</code> plays the test for <code>acme</code>, with its profile from <code>tenants/acme.json</code>; <code>tenant shop9 = Shop { name: "Nine", refund_limit_cents: 100 }</code> writes a profile in the test itself. A test that names no tenant fails, saying so.</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    acme refunds up to its own limit without asking  (6 events)
+ok    bolt keeps the default limit, and the owner is asked  (9 events)
+2 test(s), 0 failed</code></pre></div>
+<p>The same 6000 cents goes through alone for Acme, whose limit is 8000, and asks Bolt's owner, whose limit is the default 5000.</p>
+<h2 id="a-folder-for-each-tenant"><a class="anchor" href="#a-folder-for-each-tenant">A folder for each tenant</a></h2>
+<p><code>--tenant ID</code> says which client a run is for:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . order=A-1 cents=6000 --as support --tenant acme --runs runs --journal a1.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by support  plan 72837b8b5625…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        cents &gt; tenant.refund_limit_cents  (else branch)
+#4    1.2           note_refunds     note.written        refunds += 1 -&gt; now 1 (version 1)
+#5    1             main             workflow.done       
+#6    1             main             run.done            Atelier Acme: 6000 cents refunded on A-1
+-- done
+"Atelier Acme: 6000 cents refunded on A-1"</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . order=B-1 cents=6000 --as support --tenant bolt --runs runs --journal b1.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by support  plan 72837b8b5625…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        cents &gt; tenant.refund_limit_cents  (then branch)
+#4    1.1           ok               ask.waiting         owner: Above this shop's limit. Refund?  [approve | reject]
+-- waiting for a human
+   1.1  owner: Above this shop's limit. Refund?  [approve | reject]</code></pre></div>
+<p>Where the runs went:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>runs:
+tenants
+
+runs/tenants:
+acme
+bolt
+
+runs/tenants/acme:
+a1.jsonl
+board.json
+quota.starts
+
+runs/tenants/bolt:
+b1.jsonl
+quota.starts</code></pre></div>
+<p><strong>Isolation is the folder.</strong> A tenant's state is <code>&lt;runs&gt;/tenants/&lt;id&gt;/</code>: its journals, its <code>board.json</code> (notes, figures, memory, sessions, lessons, rule settings, the windows of its limits), its signals, its versions, its quota counts. The engine finds all of it beside the journals, so the folder is chosen once, from the id, where a run, a server or a command begins, and nothing inside the engine ever builds a path from a tenant again. A program has no word for a path or for another tenant: no step can name or read another tenant's data. Acme's <code>refunds</code> note above counts Acme's refunds; Bolt has its own.</p>
+<p>The <code>default</code> tenant is the runs folder itself, so a folder of runs written before tenants existed is the default tenant's, unchanged. A program that declares a profile needs one for <code>default</code> too, or a run that names no tenant is refused:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>tenant `default`: no profile: /path/to/shops/tenants/default.json: No such file or directory (os error 2) (the program declares `tenant Shop`: its values are in a file `tenants/default.json`, or served by a tool; a run that says no tenant is the default tenant's: `--tenant ID` says which client it is for)</code></pre></div>
+<p>(The path is shortened here.)</p>
+<p>A tenant id is 1 to 63 characters of <code>a-z</code>, <code>0-9</code>, <code>-</code> and <code>_</code>, beginning with a letter or a digit, checked wherever one enters (a flag, a header, a path) before any path is made from it. A run's tenant is said once, on its first line, and never changes: a journal resumed as another tenant, or found in another tenant's folder, is not played.</p>
+<h3 id="the-commands-for-one-tenant"><a class="anchor" href="#the-commands-for-one-tenant">The commands, for one tenant</a></h3>
+<p>Every command that reads a folder of runs takes <code>--tenant ID</code>: <code>status</code>, <code>audit</code>, <code>answer</code>, <code>cancel</code>, <code>versions</code>, <code>prune</code>, <code>emit</code>, <code>memory</code>, <code>notes</code>, <code>rules</code>, <code>team</code>, <code>steps</code>, <code>scores</code> and the others. Without it, they read the default tenant, whose runs do not include any other's.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> status runs/tenants/bolt/b1.jsonl . --tenant bolt</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan 72837b8b5625   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.1              ⏸ ok  waiting
+   1.1  owner: Above this shop's limit. Refund?  [approve | reject]</code></pre></div>
+<p><code>leash tenants . show bolt --runs runs</code> shows one tenant: its folder, its profile as read, its runs by state and the quota it has used:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>tenant bolt
+  folder   runs/tenants/bolt
+  profile  ok
+    name: "Bolt Cycles"
+    refund_limit_cents: 5000
+  runs     1: 1 waiting
+  quota    1 of 120 run(s) this hour</code></pre></div>
+<p><code>--format json</code> gives the same as data:</p>
+<div class="code"><div class="code-bar"><span class="lbl">json</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{
+  <span class="t-s">"id"</span>: <span class="t-s">"bolt"</span>,
+  <span class="t-s">"folder"</span>: <span class="t-s">"runs/tenants/bolt"</span>,
+  <span class="t-s">"exists"</span>: true,
+  <span class="t-s">"serving"</span>: false,
+  <span class="t-s">"profile"</span>: {
+    <span class="t-s">"ok"</span>: true,
+    <span class="t-s">"values"</span>: {
+      <span class="t-s">"name"</span>: <span class="t-s">"Bolt Cycles"</span>,
+      <span class="t-s">"refund_limit_cents"</span>: 5000
+    }
+  },
+  <span class="t-s">"runs"</span>: {
+    <span class="t-s">"total"</span>: 1,
+    <span class="t-s">"waiting"</span>: 1
+  },
+  <span class="t-s">"quota"</span>: [
+    {
+      <span class="t-s">"runs_per"</span>: <span class="t-s">"hour"</span>,
+      <span class="t-s">"used"</span>: 1,
+      <span class="t-s">"most"</span>: 120
+    }
+  ]
+}</code></pre></div>
+<h2 id="quotas-and-the-fair-queue"><a class="anchor" href="#quotas-and-the-fair-queue">Quotas and the fair queue</a></h2>
+<p>One server plays the runs of every tenant. Without limits, one tenant with a burst of work would take all of it. <code>quota</code> says what one tenant may use:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>quota {
+  runs <span class="t-n">120</span> <span class="t-k">per</span> hour            <span class="t-c">// runs it may begin in a window: per hour, day, week, month, 30d</span>
+  runs <span class="t-n">1000</span> <span class="t-k">per</span> day
+  concurrent <span class="t-n">3</span>                 <span class="t-c">// runs of it played at once</span>
+  weight <span class="t-n">2</span>                     <span class="t-c">// its share in the fair queue (1 if unsaid)</span>
+  money <span class="t-s">"40.00"</span> USD <span class="t-k">per</span> day    <span class="t-c">// a limit of the policy, counted per tenant</span>
+}</code></pre></div>
+<p>A run begun over a quota is refused before it exists: a <code>429</code> from the server, an error from <code>leash run</code>, a failed <code>spawn</code> step. With <code>runs 2 per hour</code>, the third run of the hour for Acme:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>tenant `acme`: 2 run(s) begun this hour, and the quota is 2 (the window ends 2026-12-14 20:00 UTC)</code></pre></div>
+<p><code>leash serve --max-runs N</code> plays at most N runs at once, over all tenants. When there are fewer places than runs ready to play, the next place goes to the tenant that has had the fewest for its weight, and within a tenant to its oldest run. A tenant with a hundred runs waiting cannot keep another, with one run waiting, behind them. Without <code>--max-runs</code>, the server plays every run at once.</p>
+<p>The policy's windowed limits (<code>limit tool_call mail.send to 40 per hour</code>, <code>limit money "2.00" USD per day</code>) are always counted on the tenant's board, so they are per tenant already; <code>per tenant</code> may be written after them to say so.</p>
+<h2 id="on-the-server"><a class="anchor" href="#on-the-server">On the server</a></h2>
+<p><code>leash serve</code> takes no <code>--tenant</code>: it serves all of them. For each tenant folder and profile file it finds, it does what it does for the default tenant: resumes the runs under way, begins the schedules' runs, takes the signals.</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> serve . --port 7745 --runs runs --max-runs 4</code></pre></div>
+<p>Every route of <a href="ch15-02-serving.html">Serving</a> is also under <code>/tenants/{id}</code>, answered over that tenant's folder alone; the header <code>X-Leash-Tenant: id</code> says the same:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">curl</span> -X POST localhost:7745/tenants/acme/runs \
+  -d <span class="t-s">'{"workflow": "main", "inputs": {"order": "A-2", "cents": 100}, "as": "support"}'</span>
+<span class="t-p">curl</span> -X POST localhost:7745/runs -H <span class="t-s">"X-Leash-Tenant: bolt"</span> \
+  -d <span class="t-s">'{"workflow": "main", "inputs": {"order": "B-2", "cents": 100}, "as": "support"}'</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"id":"r1a27613a72a000","workflow":"main","plan":"72837b8b56257d6c7ddc3d97e3ff7214685c1fce505ca2c67de38c21d2b09b3b"}
+{"id":"r1a27613a73b000","workflow":"main","plan":"72837b8b56257d6c7ddc3d97e3ff7214685c1fce505ca2c67de38c21d2b09b3b"}</code></pre></div>
+<p>The routes with neither are the default tenant's, and show nothing of the others': <code>GET /runs?as=owner</code> on this server answers <code>{"runs":[]}</code>, while with <code>X-Leash-Tenant: bolt</code> it lists Bolt's two runs.</p>
+<p>The server refuses what would mix tenants up or make one by accident:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Call</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>a tenant with no valid profile begins a run (<code>/tenants/zed/runs</code>)</td>
+<td><code>422</code>, with the profile's error</td>
+</tr>
+<tr class="even">
+<td>a look at a tenant that does not exist (<code>GET /tenants/nobody</code>)</td>
+<td><code>404 {"error":"no tenant </code>nobody<code>"}</code>, and nothing is made</td>
+</tr>
+<tr class="odd">
+<td>a path and a header naming two tenants</td>
+<td><code>400 {"error":"the path is for tenant </code>acme<code>and the header X-Leash-Tenant for</code>bolt<code>: one call, one tenant"}</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>GET /tenants</code> lists the tenants and <code>GET /tenants/{id}</code> shows one, as <code>leash tenants show --format json</code> does:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"id":"acme","folder":"runs/tenants/acme","exists":true,"serving":true,"profile":{"ok":true,"values":{"name":"Atelier Acme","refund_limit_cents":8000}},"runs":{"total":2,"done":2},"quota":[{"runs_per":"hour","used":2,"most":120}]}</code></pre></div>
+<p>An exposed workflow (<a href="ch15-02-serving.html#a-door-for-others-expose"><code>expose</code></a>) is reached under the tenant's path, and its key is the variable <code>&lt;KEY&gt;__&lt;TENANT&gt;</code> (<code>REFUNDS_KEY__ACME</code>, the tenant in capitals, <code>-</code> as <code>_</code>). A tenant with no such variable has no door the shared key opens, since a caller of one tenant must not be able to name another's. <code>LEASH_TOKEN</code>, the owner's, opens all of them.</p>
+<h2 id="between-members"><a class="anchor" href="#between-members">Between members</a></h2>
+<p>In a workspace (<a href="ch13-02-workspaces.html">Workspaces and the organisation</a>), a signal that one member's run says is handed to the tenant of the same name in the members that hear it: Acme's order reaches Acme's finance, never Bolt's. Over NATS, the subject carries the tenant (<code>leash.&lt;workspace&gt;.signal.&lt;signal&gt;.&lt;tenant&gt;</code>), each tenant's consumer filters on its exact subject, and a message that arrives on another tenant's subject is buried, not taken. <code>leash emit --tenant ID</code> publishes for one tenant.</p>
+<h2 id="what-tenants-do-not-do"><a class="anchor" href="#what-tenants-do-not-do">What tenants do not do</a></h2>
+<p>No step names or reads another tenant, no profile changes during a run, and a tenant that is not yet a folder cannot be looked at into being. A tenant's folder is not a security boundary against the operator: one process serves all of them and holds the token. Where tenants must be kept apart from each other's operators, give each its own server and its own folder of runs.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>A run is a journal: one JSON line a step, chained by hashes and signed if you ask, so <code>leash audit</code> can say it was not changed and the engine can resume it after a crash without doing a step twice. <code>leash serve</code> puts the same runs behind an HTTP API with a token, and <code>expose</code> gives a workflow an endpoint of its own. A run that waits keeps the version it started on, until the policy moves it to a newer one that a proof says it can take. Tenants share one program and one server, each with its own profile, quota and folder of runs. <a href="ch16-00-deploying.html">Deploying</a> puts these servers in containers, on several machines, next to your own models.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch15-03-versions.html" rel="prev"><small>Previous</small><b><span class="no">15.3.</span> Versions and migration</b></a><a class="next" href="ch16-00-deploying.html" rel="next"><small>Next</small><b><span class="no">16.</span> Deploying</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#what-the-program-must-know-of-each-client-tenant">What the program must know of each client: tenant</a></li><li class="l3"><a href="#in-a-test">In a test</a></li><li class="l2"><a href="#a-folder-for-each-tenant">A folder for each tenant</a></li><li class="l3"><a href="#the-commands-for-one-tenant">The commands, for one tenant</a></li><li class="l2"><a href="#quotas-and-the-fair-queue">Quotas and the fair queue</a></li><li class="l2"><a href="#on-the-server">On the server</a></li><li class="l2"><a href="#between-members">Between members</a></li><li class="l2"><a href="#what-tenants-do-not-do">What tenants do not do</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Tenants
+
+The same program often works for many businesses. A support desk sold to a
+hundred shops is one program, with one set of workflows, checks and tests,
+but each shop has its own name, its own refund limit, its own customers, its
+own owner to ask, its own runs. Each must never see another's, and one busy
+shop must not hold the others back.
+
+Each such client business is a **tenant**. A run belongs to exactly one
+tenant, from its first line to its last, and everything the program keeps
+(journals, notes, figures, memory, lessons, questions, versions, the owner's
+settings of rules, the windows of its limits) is that tenant's and no
+other's. A program that says nothing of tenants serves one, called
+`default`, and is exactly as the previous sections described.
+
+This section turns the refund program into one that serves two shops.
+
+## What the program must know of each client: `tenant`
+
+*Listing 15-7: a refund desk for many shops (shops/main.leash)*
+
+```leash
+use roles { owner, support }
+
+tenant Shop {
+  name:               Text
+  refund_limit_cents: Int = 5000
+}
+
+quota {
+  runs 120 per hour
+  concurrent 3
+  weight 1
+}
+
+workflow main(order: Text, cents: Int) -> Text {
+  access { run: [support, owner]  decide: [owner] }
+  notes { refunds: Int = 0 }
+
+  if cents > tenant.refund_limit_cents {
+    ask owner -> ok: Approval { label: "Above this shop's limit. Refund?"  show: order }
+  }
+  note refunds += 1
+  return "{tenant.name}: {cents} cents refunded on {order}"
+}
+
+test "acme refunds up to its own limit without asking" {
+  tenant acme
+  run main(order: "A-1", cents: 6000) as support
+  expect done
+  expect result == "Atelier Acme: 6000 cents refunded on A-1"
+  expect refunds == 1
+}
+
+test "bolt keeps the default limit, and the owner is asked" {
+  tenant bolt
+  run main(order: "B-1", cents: 6000) as support
+  answer ok with approve
+  expect done
+}
+```
+
+```leash,fragment
+tenant <Name> {
+  <field>: <Type> [= <default>]
+  ...
+  [from tool <tool>]
+}
+```
+
+`tenant Shop { ... }` declares the **profile**: what the program must know
+of each client. It is a record type named `Shop`, and `tenant.field` reads
+it anywhere a value can be read: in a workflow, a gate, a rule, a test.
+Here the refund limit is no longer the program's: it is each shop's, with
+5000 cents for a shop that says nothing.
+
+The values are the operator's, not the program's. By default they are a
+file for each tenant, `tenants/<id>.json`, beside the program:
+
+```json
+{ "name": "Atelier Acme", "refund_limit_cents": 8000 }
+```
+
+```json
+{ "name": "Bolt Cycles" }
+```
+
+`LEASH_TENANTS` names another folder. With `from tool crm.client` in the
+declaration, the profile is instead the answer of a tool of your
+application, called with `{"tenant": id}`, so the settings can live in your
+own database.
+
+The profile is read once, as a run begins, held to the declaration (a
+missing field with no default, an unknown field or a value of the wrong
+type refuses the run, naming the tenant and the field), and written on the
+run's first line. A run played again reads it from there and calls nothing,
+so a profile changed in the middle of a run does not change that run.
+
+`leash check` holds every `tenants/*.json` to the declaration:
+
+```bash
+leash check .
+```
+
+```text
+ok: 1 workflow(s), 0 agent(s), 2 test(s) in 1 file(s)
+  tenants: 2 profile(s) hold
+```
+
+and `leash tenants` lists and checks them:
+
+```bash
+leash tenants . list
+leash tenants . check
+```
+
+```text
+acme  runs 0  profile ok
+bolt  runs 0  profile ok
+default  runs 0  profile: none (the default tenant: runs that name no tenant)
+```
+
+```text
+ok: tenant `acme`
+ok: tenant `bolt`
+```
+
+### In a test
+
+A program that declares `tenant` is tested for one. `tenant acme` plays the
+test for `acme`, with its profile from `tenants/acme.json`; `tenant shop9 =
+Shop { name: "Nine", refund_limit_cents: 100 }` writes a profile in the test
+itself. A test that names no tenant fails, saying so.
+
+```text
+ok    acme refunds up to its own limit without asking  (6 events)
+ok    bolt keeps the default limit, and the owner is asked  (9 events)
+2 test(s), 0 failed
+```
+
+The same 6000 cents goes through alone for Acme, whose limit is 8000, and
+asks Bolt's owner, whose limit is the default 5000.
+
+## A folder for each tenant
+
+`--tenant ID` says which client a run is for:
+
+```bash
+leash run . order=A-1 cents=6000 --as support --tenant acme --runs runs --journal a1.jsonl
+```
+
+```text
+#1    1             main             run.started         main by support  plan 72837b8b5625…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        cents > tenant.refund_limit_cents  (else branch)
+#4    1.2           note_refunds     note.written        refunds += 1 -> now 1 (version 1)
+#5    1             main             workflow.done       
+#6    1             main             run.done            Atelier Acme: 6000 cents refunded on A-1
+-- done
+"Atelier Acme: 6000 cents refunded on A-1"
+```
+
+```bash
+leash run . order=B-1 cents=6000 --as support --tenant bolt --runs runs --journal b1.jsonl
+```
+
+```text
+#1    1             main             run.started         main by support  plan 72837b8b5625…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        cents > tenant.refund_limit_cents  (then branch)
+#4    1.1           ok               ask.waiting         owner: Above this shop's limit. Refund?  [approve | reject]
+-- waiting for a human
+   1.1  owner: Above this shop's limit. Refund?  [approve | reject]
+```
+
+Where the runs went:
+
+```text
+runs:
+tenants
+
+runs/tenants:
+acme
+bolt
+
+runs/tenants/acme:
+a1.jsonl
+board.json
+quota.starts
+
+runs/tenants/bolt:
+b1.jsonl
+quota.starts
+```
+
+**Isolation is the folder.** A tenant's state is `<runs>/tenants/<id>/`:
+its journals, its `board.json` (notes, figures, memory, sessions, lessons,
+rule settings, the windows of its limits), its signals, its versions, its
+quota counts. The engine finds all of it beside the journals, so the folder
+is chosen once, from the id, where a run, a server or a command begins, and
+nothing inside the engine ever builds a path from a tenant again. A program
+has no word for a path or for another tenant: no step can name or read
+another tenant's data. Acme's `refunds` note above counts Acme's refunds;
+Bolt has its own.
+
+The `default` tenant is the runs folder itself, so a folder of runs written
+before tenants existed is the default tenant's, unchanged. A program that
+declares a profile needs one for `default` too, or a run that names no
+tenant is refused:
+
+```text
+tenant `default`: no profile: /path/to/shops/tenants/default.json: No such file or directory (os error 2) (the program declares `tenant Shop`: its values are in a file `tenants/default.json`, or served by a tool; a run that says no tenant is the default tenant's: `--tenant ID` says which client it is for)
+```
+
+(The path is shortened here.)
+
+A tenant id is 1 to 63 characters of `a-z`, `0-9`, `-` and `_`, beginning
+with a letter or a digit, checked wherever one enters (a flag, a header, a
+path) before any path is made from it. A run's tenant is said once, on its
+first line, and never changes: a journal resumed as another tenant, or found
+in another tenant's folder, is not played.
+
+### The commands, for one tenant
+
+Every command that reads a folder of runs takes `--tenant ID`: `status`,
+`audit`, `answer`, `cancel`, `versions`, `prune`, `emit`, `memory`, `notes`,
+`rules`, `team`, `steps`, `scores` and the others. Without it, they read the
+default tenant, whose runs do not include any other's.
+
+```bash
+leash status runs/tenants/bolt/b1.jsonl . --tenant bolt
+```
+
+```text
+plan 72837b8b5625   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.1              ⏸ ok  waiting
+   1.1  owner: Above this shop's limit. Refund?  [approve | reject]
+```
+
+`leash tenants . show bolt --runs runs` shows one tenant: its folder, its
+profile as read, its runs by state and the quota it has used:
+
+```text
+tenant bolt
+  folder   runs/tenants/bolt
+  profile  ok
+    name: "Bolt Cycles"
+    refund_limit_cents: 5000
+  runs     1: 1 waiting
+  quota    1 of 120 run(s) this hour
+```
+
+`--format json` gives the same as data:
+
+```json
+{
+  "id": "bolt",
+  "folder": "runs/tenants/bolt",
+  "exists": true,
+  "serving": false,
+  "profile": {
+    "ok": true,
+    "values": {
+      "name": "Bolt Cycles",
+      "refund_limit_cents": 5000
+    }
+  },
+  "runs": {
+    "total": 1,
+    "waiting": 1
+  },
+  "quota": [
+    {
+      "runs_per": "hour",
+      "used": 1,
+      "most": 120
+    }
+  ]
+}
+```
+
+## Quotas and the fair queue
+
+One server plays the runs of every tenant. Without limits, one tenant with a
+burst of work would take all of it. `quota` says what one tenant may use:
+
+```leash,fragment
+quota {
+  runs 120 per hour            // runs it may begin in a window: per hour, day, week, month, 30d
+  runs 1000 per day
+  concurrent 3                 // runs of it played at once
+  weight 2                     // its share in the fair queue (1 if unsaid)
+  money "40.00" USD per day    // a limit of the policy, counted per tenant
+}
+```
+
+A run begun over a quota is refused before it exists: a `429` from the
+server, an error from `leash run`, a failed `spawn` step. With `runs 2 per
+hour`, the third run of the hour for Acme:
+
+```text
+tenant `acme`: 2 run(s) begun this hour, and the quota is 2 (the window ends 2026-12-14 20:00 UTC)
+```
+
+`leash serve --max-runs N` plays at most N runs at once, over all tenants.
+When there are fewer places than runs ready to play, the next place goes to
+the tenant that has had the fewest for its weight, and within a tenant to
+its oldest run. A tenant with a hundred runs waiting cannot keep another,
+with one run waiting, behind them. Without `--max-runs`, the server plays
+every run at once.
+
+The policy's windowed limits (`limit tool_call mail.send to 40 per hour`,
+`limit money "2.00" USD per day`) are always counted on the tenant's board,
+so they are per tenant already; `per tenant` may be written after them to
+say so.
+
+## On the server
+
+`leash serve` takes no `--tenant`: it serves all of them. For each tenant
+folder and profile file it finds, it does what it does for the default
+tenant: resumes the runs under way, begins the schedules' runs, takes the
+signals.
+
+```bash
+leash serve . --port 7745 --runs runs --max-runs 4
+```
+
+Every route of [Serving](ch15-02-serving.md) is also under
+`/tenants/{id}`, answered over that tenant's folder alone; the header
+`X-Leash-Tenant: id` says the same:
+
+```bash
+curl -X POST localhost:7745/tenants/acme/runs \
+  -d '{"workflow": "main", "inputs": {"order": "A-2", "cents": 100}, "as": "support"}'
+curl -X POST localhost:7745/runs -H "X-Leash-Tenant: bolt" \
+  -d '{"workflow": "main", "inputs": {"order": "B-2", "cents": 100}, "as": "support"}'
+```
+
+```text
+{"id":"r1a27613a72a000","workflow":"main","plan":"72837b8b56257d6c7ddc3d97e3ff7214685c1fce505ca2c67de38c21d2b09b3b"}
+{"id":"r1a27613a73b000","workflow":"main","plan":"72837b8b56257d6c7ddc3d97e3ff7214685c1fce505ca2c67de38c21d2b09b3b"}
+```
+
+The routes with neither are the default tenant's, and show nothing of the
+others': `GET /runs?as=owner` on this server answers `{"runs":[]}`, while
+with `X-Leash-Tenant: bolt` it lists Bolt's two runs.
+
+The server refuses what would mix tenants up or make one by accident:
+
+| Call | Answer |
+|---|---|
+| a tenant with no valid profile begins a run (`/tenants/zed/runs`) | `422`, with the profile's error |
+| a look at a tenant that does not exist (`GET /tenants/nobody`) | `404 {"error":"no tenant `nobody`"}`, and nothing is made |
+| a path and a header naming two tenants | `400 {"error":"the path is for tenant `acme` and the header X-Leash-Tenant for `bolt`: one call, one tenant"}` |
+
+`GET /tenants` lists the tenants and `GET /tenants/{id}` shows one, as
+`leash tenants show --format json` does:
+
+```text
+{"id":"acme","folder":"runs/tenants/acme","exists":true,"serving":true,"profile":{"ok":true,"values":{"name":"Atelier Acme","refund_limit_cents":8000}},"runs":{"total":2,"done":2},"quota":[{"runs_per":"hour","used":2,"most":120}]}
+```
+
+An exposed workflow ([`expose`](ch15-02-serving.md#a-door-for-others-expose))
+is reached under the tenant's path, and its key is the variable
+`<KEY>__<TENANT>` (`REFUNDS_KEY__ACME`, the tenant in capitals, `-` as `_`).
+A tenant with no such variable has no door the shared key opens, since a
+caller of one tenant must not be able to name another's. `LEASH_TOKEN`, the
+owner's, opens all of them.
+
+## Between members
+
+In a workspace ([Workspaces and the organisation](ch13-02-workspaces.md)),
+a signal that one member's run says is handed to the tenant of the same name
+in the members that hear it: Acme's order reaches Acme's finance, never
+Bolt's. Over NATS, the subject carries the tenant
+(`leash.<workspace>.signal.<signal>.<tenant>`), each tenant's consumer
+filters on its exact subject, and a message that arrives on another tenant's
+subject is buried, not taken. `leash emit --tenant ID` publishes for one
+tenant.
+
+## What tenants do not do
+
+No step names or reads another tenant, no profile changes during a run, and
+a tenant that is not yet a folder cannot be looked at into being. A tenant's
+folder is not a security boundary against the operator: one process serves
+all of them and holds the token. Where tenants must be kept apart from each
+other's operators, give each its own server and its own folder of runs.
+
+## Summary
+
+A run is a journal: one JSON line a step, chained by hashes and signed if
+you ask, so `leash audit` can say it was not changed and the engine can
+resume it after a crash without doing a step twice. `leash serve` puts the
+same runs behind an HTTP API with a token, and `expose` gives a workflow an
+endpoint of its own. A run that waits keeps the version it started on, until
+the policy moves it to a newer one that a proof says it can take. Tenants
+share one program and one server, each with its own profile, quota and
+folder of runs. [Deploying](ch16-00-deploying.md) puts these servers in
+containers, on several machines, next to your own models.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch15-04-tenants.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

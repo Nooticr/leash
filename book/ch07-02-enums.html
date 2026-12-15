@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choices and enum - The Leash book</title>
+<meta name="description" content="A record says that a value has all of its fields.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch07-02-enums.html" aria-current="page"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 7 &middot; Custom types</div><h1>Choices and <code>enum</code></h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch07-02-enums.md">ch07-02-enums.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#one-of-a-few-words">One of a few words</a></li><li class="l3"><a href="#from-a-text-to-a-choice">From a text to a choice</a></li><li class="l3"><a href="#a-model-hands-in-a-choice">A model hands in a choice</a></li><li class="l2"><a href="#one-of-a-few-shapes-enum">One of a few shapes: enum</a></li><li class="l2"><a href="#the-json-shape-of-an-enum">The JSON shape of an enum</a></li><li class="l3"><a href="#a-model-hands-in-an-enum">A model hands in an enum</a></li></ol></details><p>A record says that a value has <em>all</em> of its fields. Many values in a workflow are the other way round: they are <em>one of</em> a few things. A message is a billing question, a bug or a question. The desk's decision is to answer, to refund an amount, or to hand the message to another team with a reason. Leash has two types for this. A <strong>choice type</strong> is a text that can only be one of a few words. An <strong>enum</strong> is a value that can only be one of a few <em>shapes</em>, and each shape carries the parts it needs. Both matter more in Leash than in most languages, because they are how a model's free answer becomes something a program can act on safely.</p>
+<h2 id="one-of-a-few-words"><a class="anchor" href="#one-of-a-few-words">One of a few words</a></h2>
+<figure class="listing"><figcaption>Listing 7-13: a choice type in a record (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+<span class="t-k">type</span> <span class="t-t">Ticket</span> { id: <span class="t-t">Text</span>, subject: <span class="t-t">Text</span>, kind: <span class="t-t">Kind</span> }
+
+<span class="t-k">fn</span> hours(kind: <span class="t-t">Kind</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> kind == <span class="t-s">"bug"</span> { <span class="t-n">8</span> } <span class="t-k">else</span> <span class="t-k">if</span> kind == <span class="t-s">"billing"</span> { <span class="t-n">4</span> } <span class="t-k">else</span> { <span class="t-n">24</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> t = <span class="t-t">Ticket</span> { id: <span class="t-s">"T-2"</span>, subject: <span class="t-s">"Crash on start"</span>, kind: <span class="t-s">"bug"</span> }
+  <span class="t-k">say</span> <span class="t-s">"{t.id} is a {t.kind.upper}, answered within {hours(t.kind)}h"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>T-2 is a BUG, answered within 8h</code></pre></div>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> &lt;<span class="t-t">Name</span>&gt; = <span class="t-s">"&lt;word&gt;"</span> | <span class="t-s">"&lt;word&gt;"</span> | ...</code></pre></div>
+<ul>
+<li><code>type &lt;Name&gt; =</code>, with an equals sign where a record has a brace, declares a choice type.</li>
+<li>The words are texts, written in quotes, separated by <code>|</code>. Each word is said once.</li>
+</ul>
+<p>A <code>Kind</code> reads as a text everywhere: <code>t.kind.upper</code> is <code>"BUG"</code>, and a <code>Kind</code> can be written into a text or compared with one. What it adds is that the compiler knows the words. A word that is not one of them is refused where it is written:</p>
+<figure class="listing"><figcaption>Listing 7-14: a word that is not one of the choices</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">main</span>(kind: <span class="t-t">Kind</span> = <span class="t-s">"bug"</span>) {
+  <span class="t-k">if</span> kind == <span class="t-s">"bugg"</span> { <span class="t-k">say</span> <span class="t-s">"x"</span> }
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug", "question"
+       4 |   if kind == "bugg" { say "x" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>Two choice types are two types, even where they share a word: comparing a <code>Kind</code> with another choice type is refused.</p>
+<h3 id="from-a-text-to-a-choice"><a class="anchor" href="#from-a-text-to-a-choice">From a text to a choice</a></h3>
+<p>A plain <code>Text</code> could be anything, so it is not a <code>Kind</code>, and the compiler refuses one where a <code>Kind</code> is expected:</p>
+<figure class="listing"><figcaption>Listing 7-15: a text given where a choice is expected</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">fn</span> hours(kind: <span class="t-t">Kind</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> kind == <span class="t-s">"bug"</span> { <span class="t-n">8</span> } <span class="t-k">else</span> { <span class="t-n">24</span> }
+
+<span class="t-k">main</span>(category: <span class="t-t">Text</span> = <span class="t-s">"bug"</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{hours(category)}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:6:9: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything
+       6 |   say "{hours(category)}"
+         |         ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>A text becomes a <code>Kind</code> at a few doors, each of which checks it: a <code>let</code> that says the type, an input, the answer of a task, an <code>ask</code>, or a tool's answer. At each, a text that is none of the words fails the run there.</p>
+<figure class="listing"><figcaption>Listing 7-16: a <code>let</code> that says the type (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">fn</span> hours(kind: <span class="t-t">Kind</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> kind == <span class="t-s">"bug"</span> { <span class="t-n">8</span> } <span class="t-k">else</span> { <span class="t-n">24</span> }
+
+<span class="t-k">main</span>(category: <span class="t-t">Text</span> = <span class="t-s">"bug"</span>) {
+  <span class="t-k">let</span> kind: <span class="t-t">Kind</span> = category
+  <span class="t-k">say</span> <span class="t-s">"{kind.upper}: {hours(kind)}h"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . --quiet yes category=bug
+<span class="t-p">leash</span> run . --quiet yes category=refund</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>BUG: 8h
+
+-- failed: `kind` is not Kind: expected a Kind, one of "billing", "bug", "question", got refund</code></pre></div>
+<h3 id="a-model-hands-in-a-choice"><a class="anchor" href="#a-model-hands-in-a-choice">A model hands in a choice</a></h3>
+<p>The most common door is a task. A model asked for a <code>Kind</code> is shown the three words and is held to them:</p>
+<figure class="listing"><figcaption>Listing 7-17: a task whose result is a choice (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">main</span>(message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Kind</span> {
+  <span class="t-k">agent</span>: desk
+  kind: <span class="t-t">Kind</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>: <span class="t-s">"Is this message about billing, a bug, or a question? {message}"</span>
+    unchecked: ok
+  }
+  <span class="t-k">return</span> kind
+}
+
+<span class="t-k">test</span> <span class="t-s">"a bug is a bug"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"It crashes on start"</span>)
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> <span class="t-s">"crash"</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"bug"</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"bug"</span>
+  <span class="t-k">expect</span> event <span class="t-k">task</span>.attempt_failed <span class="t-k">in</span> sort
+}</code></pre></div></figure>
+<p>A task written out needs at least one <code>ensure</code>, which says when its result is ready (<a href="ch06-02-ensure.html"><code>ensure</code></a>). A result that is a choice alone has nothing more to check: the type is the check. <code>unchecked: ok</code> says so. Without it the compiler refuses the task, and its message says why <code>unchecked: ok</code> fits here:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:21: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
+       7 |   kind: Kind = task sort {
+         |                     ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>In the test, the model first answers <code>"crash"</code>, which is not a <code>Kind</code>. <code>leash explain</code> shows what the model was sent, and what it was told after:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain . --test <span class="t-s">"a bug is a bug"</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>test "a bug is a bug"
+
+main/sort  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "message": "It crashes on start"
+    | }
+    | 
+    | Your task: Is this message about billing, a bug, or a question? It crashes on start
+  to hand in (the shape the model is held to)
+    | {"kind":{"type":"string","enum":["billing","bug","question"]}}
+  the test has the agent answer
+    | submit({"kind":"crash"})
+
+main/sort  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"kind":"bug"})</code></pre></div>
+<p>The choice type became a JSON Schema <code>enum</code>. The wrong word was refused and said back to the model, and the second attempt passed.</p>
+<p>A choice matters for safety too. A model that reads a customer's mail can be told by the mail what to write. When what it hands in can only be one of the program's own words, the mail cannot put anything else into the program through it. <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a> builds on this.</p>
+<h2 id="one-of-a-few-shapes-enum"><a class="anchor" href="#one-of-a-few-shapes-enum">One of a few shapes: <code>enum</code></a></h2>
+<p>A <code>Kind</code> is a word and nothing more. The desk's <em>decision</em> needs more: to answer, it needs the reply; to refund, an amount and perhaps an order; to escalate, a team and a reason. A record with every one of those fields, most of them optional, would let a value say "refund" with no amount, or carry a reply and an amount at once. An <strong>enum</strong> says exactly which parts go with which case:</p>
+<figure class="listing"><figcaption>Listing 7-18: an enum, its values and their shapes (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+  <span class="t-t">Ignore</span>
+}
+
+<span class="t-k">main</span>(v: <span class="t-t">Verdict</span>) {
+  <span class="t-k">let</span> a = <span class="t-t">Refund</span>(<span class="t-n">20</span>, <span class="t-s">"A-17"</span>)
+  <span class="t-k">let</span> b = <span class="t-t">Verdict</span>::<span class="t-t">Refund</span>(amount: <span class="t-n">20</span>, order: <span class="t-s">"A-17"</span>)
+  <span class="t-k">say</span> <span class="t-s">"{v.is}; {a.is}; {a == b}"</span>
+  <span class="t-k">say</span> <span class="t-s">"{a}"</span>
+}</code></pre></div></figure>
+<p>The form:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> &lt;<span class="t-t">Name</span>&gt; {
+  &lt;<span class="t-t">Shape</span>&gt;(&lt;part&gt;: &lt;<span class="t-k">type</span>&gt;, ...)
+  &lt;<span class="t-t">Shape</span>&gt;
+}</code></pre></div>
+<ul>
+<li><code>enum &lt;Name&gt;</code> declares the type. Its shapes follow between braces, one a line (or several on a line, separated by spaces).</li>
+<li>A shape's name begins with a capital letter and is unique in the whole program, so a shape alone says which enum it belongs to.</li>
+<li>A shape may carry parts, between parentheses, each a name and a type, as the fields of a record. A part of type <code>T?</code> may be left out. A shape may carry nothing (<code>Ignore</code>).</li>
+</ul>
+<p>A value is the shape's name with its parts, given in order (<code>Refund(20, "A-17")</code>) or by name (<code>Refund(amount: 20, order: "A-17")</code>). Writing the enum's name first, <code>Verdict::Refund(...)</code>, is the same value; use it where it reads better. A shape with no parts is its name alone: <code>Ignore</code>.</p>
+<p><code>.is</code> gives the name of a value's shape, as a text. Everything else a shape carries is read through a <a href="ch07-03-match.html"><code>match</code></a>, never with a dot: nothing says that a <code>Verdict</code> has an <code>amount</code>, since only a <code>Refund</code> does.</p>
+<figure class="listing"><figcaption>Listing 7-19: a part read with a dot</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> v = <span class="t-t">Refund</span>(amount: <span class="t-n">20</span>)
+  <span class="t-k">say</span> <span class="t-s">"{v.amount}"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:9:11: a Verdict is one of several shapes (Answer, Refund, Escalate): `match` it to read `amount`
+       9 |   say "{v.amount}"
+         |           ^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>The compiler holds a shape to its parts as it holds a record to its fields. A shape given a part of the wrong type is refused (<code>amount</code>, given to <code>Refund</code>, is a Text, where an Int is expected), and so is an enum built like a record:</p>
+<figure class="listing"><figcaption>Listing 7-20: an enum built like a record</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> v = <span class="t-t">Verdict</span> { amount: <span class="t-n">3</span> }
+  <span class="t-k">say</span> <span class="t-s">"x"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:11: `Verdict` is an enum: a value of it is one of its shapes (Answer, Refund), written `Answer(...)`
+       7 |   let v = Verdict { amount: 3 }
+         |           ^^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<h2 id="the-json-shape-of-an-enum"><a class="anchor" href="#the-json-shape-of-an-enum">The JSON shape of an enum</a></h2>
+<p>Outside the program, a value of an enum is a JSON object whose <code>is</code> names its shape, with the shape's parts beside it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"is": "Refund", "amount": 20, "order": "A-17"}</code></pre></div>
+<p>That is how an input is given, how a model hands one in, how a test writes one, and how the journal records it. On the command line, a shape that carries nothing may be given by its name. Listing 7-18, run four times:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . --quiet yes v=Ignore
+<span class="t-p">leash</span> run . --quiet yes v=<span class="t-s">'{"is": "Refund", "amount": 20}'</span>
+<span class="t-p">leash</span> run . --quiet yes v=<span class="t-s">'{"is": "Answer"}'</span>
+<span class="t-p">leash</span> run . --quiet yes v=<span class="t-s">'{"is": "Refnud", "amount": 20}'</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Ignore; Refund; true
+{"is":"Refund","amount":20,"order":"A-17"}
+
+Refund; Refund; true
+{"is":"Refund","amount":20,"order":"A-17"}
+
+-- failed: input `v`: this Answer has no `reply`
+-- failed: input `v`: expected a Verdict: an object whose `is` is one of "Answer", "Refund", "Escalate", "Ignore", got {"is":"Refnud","amount":20}</code></pre></div>
+<p><code>a == b</code> is <code>true</code>: the two ways of writing a <code>Refund</code> make one value. An <code>Answer</code> with no <code>reply</code>, and a shape the enum does not have, are refused before the workflow begins.</p>
+<h3 id="a-model-hands-in-an-enum"><a class="anchor" href="#a-model-hands-in-an-enum">A model hands in an enum</a></h3>
+<p>Now the desk can ask its model for a decision with the right parts for each case. The result of the task is a record holding a <code>Kind</code> and a <code>Verdict</code>:</p>
+<figure class="listing"><figcaption>Listing 7-21: the desk's agent hands in a verdict (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">type</span> <span class="t-t">Kind</span> = <span class="t-s">"billing"</span> | <span class="t-s">"bug"</span> | <span class="t-s">"question"</span>
+
+<span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)
+  <span class="t-t">Refund</span>(amount: <span class="t-t">Int</span>, order: <span class="t-t">Text</span>?)
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}
+
+<span class="t-k">type</span> <span class="t-t">Sorted</span> { kind: <span class="t-t">Kind</span>, verdict: <span class="t-t">Verdict</span> }
+
+<span class="t-k">main</span>(message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: desk
+  sorted: <span class="t-t">Sorted</span> = <span class="t-k">task</span> sort {
+    <span class="t-k">goal</span>: <span class="t-s">"Sort this message to the support desk and decide what to do with it:\n{message}"</span>
+    <span class="t-k">ensure</span> sorted.verdict.is != <span class="t-s">"Answer"</span> || sorted.kind == <span class="t-s">"question"</span>   <span class="t-k">else</span> <span class="t-s">"only a question is answered"</span>
+  }
+  <span class="t-k">return</span> <span class="t-s">"{sorted.kind}: {sorted.verdict.is}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a double charge is a refund"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"I was charged twice for order A-17."</span>) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> { kind: <span class="t-s">"billing"</span>, verdict: <span class="t-t">Refund</span>(<span class="t-n">20</span>, order: <span class="t-s">"A-17"</span>) }
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"billing: Refund"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a shape the desk does not have is refused"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"It crashes on start."</span>) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> sort <span class="t-k">returns</span> { kind: <span class="t-s">"bug"</span>, verdict: { is: <span class="t-s">"Ignore"</span> } }
+    <span class="t-k">then</span> <span class="t-k">returns</span> { kind: <span class="t-s">"bug"</span>, verdict: { is: <span class="t-s">"Escalate"</span>, <span class="t-k">to</span>: <span class="t-s">"engineering"</span>, why: <span class="t-s">"crash on start"</span> } }
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"bug: Escalate"</span>
+  <span class="t-k">expect</span> event <span class="t-k">task</span>.attempt_failed <span class="t-k">in</span> sort
+}</code></pre></div></figure>
+<p>The <code>ensure</code> reads <code>.is</code> to say that only a question is answered by the desk itself. A test may write what the agent hands in either way: as Leash (<code>Refund(20, order: "A-17")</code>) or as JSON (<code>{ is: "Escalate", ... }</code>).</p>
+<p>As with a record's fields (<a href="ch07-01-records.html">What a field is for</a>), a <code>///</code> before a shape or after it on its line says what the shape means, and one beside a value a shape carries says what that value holds. The model is told each, as the <code>description</code> of its part of the shape:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Verdict</span> {
+  <span class="t-t">Answer</span>(reply: <span class="t-t">Text</span>)          <span class="t-c">/// the desk answers the question itself</span>
+  <span class="t-t">Refund</span>(
+    amount: <span class="t-t">Int</span>,               <span class="t-c">/// in euros, as the customer paid</span>
+    order: <span class="t-t">Text</span>?
+  )
+  <span class="t-t">Escalate</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>, why: <span class="t-t">Text</span>)
+}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> explain . --test <span class="t-s">"a shape the desk does not have is refused"</span></code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>test "a shape the desk does not have is refused"
+
+main/sort  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "message": "It crashes on start."
+    | }
+    | 
+    | `sorted` is accepted only if every one of these holds:
+    | - only a question is answered
+    | - `sorted.kind` is one of these, written exactly: billing, bug, question
+    | 
+    | Your task: Sort this message to the support desk and decide what to do with it:
+    | It crashes on start.
+  to hand in (the shape the model is held to)
+    | {"sorted":{"type":"object","properties":{"kind":{"type":"string","enum":["billing","bug","question"]},"verdict":{"anyOf":[{"type":"object","properties":{"is":{"type":"string","enum":["Answer"]},"reply":{"type":"string"}},"required":["is","reply"]},{"type":"object","properties":{"is":{"type":"string","enum":["Refund"]},"amount":{"type":"integer"},"order":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["is","amount"]},{"type":"object","properties":{"is":{"type":"string","enum":["Escalate"]},"to":{"type":"string"},"why":{"type":"string"}},"required":["is","to","why"]}]}},"required":["kind","verdict"]}}
+  the test has the agent answer
+    | submit({"sorted":{"kind":"bug","verdict":{"is":"Ignore"}}})
+
+main/sort  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: `sorted` is not a Sorted: Sorted.verdict: expected a Verdict: an object whose `is` is one of "Answer", "Refund", "Escalate", got {"is":"Ignore"}
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"sorted":{"kind":"bug","verdict":{"is":"Escalate","to":"engineering","why":"crash on start"}}})</code></pre></div>
+<p>The verdict is shown to the model as <code>anyOf</code> three objects, each with its <code>is</code> fixed to one shape's name and its own parts <code>required</code>. An answer with a shape the enum does not have is refused and said back, as a wrong word of a choice is. The engine checks the whole value; the model never gets a verdict past the program that the program cannot read.</p>
+<p>The program still has to <em>do</em> something different for each shape: reply, refund or hand over. That is the work of <code>match</code>, in the next section, <a href="ch07-03-match.html"><code>match</code> and patterns</a>.</p>
+<p>An enum can also take types, as <code>enum Result&lt;T, E&gt; { Ok(value: T)  Err(error: E) }</code> does, and can hold itself, as a tree does. Both are in <a href="ch07-04-traits.html">Generics, traits and methods</a>. The full rules are in the Reference under <a href="appendix-01-reference.html#choice-types">Choice types</a> and <a href="appendix-01-reference.html#enum">enum</a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch07-01-records.html" rel="prev"><small>Previous</small><b><span class="no">7.1.</span> Records</b></a><a class="next" href="ch07-03-match.html" rel="next"><small>Next</small><b><span class="no">7.3.</span> <code>match</code> and patterns</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#one-of-a-few-words">One of a few words</a></li><li class="l3"><a href="#from-a-text-to-a-choice">From a text to a choice</a></li><li class="l3"><a href="#a-model-hands-in-a-choice">A model hands in a choice</a></li><li class="l2"><a href="#one-of-a-few-shapes-enum">One of a few shapes: enum</a></li><li class="l2"><a href="#the-json-shape-of-an-enum">The JSON shape of an enum</a></li><li class="l3"><a href="#a-model-hands-in-an-enum">A model hands in an enum</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Choices and `enum`
+
+A record says that a value has *all* of its fields. Many values in a
+workflow are the other way round: they are *one of* a few things. A message
+is a billing question, a bug or a question. The desk's decision is to
+answer, to refund an amount, or to hand the message to another team with a
+reason. Leash has two types for this. A **choice type** is a text that can
+only be one of a few words. An **enum** is a value that can only be one of a
+few *shapes*, and each shape carries the parts it needs. Both matter more in
+Leash than in most languages, because they are how a model's free answer
+becomes something a program can act on safely.
+
+## One of a few words
+
+*Listing 7-13: a choice type in a record (main.leash)*
+
+```leash
+type Kind = "billing" | "bug" | "question"
+type Ticket { id: Text, subject: Text, kind: Kind }
+
+fn hours(kind: Kind) -> Int = if kind == "bug" { 8 } else if kind == "billing" { 4 } else { 24 }
+
+main {
+  let t = Ticket { id: "T-2", subject: "Crash on start", kind: "bug" }
+  say "{t.id} is a {t.kind.upper}, answered within {hours(t.kind)}h"
+}
+```
+
+```text
+T-2 is a BUG, answered within 8h
+```
+
+The form:
+
+```leash,fragment
+type <Name> = "<word>" | "<word>" | ...
+```
+
+- `type <Name> =`, with an equals sign where a record has a brace, declares
+  a choice type.
+- The words are texts, written in quotes, separated by `|`. Each word is
+  said once.
+
+A `Kind` reads as a text everywhere: `t.kind.upper` is `"BUG"`, and a `Kind`
+can be written into a text or compared with one. What it adds is that the
+compiler knows the words. A word that is not one of them is refused where
+it is written:
+
+*Listing 7-14: a word that is not one of the choices*
+
+```leash,fails
+type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  if kind == "bugg" { say "x" }
+}
+```
+
+```text
+main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug", "question"
+       4 |   if kind == "bugg" { say "x" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+```
+
+Two choice types are two types, even where they share a word: comparing a
+`Kind` with another choice type is refused.
+
+### From a text to a choice
+
+A plain `Text` could be anything, so it is not a `Kind`, and the compiler
+refuses one where a `Kind` is expected:
+
+*Listing 7-15: a text given where a choice is expected*
+
+```leash,fails
+type Kind = "billing" | "bug" | "question"
+
+fn hours(kind: Kind) -> Int = if kind == "bug" { 8 } else { 24 }
+
+main(category: Text = "bug") {
+  say "{hours(category)}"
+}
+```
+
+```text
+main.leash:6:9: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything
+       6 |   say "{hours(category)}"
+         |         ^^^^^
+1 error(s): nothing was run
+```
+
+A text becomes a `Kind` at a few doors, each of which checks it: a `let`
+that says the type, an input, the answer of a task, an `ask`, or a tool's
+answer. At each, a text that is none of the words fails the run there.
+
+*Listing 7-16: a `let` that says the type (main.leash)*
+
+```leash
+type Kind = "billing" | "bug" | "question"
+
+fn hours(kind: Kind) -> Int = if kind == "bug" { 8 } else { 24 }
+
+main(category: Text = "bug") {
+  let kind: Kind = category
+  say "{kind.upper}: {hours(kind)}h"
+}
+```
+
+```bash
+leash run . --quiet yes category=bug
+leash run . --quiet yes category=refund
+```
+
+```text
+BUG: 8h
+
+-- failed: `kind` is not Kind: expected a Kind, one of "billing", "bug", "question", got refund
+```
+
+### A model hands in a choice
+
+The most common door is a task. A model asked for a `Kind` is shown the
+three words and is held to them:
+
+*Listing 7-17: a task whose result is a choice (main.leash)*
+
+```leash
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+main(message: Text) -> Kind {
+  agent: desk
+  kind: Kind = task sort {
+    goal: "Is this message about billing, a bug, or a question? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+test "a bug is a bug" {
+  run main(message: "It crashes on start")
+  task sort returns "crash"
+    then returns "bug"
+  expect done
+  expect result == "bug"
+  expect event task.attempt_failed in sort
+}
+```
+
+A task written out needs at least one `ensure`, which says when its result
+is ready ([`ensure`](ch06-02-ensure.md)). A result that is a choice
+alone has nothing more to check: the type is the check. `unchecked: ok` says
+so. Without it the compiler refuses the task, and its message says why
+`unchecked: ok` fits here:
+
+```text
+main.leash:7:21: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
+       7 |   kind: Kind = task sort {
+         |                     ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+In the test, the model first answers `"crash"`, which is not a `Kind`. `leash
+explain` shows what the model was sent, and what it was told after:
+
+```bash
+leash explain . --test "a bug is a bug"
+```
+
+```text
+test "a bug is a bug"
+
+main/sort  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "message": "It crashes on start"
+    | }
+    | 
+    | Your task: Is this message about billing, a bug, or a question? It crashes on start
+  to hand in (the shape the model is held to)
+    | {"kind":{"type":"string","enum":["billing","bug","question"]}}
+  the test has the agent answer
+    | submit({"kind":"crash"})
+
+main/sort  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: `kind` is not a Kind: expected a Kind, one of "billing", "bug", "question", got crash
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"kind":"bug"})
+```
+
+The choice type became a JSON Schema `enum`. The wrong word was refused and
+said back to the model, and the second attempt passed.
+
+A choice matters for safety too. A model that reads a customer's mail can be
+told by the mail what to write. When what it hands in can only be one of the
+program's own words, the mail cannot put anything else into the program
+through it. [Untrusted text and acting tools](ch08-02-untrusted.md) builds
+on this.
+
+## One of a few shapes: `enum`
+
+A `Kind` is a word and nothing more. The desk's *decision* needs more: to
+answer, it needs the reply; to refund, an amount and perhaps an order; to
+escalate, a team and a reason. A record with every one of those fields, most
+of them optional, would let a value say "refund" with no amount, or carry a
+reply and an amount at once. An **enum** says exactly which parts go with
+which case:
+
+*Listing 7-18: an enum, its values and their shapes (main.leash)*
+
+```leash
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+  Ignore
+}
+
+main(v: Verdict) {
+  let a = Refund(20, "A-17")
+  let b = Verdict::Refund(amount: 20, order: "A-17")
+  say "{v.is}; {a.is}; {a == b}"
+  say "{a}"
+}
+```
+
+The form:
+
+```leash,fragment
+enum <Name> {
+  <Shape>(<part>: <type>, ...)
+  <Shape>
+}
+```
+
+- `enum <Name>` declares the type. Its shapes follow between braces, one a
+  line (or several on a line, separated by spaces).
+- A shape's name begins with a capital letter and is unique in the whole
+  program, so a shape alone says which enum it belongs to.
+- A shape may carry parts, between parentheses, each a name and a type, as
+  the fields of a record. A part of type `T?` may be left out. A shape may
+  carry nothing (`Ignore`).
+
+A value is the shape's name with its parts, given in order (`Refund(20,
+"A-17")`) or by name (`Refund(amount: 20, order: "A-17")`). Writing the
+enum's name first, `Verdict::Refund(...)`, is the same value; use it where
+it reads better. A shape with no parts is its name alone: `Ignore`.
+
+`.is` gives the name of a value's shape, as a text. Everything else a shape
+carries is read through a [`match`](ch07-03-match.md), never with a dot:
+nothing says that a `Verdict` has an `amount`, since only a `Refund` does.
+
+*Listing 7-19: a part read with a dot*
+
+```leash,fails
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+main {
+  let v = Refund(amount: 20)
+  say "{v.amount}"
+}
+```
+
+```text
+main.leash:9:11: a Verdict is one of several shapes (Answer, Refund, Escalate): `match` it to read `amount`
+       9 |   say "{v.amount}"
+         |           ^^^^^^
+1 error(s): nothing was run
+```
+
+The compiler holds a shape to its parts as it holds a record to its fields.
+A shape given a part of the wrong type is refused (`amount`, given to
+`Refund`, is a Text, where an Int is expected), and so is an enum built like
+a record:
+
+*Listing 7-20: an enum built like a record*
+
+```leash,fails
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+}
+
+main {
+  let v = Verdict { amount: 3 }
+  say "x"
+}
+```
+
+```text
+main.leash:7:11: `Verdict` is an enum: a value of it is one of its shapes (Answer, Refund), written `Answer(...)`
+       7 |   let v = Verdict { amount: 3 }
+         |           ^^^^^^^
+1 error(s): nothing was run
+```
+
+## The JSON shape of an enum
+
+Outside the program, a value of an enum is a JSON object whose `is` names its
+shape, with the shape's parts beside it:
+
+```text
+{"is": "Refund", "amount": 20, "order": "A-17"}
+```
+
+That is how an input is given, how a model hands one in, how a test writes
+one, and how the journal records it. On the command line, a shape that
+carries nothing may be given by its name. Listing 7-18, run four times:
+
+```bash
+leash run . --quiet yes v=Ignore
+leash run . --quiet yes v='{"is": "Refund", "amount": 20}'
+leash run . --quiet yes v='{"is": "Answer"}'
+leash run . --quiet yes v='{"is": "Refnud", "amount": 20}'
+```
+
+```text
+Ignore; Refund; true
+{"is":"Refund","amount":20,"order":"A-17"}
+
+Refund; Refund; true
+{"is":"Refund","amount":20,"order":"A-17"}
+
+-- failed: input `v`: this Answer has no `reply`
+-- failed: input `v`: expected a Verdict: an object whose `is` is one of "Answer", "Refund", "Escalate", "Ignore", got {"is":"Refnud","amount":20}
+```
+
+`a == b` is `true`: the two ways of writing a `Refund` make one value. An
+`Answer` with no `reply`, and a shape the enum does not have, are refused
+before the workflow begins.
+
+### A model hands in an enum
+
+Now the desk can ask its model for a decision with the right parts for each
+case. The result of the task is a record holding a `Kind` and a `Verdict`:
+
+*Listing 7-21: the desk's agent hands in a verdict (main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+type Sorted { kind: Kind, verdict: Verdict }
+
+main(message: Text) -> Text {
+  agent: desk
+  sorted: Sorted = task sort {
+    goal: "Sort this message to the support desk and decide what to do with it:\n{message}"
+    ensure sorted.verdict.is != "Answer" || sorted.kind == "question"   else "only a question is answered"
+  }
+  return "{sorted.kind}: {sorted.verdict.is}"
+}
+
+test "a double charge is a refund" {
+  run main(message: "I was charged twice for order A-17.") as owner
+  task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
+  expect done
+  expect result == "billing: Refund"
+}
+
+test "a shape the desk does not have is refused" {
+  run main(message: "It crashes on start.") as owner
+  task sort returns { kind: "bug", verdict: { is: "Ignore" } }
+    then returns { kind: "bug", verdict: { is: "Escalate", to: "engineering", why: "crash on start" } }
+  expect done
+  expect result == "bug: Escalate"
+  expect event task.attempt_failed in sort
+}
+```
+
+The `ensure` reads `.is` to say that only a question is answered by the desk
+itself. A test may write what the agent hands in either way: as Leash
+(`Refund(20, order: "A-17")`) or as JSON (`{ is: "Escalate", ... }`).
+
+As with a record's fields ([What a field is for](ch07-01-records.md)), a
+`///` before a shape or after it on its line says what the shape means, and
+one beside a value a shape carries says what that value holds. The model is
+told each, as the `description` of its part of the shape:
+
+```leash,fragment
+enum Verdict {
+  Answer(reply: Text)          /// the desk answers the question itself
+  Refund(
+    amount: Int,               /// in euros, as the customer paid
+    order: Text?
+  )
+  Escalate(to: Text, why: Text)
+}
+```
+
+```bash
+leash explain . --test "a shape the desk does not have is refused"
+```
+
+```text
+test "a shape the desk does not have is refused"
+
+main/sort  (agent desk, attempt 1)
+  sent
+    | What you can read:
+    | {
+    |   "message": "It crashes on start."
+    | }
+    | 
+    | `sorted` is accepted only if every one of these holds:
+    | - only a question is answered
+    | - `sorted.kind` is one of these, written exactly: billing, bug, question
+    | 
+    | Your task: Sort this message to the support desk and decide what to do with it:
+    | It crashes on start.
+  to hand in (the shape the model is held to)
+    | {"sorted":{"type":"object","properties":{"kind":{"type":"string","enum":["billing","bug","question"]},"verdict":{"anyOf":[{"type":"object","properties":{"is":{"type":"string","enum":["Answer"]},"reply":{"type":"string"}},"required":["is","reply"]},{"type":"object","properties":{"is":{"type":"string","enum":["Refund"]},"amount":{"type":"integer"},"order":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["is","amount"]},{"type":"object","properties":{"is":{"type":"string","enum":["Escalate"]},"to":{"type":"string"},"why":{"type":"string"}},"required":["is","to","why"]}]}},"required":["kind","verdict"]}}
+  the test has the agent answer
+    | submit({"sorted":{"kind":"bug","verdict":{"is":"Ignore"}}})
+
+main/sort  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: `sorted` is not a Sorted: Sorted.verdict: expected a Verdict: an object whose `is` is one of "Answer", "Refund", "Escalate", got {"is":"Ignore"}
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"sorted":{"kind":"bug","verdict":{"is":"Escalate","to":"engineering","why":"crash on start"}}})
+```
+
+The verdict is shown to the model as `anyOf` three objects, each with its
+`is` fixed to one shape's name and its own parts `required`. An answer with
+a shape the enum does not have is refused and said back, as a wrong word of
+a choice is. The engine checks the whole value; the model never gets a
+verdict past the program that the program cannot read.
+
+The program still has to *do* something different for each shape: reply,
+refund or hand over. That is the work of `match`, in the next section,
+[`match` and patterns](ch07-03-match.md).
+
+An enum can also take types, as `enum Result<T, E> { Ok(value: T)  Err(error: E) }`
+does, and can hold itself, as a tree does. Both are in
+[Generics, traits and methods](ch07-04-traits.md). The full rules are in the
+Reference under [Choice types](appendix-01-reference.md#choice-types) and
+[enum](appendix-01-reference.md#enum).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch07-02-enums.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

@@ -1,0 +1,443 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Standard library - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/std/index.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="standard-library"><a class="header" href="#standard-library">Standard library</a></h1>
+<p>The standard library is what every Leash program has without declaring it:
+the built-in types, the methods on their values, and a few functions. It is
+small on purpose. A workflow's own logic lives in its tasks, tools and
+steps; what the standard library gives is the exact, deterministic part of
+the work that a model must not be trusted to do: count the words of a reply,
+read an amount however it was written, add thirty days to a date, check an
+IBAN, sort the leads by size. Each of these is a line of the engine, the same
+on every machine and in every replay of a run, and each can stand in an
+<code>ensure</code>, where the engine, not the model, decides whether a result is done.</p>
+<p>These pages describe every type, method and function the compiler knows, one
+heading for each, as the Rust standard library does: the signature, what it
+does, what it does at the edges (the empty text, <code>none</code>, a number out of
+range), and a whole program with a <code>test</code> that proves it. The source of
+truth is the compiler in this repository; every example on these pages is
+checked by <code>leash check</code> and played by <code>leash test</code>.</p>
+<h2 id="the-pages"><a class="header" href="#the-pages">The pages</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Page</th><th>What it covers</th></tr></thead><tbody>
+<tr><td><a href="text.html">Text</a></td><td>texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; <code>Url</code>, <code>Audio</code> and <code>Image</code> share its methods</td></tr>
+<tr><td><a href="numbers.html">Int</a></td><td>whole numbers, why there is no <code>Float</code>, and how money is computed without one</td></tr>
+<tr><td><a href="bool.html">Bool</a></td><td><code>true</code> and <code>false</code>, <code>!</code>, <code>&amp;&amp;</code>, <code>||</code></td></tr>
+<tr><td><a href="list.html">List</a></td><td>lists and every method on them: <code>map</code>, <code>filter</code>, <code>sort_by</code>, <code>group_by</code> and the rest</td></tr>
+<tr><td><a href="map.html">Map</a></td><td>why there is no <code>Map</code>, and what to write instead</td></tr>
+<tr><td><a href="optional.html">Optional values</a></td><td><code>T?</code>, <code>none</code>, <code>??</code>, <code>?.</code> and how the compiler keeps them apart</td></tr>
+<tr><td><a href="time.html">Time and durations</a></td><td>dates as <code>YYYY-MM-DD</code> texts, <code>today</code>, and durations such as <code>3d</code></td></tr>
+<tr><td><a href="builtin-types.html">Approval and other built-in types</a></td><td><code>Approval</code>, <code>Agent</code>, <code>Url</code>, <code>Audio</code>, <code>Image</code> and tuples</td></tr>
+<tr><td><a href="functions.html">Built-in functions</a></td><td><code>range</code>, <code>json_at</code>, <code>Type.from_csv</code>, <code>read</code>… and the engine's tools (<code>calc</code>, <code>word_count</code>…)</td></tr>
+</tbody></table>
+</div>
+<h2 id="how-a-method-is-called"><a class="header" href="#how-a-method-is-called">How a method is called</a></h2>
+<p>A method is asked of a value by writing it after the value, with a dot:</p>
+<pre><code class="language-leash">main(name: Text = "  ana lima ") {
+  let clean = name.trim.upper
+  let first = clean.to_words.first ?? ""
+  let shown = "Dear {first}, your {[1250, 899].sum.to_money} EUR order has shipped."
+  say shown
+}
+
+test "methods chain from left to right" {
+  run main()
+  expect "  ana lima ".trim.upper == "ANA LIMA"
+  expect [1250, 899].sum.to_money == "21.49"
+}
+</code></pre>
+<ul>
+<li><strong>Chaining.</strong> Methods are read from left to right: <code>name.trim.upper</code> trims,
+then writes in capitals. Each gives a new value; none changes the one it is
+asked of.</li>
+<li><strong>Brackets.</strong> A method that takes values has them in brackets, in order,
+without their names: <code>text.replace("a", "b")</code>, <code>n.clamp(0, 100)</code>. A method
+that takes nothing is written with empty brackets or without: <code>text.len</code>
+and <code>text.len()</code>, <code>n.abs</code> and <code>n.abs()</code> are the same, and one that cannot
+be worked out stops the run with the reason either way.</li>
+<li><strong>Lambdas.</strong> The list methods that go through each item take a lambda,
+<code>x =&gt; &lt;expression&gt;</code>: <code>leads.filter(l =&gt; l.size &gt; 10)</code>. See
+<a href="list.html#lambdas">List</a>.</li>
+<li><strong>Literals.</strong> A literal takes methods like any value: <code>7.padded(3)</code>,
+<code>"a,b".split(",")</code>. A minus in front of a name applies after the method
+(<code>-cents.abs</code> is <code>-(cents.abs)</code>); a number written with its sign is one
+value (<code>-5.abs</code> is 5).</li>
+<li><strong>Optional values.</strong> A method cannot be asked of a value that may be
+<code>none</code>; write <code>?.</code> to ask it only when the value is there:
+<code>note?.len ?? 0</code>. See <a href="optional.html">Optional values</a>.</li>
+<li><strong>A program's own methods.</strong> An <code>impl</code> block adds methods to a program's
+own types. It may not take the name of a built-in method (<code>len</code>, <code>upper</code>,
+<code>to_cents</code>, <code>is_empty</code>, …), whatever its type, so <code>x.len</code> and <code>x.len()</code>
+are always the language's. See <a href="../ch07-04-traits.html">Generics, traits and methods</a>.</li>
+</ul>
+<p>A method that does not exist is refused before anything runs, with the
+nearest one the type has, or the name Leash uses for what another language
+calls it:</p>
+<pre><code class="language-leash fails">main(name: Text = "Ana") {
+  say "{name.length}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:13: a Text has no `.length` (did you mean `len`?)
+</code></pre>
+<h2 id="how-to-read-a-signature"><a class="header" href="#how-to-read-a-signature">How to read a signature</a></h2>
+<p>Each method's heading is its signature, written as Rust writes one:</p>
+<pre><code class="language-leash fragment">split(self, sep: Text) -&gt; List&lt;Text&gt;
+</code></pre>
+<ul>
+<li><code>split</code> is the method's name.</li>
+<li><code>self</code> is the value it is asked of, here a text: <code>line.split(",")</code>.</li>
+<li><code>sep: Text</code> is what it takes: a value named <code>sep</code> of type <code>Text</code>.</li>
+<li>After <code>-&gt;</code>, what it gives: a list of texts.</li>
+</ul>
+<p><code>T</code> stands for the type of a list's items, <code>T?</code> for a value that may be
+<code>none</code>, and <code>f: T =&gt; Bool</code> for a lambda that takes an item and gives a
+<code>Bool</code>.</p>
+<hr />
+<h2 id="methods-on-every-value"><a class="header" href="#methods-on-every-value">Methods on every value</a></h2>
+<p>Six methods are asked of a value of any type.</p>
+<h3 id="existsself---bool"><a class="header" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p>Whether there is something here: <code>false</code> for <code>none</code>, for the empty text and
+for the empty list, <code>true</code> for anything else, <code>0</code> and <code>false</code> included. It is
+written with empty brackets or without. Use it in an <code>ensure</code> that only asks that a task
+handed in something.</p>
+<pre><code class="language-leash">main(note: Text = "") {
+  say "{note.exists}"
+}
+
+test "exists" {
+  run main()
+  expect !"".exists
+  expect !range(1, 0).exists
+  expect !"x".to_int.exists
+  expect 0.exists
+  expect false.exists
+}
+</code></pre>
+<h3 id="orself-other-t---t"><a class="header" href="#orself-other-t---t"><code>or(self, other: T) -&gt; T</code></a></h3>
+<p>The value, or <code>other</code> when it is not there, as <code>exists</code> says: when it is
+<code>none</code>, the empty text or the empty list. On a value
+of a type with <code>?</code>, the result has the plain type. See
+<a href="optional.html#orself-other-t---t">Optional values</a>.</p>
+<pre><code class="language-leash">main(name: Text = "") {
+  say "Hello, {name.or("friend")}"
+}
+
+test "or" {
+  run main()
+  expect "".or("friend") == "friend"
+  expect "x".to_int.or(0) == 0
+  expect "7".to_int.or(0) == 7
+}
+</code></pre>
+<h3 id="to_textself---text"><a class="header" href="#to_textself---text"><code>to_text(self) -&gt; Text</code></a></h3>
+<p>The value written as text, as <code>"{x}"</code> writes it: a text as it is, a number in
+digits, <code>true</code> or <code>false</code>, <code>none</code> as <code>none</code>, an agent as its name, a record or
+a list as JSON on one line.</p>
+<pre><code class="language-leash">type Lead { name: Text, size: Int }
+
+main {
+  say Lead { name: "Nord", size: 40 }.to_text
+}
+
+test "to_text" {
+  run main()
+  expect 42.to_text == "42"
+  expect [1, 2].to_text == "[1,2]"
+  expect Lead { name: "Nord", size: 40 }.to_text == "{\"name\":\"Nord\",\"size\":40}"
+}
+</code></pre>
+<h3 id="to_jsonself---text"><a class="header" href="#to_jsonself---text"><code>to_json(self) -&gt; Text</code></a></h3>
+<p>The value written as JSON: a record as an object, a list as an array, a text
+quoted and escaped, <code>none</code> as <code>null</code>. Objects and arrays are laid out over
+several lines, indented by two spaces. The function
+<a href="functions.html#jsonvalue-t---text"><code>json(value)</code></a> is the same.</p>
+<pre><code class="language-leash">main(name: Text = "say \"hi\"") {
+  say name.to_json
+}
+
+test "to_json quotes a text" {
+  run main()
+  expect "say \"hi\"".to_json == "\"say \\\"hi\\\"\""
+  expect 3.to_json == "3"
+  expect [1].to_json == "[\n  1\n]"
+}
+</code></pre>
+<h3 id="vouchself-why-text---t"><a class="header" href="#vouchself-why-text---t"><code>vouch(self, why: Text) -&gt; T</code></a></h3>
+<p>The value itself, with the program's word, in <code>why</code>, that it is safe where
+untrusted text may not go. Text written by someone outside the program (a
+field marked <code>untrusted</code>, what a tool fetched) is followed by the compiler,
+and refused where a tool that acts would take it. <code>vouch</code> is how a program
+says, in writing and on the journal, that it has made sure. It changes
+nothing in the value. See <a href="../ch08-02-untrusted.html">Untrusted text and acting tools</a>.</p>
+<pre><code class="language-leash">main(reply: Text = "Your refund of 12.00 EUR is on its way.") {
+  let checked = reply.vouch("it holds only figures its sources give")
+  say checked
+}
+
+test "vouch gives the value back" {
+  run main()
+  expect "x".vouch("a test") == "x"
+}
+</code></pre>
+<h3 id="isself---text"><a class="header" href="#isself---text"><code>is(self) -&gt; Text</code></a></h3>
+<p>On a value of an <code>enum</code>, the name of its shape, as a text. It is how a
+program asks which shape a value has without a <code>match</code>. Asked of any other
+value, it is refused.</p>
+<pre><code class="language-leash">enum Outcome {
+  Sent(to: Text)
+  Bounced(reason: Text)
+  Skipped
+}
+
+main {
+  let out = Sent(to: "ana@nord.example")
+  say out.is
+}
+
+test "is names the shape" {
+  run main()
+  expect Sent(to: "ana").is == "Sent"
+  expect Skipped.is == "Skipped"
+}
+</code></pre>
+<h2 id="see-also"><a class="header" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../ch03-00-common-concepts.html">Common concepts</a>, where values and types are
+introduced.</li>
+<li><a href="../appendix-01-reference.html">Reference</a>, for every construct of the
+language.</li>
+<li><a href="../appendix-03-operators.html">Operators</a> and
+<a href="../appendix-02-keywords.html">Keywords</a>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../ch16-03-hardware.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../std/text.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../ch16-03-hardware.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../std/text.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

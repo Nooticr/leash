@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hello, world! - The Leash book</title>
+<meta name="description" content="The first program asks no model.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch01-02-hello-world.html" aria-current="page"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 1 &middot; Getting started</div><h1>Hello, world!</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch01-02-hello-world.md">ch01-02-hello-world.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#creating-a-program">Creating a program</a></li><li class="l2"><a href="#anatomy-of-a-leash-program">Anatomy of a Leash program</a></li><li class="l2"><a href="#checking-a-program">Checking a program</a></li><li class="l2"><a href="#looking-at-the-plan">Looking at the plan</a></li><li class="l2"><a href="#running-a-program">Running a program</a></li><li class="l3"><a href="#giving-inputs">Giving inputs</a></li><li class="l2"><a href="#testing-a-program">Testing a program</a></li><li class="l2"><a href="#the-journal">The journal</a></li><li class="l3"><a href="#reading-a-journal-back">Reading a journal back</a></li><li class="l3"><a href="#auditing-a-run">Auditing a run</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>The first program asks no model. It takes a name, makes a greeting, says it, and hands it back. That is enough to see the shape every Leash program has, and to try, on something small, the commands you will use on every program: check it, look at its plan, run it, test it, and audit the record the run left behind.</p>
+<h2 id="creating-a-program"><a class="anchor" href="#creating-a-program">Creating a program</a></h2>
+<p>A Leash program is a <strong>directory</strong> with a file named <code>main.leash</code> in it. <code>leash new</code> writes one to start from. Go to the folder where you keep your projects and run:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> new hello</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>created hello/main.leash
+  leash test hello                plays its test: no model, no key, no network
+  leash run hello                 runs it
+  leash run hello name=Ana        with an input
+  leash new &lt;dir&gt; --agent anthropic|local   a program that asks a model</code></pre></div>
+<p><code>leash new</code> made the directory <code>hello</code> and wrote one file in it. The lines after the first are commands to try next; we will run each of them in this section. The last one is for the <a href="ch01-03-hello-agent.html">next section</a>.</p>
+<p>Open <code>hello/main.leash</code>:</p>
+<figure class="listing"><figcaption>Listing 1-1: the program <code>leash new</code> writes (hello/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-c">// A Leash program. `leash run` plays the workflow named `main`.</span>
+<span class="t-c">//</span>
+<span class="t-c">// This one asks no agent: it computes and says. To hand work to a model,</span>
+<span class="t-c">// declare an `agent`, give the workflow tasks, and say what "done" means</span>
+<span class="t-c">// with `ensure` (see SPEC.md).</span>
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"world"</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">let</span> greeting = <span class="t-s">"Hello, {name}!"</span>
+  <span class="t-k">say</span> greeting
+  <span class="t-k">return</span> greeting
+}
+
+<span class="t-k">test</span> <span class="t-s">"it greets whoever it is given"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(name: <span class="t-s">"Ana"</span>)
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"Hello, Ana!"</span>
+}</code></pre></div></figure>
+<h2 id="anatomy-of-a-leash-program"><a class="anchor" href="#anatomy-of-a-leash-program">Anatomy of a Leash program</a></h2>
+<p>Let's read Listing 1-1 from the top.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-c">// A Leash program. `leash run` plays the workflow named `main`.</span></code></pre></div>
+<p>Two slashes start a <strong>comment</strong>, which runs to the end of the line. A comment is for people. The compiler ignores it, and no model is ever shown it. <a href="ch03-04-comments.html">Comments</a> has the details.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">workflow</span> <span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"world"</span>) -&gt; <span class="t-t">Text</span> {</code></pre></div>
+<p>This line declares a <strong>workflow</strong>, the unit of work in Leash: a list of steps, played in the order they are written, that ends with a result. Its parts:</p>
+<ul>
+<li><code>workflow</code> is the keyword that declares one.</li>
+<li><code>main</code> is its name. <code>leash run</code> plays the workflow named <code>main</code> when you do not name another, as a Rust or C program starts at its <code>main</code> function.</li>
+<li><code>(name: Text = "world")</code> is its list of <strong>inputs</strong>. This one has a single input, called <code>name</code>, of type <code>Text</code>. The <code>= "world"</code> part is a default: when nobody gives a <code>name</code>, it is <code>"world"</code>. An input with no default must be given.</li>
+<li><code>-&gt; Text</code> is the type of the result the workflow hands back.</li>
+<li>The braces hold the workflow's <strong>steps</strong>.</li>
+</ul>
+<p><code>main</code> is used so often that it has a short form: <code>main(name: Text = "world") { ... }</code> is the same workflow with the word <code>workflow</code> left out, and when the arrow is left out too, <code>main</code> hands back a <code>Text</code>. You will see both forms in this book. Every other workflow must say its result type. <a href="ch04-00-workflows.html">Chapter 4</a> is all about workflows.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  <span class="t-k">let</span> greeting = <span class="t-s">"Hello, {name}!"</span></code></pre></div>
+<p>The first step. <code>let</code> gives a value a name, here <code>greeting</code>, for the steps that come after it. The value is a text, written between double quotes; the braces inside it, <code>{name}</code>, write the value of <code>name</code> into the text. With the default input, <code>greeting</code> is <code>"Hello, world!"</code>. Names, values and texts are the subject of <a href="ch03-01-values.html">Values and <code>let</code></a>.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  <span class="t-k">say</span> greeting</code></pre></div>
+<p><code>say</code> writes a line for whoever follows the run, and keeps it on record. It is how a program tells the person watching what it is doing.</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>  <span class="t-k">return</span> greeting
+}</code></pre></div>
+<p><code>return</code> ends the workflow and hands back its result, which must be of the type the first line declared, <code>Text</code>. The compiler refuses a step written after a <code>return</code>, since it could never be played.</p>
+<p>The last block is a <strong>test</strong>:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"it greets whoever it is given"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(name: <span class="t-s">"Ana"</span>)
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result == <span class="t-s">"Hello, Ana!"</span>
+}</code></pre></div>
+<p>A test plays a whole run of the program, on the real engine, and checks how it ended. <code>run main(name: "Ana")</code> says which workflow to play and with what inputs; <code>expect done</code> says the run must finish successfully; <code>expect result == "Hello, Ana!"</code> says what it must hand back. A test lives in the same file as the program it tests. For a program that asks a model, the test also says what the model answers, which is how a test plays a program with no model at all; you will see that in the <a href="ch01-03-hello-agent.html">next section</a>.</p>
+<h2 id="checking-a-program"><a class="anchor" href="#checking-a-program">Checking a program</a></h2>
+<p>Before running anything, ask the compiler what it makes of the program. <code>leash check</code> takes the program's directory (<code>.</code> is the directory you are in):</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>cd hello
+<span class="t-p">leash</span> check .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok: 1 workflow(s), 0 agent(s), 1 test(s) in 1 file(s)</code></pre></div>
+<p><code>leash check</code> reads every <code>.leash</code> file of the program, checks the names and the types, and builds the plan, but plays nothing. Every other command makes the same checks first, so a program the compiler refuses is never run.</p>
+<p>Let's see a refusal. Misspell the name in the <code>say</code> line, as <code>say greting</code>, and check again:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>./main.leash:9:7: `greting` is read before anything produces it (did you mean `greeting`?)
+       9 |   say greting
+         |       ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>The compiler names the file, the line and the column, shows the line with the mistake marked, and says what is wrong in plain words, with the closest name it knows. It says every error it finds, not only the first; the line before the count names the checks that wait for these to be fixed. Every refusal in Leash has that shape. Put the name back before going on.</p>
+<h2 id="looking-at-the-plan"><a class="anchor" href="#looking-at-the-plan">Looking at the plan</a></h2>
+<p>The compiler turns the program into a <strong>plan</strong>: every step the run may play, each with an address. <code>leash plan</code> prints it:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> plan .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan 9ec1a8d2c617
+1               main                       workflow  
+1.1               say                      say       </code></pre></div>
+<p>The first line is the plan's <strong>fingerprint</strong>, a hash of the plan. Then one line a step: the workflow <code>main</code> is at address <code>1</code>, and the <code>say</code> inside it is <code>1.1</code>, the first step of workflow 1. The <code>let</code> is not on the plan: working out a value is not a step anyone needs to see, though it is checked as carefully as the rest.</p>
+<p>The plan is fixed before anything runs, and the fingerprint is written at the head of every run. A run that stops halfway and is resumed later refuses to go on if the program's plan has changed in between. This plan is short; the plan of a program with tasks, branches and questions to people is how you see, before spending anything, exactly what the run will do.</p>
+<h2 id="running-a-program"><a class="anchor" href="#running-a-program">Running a program</a></h2>
+<p>Now run it. <code>leash run</code> with no program runs the one in the current directory, and plays <code>main</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run</code></pre></div>
+<p>In a terminal, <code>leash run</code> draws the plan as a tree and ticks each step off as it is played. When its output goes to a file or a pipe, as here, it prints one line an event instead, which is easier to show in a book:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 9ec1a8d2c617…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, world!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, world!
+-- done
+"Hello, world!"</code></pre></div>
+<p>(<code>--view lines</code> asks for this form in a terminal too.) Each line is one <strong>event</strong> of the run. Reading across: the event's number, the address of the step it belongs to, the step's name, the kind of event, and what it holds. The run started (and wrote the plan's fingerprint), the workflow started, the <code>say</code> said its line, the workflow finished, and the run finished with its result. <code>-- done</code> is how the run ended, and the last line is the result, written as JSON.</p>
+<p>A run ends in one of a few states, and <code>leash run</code> exits with a status that says which, so a script can tell them apart: <code>0</code> done, <code>1</code> failed (or refused), <code>2</code> waiting for a person, <code>3</code> cancelled.</p>
+<h3 id="giving-inputs"><a class="anchor" href="#giving-inputs">Giving inputs</a></h3>
+<p>Inputs are given on the command line as <code>name=value</code>, after the program:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . name=Ana</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main  plan 9ec1a8d2c617…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, Ana!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, Ana!
+-- done
+"Hello, Ana!"</code></pre></div>
+<p>The value is read as the type the input declares: <code>count=3</code> is a number for an <code>Int</code> input, and a list is written as JSON (<code>names='["Ana", "Louis"]'</code>). A value of the wrong type stops the run before it begins, with the input's name. A value with spaces needs the shell's quotes: <code>'name=Ana Lopez'</code>. <code>name=@file.txt</code> gives the text of a file.</p>
+<p>To see only what the program says, and its result, add <code>--quiet yes</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . name=Ana --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>Hello, Ana!
+Hello, Ana!</code></pre></div>
+<p>The first line is the <code>say</code>; the second is the result.</p>
+<h2 id="testing-a-program"><a class="anchor" href="#testing-a-program">Testing a program</a></h2>
+<p>The program came with a test. <code>leash test</code> plays every test of a program:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test .</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    it greets whoever it is given  (5 events)
+1 test(s), 0 failed</code></pre></div>
+<p>The test played the run with <code>name: "Ana"</code>, five events, and every <code>expect</code> held. A test runs on the real engine, so the run it plays is the run <code>leash run</code> would play, event for event.</p>
+<p>A test that fails says which <code>expect</code> did not hold, and where. Change the last line of the test to expect <code>"Hello, Ana."</code>, with a full stop in place of the exclamation mark, and run the tests again:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>FAIL  it greets whoever it is given
+        ./main.leash:16: expected result == "Hello, Ana.", it is false
+1 test(s), 1 failed</code></pre></div>
+<p><code>leash test</code> then exits with status 1, which is what makes a test useful in continuous integration: a change that breaks the program fails the build. Put the <code>!</code> back. <a href="ch14-01-tests.html">Chapter 14</a> covers tests in full.</p>
+<h2 id="the-journal"><a class="anchor" href="#the-journal">The journal</a></h2>
+<p>Every run writes its events to a <strong>journal</strong>: a file with one line of JSON an event, to which lines are only ever added. In a terminal, <code>leash run</code> keeps the journal under <code>.leash/runs/</code> in the program's directory and says where. You can also name the file yourself with <code>--journal</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run . name=Ana --journal runs/first.jsonl</code></pre></div>
+<p>The run prints the same five events as before, and <code>runs/first.jsonl</code> now holds them. Here is its third line, the <code>say</code>, as it is in the file:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"ts":1797277099418,"plan":"9ec1a8d2c6176393f7e219688901eba651c91b0a54418ba74c6b5b08836e52d5","addr":"1.1","path":"main/say","kind":"said","k":"1.1|said|0|0","data":{"text":"Hello, Ana!","def":3590344173},"prev":"182fe25e2a62f827397e498797ec2a92aafb45b12ec8e6cb371dc38e17ccac7d","h":"43e2bcb11d1611bd530e6a85ddc1bc42b100288fab6a9563ea4f772fb5dd8636"}</code></pre></div>
+<p>You will rarely read a journal by hand, but its fields are worth knowing once. <code>ts</code> is the time, in milliseconds. <code>plan</code> is the full fingerprint of the plan the run was played on. <code>addr</code> and <code>path</code> say which step the event belongs to, and <code>kind</code> what happened. <code>data</code> is what the event holds: here, the text that was said. And <code>prev</code> and <code>h</code> make the journal a <strong>chain</strong>: <code>h</code> is a hash of this line, and <code>prev</code> is the <code>h</code> of the line before it.</p>
+<p>The journal is what makes a run survive a crash. A run that stops (the machine restarts, the run waits three days for a person) is picked up by running the same command with the same <code>--journal</code>: the engine walks the plan again and skips every step the journal already holds.</p>
+<h3 id="reading-a-journal-back"><a class="anchor" href="#reading-a-journal-back">Reading a journal back</a></h3>
+<p><code>leash status</code> says where a run stands:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> status runs/first.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>plan 9ec1a8d2c617   run: done   5 event(s)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ✓ main  done</code></pre></div>
+<p>The run is done, it cost nothing (no model was asked), and its one workflow is done.</p>
+<h3 id="auditing-a-run"><a class="anchor" href="#auditing-a-run">Auditing a run</a></h3>
+<p><code>leash audit</code> reads a journal against the program's plan and answers two questions: was every step of the plan played, and is the journal still as the run wrote it?</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> audit . runs/first.jsonl</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>2 of 2 planned step(s) played
+no call to a tool that acts
+chain: intact, 5 line(s) chained; head c3f53cb249904134cb907e4d65100a716a2f9dacb80c2babe354f9badc8c0ead</code></pre></div>
+<p>Both steps of the plan were played. No tool that changes the world (sends a mail, moves money) was called. And the chain of hashes holds from the first line to the last, whose hash is the <em>head</em>: write the head down somewhere else, and you can later prove that nothing was added after it.</p>
+<p>To see the chain at work, copy the journal, change the result in the last line of the copy from <code>Hello, Ana!</code> to <code>Hello, Bob!</code>, and audit the copy with <code>--verify</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> audit . runs/edited.jsonl --verify</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>2 of 2 planned step(s) played
+no call to a tool that acts
+chain: BROKEN at line 5 (event 5, run.done 1): its hash does not match what it says: the line was edited
+  the 4 event(s) before it hold; nothing from it on can be trusted</code></pre></div>
+<p>The edit is found, and its line named, and <code>leash audit</code> exits with status 1, so a script can refuse a journal that was tampered with (<code>--verify</code> also refuses a journal with no chain at all). For a program this small that is a curiosity; for a program in which a person approved a refund, it is the proof of who approved it. <a href="ch15-01-runs.html">Runs and journals</a> covers journals in full.</p>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>A Leash program is a directory with a <code>main.leash</code>. Its workflows are steps played in the order of the text, with typed inputs and a typed result, and its tests play whole runs. <code>leash check</code> says what the compiler refuses, <code>leash plan</code> shows the fixed plan, <code>leash run</code> plays it, <code>leash test</code> plays the tests, and every run leaves a chained journal that <code>leash status</code> and <code>leash audit</code> read back. Next, hand some work to a model in <a href="ch01-03-hello-agent.html">Hello, agent!</a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch01-01-installation.html" rel="prev"><small>Previous</small><b><span class="no">1.1.</span> Installation</b></a><a class="next" href="ch01-03-hello-agent.html" rel="next"><small>Next</small><b><span class="no">1.3.</span> Hello, agent!</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#creating-a-program">Creating a program</a></li><li class="l2"><a href="#anatomy-of-a-leash-program">Anatomy of a Leash program</a></li><li class="l2"><a href="#checking-a-program">Checking a program</a></li><li class="l2"><a href="#looking-at-the-plan">Looking at the plan</a></li><li class="l2"><a href="#running-a-program">Running a program</a></li><li class="l3"><a href="#giving-inputs">Giving inputs</a></li><li class="l2"><a href="#testing-a-program">Testing a program</a></li><li class="l2"><a href="#the-journal">The journal</a></li><li class="l3"><a href="#reading-a-journal-back">Reading a journal back</a></li><li class="l3"><a href="#auditing-a-run">Auditing a run</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Hello, world!
+
+The first program asks no model. It takes a name, makes a greeting, says it,
+and hands it back. That is enough to see the shape every Leash program has,
+and to try, on something small, the commands you will use on every program:
+check it, look at its plan, run it, test it, and audit the record the run
+left behind.
+
+## Creating a program
+
+A Leash program is a **directory** with a file named `main.leash` in it.
+`leash new` writes one to start from. Go to the folder where you keep your
+projects and run:
+
+```bash
+leash new hello
+```
+
+```text
+created hello/main.leash
+  leash test hello                plays its test: no model, no key, no network
+  leash run hello                 runs it
+  leash run hello name=Ana        with an input
+  leash new <dir> --agent anthropic|local   a program that asks a model
+```
+
+`leash new` made the directory `hello` and wrote one file in it. The lines
+after the first are commands to try next; we will run each of them in this
+section. The last one is for the [next section](ch01-03-hello-agent.md).
+
+Open `hello/main.leash`:
+
+*Listing 1-1: the program `leash new` writes (hello/main.leash)*
+
+```leash
+// A Leash program. `leash run` plays the workflow named `main`.
+//
+// This one asks no agent: it computes and says. To hand work to a model,
+// declare an `agent`, give the workflow tasks, and say what "done" means
+// with `ensure` (see SPEC.md).
+
+workflow main(name: Text = "world") -> Text {
+  let greeting = "Hello, {name}!"
+  say greeting
+  return greeting
+}
+
+test "it greets whoever it is given" {
+  run main(name: "Ana")
+  expect done
+  expect result == "Hello, Ana!"
+}
+```
+
+## Anatomy of a Leash program
+
+Let's read Listing 1-1 from the top.
+
+```leash,fragment
+// A Leash program. `leash run` plays the workflow named `main`.
+```
+
+Two slashes start a **comment**, which runs to the end of the line. A
+comment is for people. The compiler ignores it, and no model is ever shown
+it. [Comments](ch03-04-comments.md) has the details.
+
+```leash,fragment
+workflow main(name: Text = "world") -> Text {
+```
+
+This line declares a **workflow**, the unit of work in Leash: a list of
+steps, played in the order they are written, that ends with a result. Its
+parts:
+
+- `workflow` is the keyword that declares one.
+- `main` is its name. `leash run` plays the workflow named `main` when you
+  do not name another, as a Rust or C program starts at its `main`
+  function.
+- `(name: Text = "world")` is its list of **inputs**. This one has a single
+  input, called `name`, of type `Text`. The `= "world"` part is a default:
+  when nobody gives a `name`, it is `"world"`. An input with no default must
+  be given.
+- `-> Text` is the type of the result the workflow hands back.
+- The braces hold the workflow's **steps**.
+
+`main` is used so often that it has a short form: `main(name: Text =
+"world") { ... }` is the same workflow with the word `workflow` left out,
+and when the arrow is left out too, `main` hands back a `Text`. You will see
+both forms in this book. Every other workflow must say its result type.
+[Chapter 4](ch04-00-workflows.md) is all about workflows.
+
+```leash,fragment
+  let greeting = "Hello, {name}!"
+```
+
+The first step. `let` gives a value a name, here `greeting`, for the steps
+that come after it. The value is a text, written between double quotes; the
+braces inside it, `{name}`, write the value of `name` into the text. With
+the default input, `greeting` is `"Hello, world!"`. Names, values and texts
+are the subject of [Values and `let`](ch03-01-values.md).
+
+```leash,fragment
+  say greeting
+```
+
+`say` writes a line for whoever follows the run, and keeps it on record. It
+is how a program tells the person watching what it is doing.
+
+```leash,fragment
+  return greeting
+}
+```
+
+`return` ends the workflow and hands back its result, which must be of the
+type the first line declared, `Text`. The compiler refuses a step written
+after a `return`, since it could never be played.
+
+The last block is a **test**:
+
+```leash,fragment
+test "it greets whoever it is given" {
+  run main(name: "Ana")
+  expect done
+  expect result == "Hello, Ana!"
+}
+```
+
+A test plays a whole run of the program, on the real engine, and checks
+how it ended. `run main(name: "Ana")` says which workflow to play and with
+what inputs; `expect done` says the run must finish successfully; `expect
+result == "Hello, Ana!"` says what it must hand back. A test lives in the
+same file as the program it tests. For a program that asks a model, the test
+also says what the model answers, which is how a test plays a program with
+no model at all; you will see that in the [next section](ch01-03-hello-agent.md).
+
+## Checking a program
+
+Before running anything, ask the compiler what it makes of the program.
+`leash check` takes the program's directory (`.` is the directory you are
+in):
+
+```bash
+cd hello
+leash check .
+```
+
+```text
+ok: 1 workflow(s), 0 agent(s), 1 test(s) in 1 file(s)
+```
+
+`leash check` reads every `.leash` file of the program, checks the names and
+the types, and builds the plan, but plays nothing. Every other command makes
+the same checks first, so a program the compiler refuses is never run.
+
+Let's see a refusal. Misspell the name in the `say` line, as `say greting`,
+and check again:
+
+```text
+./main.leash:9:7: `greting` is read before anything produces it (did you mean `greeting`?)
+       9 |   say greting
+         |       ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The compiler names the file, the line and the column, shows the line with
+the mistake marked, and says what is wrong in plain words, with the closest
+name it knows. It says every error it finds, not only the first; the line
+before the count names the checks that wait for these to be fixed. Every
+refusal in Leash has that shape. Put the name back before going on.
+
+## Looking at the plan
+
+The compiler turns the program into a **plan**: every step the run may play,
+each with an address. `leash plan` prints it:
+
+```bash
+leash plan .
+```
+
+```text
+plan 9ec1a8d2c617
+1               main                       workflow  
+1.1               say                      say       
+```
+
+The first line is the plan's **fingerprint**, a hash of the plan. Then one
+line a step: the workflow `main` is at address `1`, and the `say` inside it
+is `1.1`, the first step of workflow 1. The `let` is not on the plan: working
+out a value is not a step anyone needs to see, though it is checked as
+carefully as the rest.
+
+The plan is fixed before anything runs, and the fingerprint is written at
+the head of every run. A run that stops halfway and is resumed later refuses
+to go on if the program's plan has changed in between. This plan is short;
+the plan of a program with tasks, branches and questions to people is how
+you see, before spending anything, exactly what the run will do.
+
+## Running a program
+
+Now run it. `leash run` with no program runs the one in the current
+directory, and plays `main`:
+
+```bash
+leash run
+```
+
+In a terminal, `leash run` draws the plan as a tree and ticks each step off
+as it is played. When its output goes to a file or a pipe, as here, it
+prints one line an event instead, which is easier to show in a book:
+
+```text
+#1    1             main             run.started         main  plan 9ec1a8d2c617…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, world!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, world!
+-- done
+"Hello, world!"
+```
+
+(`--view lines` asks for this form in a terminal too.) Each line is one
+**event** of the run. Reading across: the event's number, the address of the
+step it belongs to, the step's name, the kind of event, and what it holds.
+The run started (and wrote the plan's fingerprint), the workflow started,
+the `say` said its line, the workflow finished, and the run finished with
+its result. `-- done` is how the run ended, and the last line is the result,
+written as JSON.
+
+A run ends in one of a few states, and `leash run` exits with a status
+that says which, so a script can tell them apart: `0` done, `1` failed (or
+refused), `2` waiting for a person, `3` cancelled.
+
+### Giving inputs
+
+Inputs are given on the command line as `name=value`, after the program:
+
+```bash
+leash run . name=Ana
+```
+
+```text
+#1    1             main             run.started         main  plan 9ec1a8d2c617…
+#2    1             main             workflow.started    
+#3    1.1           say              said                Hello, Ana!
+#4    1             main             workflow.done       
+#5    1             main             run.done            Hello, Ana!
+-- done
+"Hello, Ana!"
+```
+
+The value is read as the type the input declares: `count=3` is a number for
+an `Int` input, and a list is written as JSON (`names='["Ana", "Louis"]'`).
+A value of the wrong type stops the run before it begins, with the input's
+name. A value with spaces needs the shell's quotes: `'name=Ana Lopez'`.
+`name=@file.txt` gives the text of a file.
+
+To see only what the program says, and its result, add `--quiet yes`:
+
+```bash
+leash run . name=Ana --quiet yes
+```
+
+```text
+Hello, Ana!
+Hello, Ana!
+```
+
+The first line is the `say`; the second is the result.
+
+## Testing a program
+
+The program came with a test. `leash test` plays every test of a program:
+
+```bash
+leash test .
+```
+
+```text
+ok    it greets whoever it is given  (5 events)
+1 test(s), 0 failed
+```
+
+The test played the run with `name: "Ana"`, five events, and every `expect`
+held. A test runs on the real engine, so the run it plays is the run
+`leash run` would play, event for event.
+
+A test that fails says which `expect` did not hold, and where. Change the
+last line of the test to expect `"Hello, Ana."`, with a full stop in place of
+the exclamation mark, and run the tests again:
+
+```text
+FAIL  it greets whoever it is given
+        ./main.leash:16: expected result == "Hello, Ana.", it is false
+1 test(s), 1 failed
+```
+
+`leash test` then exits with status 1, which is what makes a test useful in
+continuous integration: a change that breaks the program fails the build.
+Put the `!` back. [Chapter 14](ch14-01-tests.md) covers tests in full.
+
+## The journal
+
+Every run writes its events to a **journal**: a file with one line of JSON
+an event, to which lines are only ever added. In a terminal, `leash run`
+keeps the journal under `.leash/runs/` in the program's directory and says
+where. You can also name the file yourself with `--journal`:
+
+```bash
+leash run . name=Ana --journal runs/first.jsonl
+```
+
+The run prints the same five events as before, and `runs/first.jsonl` now
+holds them. Here is its third line, the `say`, as it is in the file:
+
+```text
+{"ts":1797277099418,"plan":"9ec1a8d2c6176393f7e219688901eba651c91b0a54418ba74c6b5b08836e52d5","addr":"1.1","path":"main/say","kind":"said","k":"1.1|said|0|0","data":{"text":"Hello, Ana!","def":3590344173},"prev":"182fe25e2a62f827397e498797ec2a92aafb45b12ec8e6cb371dc38e17ccac7d","h":"43e2bcb11d1611bd530e6a85ddc1bc42b100288fab6a9563ea4f772fb5dd8636"}
+```
+
+You will rarely read a journal by hand, but its fields are worth knowing
+once. `ts` is the time, in milliseconds. `plan` is the full fingerprint of
+the plan the run was played on. `addr` and `path` say which step the event
+belongs to, and `kind` what happened. `data` is what the event holds: here,
+the text that was said. And `prev` and `h` make the journal a **chain**:
+`h` is a hash of this line, and `prev` is the `h` of the line before it.
+
+The journal is what makes a run survive a crash. A run that stops (the
+machine restarts, the run waits three days for a person) is picked up by
+running the same command with the same `--journal`: the engine walks the
+plan again and skips every step the journal already holds.
+
+### Reading a journal back
+
+`leash status` says where a run stands:
+
+```bash
+leash status runs/first.jsonl
+```
+
+```text
+plan 9ec1a8d2c617   run: done   5 event(s)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ✓ main  done
+```
+
+The run is done, it cost nothing (no model was asked), and its one workflow
+is done.
+
+### Auditing a run
+
+`leash audit` reads a journal against the program's plan and answers two
+questions: was every step of the plan played, and is the journal still as
+the run wrote it?
+
+```bash
+leash audit . runs/first.jsonl
+```
+
+```text
+2 of 2 planned step(s) played
+no call to a tool that acts
+chain: intact, 5 line(s) chained; head c3f53cb249904134cb907e4d65100a716a2f9dacb80c2babe354f9badc8c0ead
+```
+
+Both steps of the plan were played. No tool that changes the world (sends a
+mail, moves money) was called. And the chain of hashes holds from the first
+line to the last, whose hash is the *head*: write the head down somewhere
+else, and you can later prove that nothing was added after it.
+
+To see the chain at work, copy the journal, change the result in the last
+line of the copy from `Hello, Ana!` to `Hello, Bob!`, and audit the copy
+with `--verify`:
+
+```bash
+leash audit . runs/edited.jsonl --verify
+```
+
+```text
+2 of 2 planned step(s) played
+no call to a tool that acts
+chain: BROKEN at line 5 (event 5, run.done 1): its hash does not match what it says: the line was edited
+  the 4 event(s) before it hold; nothing from it on can be trusted
+```
+
+The edit is found, and its line named, and `leash audit` exits with status
+1, so a script can refuse a journal that was tampered with (`--verify` also
+refuses a journal with no chain at all). For a program this small that is a curiosity;
+for a program in which a person approved a refund, it is the proof of who
+approved it. [Runs and journals](ch15-01-runs.md) covers journals in full.
+
+## Summary
+
+A Leash program is a directory with a `main.leash`. Its workflows are steps
+played in the order of the text, with typed inputs and a typed result, and
+its tests play whole runs. `leash check` says what the compiler refuses,
+`leash plan` shows the fixed plan, `leash run` plays it, `leash test` plays
+the tests, and every run leaves a chained journal that `leash status` and
+`leash audit` read back. Next, hand some work to a model in
+[Hello, agent!](ch01-03-hello-agent.md).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch01-02-hello-world.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

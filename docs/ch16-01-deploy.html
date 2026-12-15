@@ -1,0 +1,688 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Containers and deploy.toml - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch16-01-deploy.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="containers-and-deploytoml"><a class="header" href="#containers-and-deploytoml">Containers and <code>deploy.toml</code></a></h1>
+<p>A program runs in production as a container: an image that holds the engine
+and the program, started with its keys, a disk for its runs, and a port.
+This section first builds that image for one program with <code>leash docker</code>,
+then deploys a whole workspace to Docker Compose or Kubernetes with <code>leash deploy</code> and its file, <code>deploy.toml</code>.</p>
+<h2 id="the-engines-image-and-a-programs"><a class="header" href="#the-engines-image-and-a-programs">The engine's image, and a program's</a></h2>
+<p>The engine is one image, built once from Leash's repository:</p>
+<pre><code class="language-bash">docker build -t leash .                    # in the leash repository
+docker run --rm -v "$PWD/examples/hello:/app" leash run /app name=Ana
+</code></pre>
+<p>It holds the <code>leash</code> command and nothing else. A program gets an image of
+its own on top of it. <code>leash docker</code> writes the three files for that, beside
+<code>main.leash</code>. On the refund program of <a href="ch15-01-runs.html">Runs and journals</a>:</p>
+<pre><code class="language-bash">leash docker refund
+</code></pre>
+<pre><code class="language-text">wrote refund/Dockerfile
+wrote refund/.dockerignore
+wrote refund/compose.yaml
+
+  docker build -t leash &lt;the leash repository&gt;    the engine's image, once
+  docker compose up --build                       in refund
+  then: GET http://127.0.0.1:7700/workflows
+
+note: the server listens beyond the container: set LEASH_TOKEN where it runs, so that every call must carry it.
+</code></pre>
+<p>(The paths are printed whole; they are shortened here.) The <code>Dockerfile</code>
+it wrote:</p>
+<pre><code class="language-dockerfile"># Written by `leash docker`. An image of this program, on the engine's.
+#
+#   docker build -t refund .
+#   docker run --init -p 7700:7700 -v refund-runs:/runs -e LEASH_TOKEN refund
+#
+# or, with compose.yaml beside this file:   docker compose up --build
+#
+# The engine's image is built once, from Leash's repository:
+#   docker build -t leash &lt;the leash repository&gt;
+ARG LEASH_IMAGE=leash
+FROM ${LEASH_IMAGE}
+
+WORKDIR /app
+COPY . /app
+
+# The image is not built if the compiler refuses the program or one of its
+# tests fails. Tests play with no model, no key and no network.
+RUN leash check /app &amp;&amp; leash test /app
+
+# Runs live outside the image: a container that replaces another picks up
+# the runs it was playing, and the questions people have yet to answer.
+VOLUME /runs
+
+# Keys and addresses are the machine's: given when the container starts
+# (`-e NAME`, or `environment:` in compose.yaml), never copied into the
+# image. `.env` stays out of it (see .dockerignore).
+#   (this program names none)
+
+EXPOSE 7700
+ENTRYPOINT ["leash"]
+# Serves the program's workflows. One run and no server:
+#   docker run --rm refund run /app name=value
+CMD ["serve", "/app", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
+</code></pre>
+<p>Each part rests on something the earlier chapters set up:</p>
+<ul>
+<li>
+<p><strong><code>RUN leash check /app &amp;&amp; leash test /app</code></strong>: the image is not built if
+the compiler refuses the program or a test fails. Tests need no model and
+no network (<a href="ch14-01-tests.html">Tests</a>), so they can run inside a build.</p>
+</li>
+<li>
+<p><strong><code>VOLUME /runs</code></strong>: the folder of runs is the server's whole state
+(<a href="ch15-02-serving.html">Serving</a>). On a volume, a container that replaces
+another resumes the runs in progress and keeps the questions people have
+yet to answer.</p>
+</li>
+<li>
+<p><strong>Keys and addresses</strong> are listed by name in a comment, never given a
+value. For the desk of Listing 14-3, which names two, the comment reads:</p>
+<pre><code class="language-text">#   ANTHROPIC_API_KEY        agent clerk
+#   SHOP_TOKEN               tools shop
+</code></pre>
+</li>
+<li>
+<p><strong><code>CMD ["serve", ...]</code></strong> serves on all addresses of the container, which
+is why the note says to set <code>LEASH_TOKEN</code>. <code>docker run --rm refund run /app order=A-17 cents=4500</code> plays one run with no server.</p>
+</li>
+</ul>
+<p><code>.dockerignore</code> keeps <code>.env</code>, journals, <code>runs/</code>, <code>out/</code> and <code>.git/</code> out of
+the image. <code>compose.yaml</code> adds what a container needs to be replaced
+safely: the port, the variables passed through by name, a volume for
+<code>/runs</code>, <code>init: true</code> so that the engine stops cleanly when asked, and a
+fixed <code>hostname</code>. The last one matters: a run is held by the machine that
+plays it, by name, so a container given a new name each time would wait out
+the old one's hold on its runs; with a fixed name, the new container takes
+them over at once.</p>
+<p><code>leash docker</code> will not replace files that are there (<code>--force yes</code> does),
+takes <code>--name</code> for the image and service and <code>--port</code> for the port. Two
+more things it says when they apply:</p>
+<ul>
+<li>
+<p><strong>Addresses on this machine.</strong> Inside a container, <code>127.0.0.1</code> is the
+container itself. For the sorter of <a href="ch14-02-evals.html">Evals</a>, whose
+agents call a server on <code>127.0.0.1:18555</code>:</p>
+<pre><code class="language-text">note: agent `big` is at http://127.0.0.1:18555/v1: inside a container that address is the container itself. Keep the address in a variable (`url: MODEL_URL`) and give it when the container starts.
+</code></pre>
+</li>
+<li>
+<p><strong>Local models.</strong> An agent with <code>provider: local</code> has its model server
+built and its model fetched by the engine at the first run in the
+container. The Dockerfile then adds git, CMake and a compiler to the image
+for that, and keeps the built servers and models on a <code>/models</code> volume, so
+that a replacing container builds and fetches nothing again
+(<a href="ch16-03-hardware.html">Models on your own hardware</a>).</p>
+</li>
+</ul>
+<h2 id="a-whole-deployment-leash-deploy"><a class="header" href="#a-whole-deployment-leash-deploy">A whole deployment: <code>leash deploy</code></a></h2>
+<p>One image and one compose file are enough for one program on one machine.
+A workspace of several members, on several machines, behind a certificate,
+with a message broker between them, needs a dozen files that must agree
+with each other and with the programs. <code>leash deploy</code> writes them all from
+one file, <code>deploy.toml</code>, beside <code>workspace.leash</code> (or beside <code>main.leash</code>
+for a single program).</p>
+<p><code>deploy.toml</code> is TOML and not Leash, on purpose: it names nothing the
+compiler could check in a program (no workflow, no step, no type), only
+machines, sizes and names of secrets. What can be checked against the
+programs is checked. It holds <strong>names of secrets, never values</strong>.</p>
+<p>This is the file of <a href="https://github.com/nooticr/leash/tree/main/examples/org"><code>examples/org</code></a>,
+a shop of three members (<code>care</code>, <code>finance</code>, <code>shipping</code>) and a library
+member of shared types:</p>
+<p><em>Listing 16-1: the shop's deployment (org/deploy.toml)</em></p>
+<pre><code class="language-toml">name      = "shop"
+namespace = "shop"
+image     = "registry.example.com/shop:1.0.0"
+
+[secrets]
+# One Secret holds these; every member takes the ones its program names.
+name = "shop-secrets"
+keys = ["LEASH_TOKEN", "ANTHROPIC_API_KEY", "PAYMENTS_URL"]
+
+[nats]
+# A NATS server of this deployment: JetStream, TLS from cert-manager, the
+# members as NKey users (public keys here, seeds in the Secret `shop-nats-nkeys`).
+deploy = true
+issuer = "shop-ca"
+issuer_kind = "ClusterIssuer"
+storage = "10Gi"
+
+[nats.nkeys]
+# `nk -gen user -pubout`: the second line. These are placeholders.
+care     = "UCAREAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+finance  = "UFINANCEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+shipping = "USHIPPINGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+[ingress]
+host           = "shop.example.com"
+class          = "nginx"
+cluster_issuer = "letsencrypt"
+
+[member.care]
+cpu = "250m"
+memory = "512Mi"
+storage = "10Gi"
+max_runs = 8
+expose = true
+
+[member.finance]
+storage = "10Gi"
+max_runs = 4
+
+[member.shipping]
+storage = "5Gi"
+</code></pre>
+<h3 id="checking-before-writing---check-yes"><a class="header" href="#checking-before-writing---check-yes">Checking before writing: <code>--check yes</code></a></h3>
+<pre><code class="language-bash">leash deploy . --target kubernetes --check yes
+</code></pre>
+<pre><code class="language-text">compiled 4 member(s); 14 test(s), 0 failed
+no --runs-snapshot: the migration of waiting runs is not held to the new version
+./deploy/kubernetes versus what is there:
+  + new file 00-namespace.yaml (11 lines)
+  + new file Dockerfile (26 lines)
+  + new file Dockerfile.dockerignore (14 lines)
+  + new file examples/secrets.example.yaml (24 lines)
+  + new file ingress.yaml (33 lines)
+  + new file kustomization.yaml (10 lines)
+  + new file member-care.yaml (157 lines)
+  + new file member-finance.yaml (162 lines)
+  + new file member-shipping.yaml (155 lines)
+  + new file nats.yaml (156 lines)
+ok: 10 would be written to ./deploy/kubernetes
+</code></pre>
+<p><code>--check yes</code> writes nothing and needs no cluster. It compiles every member,
+plays all their tests, holds <code>deploy.toml</code> to the programs (below), and
+prints what would change against the files already in the output folder:
+new files, changed files with their lines, files no longer generated. It is
+the step to run in CI on every change of a program or of the file.</p>
+<p><code>--runs-snapshot DIR</code>, a copy of the production runs (a folder for each
+member, or the runs themselves for one program), adds the check of
+<a href="ch15-03-versions.html">Versions and migration</a> for each member: a waiting run
+that would be left on an earlier version is a problem. With the refund runs
+of that section, one of which cannot move:</p>
+<pre><code class="language-text">compiled 1 member(s); 0 test(s), 0 failed
+member `refunds`: 1 run(s) wait on an earlier version, 0 can move, 1 would stay (policy: migrate waiting runs ask)
+member `refunds`: 1 waiting run(s) would stay on an earlier version (`leash versions plan . --runs runs ` says which and why)
+1 problem(s): nothing was written
+</code></pre>
+<h3 id="writing-and-applying"><a class="header" href="#writing-and-applying">Writing, and applying</a></h3>
+<p>Without <code>--check</code>, the files are written to <code>--out</code> (<code>deploy/&lt;target&gt;/</code>
+beside the file by default), and written again each time: a change goes in
+<code>deploy.toml</code>, never in the files. The command then says how to build and
+apply:</p>
+<pre><code class="language-bash">leash deploy . --target kubernetes
+</code></pre>
+<pre><code class="language-text">  docker build -t leash &lt;the leash repository&gt;    # the engine's image, once
+  docker build -f deploy/kubernetes/Dockerfile -t registry.example.com/shop:1.0.0 .
+  kubectl apply -f ./deploy/kubernetes/examples/secrets.example.yaml    # after replacing every REPLACE_ME, or make the Secrets as you keep yours
+  kubectl apply -k ./deploy/kubernetes
+
+note: Secrets are not here: the cluster must hold `shop-secrets` (keys LEASH_TOKEN, ANTHROPIC_API_KEY, PAYMENTS_URL), and `shop-nats-nkeys` (keys: &lt;member&gt;.seed). `examples/secrets.example.yaml` shows their shape with placeholders and is not part of the kustomization
+
+note: namespace `shop` is made by 00-namespace.yaml; the Secrets go in it
+
+note: the ingress speaks to the members' own plain HTTP; the token (LEASH_TOKEN) is what lets a caller in, and TLS ends at the ingress
+</code></pre>
+<p>(The lines listing each file written are left out.) <code>--apply yes</code> then runs
+<code>kubectl apply -k</code> (or <code>docker compose up -d</code> for compose) if the tool is on
+the machine, and prints the command if it is not. <code>--image REG/NAME:TAG</code>
+gives the image in place of the file's, for a pipeline that tags each build.
+<code>leash deploy</code> never stores credentials: the Secrets are yours to make.</p>
+<h2 id="what-it-writes"><a class="header" href="#what-it-writes">What it writes</a></h2>
+<h3 id="for-kubernetes"><a class="header" href="#for-kubernetes">For Kubernetes</a></h3>
+<p>For each member, a <code>Service</code> and a <code>StatefulSet</code> of one pod:</p>
+<ul>
+<li>
+<p><strong>A volume claim for <code>/runs</code>.</strong> Runs need stable storage and one writer,
+so the rolling update stops the old pod before it starts the new one.</p>
+</li>
+<li>
+<p><strong>Probes.</strong> Startup and readiness on <code>/ready</code>, liveness on <code>/health</code>
+(<a href="ch15-02-serving.html#health-and-readiness">Serving</a>):</p>
+<pre><code class="language-yaml">startupProbe:
+  httpGet:
+    path: /ready
+    port: http
+  periodSeconds: 5
+  failureThreshold: 120
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: http
+  periodSeconds: 10
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 20
+  failureThreshold: 3
+</code></pre>
+<p>A pod is not sent traffic until the program is loaded, NATS is connected
+and the waiting runs have been moved to the new version.</p>
+</li>
+<li>
+<p><strong>Keys by name, from the Secret.</strong> Each member takes only the keys its
+program names:</p>
+<pre><code class="language-yaml">env:
+  - name: LEASH_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: shop-secrets
+        key: LEASH_TOKEN
+  - name: ANTHROPIC_API_KEY
+    valueFrom:
+      secretKeyRef:
+        name: shop-secrets
+        key: ANTHROPIC_API_KEY
+  - name: LEASH_TRANSPORT
+    value: "tls://shop-nats:4222"
+  - name: LEASH_NATS_CA
+    value: /nats-tls/ca.crt
+  - name: LEASH_NATS_NKEY
+    value: /nats-keys/care.seed
+</code></pre>
+</li>
+<li>
+<p><strong>Hardening.</strong> Resource requests and limits; a non-root user (10001); a
+read-only root filesystem (writable only for a program that uses
+<code>write_file</code>, with a warning); no capabilities; no service-account token;
+a <code>/tmp</code> volume.</p>
+</li>
+<li>
+<p><strong>The serve command</strong> with <code>--max-runs</code> when the file gives one, and
+<code>--transport</code> through <code>LEASH_TRANSPORT</code> when there is a <code>[nats]</code>.</p>
+</li>
+</ul>
+<p>With <code>[nats] deploy = true</code>, <code>nats.yaml</code> is a StatefulSet of NATS with
+JetStream, its <code>nats.conf</code> listing the members as NKey users, and, with
+<code>issuer</code>, a cert-manager <code>Certificate</code>. <code>[ingress]</code> writes an <code>Ingress</code> that
+routes the members with <code>expose = true</code>, under <code>/&lt;member&gt;</code> on one host with
+ingress-nginx, or each on a <code>host</code> of its own. A <code>kustomization.yaml</code> lists
+the files, so plain <code>kubectl apply -k</code> works, with no Helm.
+<code>examples/secrets.example.yaml</code> has the Secrets the cluster must hold, with
+<code>REPLACE_ME</code> in place of each value, and is not in the kustomization.</p>
+<h3 id="for-compose"><a class="header" href="#for-compose">For Compose</a></h3>
+<pre><code class="language-bash">leash deploy . --target compose --check yes
+</code></pre>
+<pre><code class="language-text">compiled 4 member(s); 14 test(s), 0 failed
+no --runs-snapshot: the migration of waiting runs is not held to the new version
+./deploy/compose versus what is there:
+  + new file Dockerfile (26 lines)
+  + new file Dockerfile.dockerignore (14 lines)
+  + new file compose.yaml (146 lines)
+  + new file nats/nats.conf (17 lines)
+ok: 4 would be written to ./deploy/compose
+</code></pre>
+<p><code>compose.yaml</code> has a service for each member, with its volume of runs, a
+fixed <code>hostname</code>, a read-only root, no capabilities, and keys taken from the
+shell or <code>.env</code> by name (<code>${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY}</code>
+refuses to start without one). Published ports are on <code>127.0.0.1</code> only: a
+proxy with TLS goes in front. The NATS service reads <code>nats/nats.conf</code>:</p>
+<pre><code class="language-text"># Written by `leash deploy`: JetStream, TLS, and the members as NKey users.
+port: 4222
+http: 8222
+jetstream {
+  store_dir: /data
+}
+tls {
+  cert_file: "/nats/server.pem"
+  key_file: "/nats/server.key"
+}
+authorization {
+  users: [
+    { nkey: UCAREAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA }  # care
+    { nkey: UFINANCEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA }  # finance
+    { nkey: USHIPPINGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA }  # shipping
+  ]
+}
+</code></pre>
+<p>The certificate (<code>nats/server.pem</code>, <code>nats/server.key</code>, <code>nats/ca.pem</code>) and
+the members' seeds (<code>keys/&lt;member&gt;.seed</code>) are the machine's to make; how is
+in <a href="ch16-02-nats.html">NATS and several machines</a>.</p>
+<h2 id="every-field-of-deploytoml"><a class="header" href="#every-field-of-deploytoml">Every field of <code>deploy.toml</code></a></h2>
+<h3 id="at-the-top"><a class="header" href="#at-the-top">At the top</a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>What it says</th><th>Default</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>the prefix of every resource (<code>shop-care</code>, <code>shop-nats</code>)</td><td>the workspace's name, or the program's folder</td></tr>
+<tr><td><code>namespace</code></td><td>a Kubernetes namespace, written and used</td><td>none</td></tr>
+<tr><td><code>image</code></td><td>the image to run; Kubernetes needs one (or <code>--image</code>)</td><td>none</td></tr>
+<tr><td><code>workspace</code></td><td>where the workspace or program is, from the file</td><td><code>.</code></td></tr>
+<tr><td><code>max_runs</code></td><td><code>--max-runs</code> for every member that does not give its own</td><td>none: every run at once</td></tr>
+</tbody></table>
+</div>
+<p>An image with no fixed tag, or <code>:latest</code>, is a warning: a rollout is not
+repeatable.</p>
+<h3 id="secrets"><a class="header" href="#secrets"><code>[secrets]</code></a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>What it says</th><th>Default</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>the one Secret that holds the keys</td><td><code>&lt;name&gt;-secrets</code></td></tr>
+<tr><td><code>keys</code></td><td>the names of the variables it holds</td><td>none</td></tr>
+</tbody></table>
+</div>
+<p><code>keys</code> must list <code>LEASH_TOKEN</code>: every server beyond its machine asks
+callers for it. Every variable a member's program names (a key, an address)
+must be in <code>keys</code>, be given in <code>[config]</code>, or be a <code>[model]</code>'s address, or
+the file is refused, naming the member and the variable.</p>
+<h3 id="config"><a class="header" href="#config"><code>[config]</code></a></h3>
+<p><code>NAME = "value"</code> for variables that are no secret, an address for instance,
+given to every member. A name that looks like it holds a key (<code>KEY</code>,
+<code>TOKEN</code>, <code>SECRET</code>, <code>PASSWORD</code>, <code>CREDENTIAL</code>) cannot be given a value here.</p>
+<h3 id="nats"><a class="header" href="#nats"><code>[nats]</code></a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>What it says</th></tr></thead><tbody>
+<tr><td><code>deploy = true</code></td><td>a NATS server of this deployment, with JetStream</td></tr>
+<tr><td><code>url</code></td><td>or an existing server: <code>tls://host:4222</code></td></tr>
+<tr><td><code>tls_secret</code></td><td>a Secret with <code>tls.crt</code>, <code>tls.key</code> and <code>ca.crt</code> for the deployed server</td></tr>
+<tr><td><code>issuer</code></td><td>or a cert-manager issuer that makes the certificate</td></tr>
+<tr><td><code>issuer_kind</code></td><td><code>ClusterIssuer</code> (default) or <code>Issuer</code></td></tr>
+<tr><td><code>ca_secret</code></td><td>a Secret with the <code>ca.crt</code> the members trust, for an existing server</td></tr>
+<tr><td><code>trust_ca</code></td><td>members trust the CA of <code>tls_secret</code> (default <code>true</code>)</td></tr>
+<tr><td><code>nkey_secret</code></td><td>a Secret with each member's NKey seed (<code>&lt;member&gt;.seed</code>)</td></tr>
+<tr><td><code>creds_secret</code></td><td>or a Secret with each member's <code>.creds</code> file (<code>&lt;member&gt;.creds</code>)</td></tr>
+<tr><td><code>[nats.nkeys]</code></td><td>the public NKey of each member (<code>U</code> and 55 characters), for a deployed server</td></tr>
+<tr><td><code>storage</code></td><td>the size of JetStream's volume (default <code>5Gi</code>)</td></tr>
+</tbody></table>
+</div>
+<p>Exactly one of <code>deploy</code> and <code>url</code>. A deployed server needs exactly one of
+<code>tls_secret</code> and <code>issuer</code>, and a public NKey for every member; its seeds go
+in the Secret <code>&lt;name&gt;-nats-nkeys</code> unless <code>nkey_secret</code> names another. A
+workspace of several members with no <code>[nats]</code> is refused: they are separate
+processes, and NATS is how they talk.</p>
+<h3 id="ingress"><a class="header" href="#ingress"><code>[ingress]</code></a></h3>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>What it says</th></tr></thead><tbody>
+<tr><td><code>host</code></td><td>the host name callers use</td></tr>
+<tr><td><code>class</code></td><td>the ingress class; <code>nginx</code> for members sharing the host under <code>/&lt;member&gt;</code></td></tr>
+<tr><td><code>tls_secret</code>, <code>cluster_issuer</code>, <code>issuer</code></td><td>exactly one: an existing certificate, or cert-manager's</td></tr>
+</tbody></table>
+</div>
+<h3 id="modelname"><a class="header" href="#modelname"><code>[model.NAME]</code></a></h3>
+<p>A model server the members reach over HTTP, at an address that becomes the
+variable an agent names in <code>url:</code>:</p>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>What it says</th><th>Default</th></tr></thead><tbody>
+<tr><td><code>url</code></td><td>an existing server (vLLM on Inferentia, a GPU box)</td><td></td></tr>
+<tr><td><code>image</code></td><td>or a server this deployment runs</td><td></td></tr>
+<tr><td><code>var</code></td><td>the variable the agents name</td><td><code>NAME_URL</code>, upper case</td></tr>
+<tr><td><code>args</code></td><td>the server's arguments</td><td>none</td></tr>
+<tr><td><code>port</code>, <code>path</code></td><td>where it answers</td><td><code>8080</code>, <code>/v1</code></td></tr>
+<tr><td><code>storage</code>, <code>cache_path</code></td><td>a volume for its downloaded weights, and where</td><td>none, <code>/models</code></td></tr>
+<tr><td><code>env</code></td><td>keys from <code>[secrets]</code> it needs (a hub token)</td><td>none</td></tr>
+<tr><td><code>limits</code></td><td>resource limits, e.g. <code>{ "nvidia.com/gpu" = "1" }</code></td><td>none</td></tr>
+</tbody></table>
+</div>
+<p>Exactly one of <code>url</code> and <code>image</code>. <a href="ch16-03-hardware.html#in-a-deployment">Models on your own
+hardware</a> shows one.</p>
+<h3 id="membername"><a class="header" href="#membername"><code>[member.NAME]</code></a></h3>
+<p>One table for each member that needs other than the defaults:</p>
+<div class="table-wrapper"><table><thead><tr><th>Field</th><th>What it says</th><th>Default</th></tr></thead><tbody>
+<tr><td><code>replicas</code></td><td>copies of the member: only 1</td><td><code>1</code></td></tr>
+<tr><td><code>cpu</code>, <code>cpu_limit</code></td><td>CPU requested and allowed</td><td><code>250m</code>, <code>1</code></td></tr>
+<tr><td><code>memory</code>, <code>memory_limit</code></td><td>memory requested and allowed</td><td><code>512Mi</code>, <code>1Gi</code></td></tr>
+<tr><td><code>storage</code>, <code>storage_class</code></td><td>the runs' volume</td><td><code>5Gi</code>, the cluster's</td></tr>
+<tr><td><code>models_storage</code></td><td>the volume for local models, if any</td><td><code>20Gi</code></td></tr>
+<tr><td><code>max_runs</code></td><td>runs played at once (the fair queue of <a href="ch15-04-tenants.html">Tenants</a>)</td><td>the top-level <code>max_runs</code></td></tr>
+<tr><td><code>env</code></td><td>more variables to pass, from <code>[secrets]</code> or <code>[config]</code></td><td>none</td></tr>
+<tr><td><code>config</code></td><td>values for this member only</td><td>none</td></tr>
+<tr><td><code>tenants</code></td><td>a folder of <code>ID.json</code> profiles, mounted read-only (a ConfigMap on Kubernetes)</td><td>none</td></tr>
+<tr><td><code>expose</code></td><td>routed by the ingress</td><td><code>false</code></td></tr>
+<tr><td><code>host</code></td><td>a host of its own (needs <code>expose = true</code>)</td><td>the ingress's</td></tr>
+</tbody></table>
+</div>
+<h2 id="decisions-the-file-makes-for-you"><a class="header" href="#decisions-the-file-makes-for-you">Decisions the file makes for you</a></h2>
+<p>Some things are refused because doing them would lose or leak something:</p>
+<pre><code class="language-text">deploy.toml: config.PAYMENTS_TOKEN: a name that holds a key goes in `secrets.keys`, never with its value in this file
+deploy.toml: member.finance.replicas = 2: one copy of a member for one folder of runs. Two processes on the same runs would play the same run twice, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported
+2 problem(s): nothing was written
+</code></pre>
+<ul>
+<li>
+<p><strong>One copy of each member.</strong> Two processes on one folder of runs would
+play a run twice. A member serves its tenants as <code>max_runs</code> and its CPU
+allow.</p>
+</li>
+<li>
+<p><strong>NATS is TLS, with users.</strong> <code>nats://</code> to anything but this machine is
+refused, and so is a password in the address:</p>
+<pre><code class="language-text">deploy.toml: nats.url `nats://nats.example.com:4222`: clear text beyond this machine is refused: use `tls://`
+</code></pre>
+</li>
+<li>
+<p><strong>The server speaks plain HTTP</strong>, so an ingress without TLS is refused:
+the <code>LEASH_TOKEN</code> of every call travels only inside the cluster.</p>
+</li>
+<li>
+<p><strong>Secrets are names.</strong> No value of a key is ever in the file, the
+generated files or the image.</p>
+</li>
+</ul>
+<p>The next section, <a href="ch16-02-nats.html">NATS and several machines</a>, is what the
+members do with the <code>[nats]</code> this file set up.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch16-00-deploying.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch16-02-nats.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch16-00-deploying.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch16-02-nats.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

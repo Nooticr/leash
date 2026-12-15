@@ -1,0 +1,533 @@
+# Types
+
+Every value in Leash has a type, and the compiler checks every type before
+anything runs. In most languages that is a matter of catching mistakes
+early. In Leash it does a second job, which is the reason types matter so
+much here: **a type is also what a model is held to.** A task whose result is
+an `Int` is refused if the model hands in `"about forty"`; a task whose
+result is `"refund" | "question"` is refused if the model hands in
+`"Refund"`. The type you write is part of what "done" means.
+
+This section goes through the types Leash has: the simple ones (`Text`,
+`Int`, `Bool`, `Url`), lists, values that may be missing, tuples, records,
+and choice types. Each has a page in the [standard library](std/index.md)
+with every method; here we look at what each is for and how it behaves.
+
+## The simple types
+
+| Type | Holds | Written |
+|---|---|---|
+| `Text` | a text, of any length, in any alphabet | `"Ana"` |
+| `Int` | a whole number, 64 bits | `42`, `-7` |
+| `Bool` | `true` or `false` | `true` |
+| `Url` | an address, read as a text | `"https://shop.example"`, where a `Url` is expected |
+
+### Text
+
+`Text` is the type you will use most: messages, goals, answers, names. Its
+methods are called with a dot, and those that take nothing may be written
+with or without brackets (`message.trim` or `message.trim()`):
+
+*Listing 3-13: a few methods of `Text` (text/main.leash)*
+
+```leash
+main(message: Text = "  Where is my parcel? Order A-17.  ") {
+  let clean = message.trim
+  say "{clean.len} characters, {clean.words} words"
+  say "{clean.upper}"
+  say "mentions an order: {clean.contains("Order")}"
+  say "the words: {clean.split(" ")}"
+  return clean
+}
+```
+
+```text
+31 characters, 6 words
+WHERE IS MY PARCEL? ORDER A-17.
+mentions an order: true
+the words: ["Where","is","my","parcel?","Order","A-17."]
+Where is my parcel? Order A-17.
+```
+
+`.trim` removes the spaces at both ends, `.len` counts characters, `.words`
+counts words, `.upper` writes it in capitals, `.contains(x)` asks whether
+`x` is in it (capital letters included), and `.split(sep)` cuts it into a
+list of texts. Methods chain, from left to right.
+
+These are the methods you will write most in the checks of a task:
+`answer.words <= 60`, `note.contains(name)`, `reply.lower.contains("refund")`.
+There are many more: for dates (`.to_date`, `.add_days(n)`), for amounts
+written in a text (`.to_cents`), for the language a text is in
+(`.language`), for the sections of a long Markdown text (`.section("Risks")`).
+They are all listed, with examples, in [Text](std/text.md).
+
+### Numbers are whole
+
+`Int` is a whole number of 64 bits, from about minus nine billion billion
+to plus nine billion billion. It is the only kind of number in Leash: there
+is no floating-point type, and the compiler refuses a number with a decimal
+point:
+
+*Listing 3-14: a price written with decimals (price/main.leash)*
+
+```leash,fails
+main {
+  let price = 12.50
+  return "{price}"
+}
+```
+
+```text
+main.leash:2:15: `12.50`: decimal numbers are not part of the language: use whole numbers
+       2 |   let price = 12.50
+         |               ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+The reason is money. Most numbers a workflow handles are amounts, and a
+floating-point number cannot hold 0.10 exactly: add ten of them and you do
+not get 1.00. So Leash holds amounts as whole numbers of the smallest unit,
+cents, where every sum is exact, and gives you the methods to read amounts
+from texts and write them back:
+
+*Listing 3-15: amounts held in cents (cents/main.leash)*
+
+```leash
+main(quantity: Int = 3, unit_cents: Int = 1250, paid: Text = "EUR 37.50") {
+  let total = quantity * unit_cents
+  let paid_cents = paid.to_cents ?? 0
+  say "total {total.to_money}, paid {paid_cents.to_money}"
+  say "half each: {total / 2} cents, rounded: {div_round(total, 7)}"
+  say "as a decimal: {decimal(total, 2)}"
+  return "{total == paid_cents}"
+}
+```
+
+```text
+total 37.50, paid 37.50
+half each: 1875 cents, rounded: 536
+as a decimal: 37.50
+true
+```
+
+- `paid.to_cents` reads the amount a text writes, as cents. A text may hold
+  no amount at all, so it gives an optional `Int?`; `?? 0` says what to use
+  then. ([Optional values](#optional-values) are below.)
+- `total.to_money` writes cents as an amount: `37.50`, with a comma between
+  thousands.
+- `/` is whole division; the built-in function `div_round(a, b)` divides and
+  rounds to the nearest whole number, a half away from zero.
+- `decimal(n, places)` writes a whole number with a decimal point placed
+  `places` digits from the right.
+
+A model asked for an `Int` must hand in a whole number, and is told so. If
+you need a model to read a price, ask it for the cents (`total_cents: Int`),
+or for the text as printed and read it with `.to_cents`. The other methods
+and functions of numbers are in [Int](std/numbers.md) and
+[Built-in functions](std/functions.md).
+
+An arithmetic result too large for 64 bits is not wrapped round to a
+negative number: the run fails at that step and says so, as a division by
+zero does ([When a value cannot be worked out](ch03-01-values.md#when-a-value-cannot-be-worked-out)).
+
+### Bool
+
+`Bool` is `true` or `false`. Comparisons give one, and `!`, `&&` and `||`
+combine them. Conditions in Leash (`if`, `ensure`, `repeat ... until`)
+must be a `Bool`: a number or a text is never taken as true or false.
+[Bool](std/bool.md) has its few methods.
+
+### Url, and the types the engine gives
+
+`Url` is an address. It reads as a text everywhere, and `.host` gives its
+host. It is worth writing where an input or a tool's argument is an address,
+because a value given for it must be one:
+
+*Listing 3-16: a `Url` and a `Bool` (url/main.leash)*
+
+```leash
+main(site: Url = "https://shop.example/orders/17", sure: Bool = true) {
+  say "{site.host} {!sure} {sure && site.host.ends_with(".example")}"
+  return site
+}
+```
+
+```text
+shop.example false true
+https://shop.example/orders/17
+```
+
+A few more types are given by the engine for its own purposes: `Approval`, a
+person's yes or no from an `ask` ([Chapter 9](ch09-00-people.md)); `Agent`,
+an agent held as a value ([Chapter 5](ch05-03-variants.md)); `Audio` and
+`Image`, the path of a recording or a picture, for models that hear and
+draw. [Approval and other built-in types](std/builtin-types.md) describes
+them.
+
+## Lists
+
+A `List<T>` is a list of values of the type `T`: `List<Text>`,
+`List<Int>`, `List<Line>`. It is written between square brackets:
+
+*Listing 3-17: a list of prices (prices/main.leash)*
+
+```leash
+main(prices: List<Int> = [1250, 800, 2400]) {
+  let none_yet: List<Text> = []
+  let cheap = prices.filter(p => p < 1000)
+  let doubled = prices.map(p => p * 2)
+  say "{prices.len} prices, the first is {prices.at(1)}, the largest {prices.max ?? 0}"
+  say "cheap: {cheap}, doubled: {doubled}, sum: {prices.sum}"
+  say "{none_yet.is_empty} {(prices + [100]).len} {prices.contains(800)}"
+  return prices.map(p => p.to_money).join(", ")
+}
+```
+
+```text
+3 prices, the first is 1250, the largest 2400
+cheap: [800], doubled: [2500,1600,4800], sum: 4450
+true 4 true
+12.50, 8.00, 24.00
+```
+
+What to notice:
+
+- **An empty list says its type.** `[]` alone does not say what it will
+  hold, so write `let none_yet: List<Text> = []`.
+- **Lists count from 1.** `prices.at(1)` is the first item. This is unlike
+  Rust and most languages, and like the way people count; `.enumerate` and
+  `.position` count from 1 too. `.at(n)` past the end fails the
+  run, as a division by zero does. (The addresses of a loop's steps in a
+  plan and a journal, such as `1.1[0]`, are positions of the engine's own,
+  and count from 0.)
+- **`.first`, `.last`, `.min`, `.max`** have no value on an empty list: they
+  are optional (`Int?` for a `List<Int>`), so write what stands in for none
+  after them: `prices.max ?? 0`. `.sum` of an empty list is 0.
+- **`filter` and `map` take a lambda**, a small function written in place:
+  `p => p < 1000` takes an item `p` and gives a value. Lambdas are only
+  written as the argument of a list's method.
+- **`+` joins two lists**, end to end.
+- A list is written into a text as JSON: `[800]`. `.join(", ")` writes it
+  your way.
+
+A list's values all have one type; for values of several types side by side,
+use a tuple or a record (below). Lists have the methods you would expect,
+`sort_by`, `group_by`, `partition`, `enumerate`, `zip`, `chunks` and
+more: [List](std/list.md) has them all.
+
+### Keys and values
+
+Leash has no dictionary or map type. What another language would keep in a
+map is, in Leash, one of three things:
+
+- a **record type** when the keys are known in advance:
+  `type Prices { mug: Int, teapot: Int }`, read as `prices.mug`;
+- a **list of tuples** when they are not: `[("mug", 1250), ("teapot",
+  2400)]`, searched with `.find((name, _) => name == "mug")`;
+- a **list of records**, grouped by a field with `.group_by(l => l.item)`,
+  which gives a list of `(key, List<T>)` pairs.
+
+The [Map](std/map.md) page of the library shows each of them at work.
+
+## Optional values
+
+A value that may be missing has a type followed by `?`: a `Text?` is a
+`Text`, or `none`. Everywhere else, a value is always there. The compiler
+keeps the two apart, so a missing value is never read by accident:
+
+*Listing 3-18: a value that may not be there, read before asking (order/main.leash)*
+
+```leash,fails
+main(order: Text? = none) {
+  let code = order.upper
+  return code
+}
+```
+
+```text
+main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
+       2 |   let code = order.upper
+         |                   ^^^^^^
+1 error(s): nothing was run
+```
+
+The message gives the three ways through, and here they are at work:
+
+*Listing 3-19: three ways to read an optional value (order/main.leash)*
+
+```leash
+main(customer: Text = "Ana", order: Text? = none) {
+  let shown = order ?? "no order given"
+  let length = order?.len ?? 0
+  say "{customer}: {shown} ({length} characters)"
+  if order != none {
+    say "order {order.upper} found"
+  }
+  return shown
+}
+```
+
+```bash
+leash run order --quiet yes
+leash run order order=a-17 --quiet yes
+```
+
+```text
+Ana: no order given (0 characters)
+no order given
+Ana: a-17 (4 characters)
+order A-17 found
+a-17
+```
+
+- **`x ?? y`** is `x` when it is there, and `y` when it is none. The result
+  is a plain `Text`.
+- **`x?.f`** reads a field or calls a method when `x` is there, and gives
+  none when it is not. So `order?.len` is an `Int?`, and `?? 0` makes it an
+  `Int`.
+- **`x != none`** asks. Inside `if order != none { ... }`, the compiler
+  knows `order` is there, and reads it as a plain `Text`: `order.upper` is
+  accepted. The same holds after `ensure order != none`, after
+  `if order == none { fail "..." }`, and to the right of `order != none &&`.
+- A `match` can take it apart too, with an arm for `none`; see
+  [Control flow](ch03-05-control-flow.md#match).
+
+The compiler also refuses the opposite mistake, a question asked of a value
+that is never missing, since it is usually a sign that you have the wrong
+value in mind:
+
+*Listing 3-20: `??` on a value that is never none (order/main.leash)*
+
+```leash,fails
+main(order: Text = "A-17") {
+  let code = order ?? "none"
+  return code
+}
+```
+
+```text
+main.leash:2:20: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+       2 |   let code = order ?? "none"
+         |                    ^^
+1 error(s): nothing was run
+```
+
+An optional value written into a text shows as `none`. The full rules, and
+the methods every value has for this (`.exists`, `.or(x)`), are in
+[Optional values](std/optional.md).
+
+## Tuples
+
+A **tuple** holds two values or more side by side, each of its own type,
+with no names: `(Text, Int)` is a text and a number. It is the type to use
+when a function gives back two values at once, or for pairs in a list:
+
+*Listing 3-21: tuples, read by place and taken apart (tuples/main.leash)*
+
+```leash
+main {
+  let line = ("blue mug", 3, 1250)
+  let (item, quantity, _) = line
+  say "{item} x{quantity}, {line.2} cents each"
+  let lines = [("blue mug", 3), ("teapot", 1)]
+  for (name, count) in lines {
+    say "{count} {name}"
+  }
+  return item
+}
+```
+
+```text
+blue mug x3, 1250 cents each
+3 blue mug
+1 teapot
+blue mug
+```
+
+A part is read by its place, counted from 0 as in Rust: `line.2` is the
+third. (Tuples count from 0 because their parts are positions in a type, not
+items of a list.) `let (item, quantity, _) = line` takes the tuple apart
+into names, and `_` skips a part. A `for` over a list of tuples, a lambda
+`(name, count) => ...` and a `match` arm can take tuples apart the same way.
+A place the tuple does not have is refused, with the places it has.
+
+When the parts deserve names, use a record instead.
+
+## Records
+
+A **record** is a value with named fields. Its type is declared at the top
+of the file with `type`:
+
+*Listing 3-22: a record type (line/main.leash)*
+
+```leash
+type Line { item: Text, quantity: Int, unit_cents: Int, note: Text? }
+
+main {
+  let line = Line { item: "blue mug", quantity: 3, unit_cents: 1250 }
+  let gift = Line { ...line, note: "wrap it, please" }
+  say "{line.quantity} x {line.item}: {(line.quantity * line.unit_cents).to_money}"
+  say "note: {line.note ?? "-"} / {gift.note ?? "-"}"
+  return line.item
+}
+```
+
+```text
+3 x blue mug: 37.50
+note: - / wrap it, please
+blue mug
+```
+
+A value is built with the type's name and its fields. A field whose type
+ends in `?` may be left out, and is then `none`; every other field must be
+given, and a field missing is refused (`this Line is missing: unit_cents`).
+`{ ...line, note: "..." }` copies every field of `line`, then sets the ones
+written after it. A field is read with a dot, and a field the type does not
+have is refused, with the list of those it has:
+
+*Listing 3-23: a field the type does not have (line/main.leash)*
+
+```leash,fails
+type Line { item: Text, quantity: Int, unit_cents: Int, note: Text? }
+
+main {
+  let line = Line { item: "blue mug", quantity: 3, unit_cents: 1250 }
+  return line.price
+}
+```
+
+```text
+main.leash:5:15: Line has no field `price` (it has: item, quantity, unit_cents, note)
+       5 |   return line.price
+         |               ^^^^^
+1 error(s): nothing was run
+```
+
+Records are how a task asks a model for several values at once: a task whose
+result is a `Line` gets back a whole line, each field held to its type.
+[Records](ch07-01-records.md) covers them in full, along with `enum`, a type
+that is one of several shapes.
+
+## Choice types
+
+The last kind of type is the one that matters most when a model makes
+decisions. A **choice type** is a text that is one of a few words and
+nothing else:
+
+```leash,fragment
+type <Name> = "<word>" | "<word>" | ...
+```
+
+*Listing 3-24: a choice type (kind/main.leash)*
+
+```leash
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "refund") {
+  let urgent = kind == "complaint"
+  say "{kind.upper} (urgent: {urgent})"
+  return kind
+}
+```
+
+```bash
+leash run kind kind=question --quiet yes
+leash run kind kind=praise --quiet yes
+```
+
+```text
+QUESTION (urgent: false)
+question
+-- failed: input `kind`: expected a Kind, one of "refund", "question", "complaint", got praise
+```
+
+A `Kind` reads as a text everywhere: it can be written into a text, compared
+with a text, and has the methods of `Text` (`kind.upper`). But a value of it
+is always one of the three words. An input given another word is refused
+before the run begins, as above. A model asked for a `Kind` is shown the
+three words, and an answer that is none of them is refused and asked for
+again, which is what made the support desk of
+[Chapter 2](ch02-00-support-desk.md) safe to branch on.
+
+The compiler knows the words, so a typo in a comparison is caught before
+anything runs:
+
+*Listing 3-25: a word that is not one of the choices (kind/main.leash)*
+
+```leash,fails
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "refund") {
+  if kind == "refnud" { say "money back" }
+  return kind
+}
+```
+
+```text
+main.leash:4:3: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
+       4 |   if kind == "refnud" { say "money back" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+```
+
+A `match` on a choice type must have an arm for each word, so adding a word
+to the type makes the compiler show you every place that must now handle it
+([Control flow](ch03-05-control-flow.md#match)).
+
+Any other text becomes a choice only through something that checks it: a
+task, an `ask`, a tool's answer, an input, or a `let` that says the type.
+The `let` is accepted by the compiler, and checked when the run gets there:
+
+*Listing 3-26: a text turned into a choice at run time (sorted/main.leash)*
+
+```leash
+type Kind = "refund" | "question" | "complaint"
+
+main(word: Text = "question") {
+  let kind: Kind = word
+  return "sorted as {kind}"
+}
+```
+
+```bash
+leash run sorted --quiet yes
+leash run sorted word=praise --quiet yes
+```
+
+```text
+sorted as question
+-- failed: `kind` is not Kind: expected a Kind, one of "refund", "question", "complaint", got praise
+```
+
+Choice types appear again with tasks in [Chapter 6](ch06-01-tasks.md) and
+next to `enum` in [Choices and `enum`](ch07-02-enums.md).
+
+## Where types are written
+
+The compiler works out the type of most values, so most of a program names
+no type at all. You write one:
+
+- on the inputs of a workflow and the result after `->`;
+- on the result of a task, which is what the model is held to;
+- on the inputs and result of a function;
+- on the fields of a record type;
+- on a `let`, when the value alone does not say (`[]`, `none`), or to turn a
+  text into a choice.
+
+Types can also take types, as `List<T>` does: `type Page<T> { items:
+List<T> }` is a record that holds a list of anything, and a function can be
+written once for every type. That is the subject of
+[Generics, traits and methods](ch07-04-traits.md). The full list of
+types, with the rules for each, is in the
+[Reference](appendix-01-reference.md#types).
+
+## Summary
+
+`Text`, `Int`, `Bool` and `Url` are the simple types; numbers are whole, and
+money is held in cents. `List<T>` holds values of one type, counted from 1;
+a tuple holds a few of different types, counted from 0; a record holds
+named fields. `T?` is a value that may be none, and the compiler refuses to
+read it until you say what stands for none. A choice type is a text that is
+one of a few words, which the compiler and the engine both hold it to. Next,
+[Functions](ch03-03-functions.md) name a computation, as `let` names a value.

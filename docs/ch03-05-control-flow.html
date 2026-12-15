@@ -1,0 +1,780 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Control flow - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch03-05-control-flow.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="control-flow"><a class="header" href="#control-flow">Control flow</a></h1>
+<p>A workflow is played from top to bottom, but most real work needs to choose
+(a refund goes one way, a question another) and to repeat (every line of an
+order, every message of an inbox, again until a draft is short enough).
+Leash has four constructs for that: <code>if</code> and <code>match</code> choose, <code>for</code> goes over
+a list, and <code>repeat</code> goes round until a condition holds.</p>
+<p>Two things set them apart from their cousins in other languages. First,
+they are <strong>values</strong>: an <code>if</code> gives one of two values, a <code>match</code> one of
+several, a <code>for</code> the list of what each item handed out, a <code>repeat</code> what its
+last round handed out. Second, when they hold steps (a task, a question to a
+person), they are <strong>part of the plan</strong>: every branch is on it before the run
+begins, and the branch a run takes is written to the journal. And there is
+one construct they leave out on purpose: <code>while</code>.</p>
+<h2 id="if"><a class="header" href="#if"><code>if</code></a></h2>
+<p>The simplest use of <code>if</code> chooses which steps to play:</p>
+<p><em>Listing 3-37: an <code>if</code> that chooses what to say (shipping/main.leash)</em></p>
+<pre><code class="language-leash">main(total_cents: Int = 3750) {
+  if total_cents &gt;= 5000 {
+    say "shipping is free"
+  } else if total_cents &gt;= 2000 {
+    say "shipping is 5.00"
+  } else {
+    say "shipping is 8.00"
+  }
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-bash">leash run shipping --view lines
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 27bb8e2c3657…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        total_cents &gt;= 5000  (else branch)
+#4    1             main             branch.taken        total_cents &gt;= 2000  (then branch)
+#5    1.2           say              said                shipping is 5.00
+#6    1             main             workflow.done       
+#7    1             main             run.done            ok
+-- done
+"ok"
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">if &lt;condition&gt; { &lt;steps&gt; }
+if &lt;condition&gt; { &lt;steps&gt; } else { &lt;steps&gt; }
+if &lt;condition&gt; { &lt;steps&gt; } else if &lt;condition&gt; { &lt;steps&gt; } else { &lt;steps&gt; }
+</code></pre>
+<ul>
+<li>The <strong>condition</strong> is any expression that gives a <code>Bool</code>. It needs no
+brackets around it, and the braces around each branch are required. A
+number or a text is never taken as true or false: <code>if total_cents</code> is
+refused with "<code>if total_cents</code> is an Int: it must be true or false".</li>
+<li><code>else</code> is optional when the <code>if</code> only plays steps.</li>
+<li><code>else if</code> chains another choice, made only when every one before it said
+no. The run above shows it: the first condition is false, so the <code>else</code>
+is taken, and inside it the second condition is true.</li>
+</ul>
+<p>Each choice is an event of the journal, <code>branch.taken</code>, with the condition
+as written and the branch played. When you read a run later, you can see not
+only what it did but why it went that way.</p>
+<h3 id="if-as-a-value"><a class="header" href="#if-as-a-value"><code>if</code> as a value</a></h3>
+<p>Wherever a value goes, an <code>if</code> can give one:</p>
+<p><em>Listing 3-38: <code>if</code> giving a value (shipping/main.leash)</em></p>
+<pre><code class="language-leash">main(total_cents: Int = 3750) {
+  let shipping = if total_cents &gt;= 5000 { 0 } else { 500 }
+  let tone = if total_cents &gt;= 10000 { "formal" } else if total_cents &gt;= 2000 { "warm" } else { "brief" }
+  say "shipping {shipping}, tone {tone}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">shipping 500, tone warm
+ok
+</code></pre>
+<p>Each branch holds a value, and the <code>if</code> gives the value of the branch that
+is taken. This replaces the <code>cond ? a : b</code> of other languages. Two rules
+follow from it being a value. It must have an <code>else</code>, since there must be a
+value either way:</p>
+<p><em>Listing 3-39: an <code>if</code> that gives a value, with no <code>else</code> (shipping/main.leash)</em></p>
+<pre><code class="language-leash fails">main(total_cents: Int = 3750) {
+  let shipping = if total_cents &lt; 5000 { 500 }
+  return "{shipping}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:18: an `if` that gives a value has an `else`: there is a value either way
+       2 |   let shipping = if total_cents &lt; 5000 { 500 }
+         |                  ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>And both branches give the same type, since <code>shipping</code> has one type:</p>
+<p><em>Listing 3-40: branches that give two types (shipping/main.leash)</em></p>
+<pre><code class="language-leash fails">main(total_cents: Int = 3750) {
+  let shipping = if total_cents &gt;= 5000 { "free" } else { 500 }
+  return "{shipping}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:18: the two branches of the `if` give a Text and an Int: a value has one type
+       2 |   let shipping = if total_cents &gt;= 5000 { "free" } else { 500 }
+         |                  ^^
+1 error(s): nothing was run
+</code></pre>
+<p>A branch may start with <code>let</code>s of its own before its value:
+<code>if big { let base = 500  base * 2 } else { 0 }</code>.</p>
+<h3 id="a-branch-that-holds-steps-and-yield"><a class="header" href="#a-branch-that-holds-steps-and-yield">A branch that holds steps, and <code>yield</code></a></h3>
+<p>A branch often does work before it has a value: it asks a person, or runs a
+task. Then the branch holds steps, and hands its value out with <strong><code>yield</code></strong>:</p>
+<p><em>Listing 3-41: a branch with a question in it, giving a value (orders/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+main(total_cents: Int = 3750) {
+  note = if total_cents &gt; 20000 {
+    ask owner -&gt; ok: Approval { label: "Accept this large order?"  show: total_cents }
+    yield "accepted by the owner"
+  } else {
+    say "a small order: accepted"
+    yield "accepted"
+  }
+  return note
+}
+</code></pre>
+<pre><code class="language-bash">leash run orders total_cents=25000 --view lines
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by owner  plan 7e192f4c0729…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        total_cents &gt; 20000  (then branch)
+#4    1.1           ok               ask.waiting         owner: Accept this large order?  [approve | reject]
+-- waiting for a human
+   1.1  owner: Accept this large order?  [approve | reject]
+</code></pre>
+<p>The form is <code>&lt;name&gt; = if &lt;condition&gt; { &lt;steps&gt; yield &lt;value&gt; } else { &lt;steps&gt; yield &lt;value&gt; }</code>. The <code>if</code> is now a step of the plan, and <code>note</code> is what the
+branch played yields. (<code>let note = if ...</code> means the same.) You used this in
+the <a href="ch02-00-support-desk.html#answering-questions">support desk</a>.</p>
+<p>What a branch makes stays inside it. A name given in a branch is gone after
+the closing brace, since the other branch may not have made it:</p>
+<p><em>Listing 3-42: a name made inside a branch, read outside it (orders/main.leash)</em></p>
+<pre><code class="language-leash fails">main(total_cents: Int = 3750) {
+  if total_cents &gt; 20000 {
+    let shipping = 0
+  }
+  return "{shipping}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:12: `shipping` is read before anything produces it
+       5 |   return "{shipping}"
+         |            ^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p><code>yield</code> is the way out: name the <code>if</code>, and have each branch yield the value.</p>
+<h2 id="match"><a class="header" href="#match"><code>match</code></a></h2>
+<p><code>if</code> chooses by a condition. <code>match</code> chooses by a value, among as many
+arms as you need, and the compiler makes sure every possible value has an
+arm:</p>
+<p><em>Listing 3-43: <code>match</code> on a choice, on a number, and on an optional value (triage/main.leash)</em></p>
+<pre><code class="language-leash">type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question", waiting_days: Int = 3, order: Text? = none) {
+  let hours = match kind {
+    "refund" =&gt; 4
+    "question" | "complaint" =&gt; 24
+  }
+  let age = match waiting_days {
+    0 =&gt; "today"
+    1 =&gt; "yesterday"
+    n if n &lt; 7 =&gt; "{n} days ago"
+    _ =&gt; "over a week ago"
+  }
+  let about = match order {
+    none =&gt; "no order"
+    code =&gt; "order {code}"
+  }
+  say "answer within {hours}h; asked {age}; {about}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-bash">leash run triage --quiet yes
+leash run triage kind=refund waiting_days=12 order=A-17 --quiet yes
+</code></pre>
+<pre><code class="language-text">answer within 24h; asked 3 days ago; no order
+ok
+answer within 4h; asked over a week ago; order A-17
+ok
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">match &lt;value&gt; {
+  &lt;pattern&gt; =&gt; &lt;value&gt;
+  &lt;pattern&gt; if &lt;condition&gt; =&gt; &lt;value&gt;
+  ...
+}
+</code></pre>
+<p>Each line is an <strong>arm</strong>: a pattern, <code>=&gt;</code>, and the value the <code>match</code> gives
+when the pattern takes the value. The arms are tried from the top, and the
+first that takes the value is the one played. Arms go one to a line; on a
+single line, separate them with commas. The patterns used above:</p>
+<div class="table-wrapper"><table><thead><tr><th>Pattern</th><th>Takes</th></tr></thead><tbody>
+<tr><td><code>"refund"</code>, <code>0</code>, <code>true</code>, <code>none</code></td><td>exactly that value</td></tr>
+<tr><td><code>"question" | "complaint"</code></td><td>either one</td></tr>
+<tr><td><code>n</code> (any name)</td><td>anything, and calls it <code>n</code> in the arm</td></tr>
+<tr><td><code>_</code></td><td>anything, and names nothing</td></tr>
+<tr><td><code>n if n &lt; 7</code></td><td>the pattern, when the condition after <code>if</code> also holds</td></tr>
+</tbody></table>
+</div>
+<p>The last arm of <code>match order</code> shows what a name does with an optional value:
+<code>none</code> takes the missing case, and <code>code</code> takes the rest, as a plain <code>Text</code>.
+Patterns can also take tuples and the shapes of an <code>enum</code> apart; that is the
+subject of <a href="ch07-03-match.html"><code>match</code> and patterns</a>.</p>
+<h3 id="every-value-has-an-arm"><a class="header" href="#every-value-has-an-arm">Every value has an arm</a></h3>
+<p>A <code>match</code> must cover every value it can be given. On a choice type, that
+means every word:</p>
+<p><em>Listing 3-44: a <code>match</code> that leaves out a choice (triage/main.leash)</em></p>
+<pre><code class="language-leash fails">type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question") {
+  let hours = match kind {
+    "refund" =&gt; 4
+    "question" =&gt; 24
+  }
+  return "{hours}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:4:15: this `match` on a Kind leaves out "complaint": give each an arm, or end with `_ =&gt; ...` for the rest
+       4 |   let hours = match kind {
+         |               ^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>This is what makes choice types safe to grow. Add <code>"praise"</code> to <code>Kind</code>, and
+the compiler lists every <code>match</code> that must now say what to do with it. For
+numbers and free texts, which have too many values to list, the last arm is
+<code>_</code> or a name. An arm with an <code>if</code> covers nothing for this count, since its
+condition may be false. And an arm that no value can reach is refused too,
+as a sign of a mistake:</p>
+<p><em>Listing 3-45: an arm below one that takes everything (triage/main.leash)</em></p>
+<pre><code class="language-leash fails">type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question") {
+  let hours = match kind {
+    "refund" =&gt; 4
+    _ =&gt; 24
+    "complaint" =&gt; 1
+  }
+  return "{hours}"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:7:5: this arm is never reached: an arm above it takes everything
+       7 |     "complaint" =&gt; 1
+         |     ^^^^^^^^^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<h3 id="a-match-that-holds-steps"><a class="header" href="#a-match-that-holds-steps">A <code>match</code> that holds steps</a></h3>
+<p>As with <code>if</code>, an arm may hold steps between braces, and hand its value out
+with <code>yield</code>. Every arm is then a branch of the plan:</p>
+<p><em>Listing 3-46: a <code>match</code> whose arms hold steps (desk/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+type Kind = "refund" | "question" | "complaint"
+
+main(kind: Kind = "question", message: Text = "My mug arrived broken.") {
+  reply = match kind {
+    "refund" =&gt; {
+      ask owner -&gt; ok: Approval { label: "Refund this customer?"  show: message }
+      yield "refund approved"
+    }
+    "complaint" =&gt; {
+      say "a complaint: {message}"
+      yield "passed to the owner"
+    }
+    "question" =&gt; { yield "answered" }
+  }
+  return reply
+}
+</code></pre>
+<pre><code class="language-bash">leash run desk kind=complaint --view lines
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by owner  plan 45fd2a3db33d…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        kind is "refund"  (else branch)
+#4    1             main             branch.taken        kind is "complaint"  (then branch)
+#5    1.2           say              said                a complaint: My mug arrived broken.
+#6    1             main             workflow.done       
+#7    1             main             run.done            passed to the owner
+-- done
+"passed to the owner"
+</code></pre>
+<p>The journal records the arms tried and the one taken.</p>
+<h2 id="for"><a class="header" href="#for"><code>for</code></a></h2>
+<p><code>for</code> plays its body once for each item of a list. Like <code>if</code>, it can be a
+plain step, or give a value:</p>
+<p><em>Listing 3-47: a <code>for</code> as a step, and a <code>for</code> that gives a list (lines/main.leash)</em></p>
+<pre><code class="language-leash">type Line { item: Text, quantity: Int, unit_cents: Int }
+
+main(lines: List&lt;Line&gt; = [Line { item: "blue mug", quantity: 3, unit_cents: 1250 }, Line { item: "teapot", quantity: 1, unit_cents: 2400 }]) {
+  for line in lines {
+    say "{line.quantity} x {line.item}"
+  }
+  let totals = for line in lines {
+    let cents = line.quantity * line.unit_cents
+    yield cents
+  }
+  say "line totals: {totals}, in all {totals.sum.to_money}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-bash">leash run lines --view lines
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan 029eafd9f368…
+#2    1             main             workflow.started    
+#3    1             main             loop.expanded       2 x line
+#4    1.1[0]        say[0]           said                3 x blue mug
+#5    1.1[1]        say[1]           said                1 x teapot
+#6    1             main             loop.expanded       2 x line
+#7    1.2           say              said                line totals: [3750,2400], in all 61.50
+#8    1             main             workflow.done       
+#9    1             main             run.done            ok
+-- done
+"ok"
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">for &lt;item&gt; in &lt;list&gt; { &lt;steps&gt; }
+&lt;name&gt; = for &lt;item&gt; in &lt;list&gt; { &lt;steps&gt;  yield &lt;value&gt; }
+</code></pre>
+<ul>
+<li><code>&lt;item&gt;</code> names each item in turn, inside the body.</li>
+<li><code>&lt;list&gt;</code> is any expression that gives a list.</li>
+<li>With a name in front, the <code>for</code> gives a <strong>list</strong>: one value for each item,
+what that item's body yielded, in the order of the list. Here <code>totals</code> is
+<code>[3750, 2400]</code>.</li>
+</ul>
+<p>When a <code>for</code> runs, the engine first expands it into one step for each item
+(<code>loop.expanded</code>, <code>2 x line</code>), and each item's steps get an address with the
+item's position in brackets: <code>1.1[0]</code> is the <code>say</code> of the first item. So
+each item of a loop is recorded, and a run that stops in the middle of a
+list of a hundred messages goes on at the message where it stopped.</p>
+<p>Each item makes its own names: <code>cents</code> above is made afresh for each line.
+This is the one place a name is given more than once, and it is safe for
+the same reason: each item is its own piece of the run.</p>
+<h3 id="taking-items-apart-counting-and-carrying-a-value"><a class="header" href="#taking-items-apart-counting-and-carrying-a-value">Taking items apart, counting, and carrying a value</a></h3>
+<p><em>Listing 3-48: <code>enumerate</code>, <code>range</code>, and <code>previous</code> (count/main.leash)</em></p>
+<pre><code class="language-leash">main(names: List&lt;Text&gt; = ["ana", "louis", "mia"]) {
+  for (i, name) in names.enumerate {
+    say "{i}. {name.upper}"
+  }
+  let squares = for n in range(1, 4) { yield n * n }
+  let running = for n in range(1, 4) {
+    let sum = (previous(sum) ?? 0) + n
+    yield sum
+  }
+  say "{squares} {running}"
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">1. ANA
+2. LOUIS
+3. MIA
+[1,4,9,16] [1,3,6,10]
+ok
+</code></pre>
+<ul>
+<li><code>.enumerate</code> turns a list into a list of <code>(position, item)</code> tuples,
+counted from 1, which <code>for (i, name) in ...</code> takes apart.</li>
+<li><code>range(a, b)</code> is the list of whole numbers from <code>a</code> to <code>b</code>, both
+included.</li>
+<li><code>previous(sum)</code> is what <code>sum</code> was at the end of the item before. The first
+time there is no item before, so it is none, and <code>?? 0</code> says what to start
+from. This is how a value is carried from one item to the next without
+assignment: <code>running</code> is a running total. <code>previous</code> is only allowed
+inside a loop.</li>
+</ul>
+<h3 id="a-for-must-yield-to-give-a-value"><a class="header" href="#a-for-must-yield-to-give-a-value">A <code>for</code> must yield to give a value</a></h3>
+<p>A <code>for</code> that is given a name must yield in every item. It cannot skip items
+by yielding in some branches only:</p>
+<p><em>Listing 3-49: a <code>for</code> that yields only some of the time (names/main.leash)</em></p>
+<pre><code class="language-leash fails">main(names: List&lt;Text&gt; = ["ana", "louis", "mia"]) {
+  let long = for name in names {
+    if name.len &gt; 3 { yield name }
+  }
+  return long.join(", ")
+}
+</code></pre>
+<pre><code class="language-text">main.leash:2:14: this `for` is assigned to a name but never yields
+       2 |   let long = for name in names {
+         |              ^^^
+main.leash:3:5: this `if` yields a value: give it a name (`name = if ...`)
+       3 |     if name.len &gt; 3 { yield name }
+         |     ^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run
+</code></pre>
+<p>To keep some items, filter the list instead, with a lambda:
+<code>let long = names.filter(n =&gt; n.len &gt; 3)</code>. List methods like <code>filter</code>,
+<code>map</code>, <code>sum_by</code> and <code>group_by</code> do in one expression what a loop of plain
+computation would, and are listed in <a href="std/list.html">List</a>. A <code>for</code> is for
+the loops that hold steps: a task for each message, a question for each
+refund.</p>
+<h3 id="several-items-at-once"><a class="header" href="#several-items-at-once">Several items at once</a></h3>
+<p>Two words after the list change how a <code>for</code> plays its items. <code>parallel N</code>
+plays up to N items at the same time, which matters when each item waits on
+a model or a person. <code>isolated as lost</code> lets an item fail alone: the loop
+gives what the other items yielded, and <code>lost</code> lists the positions and
+reasons of those that failed.</p>
+<pre><code class="language-leash fragment">notes = for name in names parallel 4 isolated as lost {
+  ...
+}
+</code></pre>
+<p><code>previous</code> has no meaning in a <code>parallel</code> loop, whose items come in no
+order, and is refused there. Both are covered with failures in
+<a href="ch10-02-kinds.html">Kinds of failure</a>, and in the
+<a href="appendix-01-reference.html#for">Reference</a>.</p>
+<h2 id="repeat"><a class="header" href="#repeat"><code>repeat</code></a></h2>
+<p><code>for</code> goes over a list that is known when the loop starts. Sometimes the
+number of rounds is not known: shorten a draft until it is under a hundred
+words, pay a balance until nothing is left. That is <code>repeat</code>:</p>
+<p><em>Listing 3-50: a loop that ends when a condition holds (balance/main.leash)</em></p>
+<pre><code class="language-leash">main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
+  months = repeat until left &lt;= 0 {
+    let left = (previous(left) ?? balance_cents) - monthly_cents
+    say "month {round}: {left.max(0).to_money} left"
+    yield round
+  }
+  return "paid off in {months} months"
+}
+</code></pre>
+<pre><code class="language-text">month 1: 70.00 left
+month 2: 40.00 left
+month 3: 10.00 left
+month 4: 0.00 left
+paid off in 4 months
+</code></pre>
+<p>The forms:</p>
+<pre><code class="language-leash fragment">&lt;name&gt; = repeat up to &lt;N&gt; until &lt;condition&gt; { &lt;steps&gt;  yield &lt;value&gt; }
+&lt;name&gt; = repeat until &lt;condition&gt; { &lt;steps&gt;  yield &lt;value&gt; }
+</code></pre>
+<ul>
+<li>The body is played once per <strong>round</strong>. Inside it, <code>round</code> is the number
+of the current round, from 1.</li>
+<li>The <strong>condition</strong> after <code>until</code> is read at the <em>end</em> of each round, so
+the body always plays at least once, and the condition can read the names
+the round made (<code>left</code>). The loop ends the first time it holds.</li>
+<li><code>previous(left)</code> carries a value from one round to the next, as it does
+between the items of a <code>for</code>.</li>
+<li>The <code>repeat</code> gives what its <strong>last</strong> round yielded. Here that is the
+number of the last round.</li>
+</ul>
+<h3 id="up-to-n-a-loop-with-a-ceiling"><a class="header" href="#up-to-n-a-loop-with-a-ceiling"><code>up to N</code>: a loop with a ceiling</a></h3>
+<p><code>repeat up to N until</code> plays at most N rounds. If the condition still does
+not hold after the Nth, the workflow fails, and says so:</p>
+<p><em>Listing 3-51: a loop with at most five rounds (double/main.leash)</em></p>
+<pre><code class="language-leash">main(start_cents: Int = 1000) {
+  doubled = repeat up to 5 until cents &gt;= 10000 {
+    let cents = (previous(cents) ?? start_cents) * 2
+    yield cents
+  }
+  return doubled.to_money
+}
+</code></pre>
+<pre><code class="language-bash">leash run double --quiet yes
+leash run double start_cents=100 --view lines
+</code></pre>
+<pre><code class="language-text">160.00
+#1    1             main             run.started         main  plan 4955190c9f1a…
+#2    1             main             workflow.started    
+#3    1             main             repeat.round        round 1 of 5: not yet
+#4    1             main             repeat.round        round 2 of 5: not yet
+#5    1             main             repeat.round        round 3 of 5: not yet
+#6    1             main             repeat.round        round 4 of 5: not yet
+#7    1             main             repeat.round        round 5 of 5: not yet
+#8    1             main             workflow.failed     after 5 round(s), still not: cents &gt;= 10000
+#9    1             main             run.failed          after 5 round(s), still not: cents &gt;= 10000
+-- failed: after 5 round(s), still not: cents &gt;= 10000
+</code></pre>
+<p>From 10.00, four doublings reach 160.00. From 1.00, five doublings reach
+only 32.00, the ceiling is reached, and the run fails with the condition
+that did not hold. Each round is an event of the journal.</p>
+<p>This is the loop to use around work done by a model: "shorten this draft,
+up to three times, until it is under a hundred words". When the body holds a
+task, the engine tells the model the condition, the round it is in, and what
+the earlier rounds handed in, so each attempt can do better than the last.
+Those loops are shown with tasks in
+<a href="ch06-04-learning.html">Best of N, lessons and learning</a> and in the
+<a href="appendix-01-reference.html#repeat">Reference</a>.</p>
+<h3 id="repeat-until-no-ceiling-of-its-own-and-the-limits"><a class="header" href="#repeat-until-no-ceiling-of-its-own-and-the-limits"><code>repeat until</code>: no ceiling of its own, and the limits</a></h3>
+<p>A <code>repeat until</code> with no <code>up to</code> goes on as long as the data says. It is
+still not unbounded: the program's <strong>policy</strong> holds it. A loop that only
+computes may take up to 1 000 000 rounds; one whose body calls a model, a
+tool or a person, up to 1 000. Past that, the run fails, and says which
+limit it reached. A program sets its own limit in a <code>policy</code> block:</p>
+<p><em>Listing 3-52: a loop that never ends, held by the policy (forever/main.leash)</em></p>
+<pre><code class="language-leash">policy {
+  limit rounds 100
+}
+
+main(balance_cents: Int = 10000, monthly_cents: Int = 0) {
+  months = repeat until left &lt;= 0 {
+    let left = (previous(left) ?? balance_cents) - monthly_cents
+    yield round
+  }
+  return "paid off in {months} months"
+}
+</code></pre>
+<pre><code class="language-bash">leash run forever --quiet yes
+</code></pre>
+<pre><code class="language-text">-- failed: `repeat until left &lt;= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 1000000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)
+</code></pre>
+<p>With nothing paid each month, the balance never reaches zero. Without the
+<code>policy</code> block the run would fail the same way after a million rounds. The
+policy has more limits of this kind (on model turns, on money, on the depth
+of recursion you met in <a href="ch03-03-functions.html#recursion">Functions</a>); the
+<a href="appendix-01-reference.html#policy">Reference</a> lists them.</p>
+<h2 id="why-there-is-no-while"><a class="header" href="#why-there-is-no-while">Why there is no <code>while</code></a></h2>
+<p>Leash has no <code>while</code> loop, and the compiler does not know the word:</p>
+<p><em>Listing 3-53: a <code>while</code> loop (balance/main.leash)</em></p>
+<pre><code class="language-leash fails">main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
+  let left = balance_cents
+  while left &gt; 0 {
+    say "paying"
+  }
+  return "ok"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+       3 |   while left &gt; 0 {
+         |   ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>The reason follows from <a href="ch03-01-values.html#a-name-is-given-once">Values and <code>let</code></a>:
+a name is given once, so nothing a <code>while</code> could test would ever change, and
+<code>while left &gt; 0</code> would either never run or never stop. The loop that can end
+is the one this section showed: <code>repeat until</code>, with the changing value
+carried by <code>previous</code>, and a limit that the policy holds. In pure code, a
+function that calls itself does the same (<a href="ch03-03-functions.html#recursion">Recursion</a>).
+Together, <code>repeat until</code> and recursion let Leash compute anything that
+needs an unknown number of steps, while every run still ends with a reason.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>This chapter covered the part of Leash that is common to programming
+languages, with the choices that make it fit for workflows. A <code>let</code> names a
+value once, and there is no assignment. Types are checked before the run,
+numbers are whole, values that may be missing are marked <code>?</code>, and choice
+types hold a text to a few words. A function is pure and typed at both
+ends. Comments are for people, and <code>///</code> descriptions for models. <code>if</code> and
+<code>match</code> give values and, when they hold steps, are branches of the plan
+recorded in the journal; <code>match</code> must cover every value. <code>for</code> gives the
+list of what its items yield, and <code>repeat</code> goes round until a condition
+holds, within a ceiling or the policy's limits. There is no <code>while</code>.</p>
+<p>With these, you can read the computing part of any Leash program. The next
+chapter turns to what is particular to Leash, starting with the container
+of all the steps you have written so far:
+<a href="ch04-00-workflows.html">workflows</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch03-04-comments.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch04-00-workflows.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch03-04-comments.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch04-00-workflows.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

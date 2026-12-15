@@ -1,0 +1,573 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Waiting - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch11-02-waiting.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="waiting"><a class="header" href="#waiting">Waiting</a></h1>
+<p>Some work has to wait: three days for a customer to answer, a week before a
+reminder, until the bank says a refund is paid. A program that waits by
+keeping a process asleep loses the wait when the machine restarts, and holds
+memory for days for nothing. In Leash a long wait <strong>parks</strong> the run: the
+moment it ends, or the signal it waits for, is written on its journal, the
+process ends, and the run is played on from the journal when the time comes.
+Nothing is held in memory, and a restart changes nothing.</p>
+<p>This section follows one customer through three forms of waiting: a fixed
+wait, a wait for their answer, and, on the side of the listeners, the
+waiting that turns a flood of signals into a few runs.</p>
+<h2 id="a-fixed-wait-wait"><a class="header" href="#a-fixed-wait-wait">A fixed wait: <code>wait</code></a></h2>
+<p><em>Listing 11-8: a follow-up three days later (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+main(customer: Text = "Ana") {
+  say "A note to {customer} about their order"
+  wait 3d
+  say "A gentle follow-up to {customer}"
+  return "followed up"
+}
+</code></pre>
+<p>The form is <code>wait &lt;duration&gt;</code>: <code>30s</code>, <code>5m</code>, <code>1h</code>, <code>3d</code>, up to 90 days. A
+real program would have tasks where the two <code>say</code> steps are; they are left
+out so that the program runs with no model.</p>
+<pre><code class="language-bash">$ leash run . --journal r.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by owner  plan cdd351361a56…
+#2    1             main             workflow.started    
+#3    1.1           say              said                A note to Ana about their order
+#4    1.2           wait             wait.started        for 3d
+-- waiting: a `wait` until 2026-12-17 19:45 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal r.jsonl`
+</code></pre>
+<p>The process has ended; the run has not. The journal holds the moment the wait
+ends (<code>wait.started</code>, with <code>until</code>). Asked where it stands:</p>
+<pre><code class="language-bash">$ leash status r.jsonl .
+</code></pre>
+<pre><code class="language-text">plan cdd351361a56   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+</code></pre>
+<p>Played again before its moment, the run reads its journal, finds the wait
+still running, and parks again, asking nobody and calling no model:</p>
+<pre><code class="language-bash">$ leash run . --journal r.jsonl
+</code></pre>
+<pre><code class="language-text">-- resuming: 4 event(s) already in the journal
+-- waiting: a `wait` until 2026-12-17 19:45 UTC; `leash serve` goes on with it then, or play it again with `leash run &lt;program&gt; --journal r.jsonl`
+</code></pre>
+<p>Three rules complete the picture:</p>
+<ul>
+<li>A wait of an hour or less is slept through by the process; a run killed
+while it waits waits only what is left.</li>
+<li><code>leash serve</code> looks at its parked runs every thirty seconds and plays on
+those whose moment has passed. What came before the <code>wait</code> is read back
+from the journal, not done again.</li>
+<li><code>on finalize</code> and <code>on error</code> do not play while a run is parked: it has not
+ended.</li>
+</ul>
+<p>A wait is for the run that is already there, with the customer and the order
+it holds. For something that recurs, every morning or every hour, a
+<code>schedule</code> begins a new run each time (<a href="ch11-03-watchers.html">Watchers and
+follow-ups</a>). The compiler says so if you try to wait
+too long:</p>
+<p><em>Listing 11-9: a wait of four months (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+main(thread: Text = "t-17") {
+  wait 120d
+  return thread
+}
+</code></pre>
+<pre><code class="language-text">main.leash:3:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`
+</code></pre>
+<h2 id="waiting-for-a-signal"><a class="header" href="#waiting-for-a-signal">Waiting for a signal</a></h2>
+<p>A fixed wait follows up whether or not the customer answered. Better: wait
+for the answer, and follow up only if it does not come.</p>
+<p><em>Listing 11-10: waiting for the customer's reply (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+type Reply { thread: Text, text: Text }
+
+signal customer_replied: Reply
+
+main(thread: Text = "t-17") {
+  say "We wrote to the customer on thread {thread}"
+  wait for signal customer_replied where reply.thread == thread timeout 3d -&gt; reply
+  let said = reply?.text ?? "no reply in three days"
+  return said
+}
+
+test "the customer answers in time" {
+  run main(thread: "t-17") as owner
+  signal customer_replied(Reply { thread: "t-99", text: "not me" })
+  signal customer_replied(Reply { thread: "t-17", text: "Thanks, it arrived." })
+  expect done
+  expect result == "Thanks, it arrived."
+}
+
+test "the customer never answers" {
+  run main(thread: "t-17") as owner
+  later 3d
+  expect done
+  expect result == "no reply in three days"
+}
+
+test "two days is not three" {
+  run main(thread: "t-17") as owner
+  later 2d
+  expect waiting
+}
+</code></pre>
+<p>The form:</p>
+<pre><code class="language-leash fragment">wait for signal &lt;signal&gt; [where &lt;condition&gt;] timeout &lt;duration&gt; -&gt; &lt;name&gt;
+</code></pre>
+<ul>
+<li><code>customer_replied</code> is the signal waited for, declared as in <a href="ch11-01-signals.html">the previous
+section</a>.</li>
+<li><code>where reply.thread == thread</code> says which signals are this run's own.
+Inside the condition, <code>reply</code> (the name after <code>-&gt;</code>) is the signal's value,
+and every other name is the run's: here, the workflow's input <code>thread</code>.
+Many runs may wait on <code>customer_replied</code> at once, each for its own thread.</li>
+<li><code>timeout 3d</code> is required, from 1 second to 90 days: no run is left waiting
+for ever.</li>
+<li><code>-&gt; reply</code> names the result, a <code>Reply?</code>: the signal's value, or <code>none</code> when
+the time ran out. The <code>?.</code> and <code>??</code> of the next line read it safely
+(<a href="std/optional.html">Optional values</a>).</li>
+</ul>
+<p>The tests show the three ways it can go. <code>signal customer_replied(…)</code> sends a
+signal while the run waits: the first, for another thread, is not taken; the
+second is. <code>later 3d</code> lets the time run out. <code>later 2d</code> does not, and the run
+is still waiting.</p>
+<pre><code class="language-bash">$ leash test . --holes off
+</code></pre>
+<pre><code class="language-text">ok    the customer answers in time  (7 events)
+ok    the customer never answers  (7 events)
+ok    two days is not three  (4 events)
+3 test(s), 0 failed
+</code></pre>
+<p>Now for real. Start the run, keeping its journal in a folder:</p>
+<pre><code class="language-bash">$ leash run . --journal runs/r1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by owner  plan 1a3b8d885de4…
+#2    1             main             workflow.started    
+#3    1.1           say              said                We wrote to the customer on thread t-17
+#4    1.2           reply            signal.waiting      
+-- waiting: waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run &lt;program&gt; --journal runs/r1.jsonl`
+</code></pre>
+<p>The run is parked, as for <code>wait 3d</code>. The line says <code>(thread = t-17)</code>: from the
+<code>==</code> in the <code>where</code>, the engine wrote a <em>hint</em> on the journal, so that a
+signal for another thread does not even wake this run. <code>leash status</code> shows
+the same:</p>
+<pre><code class="language-bash">$ leash status runs/r1.jsonl .
+</code></pre>
+<pre><code class="language-text">plan 1a3b8d885de4   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.2              ⏸ reply  waiting
+waiting for signal customer_replied (thread = t-17) until 2026-12-17 19:45 UTC
+</code></pre>
+<p>The customer answers, and the application says so:</p>
+<pre><code class="language-bash">$ leash emit . customer_replied --as owner --value '{"thread":"t-17","text":"Thanks, it arrived."}' --runs runs
+woke the run waiting for it: runs/r1.jsonl
+</code></pre>
+<p>The run is played on in a process of its own, whose output goes to
+<code>runs/r1.wake.log</code>:</p>
+<pre><code class="language-text">-- resuming: 4 event(s) already in the journal
+#5    1.2           reply            signal.received     
+#6    1             main             workflow.done       
+#7    1             main             run.done            Thanks, it arrived.
+-- done
+"Thanks, it arrived."
+</code></pre>
+<h3 id="exactly-once"><a class="header" href="#exactly-once">Exactly once</a></h3>
+<p>A signal can wake a run and begin <code>on signal</code> listeners at the same time:
+the two are independent. What matters for a waiting run is that it takes a
+signal <strong>once</strong>, however often it is played:</p>
+<ul>
+<li>Signals are kept in an inbox, the folder <code>signals/</code> beside the journals,
+for seven days, one file per signal id.</li>
+<li>A run takes a signal by writing <code>signal.received</code>, with the signal whole,
+on its own journal. That line is the commit. A run killed before it takes
+the signal when played again; one killed after reads the signal from its
+journal and never asks the inbox again.</li>
+<li>A signal that arrived after the run began, but before it reached its wait,
+is kept for it. One that came before the run began is not its own.</li>
+<li>At the timeout, <code>signal.timeout</code> is written and the result is <code>none</code>. A
+signal that arrives after it is not taken.</li>
+</ul>
+<p><code>leash serve</code> plays a waiting run as soon as a signal fits it, and also looks
+at waiting runs every thirty seconds, which covers signals that came while
+the server was down.</p>
+<h3 id="what-the-compiler-refuses"><a class="header" href="#what-the-compiler-refuses">What the compiler refuses</a></h3>
+<p>A wait with no end:</p>
+<p><em>Listing 11-11: no timeout (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+main(thread: Text = "t-17") {
+  wait for signal customer_replied where reply.thread == thread -&gt; reply
+  return reply?.text ?? "none"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal customer_replied timeout 3d -&gt; reply`
+</code></pre>
+<p>A condition that is not true or false:</p>
+<p><em>Listing 11-12: a <code>where</code> that is a text (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+main(thread: Text = "t-17") {
+  wait for signal customer_replied where reply.thread timeout 3d -&gt; reply
+  return reply?.text ?? "none"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:36: `where reply.thread` is a Text: it must be true or false
+</code></pre>
+<p>And a result read as if it were always there, when the time may have run
+out:</p>
+<p><em>Listing 11-13: forgetting the timeout's <code>none</code> (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+main(thread: Text = "t-17") {
+  wait for signal customer_replied where reply.thread == thread timeout 3d -&gt; reply
+  return reply.text
+}
+</code></pre>
+<pre><code class="language-text">main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it
+</code></pre>
+<h2 id="signals-that-do-not-flood-gather-at-most-skip"><a class="header" href="#signals-that-do-not-flood-gather-at-most-skip">Signals that do not flood: <code>gather</code>, <code>at most</code>, <code>skip</code></a></h2>
+<p>The listener's side has its own kind of waiting. A shop receives reviews one
+by one. Begin a run with a model for each, and a busy afternoon becomes a
+large bill, mostly spent on five-star reviews that need no answer. Three
+words on <code>on signal</code> shape the flow:</p>
+<p><em>Listing 11-14: a listener that gathers, caps and skips (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+type Review { id: Text, stars: Int }
+
+signal review_received: Review
+
+workflow triage(batch: List&lt;Review&gt;) -&gt; Text {
+  on signal review_received as owner gather 30s at most 6 per hour skip r when r.stars &gt;= 4
+  let worst = batch.min_by(r =&gt; r.stars)
+  say "{batch.len} review(s) to answer; the worst: {worst?.id ?? "none"}"
+  return "{batch.len} reviews"
+}
+
+test "three reviews arrive, two are worth a run" {
+  run triage(batch: [Review { id: "r1", stars: 1 }, Review { id: "r2", stars: 3 }]) as owner
+  expect done
+  expect result == "2 reviews"
+}
+</code></pre>
+<p>The full form of <code>on signal</code>:</p>
+<pre><code class="language-leash fragment">on signal &lt;signal&gt; as &lt;role&gt; [gather &lt;duration&gt;] [at most &lt;N&gt; per hour] [skip &lt;name&gt; when &lt;condition&gt;]
+</code></pre>
+<ul>
+<li><strong><code>skip r when r.stars &gt;= 4</code></strong> is read first, for each signal, with the
+signal as <code>r</code>. A signal it holds for begins nothing: no model, tool or
+person is asked.</li>
+<li><strong><code>gather 30s</code></strong> keeps the signals that arrive. Once the first has waited
+thirty seconds, one run begins with all of them, so the first input is a
+<strong>list</strong>: <code>batch: List&lt;Review&gt;</code>.</li>
+<li><strong><code>at most 6 per hour</code></strong> counts the runs begun in the last hour. What
+arrives over the cap is not lost: it waits, and rides on the next run.</li>
+</ul>
+<p>Three reviews arrive, one of them with five stars:</p>
+<pre><code class="language-bash">$ leash emit . review_received --as owner --value '{"id":"r1","stars":1}' --runs runs
+triage: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
+$ leash emit . review_received --as owner --value '{"id":"r2","stars":5}' --runs runs
+triage: skipped, its `skip` holds for this signal
+signal review_received: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it
+$ leash emit . review_received --as owner --value '{"id":"r3","stars":1}' --runs runs
+triage: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
+</code></pre>
+<p><code>leash tick</code> begins the runs whose window has ended. Asked at once, it has
+nothing to do:</p>
+<pre><code class="language-bash">$ leash tick . --runs runs
+nothing to begin
+triage: 2 signal(s) of review_received waiting for their window or for the hour's cap
+</code></pre>
+<p>Thirty seconds later:</p>
+<pre><code class="language-bash">$ leash tick . --runs runs
+began triage as owner: runs/gather-triage-0945c7e322a8c010.jsonl
+</code></pre>
+<p>and the run's own log:</p>
+<pre><code class="language-text">#1    1             triage           run.started         triage by owner  plan 55997ab4faf6…
+#2    1             triage           workflow.started    
+#3    1.1           say              said                2 review(s) to answer; the worst: r1
+#4    1             triage           workflow.done       
+#5    1             triage           run.done            2 reviews
+-- done
+"2 reviews"
+</code></pre>
+<p>One run for two reviews, and none for the five-star one. <code>leash serve</code> does
+the ticking by itself, every five seconds. A batch is written whole, once,
+before its run begins, and the run's id is made from it: a process that
+dies between the two leaves a batch the next look begins, and no signal is
+ever in two batches. A signal waits at most a day to be gathered.</p>
+<p><code>at most</code> needs <code>gather</code>, since what is over the cap must ride on a later
+run:</p>
+<p><em>Listing 11-15: a cap with nowhere to put the rest (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Review { id: Text, stars: Int }
+signal review_received: Review
+workflow triage(review: Review) -&gt; Text {
+  on signal review_received as owner at most 6 per hour
+  return review.id
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:3: `on signal review_received ... at most N per hour`: what comes over the cap is gathered into the next run, so it needs `gather` (`gather 2m at most 6 per hour`)
+</code></pre>
+<p>And a workflow that gathers takes the list:</p>
+<p><em>Listing 11-16: gathering into a single value (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+type Review { id: Text, stars: Int }
+signal review_received: Review
+workflow triage(review: Review) -&gt; Text {
+  on signal review_received as owner gather 2m
+  return review.id
+}
+</code></pre>
+<pre><code class="language-text">main.leash:5:13: `triage` gathers `review_received`: its first input must be the list of them, a List&lt;Review&gt;
+</code></pre>
+<p><code>skip</code> alone needs nothing else: <code>on signal review_received as owner skip r when r.stars &gt;= 4</code> begins one run per review that is not skipped.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<ul>
+<li><code>wait 3d</code> parks a run until a moment; up to an hour, the process sleeps.</li>
+<li><code>wait for signal … where … timeout … -&gt; name</code> parks it until its own signal
+comes, or the time runs out, and takes the signal exactly once.</li>
+<li><code>gather</code>, <code>at most</code> and <code>skip</code> let a listener turn many signals into few
+runs, with no model asked for those it skips.</li>
+</ul>
+<p>The next section, <a href="ch11-03-watchers.html">Watchers and follow-ups</a>, begins
+runs on the clock, and looks at the outside world without a model.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch11-01-signals.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch11-03-watchers.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch11-01-signals.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch11-03-watchers.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

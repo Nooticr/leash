@@ -1,0 +1,541 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Tenants - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch15-04-tenants.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="tenants"><a class="header" href="#tenants">Tenants</a></h1>
+<p>The same program often works for many businesses. A support desk sold to a
+hundred shops is one program, with one set of workflows, checks and tests,
+but each shop has its own name, its own refund limit, its own customers, its
+own owner to ask, its own runs. Each must never see another's, and one busy
+shop must not hold the others back.</p>
+<p>Each such client business is a <strong>tenant</strong>. A run belongs to exactly one
+tenant, from its first line to its last, and everything the program keeps
+(journals, notes, figures, memory, lessons, questions, versions, the owner's
+settings of rules, the windows of its limits) is that tenant's and no
+other's. A program that says nothing of tenants serves one, called
+<code>default</code>, and is exactly as the previous sections described.</p>
+<p>This section turns the refund program into one that serves two shops.</p>
+<h2 id="what-the-program-must-know-of-each-client-tenant"><a class="header" href="#what-the-program-must-know-of-each-client-tenant">What the program must know of each client: <code>tenant</code></a></h2>
+<p><em>Listing 15-7: a refund desk for many shops (shops/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+tenant Shop {
+  name:               Text
+  refund_limit_cents: Int = 5000
+}
+
+quota {
+  runs 120 per hour
+  concurrent 3
+  weight 1
+}
+
+workflow main(order: Text, cents: Int) -&gt; Text {
+  access { run: [support, owner]  decide: [owner] }
+  notes { refunds: Int = 0 }
+
+  if cents &gt; tenant.refund_limit_cents {
+    ask owner -&gt; ok: Approval { label: "Above this shop's limit. Refund?"  show: order }
+  }
+  note refunds += 1
+  return "{tenant.name}: {cents} cents refunded on {order}"
+}
+
+test "acme refunds up to its own limit without asking" {
+  tenant acme
+  run main(order: "A-1", cents: 6000) as support
+  expect done
+  expect result == "Atelier Acme: 6000 cents refunded on A-1"
+  expect refunds == 1
+}
+
+test "bolt keeps the default limit, and the owner is asked" {
+  tenant bolt
+  run main(order: "B-1", cents: 6000) as support
+  answer ok with approve
+  expect done
+}
+</code></pre>
+<pre><code class="language-leash fragment">tenant &lt;Name&gt; {
+  &lt;field&gt;: &lt;Type&gt; [= &lt;default&gt;]
+  ...
+  [from tool &lt;tool&gt;]
+}
+</code></pre>
+<p><code>tenant Shop { ... }</code> declares the <strong>profile</strong>: what the program must know
+of each client. It is a record type named <code>Shop</code>, and <code>tenant.field</code> reads
+it anywhere a value can be read: in a workflow, a gate, a rule, a test.
+Here the refund limit is no longer the program's: it is each shop's, with
+5000 cents for a shop that says nothing.</p>
+<p>The values are the operator's, not the program's. By default they are a
+file for each tenant, <code>tenants/&lt;id&gt;.json</code>, beside the program:</p>
+<pre><code class="language-json">{ "name": "Atelier Acme", "refund_limit_cents": 8000 }
+</code></pre>
+<pre><code class="language-json">{ "name": "Bolt Cycles" }
+</code></pre>
+<p><code>LEASH_TENANTS</code> names another folder. With <code>from tool crm.client</code> in the
+declaration, the profile is instead the answer of a tool of your
+application, called with <code>{"tenant": id}</code>, so the settings can live in your
+own database.</p>
+<p>The profile is read once, as a run begins, held to the declaration (a
+missing field with no default, an unknown field or a value of the wrong
+type refuses the run, naming the tenant and the field), and written on the
+run's first line. A run played again reads it from there and calls nothing,
+so a profile changed in the middle of a run does not change that run.</p>
+<p><code>leash check</code> holds every <code>tenants/*.json</code> to the declaration:</p>
+<pre><code class="language-bash">leash check .
+</code></pre>
+<pre><code class="language-text">ok: 1 workflow(s), 0 agent(s), 2 test(s) in 1 file(s)
+  tenants: 2 profile(s) hold
+</code></pre>
+<p>and <code>leash tenants</code> lists and checks them:</p>
+<pre><code class="language-bash">leash tenants . list
+leash tenants . check
+</code></pre>
+<pre><code class="language-text">acme  runs 0  profile ok
+bolt  runs 0  profile ok
+default  runs 0  profile: none (the default tenant: runs that name no tenant)
+</code></pre>
+<pre><code class="language-text">ok: tenant `acme`
+ok: tenant `bolt`
+</code></pre>
+<h3 id="in-a-test"><a class="header" href="#in-a-test">In a test</a></h3>
+<p>A program that declares <code>tenant</code> is tested for one. <code>tenant acme</code> plays the
+test for <code>acme</code>, with its profile from <code>tenants/acme.json</code>; <code>tenant shop9 = Shop { name: "Nine", refund_limit_cents: 100 }</code> writes a profile in the test
+itself. A test that names no tenant fails, saying so.</p>
+<pre><code class="language-text">ok    acme refunds up to its own limit without asking  (6 events)
+ok    bolt keeps the default limit, and the owner is asked  (9 events)
+2 test(s), 0 failed
+</code></pre>
+<p>The same 6000 cents goes through alone for Acme, whose limit is 8000, and
+asks Bolt's owner, whose limit is the default 5000.</p>
+<h2 id="a-folder-for-each-tenant"><a class="header" href="#a-folder-for-each-tenant">A folder for each tenant</a></h2>
+<p><code>--tenant ID</code> says which client a run is for:</p>
+<pre><code class="language-bash">leash run . order=A-1 cents=6000 --as support --tenant acme --runs runs --journal a1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by support  plan 72837b8b5625…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        cents &gt; tenant.refund_limit_cents  (else branch)
+#4    1.2           note_refunds     note.written        refunds += 1 -&gt; now 1 (version 1)
+#5    1             main             workflow.done       
+#6    1             main             run.done            Atelier Acme: 6000 cents refunded on A-1
+-- done
+"Atelier Acme: 6000 cents refunded on A-1"
+</code></pre>
+<pre><code class="language-bash">leash run . order=B-1 cents=6000 --as support --tenant bolt --runs runs --journal b1.jsonl
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main by support  plan 72837b8b5625…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        cents &gt; tenant.refund_limit_cents  (then branch)
+#4    1.1           ok               ask.waiting         owner: Above this shop's limit. Refund?  [approve | reject]
+-- waiting for a human
+   1.1  owner: Above this shop's limit. Refund?  [approve | reject]
+</code></pre>
+<p>Where the runs went:</p>
+<pre><code class="language-text">runs:
+tenants
+
+runs/tenants:
+acme
+bolt
+
+runs/tenants/acme:
+a1.jsonl
+board.json
+quota.starts
+
+runs/tenants/bolt:
+b1.jsonl
+quota.starts
+</code></pre>
+<p><strong>Isolation is the folder.</strong> A tenant's state is <code>&lt;runs&gt;/tenants/&lt;id&gt;/</code>:
+its journals, its <code>board.json</code> (notes, figures, memory, sessions, lessons,
+rule settings, the windows of its limits), its signals, its versions, its
+quota counts. The engine finds all of it beside the journals, so the folder
+is chosen once, from the id, where a run, a server or a command begins, and
+nothing inside the engine ever builds a path from a tenant again. A program
+has no word for a path or for another tenant: no step can name or read
+another tenant's data. Acme's <code>refunds</code> note above counts Acme's refunds;
+Bolt has its own.</p>
+<p>The <code>default</code> tenant is the runs folder itself, so a folder of runs written
+before tenants existed is the default tenant's, unchanged. A program that
+declares a profile needs one for <code>default</code> too, or a run that names no
+tenant is refused:</p>
+<pre><code class="language-text">tenant `default`: no profile: /path/to/shops/tenants/default.json: No such file or directory (os error 2) (the program declares `tenant Shop`: its values are in a file `tenants/default.json`, or served by a tool; a run that says no tenant is the default tenant's: `--tenant ID` says which client it is for)
+</code></pre>
+<p>(The path is shortened here.)</p>
+<p>A tenant id is 1 to 63 characters of <code>a-z</code>, <code>0-9</code>, <code>-</code> and <code>_</code>, beginning
+with a letter or a digit, checked wherever one enters (a flag, a header, a
+path) before any path is made from it. A run's tenant is said once, on its
+first line, and never changes: a journal resumed as another tenant, or found
+in another tenant's folder, is not played.</p>
+<h3 id="the-commands-for-one-tenant"><a class="header" href="#the-commands-for-one-tenant">The commands, for one tenant</a></h3>
+<p>Every command that reads a folder of runs takes <code>--tenant ID</code>: <code>status</code>,
+<code>audit</code>, <code>answer</code>, <code>cancel</code>, <code>versions</code>, <code>prune</code>, <code>emit</code>, <code>memory</code>, <code>notes</code>,
+<code>rules</code>, <code>team</code>, <code>steps</code>, <code>scores</code> and the others. Without it, they read the
+default tenant, whose runs do not include any other's.</p>
+<pre><code class="language-bash">leash status runs/tenants/bolt/b1.jsonl . --tenant bolt
+</code></pre>
+<pre><code class="language-text">plan 72837b8b5625   run: waiting   4 event(s)
+version: the newest
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ● main  running
+1.1              ⏸ ok  waiting
+   1.1  owner: Above this shop's limit. Refund?  [approve | reject]
+</code></pre>
+<p><code>leash tenants . show bolt --runs runs</code> shows one tenant: its folder, its
+profile as read, its runs by state and the quota it has used:</p>
+<pre><code class="language-text">tenant bolt
+  folder   runs/tenants/bolt
+  profile  ok
+    name: "Bolt Cycles"
+    refund_limit_cents: 5000
+  runs     1: 1 waiting
+  quota    1 of 120 run(s) this hour
+</code></pre>
+<p><code>--format json</code> gives the same as data:</p>
+<pre><code class="language-json">{
+  "id": "bolt",
+  "folder": "runs/tenants/bolt",
+  "exists": true,
+  "serving": false,
+  "profile": {
+    "ok": true,
+    "values": {
+      "name": "Bolt Cycles",
+      "refund_limit_cents": 5000
+    }
+  },
+  "runs": {
+    "total": 1,
+    "waiting": 1
+  },
+  "quota": [
+    {
+      "runs_per": "hour",
+      "used": 1,
+      "most": 120
+    }
+  ]
+}
+</code></pre>
+<h2 id="quotas-and-the-fair-queue"><a class="header" href="#quotas-and-the-fair-queue">Quotas and the fair queue</a></h2>
+<p>One server plays the runs of every tenant. Without limits, one tenant with a
+burst of work would take all of it. <code>quota</code> says what one tenant may use:</p>
+<pre><code class="language-leash fragment">quota {
+  runs 120 per hour            // runs it may begin in a window: per hour, day, week, month, 30d
+  runs 1000 per day
+  concurrent 3                 // runs of it played at once
+  weight 2                     // its share in the fair queue (1 if unsaid)
+  money "40.00" USD per day    // a limit of the policy, counted per tenant
+}
+</code></pre>
+<p>A run begun over a quota is refused before it exists: a <code>429</code> from the
+server, an error from <code>leash run</code>, a failed <code>spawn</code> step. With <code>runs 2 per hour</code>, the third run of the hour for Acme:</p>
+<pre><code class="language-text">tenant `acme`: 2 run(s) begun this hour, and the quota is 2 (the window ends 2026-12-14 20:00 UTC)
+</code></pre>
+<p><code>leash serve --max-runs N</code> plays at most N runs at once, over all tenants.
+When there are fewer places than runs ready to play, the next place goes to
+the tenant that has had the fewest for its weight, and within a tenant to
+its oldest run. A tenant with a hundred runs waiting cannot keep another,
+with one run waiting, behind them. Without <code>--max-runs</code>, the server plays
+every run at once.</p>
+<p>The policy's windowed limits (<code>limit tool_call mail.send to 40 per hour</code>,
+<code>limit money "2.00" USD per day</code>) are always counted on the tenant's board,
+so they are per tenant already; <code>per tenant</code> may be written after them to
+say so.</p>
+<h2 id="on-the-server"><a class="header" href="#on-the-server">On the server</a></h2>
+<p><code>leash serve</code> takes no <code>--tenant</code>: it serves all of them. For each tenant
+folder and profile file it finds, it does what it does for the default
+tenant: resumes the runs under way, begins the schedules' runs, takes the
+signals.</p>
+<pre><code class="language-bash">leash serve . --port 7745 --runs runs --max-runs 4
+</code></pre>
+<p>Every route of <a href="ch15-02-serving.html">Serving</a> is also under
+<code>/tenants/{id}</code>, answered over that tenant's folder alone; the header
+<code>X-Leash-Tenant: id</code> says the same:</p>
+<pre><code class="language-bash">curl -X POST localhost:7745/tenants/acme/runs \
+  -d '{"workflow": "main", "inputs": {"order": "A-2", "cents": 100}, "as": "support"}'
+curl -X POST localhost:7745/runs -H "X-Leash-Tenant: bolt" \
+  -d '{"workflow": "main", "inputs": {"order": "B-2", "cents": 100}, "as": "support"}'
+</code></pre>
+<pre><code class="language-text">{"id":"r1a27613a72a000","workflow":"main","plan":"72837b8b56257d6c7ddc3d97e3ff7214685c1fce505ca2c67de38c21d2b09b3b"}
+{"id":"r1a27613a73b000","workflow":"main","plan":"72837b8b56257d6c7ddc3d97e3ff7214685c1fce505ca2c67de38c21d2b09b3b"}
+</code></pre>
+<p>The routes with neither are the default tenant's, and show nothing of the
+others': <code>GET /runs?as=owner</code> on this server answers <code>{"runs":[]}</code>, while
+with <code>X-Leash-Tenant: bolt</code> it lists Bolt's two runs.</p>
+<p>The server refuses what would mix tenants up or make one by accident:</p>
+<div class="table-wrapper"><table><thead><tr><th>Call</th><th>Answer</th></tr></thead><tbody>
+<tr><td>a tenant with no valid profile begins a run (<code>/tenants/zed/runs</code>)</td><td><code>422</code>, with the profile's error</td></tr>
+<tr><td>a look at a tenant that does not exist (<code>GET /tenants/nobody</code>)</td><td><code>404 {"error":"no tenant </code>nobody<code>"}</code>, and nothing is made</td></tr>
+<tr><td>a path and a header naming two tenants</td><td><code>400 {"error":"the path is for tenant </code>acme<code>and the header X-Leash-Tenant for</code>bolt<code>: one call, one tenant"}</code></td></tr>
+</tbody></table>
+</div>
+<p><code>GET /tenants</code> lists the tenants and <code>GET /tenants/{id}</code> shows one, as
+<code>leash tenants show --format json</code> does:</p>
+<pre><code class="language-text">{"id":"acme","folder":"runs/tenants/acme","exists":true,"serving":true,"profile":{"ok":true,"values":{"name":"Atelier Acme","refund_limit_cents":8000}},"runs":{"total":2,"done":2},"quota":[{"runs_per":"hour","used":2,"most":120}]}
+</code></pre>
+<p>An exposed workflow (<a href="ch15-02-serving.html#a-door-for-others-expose"><code>expose</code></a>)
+is reached under the tenant's path, and its key is the variable
+<code>&lt;KEY&gt;__&lt;TENANT&gt;</code> (<code>REFUNDS_KEY__ACME</code>, the tenant in capitals, <code>-</code> as <code>_</code>).
+A tenant with no such variable has no door the shared key opens, since a
+caller of one tenant must not be able to name another's. <code>LEASH_TOKEN</code>, the
+owner's, opens all of them.</p>
+<h2 id="between-members"><a class="header" href="#between-members">Between members</a></h2>
+<p>In a workspace (<a href="ch13-02-workspaces.html">Workspaces and the organisation</a>),
+a signal that one member's run says is handed to the tenant of the same name
+in the members that hear it: Acme's order reaches Acme's finance, never
+Bolt's. Over NATS, the subject carries the tenant
+(<code>leash.&lt;workspace&gt;.signal.&lt;signal&gt;.&lt;tenant&gt;</code>), each tenant's consumer
+filters on its exact subject, and a message that arrives on another tenant's
+subject is buried, not taken. <code>leash emit --tenant ID</code> publishes for one
+tenant.</p>
+<h2 id="what-tenants-do-not-do"><a class="header" href="#what-tenants-do-not-do">What tenants do not do</a></h2>
+<p>No step names or reads another tenant, no profile changes during a run, and
+a tenant that is not yet a folder cannot be looked at into being. A tenant's
+folder is not a security boundary against the operator: one process serves
+all of them and holds the token. Where tenants must be kept apart from each
+other's operators, give each its own server and its own folder of runs.</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>A run is a journal: one JSON line a step, chained by hashes and signed if
+you ask, so <code>leash audit</code> can say it was not changed and the engine can
+resume it after a crash without doing a step twice. <code>leash serve</code> puts the
+same runs behind an HTTP API with a token, and <code>expose</code> gives a workflow an
+endpoint of its own. A run that waits keeps the version it started on, until
+the policy moves it to a newer one that a proof says it can take. Tenants
+share one program and one server, each with its own profile, quota and
+folder of runs. <a href="ch16-00-deploying.html">Deploying</a> puts these servers in
+containers, on several machines, next to your own models.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch15-03-versions.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch16-00-deploying.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch15-03-versions.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch16-00-deploying.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

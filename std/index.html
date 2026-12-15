@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standard library - The Leash book</title>
+<meta name="description" content="The standard library is what every Leash program has without declaring it: the built-in types, the methods on their values, and a few functions.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="../book/foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="../book/ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids open current"><div class="sb-row"><a href="index.html" aria-current="page"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../book/appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Library</div><h1>Standard library</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/std/index.md">std/index.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#the-pages">The pages</a></li><li class="l2"><a href="#how-a-method-is-called">How a method is called</a></li><li class="l2"><a href="#how-to-read-a-signature">How to read a signature</a></li><li class="l2"><a href="#methods-on-every-value">Methods on every value</a></li><li class="l3"><a href="#existsself---bool">exists(self) -&gt; Bool</a></li><li class="l3"><a href="#orself-other-t---t">or(self, other: T) -&gt; T</a></li><li class="l3"><a href="#to_textself---text">to_text(self) -&gt; Text</a></li><li class="l3"><a href="#to_jsonself---text">to_json(self) -&gt; Text</a></li><li class="l3"><a href="#vouchself-why-text---t">vouch(self, why: Text) -&gt; T</a></li><li class="l3"><a href="#isself---text">is(self) -&gt; Text</a></li><li class="l2"><a href="#see-also">See also</a></li></ol></details><p>The standard library is what every Leash program has without declaring it: the built-in types, the methods on their values, and a few functions. It is small on purpose. A workflow's own logic lives in its tasks, tools and steps; what the standard library gives is the exact, deterministic part of the work that a model must not be trusted to do: count the words of a reply, read an amount however it was written, add thirty days to a date, check an IBAN, sort the leads by size. Each of these is a line of the engine, the same on every machine and in every replay of a run, and each can stand in an <code>ensure</code>, where the engine, not the model, decides whether a result is done.</p>
+<p>These pages describe every type, method and function the compiler knows, one heading for each, as the Rust standard library does: the signature, what it does, what it does at the edges (the empty text, <code>none</code>, a number out of range), and a whole program with a <code>test</code> that proves it. The source of truth is the compiler in this repository; every example on these pages is checked by <code>leash check</code> and played by <code>leash test</code>.</p>
+<h2 id="the-pages"><a class="anchor" href="#the-pages">The pages</a></h2>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Page</th>
+<th>What it covers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="text.html">Text</a></td>
+<td>texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; <code>Url</code>, <code>Audio</code> and <code>Image</code> share its methods</td>
+</tr>
+<tr class="even">
+<td><a href="numbers.html">Int</a></td>
+<td>whole numbers, why there is no <code>Float</code>, and how money is computed without one</td>
+</tr>
+<tr class="odd">
+<td><a href="bool.html">Bool</a></td>
+<td><code>true</code> and <code>false</code>, <code>!</code>, <code>&amp;&amp;</code>, <code>||</code></td>
+</tr>
+<tr class="even">
+<td><a href="list.html">List</a></td>
+<td>lists and every method on them: <code>map</code>, <code>filter</code>, <code>sort_by</code>, <code>group_by</code> and the rest</td>
+</tr>
+<tr class="odd">
+<td><a href="map.html">Map</a></td>
+<td>why there is no <code>Map</code>, and what to write instead</td>
+</tr>
+<tr class="even">
+<td><a href="optional.html">Optional values</a></td>
+<td><code>T?</code>, <code>none</code>, <code>??</code>, <code>?.</code> and how the compiler keeps them apart</td>
+</tr>
+<tr class="odd">
+<td><a href="time.html">Time and durations</a></td>
+<td>dates as <code>YYYY-MM-DD</code> texts, <code>today</code>, and durations such as <code>3d</code></td>
+</tr>
+<tr class="even">
+<td><a href="builtin-types.html">Approval and other built-in types</a></td>
+<td><code>Approval</code>, <code>Agent</code>, <code>Url</code>, <code>Audio</code>, <code>Image</code> and tuples</td>
+</tr>
+<tr class="odd">
+<td><a href="functions.html">Built-in functions</a></td>
+<td><code>range</code>, <code>json_at</code>, <code>Type.from_csv</code>, <code>read</code>… and the engine's tools (<code>calc</code>, <code>word_count</code>…)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="how-a-method-is-called"><a class="anchor" href="#how-a-method-is-called">How a method is called</a></h2>
+<p>A method is asked of a value by writing it after the value, with a dot:</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"  ana lima "</span>) {
+  <span class="t-k">let</span> clean = name.trim.upper
+  <span class="t-k">let</span> first = clean.to_words.first ?? <span class="t-s">""</span>
+  <span class="t-k">let</span> shown = <span class="t-s">"Dear {first}, your {[1250, 899].sum.to_money} EUR order has shipped."</span>
+  <span class="t-k">say</span> shown
+}
+
+<span class="t-k">test</span> <span class="t-s">"methods chain from left to right"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-s">"  ana lima "</span>.trim.upper == <span class="t-s">"ANA LIMA"</span>
+  <span class="t-k">expect</span> [<span class="t-n">1250</span>, <span class="t-n">899</span>].sum.to_money == <span class="t-s">"21.49"</span>
+}</code></pre></div>
+<ul>
+<li><strong>Chaining.</strong> Methods are read from left to right: <code>name.trim.upper</code> trims, then writes in capitals. Each gives a new value; none changes the one it is asked of.</li>
+<li><strong>Brackets.</strong> A method that takes values has them in brackets, in order, without their names: <code>text.replace("a", "b")</code>, <code>n.clamp(0, 100)</code>. A method that takes nothing is written with empty brackets or without: <code>text.len</code> and <code>text.len()</code>, <code>n.abs</code> and <code>n.abs()</code> are the same, and one that cannot be worked out stops the run with the reason either way.</li>
+<li><strong>Lambdas.</strong> The list methods that go through each item take a lambda, <code>x =&gt; &lt;expression&gt;</code>: <code>leads.filter(l =&gt; l.size &gt; 10)</code>. See <a href="list.html#lambdas">List</a>.</li>
+<li><strong>Literals.</strong> A literal takes methods like any value: <code>7.padded(3)</code>, <code>"a,b".split(",")</code>. A minus in front of a name applies after the method (<code>-cents.abs</code> is <code>-(cents.abs)</code>); a number written with its sign is one value (<code>-5.abs</code> is 5).</li>
+<li><strong>Optional values.</strong> A method cannot be asked of a value that may be <code>none</code>; write <code>?.</code> to ask it only when the value is there: <code>note?.len ?? 0</code>. See <a href="optional.html">Optional values</a>.</li>
+<li><strong>A program's own methods.</strong> An <code>impl</code> block adds methods to a program's own types. It may not take the name of a built-in method (<code>len</code>, <code>upper</code>, <code>to_cents</code>, <code>is_empty</code>, …), whatever its type, so <code>x.len</code> and <code>x.len()</code> are always the language's. See <a href="../book/ch07-04-traits.html">Generics, traits and methods</a>.</li>
+</ul>
+<p>A method that does not exist is refused before anything runs, with the nearest one the type has, or the name Leash uses for what another language calls it:</p>
+<div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{name.length}"</span>
+}</code></pre></div>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:13: a Text has no `.length` (did you mean `len`?)</code></pre></div>
+<h2 id="how-to-read-a-signature"><a class="anchor" href="#how-to-read-a-signature">How to read a signature</a></h2>
+<p>Each method's heading is its signature, written as Rust writes one:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>split(<span class="t-k">self</span>, sep: <span class="t-t">Text</span>) -&gt; <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt;</code></pre></div>
+<ul>
+<li><code>split</code> is the method's name.</li>
+<li><code>self</code> is the value it is asked of, here a text: <code>line.split(",")</code>.</li>
+<li><code>sep: Text</code> is what it takes: a value named <code>sep</code> of type <code>Text</code>.</li>
+<li>After <code>-&gt;</code>, what it gives: a list of texts.</li>
+</ul>
+<p><code>T</code> stands for the type of a list's items, <code>T?</code> for a value that may be <code>none</code>, and <code>f: T =&gt; Bool</code> for a lambda that takes an item and gives a <code>Bool</code>.</p>
+<hr />
+<h2 id="methods-on-every-value"><a class="anchor" href="#methods-on-every-value">Methods on every value</a></h2>
+<p>Six methods are asked of a value of any type.</p>
+<h3 id="existsself---bool"><a class="anchor" href="#existsself---bool"><code>exists(self) -&gt; Bool</code></a></h3>
+<p>Whether there is something here: <code>false</code> for <code>none</code>, for the empty text and for the empty list, <code>true</code> for anything else, <code>0</code> and <code>false</code> included. It is written with empty brackets or without. Use it in an <code>ensure</code> that only asks that a task handed in something.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(<span class="t-k">note</span>: <span class="t-t">Text</span> = <span class="t-s">""</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{note.exists}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"exists"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> !<span class="t-s">""</span>.exists
+  <span class="t-k">expect</span> !range(<span class="t-n">1</span>, <span class="t-n">0</span>).exists
+  <span class="t-k">expect</span> !<span class="t-s">"x"</span>.to_int.exists
+  <span class="t-k">expect</span> <span class="t-n">0.exists</span>
+  <span class="t-k">expect</span> <span class="t-k">false</span>.exists
+}</code></pre></div>
+<h3 id="orself-other-t---t"><a class="anchor" href="#orself-other-t---t"><code>or(self, other: T) -&gt; T</code></a></h3>
+<p>The value, or <code>other</code> when it is not there, as <code>exists</code> says: when it is <code>none</code>, the empty text or the empty list. On a value of a type with <code>?</code>, the result has the plain type. See <a href="optional.html#orself-other-t---t">Optional values</a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">""</span>) {
+  <span class="t-k">say</span> <span class="t-s">"Hello, {name.or("</span>friend<span class="t-s">")}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"or"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-s">""</span>.or(<span class="t-s">"friend"</span>) == <span class="t-s">"friend"</span>
+  <span class="t-k">expect</span> <span class="t-s">"x"</span>.to_int.or(<span class="t-n">0</span>) == <span class="t-n">0</span>
+  <span class="t-k">expect</span> <span class="t-s">"7"</span>.to_int.or(<span class="t-n">0</span>) == <span class="t-n">7</span>
+}</code></pre></div>
+<h3 id="to_textself---text"><a class="anchor" href="#to_textself---text"><code>to_text(self) -&gt; Text</code></a></h3>
+<p>The value written as text, as <code>"{x}"</code> writes it: a text as it is, a number in digits, <code>true</code> or <code>false</code>, <code>none</code> as <code>none</code>, an agent as its name, a record or a list as JSON on one line.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">type</span> <span class="t-t">Lead</span> { name: <span class="t-t">Text</span>, size: <span class="t-t">Int</span> }
+
+<span class="t-k">main</span> {
+  <span class="t-k">say</span> <span class="t-t">Lead</span> { name: <span class="t-s">"Nord"</span>, size: <span class="t-n">40</span> }.to_text
+}
+
+<span class="t-k">test</span> <span class="t-s">"to_text"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-n">42.to_text</span> == <span class="t-s">"42"</span>
+  <span class="t-k">expect</span> [<span class="t-n">1</span>, <span class="t-n">2</span>].to_text == <span class="t-s">"[1,2]"</span>
+  <span class="t-k">expect</span> <span class="t-t">Lead</span> { name: <span class="t-s">"Nord"</span>, size: <span class="t-n">40</span> }.to_text == <span class="t-s">"{\"name\":\"Nord\",\"size\":40}"</span>
+}</code></pre></div>
+<h3 id="to_jsonself---text"><a class="anchor" href="#to_jsonself---text"><code>to_json(self) -&gt; Text</code></a></h3>
+<p>The value written as JSON: a record as an object, a list as an array, a text quoted and escaped, <code>none</code> as <code>null</code>. Objects and arrays are laid out over several lines, indented by two spaces. The function <a href="functions.html#jsonvalue-t---text"><code>json(value)</code></a> is the same.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"say \"hi\""</span>) {
+  <span class="t-k">say</span> name.to_json
+}
+
+<span class="t-k">test</span> <span class="t-s">"to_json quotes a text"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-s">"say \"hi\""</span>.to_json == <span class="t-s">"\"say \\\"hi\\\"\""</span>
+  <span class="t-k">expect</span> <span class="t-n">3.to_json</span> == <span class="t-s">"3"</span>
+  <span class="t-k">expect</span> [<span class="t-n">1</span>].to_json == <span class="t-s">"[\n  1\n]"</span>
+}</code></pre></div>
+<h3 id="vouchself-why-text---t"><a class="anchor" href="#vouchself-why-text---t"><code>vouch(self, why: Text) -&gt; T</code></a></h3>
+<p>The value itself, with the program's word, in <code>why</code>, that it is safe where untrusted text may not go. Text written by someone outside the program (a field marked <code>untrusted</code>, what a tool fetched) is followed by the compiler, and refused where a tool that acts would take it. <code>vouch</code> is how a program says, in writing and on the journal, that it has made sure. It changes nothing in the value. See <a href="../book/ch08-02-untrusted.html">Untrusted text and acting tools</a>.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">main</span>(reply: <span class="t-t">Text</span> = <span class="t-s">"Your refund of 12.00 EUR is on its way."</span>) {
+  <span class="t-k">let</span> checked = reply.vouch(<span class="t-s">"it holds only figures its sources give"</span>)
+  <span class="t-k">say</span> checked
+}
+
+<span class="t-k">test</span> <span class="t-s">"vouch gives the value back"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-s">"x"</span>.vouch(<span class="t-s">"a test"</span>) == <span class="t-s">"x"</span>
+}</code></pre></div>
+<h3 id="isself---text"><a class="anchor" href="#isself---text"><code>is(self) -&gt; Text</code></a></h3>
+<p>On a value of an <code>enum</code>, the name of its shape, as a text. It is how a program asks which shape a value has without a <code>match</code>. Asked of any other value, it is refused.</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">enum</span> <span class="t-t">Outcome</span> {
+  <span class="t-t">Sent</span>(<span class="t-k">to</span>: <span class="t-t">Text</span>)
+  <span class="t-t">Bounced</span>(reason: <span class="t-t">Text</span>)
+  <span class="t-t">Skipped</span>
+}
+
+<span class="t-k">main</span> {
+  <span class="t-k">let</span> out = <span class="t-t">Sent</span>(<span class="t-k">to</span>: <span class="t-s">"ana@nord.example"</span>)
+  <span class="t-k">say</span> out.is
+}
+
+<span class="t-k">test</span> <span class="t-s">"is names the shape"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">expect</span> <span class="t-t">Sent</span>(<span class="t-k">to</span>: <span class="t-s">"ana"</span>).is == <span class="t-s">"Sent"</span>
+  <span class="t-k">expect</span> <span class="t-t">Skipped</span>.is == <span class="t-s">"Skipped"</span>
+}</code></pre></div>
+<h2 id="see-also"><a class="anchor" href="#see-also">See also</a></h2>
+<ul>
+<li><a href="../book/ch03-00-common-concepts.html">Common concepts</a>, where values and types are introduced.</li>
+<li><a href="../book/appendix-01-reference.html">Reference</a>, for every construct of the language.</li>
+<li><a href="../book/appendix-03-operators.html">Operators</a> and <a href="../book/appendix-02-keywords.html">Keywords</a>.</li>
+</ul>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="../book/ch16-03-hardware.html" rel="prev"><small>Previous</small><b><span class="no">16.3.</span> Models on your own hardware</b></a><a class="next" href="text.html" rel="next"><small>Next</small><b>Text</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#the-pages">The pages</a></li><li class="l2"><a href="#how-a-method-is-called">How a method is called</a></li><li class="l2"><a href="#how-to-read-a-signature">How to read a signature</a></li><li class="l2"><a href="#methods-on-every-value">Methods on every value</a></li><li class="l3"><a href="#existsself---bool">exists(self) -&gt; Bool</a></li><li class="l3"><a href="#orself-other-t---t">or(self, other: T) -&gt; T</a></li><li class="l3"><a href="#to_textself---text">to_text(self) -&gt; Text</a></li><li class="l3"><a href="#to_jsonself---text">to_json(self) -&gt; Text</a></li><li class="l3"><a href="#vouchself-why-text---t">vouch(self, why: Text) -&gt; T</a></li><li class="l3"><a href="#isself---text">is(self) -&gt; Text</a></li><li class="l2"><a href="#see-also">See also</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Standard library
+
+The standard library is what every Leash program has without declaring it:
+the built-in types, the methods on their values, and a few functions. It is
+small on purpose. A workflow's own logic lives in its tasks, tools and
+steps; what the standard library gives is the exact, deterministic part of
+the work that a model must not be trusted to do: count the words of a reply,
+read an amount however it was written, add thirty days to a date, check an
+IBAN, sort the leads by size. Each of these is a line of the engine, the same
+on every machine and in every replay of a run, and each can stand in an
+`ensure`, where the engine, not the model, decides whether a result is done.
+
+These pages describe every type, method and function the compiler knows, one
+heading for each, as the Rust standard library does: the signature, what it
+does, what it does at the edges (the empty text, `none`, a number out of
+range), and a whole program with a `test` that proves it. The source of
+truth is the compiler in this repository; every example on these pages is
+checked by `leash check` and played by `leash test`.
+
+## The pages
+
+| Page | What it covers |
+|---|---|
+| [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio` and `Image` share its methods |
+| [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
+| [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
+| [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
+| [Map](map.md) | why there is no `Map`, and what to write instead |
+| [Optional values](optional.md) | `T?`, `none`, `??`, `?.` and how the compiler keeps them apart |
+| [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and durations such as `3d` |
+| [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image` and tuples |
+| [Built-in functions](functions.md) | `range`, `json_at`, `Type.from_csv`, `read`… and the engine's tools (`calc`, `word_count`…) |
+
+## How a method is called
+
+A method is asked of a value by writing it after the value, with a dot:
+
+```leash
+main(name: Text = "  ana lima ") {
+  let clean = name.trim.upper
+  let first = clean.to_words.first ?? ""
+  let shown = "Dear {first}, your {[1250, 899].sum.to_money} EUR order has shipped."
+  say shown
+}
+
+test "methods chain from left to right" {
+  run main()
+  expect "  ana lima ".trim.upper == "ANA LIMA"
+  expect [1250, 899].sum.to_money == "21.49"
+}
+```
+
+- **Chaining.** Methods are read from left to right: `name.trim.upper` trims,
+  then writes in capitals. Each gives a new value; none changes the one it is
+  asked of.
+- **Brackets.** A method that takes values has them in brackets, in order,
+  without their names: `text.replace("a", "b")`, `n.clamp(0, 100)`. A method
+  that takes nothing is written with empty brackets or without: `text.len`
+  and `text.len()`, `n.abs` and `n.abs()` are the same, and one that cannot
+  be worked out stops the run with the reason either way.
+- **Lambdas.** The list methods that go through each item take a lambda,
+  `x => <expression>`: `leads.filter(l => l.size > 10)`. See
+  [List](list.md#lambdas).
+- **Literals.** A literal takes methods like any value: `7.padded(3)`,
+  `"a,b".split(",")`. A minus in front of a name applies after the method
+  (`-cents.abs` is `-(cents.abs)`); a number written with its sign is one
+  value (`-5.abs` is 5).
+- **Optional values.** A method cannot be asked of a value that may be
+  `none`; write `?.` to ask it only when the value is there:
+  `note?.len ?? 0`. See [Optional values](optional.md).
+- **A program's own methods.** An `impl` block adds methods to a program's
+  own types. It may not take the name of a built-in method (`len`, `upper`,
+  `to_cents`, `is_empty`, …), whatever its type, so `x.len` and `x.len()`
+  are always the language's. See [Generics, traits and methods](../ch07-04-traits.md).
+
+A method that does not exist is refused before anything runs, with the
+nearest one the type has, or the name Leash uses for what another language
+calls it:
+
+```leash,fails
+main(name: Text = "Ana") {
+  say "{name.length}"
+}
+```
+
+```text
+main.leash:2:13: a Text has no `.length` (did you mean `len`?)
+```
+
+## How to read a signature
+
+Each method's heading is its signature, written as Rust writes one:
+
+```leash,fragment
+split(self, sep: Text) -> List<Text>
+```
+
+- `split` is the method's name.
+- `self` is the value it is asked of, here a text: `line.split(",")`.
+- `sep: Text` is what it takes: a value named `sep` of type `Text`.
+- After `->`, what it gives: a list of texts.
+
+`T` stands for the type of a list's items, `T?` for a value that may be
+`none`, and `f: T => Bool` for a lambda that takes an item and gives a
+`Bool`.
+
+---
+
+## Methods on every value
+
+Six methods are asked of a value of any type.
+
+### `exists(self) -> Bool`
+
+Whether there is something here: `false` for `none`, for the empty text and
+for the empty list, `true` for anything else, `0` and `false` included. It is
+written with empty brackets or without. Use it in an `ensure` that only asks that a task
+handed in something.
+
+```leash
+main(note: Text = "") {
+  say "{note.exists}"
+}
+
+test "exists" {
+  run main()
+  expect !"".exists
+  expect !range(1, 0).exists
+  expect !"x".to_int.exists
+  expect 0.exists
+  expect false.exists
+}
+```
+
+### `or(self, other: T) -> T`
+
+The value, or `other` when it is not there, as `exists` says: when it is
+`none`, the empty text or the empty list. On a value
+of a type with `?`, the result has the plain type. See
+[Optional values](optional.md#orself-other-t---t).
+
+```leash
+main(name: Text = "") {
+  say "Hello, {name.or("friend")}"
+}
+
+test "or" {
+  run main()
+  expect "".or("friend") == "friend"
+  expect "x".to_int.or(0) == 0
+  expect "7".to_int.or(0) == 7
+}
+```
+
+### `to_text(self) -> Text`
+
+The value written as text, as `"{x}"` writes it: a text as it is, a number in
+digits, `true` or `false`, `none` as `none`, an agent as its name, a record or
+a list as JSON on one line.
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  say Lead { name: "Nord", size: 40 }.to_text
+}
+
+test "to_text" {
+  run main()
+  expect 42.to_text == "42"
+  expect [1, 2].to_text == "[1,2]"
+  expect Lead { name: "Nord", size: 40 }.to_text == "{\"name\":\"Nord\",\"size\":40}"
+}
+```
+
+### `to_json(self) -> Text`
+
+The value written as JSON: a record as an object, a list as an array, a text
+quoted and escaped, `none` as `null`. Objects and arrays are laid out over
+several lines, indented by two spaces. The function
+[`json(value)`](functions.md#jsonvalue-t---text) is the same.
+
+```leash
+main(name: Text = "say \"hi\"") {
+  say name.to_json
+}
+
+test "to_json quotes a text" {
+  run main()
+  expect "say \"hi\"".to_json == "\"say \\\"hi\\\"\""
+  expect 3.to_json == "3"
+  expect [1].to_json == "[\n  1\n]"
+}
+```
+
+### `vouch(self, why: Text) -> T`
+
+The value itself, with the program's word, in `why`, that it is safe where
+untrusted text may not go. Text written by someone outside the program (a
+field marked `untrusted`, what a tool fetched) is followed by the compiler,
+and refused where a tool that acts would take it. `vouch` is how a program
+says, in writing and on the journal, that it has made sure. It changes
+nothing in the value. See [Untrusted text and acting tools](../ch08-02-untrusted.md).
+
+```leash
+main(reply: Text = "Your refund of 12.00 EUR is on its way.") {
+  let checked = reply.vouch("it holds only figures its sources give")
+  say checked
+}
+
+test "vouch gives the value back" {
+  run main()
+  expect "x".vouch("a test") == "x"
+}
+```
+
+### `is(self) -> Text`
+
+On a value of an `enum`, the name of its shape, as a text. It is how a
+program asks which shape a value has without a `match`. Asked of any other
+value, it is refused.
+
+```leash
+enum Outcome {
+  Sent(to: Text)
+  Bounced(reason: Text)
+  Skipped
+}
+
+main {
+  let out = Sent(to: "ana@nord.example")
+  say out.is
+}
+
+test "is names the shape" {
+  run main()
+  expect Sent(to: "ana").is == "Sent"
+  expect Skipped.is == "Skipped"
+}
+```
+
+## See also
+
+- [Common concepts](../ch03-00-common-concepts.md), where values and types are
+  introduced.
+- [Reference](../appendix-01-reference.md), for every construct of the
+  language.
+- [Operators](../appendix-03-operators.md) and
+  [Keywords](../appendix-02-keywords.md).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/std/index.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

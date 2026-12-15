@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functions - The Leash book</title>
+<meta name="description" content="A let names a value.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch03-03-functions.html" aria-current="page"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-02-providers.html"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 3 &middot; Common concepts</div><h1>Functions</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch03-03-functions.md">ch03-03-functions.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#declaring-and-calling-a-function">Declaring and calling a function</a></li><li class="l3"><a href="#giving-inputs">Giving inputs</a></li><li class="l3"><a href="#the-type-of-the-result">The type of the result</a></li><li class="l2"><a href="#functions-are-pure">Functions are pure</a></li><li class="l2"><a href="#functions-in-a-tasks-checks">Functions in a task&#x27;s checks</a></li><li class="l2"><a href="#recursion">Recursion</a></li><li class="l2"><a href="#built-in-functions-methods-and-generic-functions">Built-in functions, methods and generic functions</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></details><p>A <code>let</code> names a value. A <strong>function</strong> names a computation, so that it can be written once and used wherever it is needed: in several workflows, in the goal of a task, in the checks that decide whether a model's answer is accepted. In Leash a function is declared with <code>fn</code>, and it is <strong>pure</strong>: it reads its inputs and nothing else, and gives a value. It never calls a model, a tool or a person. That restriction is what lets a function be used anywhere, including inside an <code>ensure</code>, and it is what keeps a run that is played again from its journal exactly the same.</p>
+<p>The running example works out what an order of mugs costs, with shipping.</p>
+<h2 id="declaring-and-calling-a-function"><a class="anchor" href="#declaring-and-calling-a-function">Declaring and calling a function</a></h2>
+<figure class="listing"><figcaption>Listing 3-27: two functions, and calls to them (shop/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> shipping_cents(total_cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> total_cents &gt;= <span class="t-n">5000</span> { <span class="t-n">0</span> } <span class="t-k">else</span> { <span class="t-n">500</span> }
+
+<span class="t-k">fn</span> to_pay(quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> = <span class="t-n">1250</span>) -&gt; <span class="t-t">Int</span> {
+  <span class="t-k">let</span> total = quantity * unit_cents
+  total + shipping_cents(total)
+}
+
+<span class="t-k">main</span>(quantity: <span class="t-t">Int</span> = <span class="t-n">3</span>) {
+  <span class="t-k">say</span> <span class="t-s">"{quantity} mugs: {to_pay(quantity).to_money}"</span>
+  <span class="t-k">say</span> <span class="t-s">"5 mugs: {to_pay(5).to_money}"</span>
+  <span class="t-k">say</span> <span class="t-s">"3 teapots: {to_pay(3, unit_cents: 2400).to_money}"</span>
+  <span class="t-k">say</span> <span class="t-s">"by name: {to_pay(unit_cents: 800, quantity: 2).to_money}"</span>
+  <span class="t-k">return</span> to_pay(quantity).to_money
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run shop --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>3 mugs: 42.50
+5 mugs: 62.50
+3 teapots: 72.00
+by name: 21.00
+42.50</code></pre></div>
+<p>Shipping costs 5.00 below 50.00 and nothing above, so three mugs (37.50) pay it and five (62.50) do not.</p>
+<p>A function has two forms. The long one has a body between braces:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> &lt;name&gt;(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt; [= &lt;default&gt;], ...) -&gt; &lt;<span class="t-k">type</span>&gt; {
+  <span class="t-k">let</span> &lt;name&gt; = &lt;value&gt;
+  ...
+  &lt;value&gt;
+}</code></pre></div>
+<p>and the short one is a single expression after <code>=</code>:</p>
+<div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> &lt;name&gt;(&lt;input&gt;: &lt;<span class="t-k">type</span>&gt; [= &lt;default&gt;], ...) -&gt; &lt;<span class="t-k">type</span>&gt; = &lt;value&gt;</code></pre></div>
+<p>Their parts:</p>
+<ul>
+<li><code>fn</code> declares a function. Functions are declared at the top of a file, never inside a workflow, and in any order: <code>to_pay</code> calls <code>shipping_cents</code>, and could as well be written above it.</li>
+<li><code>&lt;name&gt;</code> starts with a small letter, as names of values do. A capital letter begins a type or the shape of an enum, and the compiler refuses an <code>fn</code> named with one.</li>
+<li>The inputs, between brackets, each with a type, and optionally a default after <code>=</code>. A function may have no inputs at all: <code>fn shipping_flat() -&gt; Int = 500</code> is how a program shares a fixed value, since there are no global variables (<a href="ch03-01-values.html#no-values-at-the-top-of-a-file">Values and <code>let</code></a>).</li>
+<li><code>-&gt; &lt;type&gt;</code> is the type of the value it gives. Unlike a <code>let</code>, a function always says its types, at both ends: they are what other code relies on.</li>
+<li>The body. In the long form it holds <code>let</code>s, each read by the lines after it, and ends with the value, on its own line, with no keyword before it. <code>total + shipping_cents(total)</code> is the value <code>to_pay</code> gives.</li>
+</ul>
+<p>There is no <code>return</code> in a function. A function works out one value, and the last line is it; <code>return</code> is a step, and ends a workflow. The compiler says so if you write one:</p>
+<figure class="listing"><figcaption>Listing 3-28: <code>return</code> inside a function (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> with_vat(cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Int</span> {
+  <span class="t-k">return</span> cents + cents / <span class="t-n">5</span>
+}
+
+<span class="t-k">main</span> { <span class="t-k">return</span> <span class="t-s">"{with_vat(100)}"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:2:3: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... =&gt; { ... } }`)
+       2 |   return cents + cents / 5
+         |   ^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>To give one value or another, a function uses an <code>if</code> or a <code>match</code> as its value, as <code>shipping_cents</code> does. Both are explained in <a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h3 id="giving-inputs"><a class="anchor" href="#giving-inputs">Giving inputs</a></h3>
+<p>A call gives inputs in order, <code>to_pay(5)</code>, by name, <code>to_pay(unit_cents: 800, quantity: 2)</code>, or the first ones in order and the rest by name, <code>to_pay(3, unit_cents: 2400)</code>. An input with a default may be left out. Names make a call with several numbers readable: <code>to_pay(3, 2400)</code> says less than <code>to_pay(3, unit_cents: 2400)</code>.</p>
+<p>The compiler checks each call against the function: the inputs it is given, their types, and the inputs it is missing.</p>
+<figure class="listing"><figcaption>Listing 3-29: a call with an input of the wrong type (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> to_pay(quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> = <span class="t-n">1250</span>) -&gt; <span class="t-t">Int</span> = quantity * unit_cents
+
+<span class="t-k">main</span> { <span class="t-k">return</span> <span class="t-s">"{to_pay("</span>three<span class="t-s">")}"</span> }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:17: `quantity`, given to `to_pay`, is a Text, where an Int is expected
+       3 | main { return "{to_pay("three")}" }
+         |                 ^^^^^^
+1 error(s): nothing was run</code></pre></div>
+<h3 id="the-type-of-the-result"><a class="anchor" href="#the-type-of-the-result">The type of the result</a></h3>
+<p>The value a function gives must be of the type it declares. The compiler checks it where the function is declared, not only where it is called:</p>
+<figure class="listing"><figcaption>Listing 3-30: a function that gives another type than it says (shop/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> label(cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> = cents * <span class="t-n">2</span>
+
+<span class="t-k">main</span> { <span class="t-k">return</span> label(<span class="t-n">100</span>) }</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:1:4: what fn `label` gives is an Int, where a Text is expected
+       1 | fn label(cents: Int) -&gt; Text = cents * 2
+         |    ^^^^^
+1 error(s): nothing was run</code></pre></div>
+<p>Here the fix is to write the number into a text: <code>= "{cents * 2}"</code>, or <code>= (cents * 2).to_money</code>.</p>
+<h2 id="functions-are-pure"><a class="anchor" href="#functions-are-pure">Functions are pure</a></h2>
+<p>A function reads its inputs, and nothing else. It cannot read a name of the workflow that calls it:</p>
+<figure class="listing"><figcaption>Listing 3-31: a function that reads a name of a workflow (greet/main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> greeting(name: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> = <span class="t-s">"Hello, {name}, from {company}"</span>
+
+<span class="t-k">main</span>(company: <span class="t-t">Text</span> = <span class="t-s">"Atelier Nord"</span>) {
+  <span class="t-k">return</span> greeting(<span class="t-s">"Ana"</span>)
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:1:57: `company` is read before anything produces it
+       1 | fn greeting(name: Text) -&gt; Text = "Hello, {name}, from {company}"
+         |                                                         ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run</code></pre></div>
+<p>Inside the function, <code>company</code> is not a name at all: the function's world is its inputs. The fix is to make it one, <code>fn greeting(name: Text, company: Text)</code>, and pass it.</p>
+<p>Nor can a function ask a model, call a tool or put a question to a person. Those are steps (<code>task</code>, <code>call</code>, <code>ask</code>), and steps live in workflows. The same goes for the names the engine gives a run, such as <code>today</code>: the day a run began is a fact about the run, not about the inputs, so a function that needs it takes it as an input.</p>
+<p>This is what purity buys:</p>
+<ul>
+<li><strong>The same inputs always give the same value.</strong> So nothing a function does is written to the journal, and a run played again from its journal gets the same values without asking anyone anything.</li>
+<li><strong>A function can be called anywhere a value goes</strong>: in a <code>let</code>, in a <code>say</code>, in another function, in the goal of a task, and in the checks of a task, where calling a model would make no sense.</li>
+<li><strong>A function can be tested by reading it.</strong> It has no hidden inputs.</li>
+</ul>
+<p>Anything heavier than a pure computation (reading a database, calling a service) is a tool, which a workflow calls with <code>call</code>, or which a model is offered in a task; tools are <a href="ch08-00-tools.html">Chapter 8</a>.</p>
+<h2 id="functions-in-a-tasks-checks"><a class="anchor" href="#functions-in-a-tasks-checks">Functions in a task's checks</a></h2>
+<p>Here is where a function earns its keep in Leash. A task's <code>ensure</code> lines are expressions, so they can call functions. The amount a reply must quote is worked out once, by <code>to_pay</code>, and the same function writes it into the goal and checks it in the answer:</p>
+<figure class="listing"><figcaption>Listing 3-32: a function used in a task's goal and in its check (reply/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> clerk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">fn</span> shipping_cents(total_cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> total_cents &gt;= <span class="t-n">5000</span> { <span class="t-n">0</span> } <span class="t-k">else</span> { <span class="t-n">500</span> }
+
+<span class="t-k">fn</span> to_pay(quantity: <span class="t-t">Int</span>, unit_cents: <span class="t-t">Int</span> = <span class="t-n">1250</span>) -&gt; <span class="t-t">Int</span> {
+  <span class="t-k">let</span> total = quantity * unit_cents
+  total + shipping_cents(total)
+}
+
+<span class="t-k">main</span>(customer: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>, quantity: <span class="t-t">Int</span> = <span class="t-n">3</span>) {
+  <span class="t-k">agent</span>: clerk
+  <span class="t-k">let</span> reply = <span class="t-k">task</span> <span class="t-s">"Tell {customer} what their {quantity} mugs cost, shipping included: {to_pay(quantity).to_money}"</span> {
+    <span class="t-k">ensure</span> reply.contains(to_pay(quantity).to_money)   <span class="t-k">else</span> <span class="t-s">"the amount, as written"</span>
+    <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">40</span>                           <span class="t-k">else</span> <span class="t-s">"at most forty words"</span>
+  }
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"the reply gives the amount with shipping"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(customer: <span class="t-s">"Ana"</span>, quantity: <span class="t-n">3</span>)
+  <span class="t-k">task</span> reply
+    <span class="t-k">returns</span> <span class="t-s">"Hello Ana, your three mugs cost 37.50."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Hello Ana, your three mugs cost 42.50 with shipping."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event <span class="t-k">ensure</span>.failed <span class="t-k">in</span> reply
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> test reply</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>ok    the reply gives the amount with shipping  (14 events)
+1 test(s), 0 failed</code></pre></div>
+<p>The first scripted reply forgets the shipping, quotes 37.50, and is refused, because <code>to_pay(3)</code> is 42.50; the second is accepted. A model that gets the sum wrong is caught by the same code that made the sum. Tasks and their checks are <a href="ch06-00-tasks.html">Chapter 6</a>; a check that is a yes or no question with a name of its own, a <code>rule</code>, is <a href="ch06-02-ensure.html"><code>ensure</code>: what done means</a>.</p>
+<h2 id="recursion"><a class="anchor" href="#recursion">Recursion</a></h2>
+<p>A function may call itself, and two functions may call each other:</p>
+<figure class="listing"><figcaption>Listing 3-33: functions that call themselves (sums/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">fn</span> sum_to(n: <span class="t-t">Int</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> n == <span class="t-n">0</span> { <span class="t-n">0</span> } <span class="t-k">else</span> { n + sum_to(n - <span class="t-n">1</span>) }
+
+<span class="t-k">fn</span> sum_from(n: <span class="t-t">Int</span>, total: <span class="t-t">Int</span> = <span class="t-n">0</span>) -&gt; <span class="t-t">Int</span> = <span class="t-k">if</span> n == <span class="t-n">0</span> { total } <span class="t-k">else</span> { sum_from(n - <span class="t-n">1</span>, total + n) }
+
+<span class="t-k">main</span>(n: <span class="t-t">Int</span> = <span class="t-n">10</span>) {
+  <span class="t-k">say</span> <span class="t-s">"1 + ... + {n} = {sum_from(n)}"</span>
+  <span class="t-k">say</span> <span class="t-s">"the same, again: {sum_to(n)}"</span>
+  <span class="t-k">return</span> <span class="t-s">"ok"</span>
+}</code></pre></div></figure>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>1 + ... + 10 = 55
+the same, again: 55
+ok</code></pre></div>
+<p>Both add the numbers from 1 to <code>n</code>, but not in the same way, and the difference shows with a large <code>n</code>:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run sums n=300000 --quiet yes</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>1 + ... + 300000 = 45000150000
+-- failed: this `say` holds a value that cannot be worked out: `sum_to` went 250000 calls deep without giving a value, the policy's `limit depth` (the default is 250000; `limit depth unlimited` lifts it): a call that comes last in an `fn` costs no depth, one that something is done with afterwards stays open until it gives its value</code></pre></div>
+<p>In <code>sum_to</code>, the call <code>sum_to(n - 1)</code> is not the last thing done: its value is then added to <code>n</code>. So every call stays open until the ones below it give their values, and 300 000 calls are open at once. The engine counts them, and stops the run past 250 000 (the policy's <code>limit depth</code>, which a program can raise in its <code>policy</code> block; see the <a href="appendix-01-reference.html#policy">Reference</a>). It stops the run cleanly, with the function's name, rather than crashing the process: the calls are kept on a stack the engine holds in memory, so the limit is the same on every machine.</p>
+<p>In <code>sum_from</code>, the call <code>sum_from(n - 1, total + n)</code> is the last thing the function does, with the running total carried as an input. A call in that place (a <em>tail call</em>) replaces the call it is in, and costs no depth at all: <code>sum_from</code> runs as long as it must, in no room. When a function must recurse deeply, write it so.</p>
+<p>Recursion is one of the two ways Leash computes without a fixed bound; the other is the <code>repeat until</code> loop of <a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h2 id="built-in-functions-methods-and-generic-functions"><a class="anchor" href="#built-in-functions-methods-and-generic-functions">Built-in functions, methods and generic functions</a></h2>
+<p>Leash comes with built-in functions you call as you call your own: <code>range(1, 5)</code>, <code>min(a, b)</code>, <code>max(a, b)</code>, <code>div_round(a, b)</code>, <code>decimal(n, 2)</code>, <code>add_days("2027-03-30", 15)</code>, <code>json(value)</code> and more. They are listed in <a href="../std/functions.html">Built-in functions</a>. A function of your own with the same name as a built-in one comes first, except for <code>range</code>, <code>min</code> and <code>max</code>.</p>
+<p>Two forms extend <code>fn</code>, and have their own chapter, <a href="ch07-04-traits.html">Generics, traits and methods</a>:</p>
+<ul>
+<li>a <strong>method</strong> is an <code>fn</code> written inside an <code>impl</code> block for a type, and called with a dot: <code>line.total()</code> instead of <code>total(line)</code>;</li>
+<li>a <strong>generic</strong> function takes a type as well as values, <code>fn first&lt;T&gt;(xs: List&lt;T&gt;) -&gt; T?</code>, and is written once for every type.</li>
+</ul>
+<h2 id="summary"><a class="anchor" href="#summary">Summary</a></h2>
+<p>An <code>fn</code> names a computation. It is declared at the top of a file, says the types of its inputs and of its result, and gives the value of its last line; there is no <code>return</code>. It reads only its inputs and calls no model, tool or person, which is why it can be called anywhere, a task's checks included, and why a run played again gets the same values. It may call itself; a call in tail position costs no depth, and other calls are limited by the policy's <code>limit depth</code>. Next, <a href="ch03-04-comments.html">Comments</a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch03-02-types.html" rel="prev"><small>Previous</small><b><span class="no">3.2.</span> Types</b></a><a class="next" href="ch03-04-comments.html" rel="next"><small>Next</small><b><span class="no">3.4.</span> Comments</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#declaring-and-calling-a-function">Declaring and calling a function</a></li><li class="l3"><a href="#giving-inputs">Giving inputs</a></li><li class="l3"><a href="#the-type-of-the-result">The type of the result</a></li><li class="l2"><a href="#functions-are-pure">Functions are pure</a></li><li class="l2"><a href="#functions-in-a-tasks-checks">Functions in a task&#x27;s checks</a></li><li class="l2"><a href="#recursion">Recursion</a></li><li class="l2"><a href="#built-in-functions-methods-and-generic-functions">Built-in functions, methods and generic functions</a></li><li class="l2"><a href="#summary">Summary</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Functions
+
+A `let` names a value. A **function** names a computation, so that it can be
+written once and used wherever it is needed: in several workflows, in the
+goal of a task, in the checks that decide whether a model's answer is
+accepted. In Leash a function is declared with `fn`, and it is **pure**: it
+reads its inputs and nothing else, and gives a value. It never calls a
+model, a tool or a person. That restriction is what lets a function be used
+anywhere, including inside an `ensure`, and it is what keeps a run that is
+played again from its journal exactly the same.
+
+The running example works out what an order of mugs costs, with shipping.
+
+## Declaring and calling a function
+
+*Listing 3-27: two functions, and calls to them (shop/main.leash)*
+
+```leash
+fn shipping_cents(total_cents: Int) -> Int = if total_cents >= 5000 { 0 } else { 500 }
+
+fn to_pay(quantity: Int, unit_cents: Int = 1250) -> Int {
+  let total = quantity * unit_cents
+  total + shipping_cents(total)
+}
+
+main(quantity: Int = 3) {
+  say "{quantity} mugs: {to_pay(quantity).to_money}"
+  say "5 mugs: {to_pay(5).to_money}"
+  say "3 teapots: {to_pay(3, unit_cents: 2400).to_money}"
+  say "by name: {to_pay(unit_cents: 800, quantity: 2).to_money}"
+  return to_pay(quantity).to_money
+}
+```
+
+```bash
+leash run shop --quiet yes
+```
+
+```text
+3 mugs: 42.50
+5 mugs: 62.50
+3 teapots: 72.00
+by name: 21.00
+42.50
+```
+
+Shipping costs 5.00 below 50.00 and nothing above, so three mugs (37.50)
+pay it and five (62.50) do not.
+
+A function has two forms. The long one has a body between braces:
+
+```leash,fragment
+fn <name>(<input>: <type> [= <default>], ...) -> <type> {
+  let <name> = <value>
+  ...
+  <value>
+}
+```
+
+and the short one is a single expression after `=`:
+
+```leash,fragment
+fn <name>(<input>: <type> [= <default>], ...) -> <type> = <value>
+```
+
+Their parts:
+
+- `fn` declares a function. Functions are declared at the top of a file,
+  never inside a workflow, and in any order: `to_pay` calls
+  `shipping_cents`, and could as well be written above it.
+- `<name>` starts with a small letter, as names of values do. A capital
+  letter begins a type or the shape of an enum, and the compiler refuses an
+  `fn` named with one.
+- The inputs, between brackets, each with a type, and optionally a default
+  after `=`. A function may have no inputs at all: `fn shipping_flat() ->
+  Int = 500` is how a program shares a fixed value, since there are no
+  global variables ([Values and `let`](ch03-01-values.md#no-values-at-the-top-of-a-file)).
+- `-> <type>` is the type of the value it gives. Unlike a `let`, a function
+  always says its types, at both ends: they are what other code relies on.
+- The body. In the long form it holds `let`s, each read by the lines after
+  it, and ends with the value, on its own line, with no keyword before it.
+  `total + shipping_cents(total)` is the value `to_pay` gives.
+
+There is no `return` in a function. A function works out one value, and the
+last line is it; `return` is a step, and ends a workflow. The compiler says
+so if you write one:
+
+*Listing 3-28: `return` inside a function (shop/main.leash)*
+
+```leash,fails
+fn with_vat(cents: Int) -> Int {
+  return cents + cents / 5
+}
+
+main { return "{with_vat(100)}" }
+```
+
+```text
+main.leash:2:3: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... => { ... } }`)
+       2 |   return cents + cents / 5
+         |   ^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+To give one value or another, a function uses an `if` or a `match` as its
+value, as `shipping_cents` does. Both are explained in
+[Control flow](ch03-05-control-flow.md).
+
+### Giving inputs
+
+A call gives inputs in order, `to_pay(5)`, by name, `to_pay(unit_cents: 800,
+quantity: 2)`, or the first ones in order and the rest by name,
+`to_pay(3, unit_cents: 2400)`. An input with a default may be left out.
+Names make a call with several numbers readable: `to_pay(3, 2400)` says less
+than `to_pay(3, unit_cents: 2400)`.
+
+The compiler checks each call against the function: the inputs it is given,
+their types, and the inputs it is missing.
+
+*Listing 3-29: a call with an input of the wrong type (shop/main.leash)*
+
+```leash,fails
+fn to_pay(quantity: Int, unit_cents: Int = 1250) -> Int = quantity * unit_cents
+
+main { return "{to_pay("three")}" }
+```
+
+```text
+main.leash:3:17: `quantity`, given to `to_pay`, is a Text, where an Int is expected
+       3 | main { return "{to_pay("three")}" }
+         |                 ^^^^^^
+1 error(s): nothing was run
+```
+
+### The type of the result
+
+The value a function gives must be of the type it declares. The compiler
+checks it where the function is declared, not only where it is called:
+
+*Listing 3-30: a function that gives another type than it says (shop/main.leash)*
+
+```leash,fails
+fn label(cents: Int) -> Text = cents * 2
+
+main { return label(100) }
+```
+
+```text
+main.leash:1:4: what fn `label` gives is an Int, where a Text is expected
+       1 | fn label(cents: Int) -> Text = cents * 2
+         |    ^^^^^
+1 error(s): nothing was run
+```
+
+Here the fix is to write the number into a text: `= "{cents * 2}"`, or
+`= (cents * 2).to_money`.
+
+## Functions are pure
+
+A function reads its inputs, and nothing else. It cannot read a name of the
+workflow that calls it:
+
+*Listing 3-31: a function that reads a name of a workflow (greet/main.leash)*
+
+```leash,fails
+fn greeting(name: Text) -> Text = "Hello, {name}, from {company}"
+
+main(company: Text = "Atelier Nord") {
+  return greeting("Ana")
+}
+```
+
+```text
+main.leash:1:57: `company` is read before anything produces it
+       1 | fn greeting(name: Text) -> Text = "Hello, {name}, from {company}"
+         |                                                         ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+Inside the function, `company` is not a name at all: the function's world
+is its inputs. The fix is to make it one, `fn greeting(name: Text, company:
+Text)`, and pass it.
+
+Nor can a function ask a model, call a tool or put a question to a person.
+Those are steps (`task`, `call`, `ask`), and steps live in workflows. The
+same goes for the names the engine gives a run, such as `today`: the day a
+run began is a fact about the run, not about the inputs, so a function that
+needs it takes it as an input.
+
+This is what purity buys:
+
+- **The same inputs always give the same value.** So nothing a function
+  does is written to the journal, and a run played again from its journal
+  gets the same values without asking anyone anything.
+- **A function can be called anywhere a value goes**: in a `let`, in a
+  `say`, in another function, in the goal of a task, and in the checks of a
+  task, where calling a model would make no sense.
+- **A function can be tested by reading it.** It has no hidden inputs.
+
+Anything heavier than a pure computation (reading a database, calling a
+service) is a tool, which a workflow calls with `call`, or which a model is
+offered in a task; tools are [Chapter 8](ch08-00-tools.md).
+
+## Functions in a task's checks
+
+Here is where a function earns its keep in Leash. A task's `ensure` lines are
+expressions, so they can call functions. The amount a reply must quote is
+worked out once, by `to_pay`, and the same function writes it into the goal
+and checks it in the answer:
+
+*Listing 3-32: a function used in a task's goal and in its check (reply/main.leash)*
+
+```leash
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+fn shipping_cents(total_cents: Int) -> Int = if total_cents >= 5000 { 0 } else { 500 }
+
+fn to_pay(quantity: Int, unit_cents: Int = 1250) -> Int {
+  let total = quantity * unit_cents
+  total + shipping_cents(total)
+}
+
+main(customer: Text = "Ana", quantity: Int = 3) {
+  agent: clerk
+  let reply = task "Tell {customer} what their {quantity} mugs cost, shipping included: {to_pay(quantity).to_money}" {
+    ensure reply.contains(to_pay(quantity).to_money)   else "the amount, as written"
+    ensure reply.words <= 40                           else "at most forty words"
+  }
+  return reply
+}
+
+test "the reply gives the amount with shipping" {
+  run main(customer: "Ana", quantity: 3)
+  task reply
+    returns "Hello Ana, your three mugs cost 37.50."
+    then returns "Hello Ana, your three mugs cost 42.50 with shipping."
+  expect done
+  expect event ensure.failed in reply
+}
+```
+
+```bash
+leash test reply
+```
+
+```text
+ok    the reply gives the amount with shipping  (14 events)
+1 test(s), 0 failed
+```
+
+The first scripted reply forgets the shipping, quotes 37.50, and is refused,
+because `to_pay(3)` is 42.50; the second is accepted. A model that gets the
+sum wrong is caught by the same code that made the sum. Tasks and their
+checks are [Chapter 6](ch06-00-tasks.md); a check that is a yes or no
+question with a name of its own, a `rule`, is
+[`ensure`: what done means](ch06-02-ensure.md).
+
+## Recursion
+
+A function may call itself, and two functions may call each other:
+
+*Listing 3-33: functions that call themselves (sums/main.leash)*
+
+```leash
+fn sum_to(n: Int) -> Int = if n == 0 { 0 } else { n + sum_to(n - 1) }
+
+fn sum_from(n: Int, total: Int = 0) -> Int = if n == 0 { total } else { sum_from(n - 1, total + n) }
+
+main(n: Int = 10) {
+  say "1 + ... + {n} = {sum_from(n)}"
+  say "the same, again: {sum_to(n)}"
+  return "ok"
+}
+```
+
+```text
+1 + ... + 10 = 55
+the same, again: 55
+ok
+```
+
+Both add the numbers from 1 to `n`, but not in the same way, and the
+difference shows with a large `n`:
+
+```bash
+leash run sums n=300000 --quiet yes
+```
+
+```text
+1 + ... + 300000 = 45000150000
+-- failed: this `say` holds a value that cannot be worked out: `sum_to` went 250000 calls deep without giving a value, the policy's `limit depth` (the default is 250000; `limit depth unlimited` lifts it): a call that comes last in an `fn` costs no depth, one that something is done with afterwards stays open until it gives its value
+```
+
+In `sum_to`, the call `sum_to(n - 1)` is not the last thing done: its value
+is then added to `n`. So every call stays open until the ones below it give
+their values, and 300 000 calls are open at once. The engine counts them,
+and stops the run past 250 000 (the policy's `limit depth`, which a program
+can raise in its `policy` block; see the
+[Reference](appendix-01-reference.md#policy)). It stops the run
+cleanly, with the function's name, rather than crashing the process: the
+calls are kept on a stack the engine holds in memory, so the limit is the
+same on every machine.
+
+In `sum_from`, the call `sum_from(n - 1, total + n)` is the last thing the
+function does, with the running total carried as an input. A call in that
+place (a *tail call*) replaces the call it is in, and costs no depth at all:
+`sum_from` runs as long as it must, in no room. When a function must recurse
+deeply, write it so.
+
+Recursion is one of the two ways Leash computes without a fixed bound; the
+other is the `repeat until` loop of [Control flow](ch03-05-control-flow.md).
+
+## Built-in functions, methods and generic functions
+
+Leash comes with built-in functions you call as you call your own:
+`range(1, 5)`, `min(a, b)`, `max(a, b)`, `div_round(a, b)`, `decimal(n, 2)`,
+`add_days("2027-03-30", 15)`, `json(value)` and more. They are listed in
+[Built-in functions](std/functions.md). A function of your own with the same
+name as a built-in one comes first, except for `range`, `min` and `max`.
+
+Two forms extend `fn`, and have their own chapter,
+[Generics, traits and methods](ch07-04-traits.md):
+
+- a **method** is an `fn` written inside an `impl` block for a type, and
+  called with a dot: `line.total()` instead of `total(line)`;
+- a **generic** function takes a type as well as values,
+  `fn first<T>(xs: List<T>) -> T?`, and is written once for every type.
+
+## Summary
+
+An `fn` names a computation. It is declared at the top of a file, says the
+types of its inputs and of its result, and gives the value of its last
+line; there is no `return`. It reads only its inputs and calls no model,
+tool or person, which is why it can be called anywhere, a task's checks
+included, and why a run played again gets the same values. It may call
+itself; a call in tail position costs no depth, and other calls are limited
+by the policy's `limit depth`. Next, [Comments](ch03-04-comments.md).
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch03-03-functions.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

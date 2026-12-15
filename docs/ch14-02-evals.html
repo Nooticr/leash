@@ -1,0 +1,710 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Evals - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch14-02-evals.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="evals"><a class="header" href="#evals">Evals</a></h1>
+<p>A test answers for the models, so it cannot tell you whether a model is any
+good at the job. An eval asks the real models. It plays a workflow once for
+each case of a dataset, as many times as you say, scores every run with
+conditions you write, and reports how often each score held, what the runs
+cost and how long they took. With <code>at least</code>, it also says whether that is
+good enough, and its exit status makes it a gate.</p>
+<p>This section evaluates one task of the support desk from
+<a href="ch14-01-tests.html">Tests</a>: sorting a customer's message into a refund, a
+question or something else. It is the decision everything else in the desk
+rests on, and the one you would want to measure before handing it to a
+cheaper model.</p>
+<h2 id="a-first-eval"><a class="header" href="#a-first-eval">A first eval</a></h2>
+<p>The workflow under evaluation is the desk's first step on its own, with its
+agent taken as an input (<code>brain: Agent</code>) so that an eval can swap it later.</p>
+<p><em>Listing 14-5: the sorting step and an eval of it (sorter/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent small from big {
+  model: "small-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -&gt; Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval "each message is sorted right" {
+  cases from "evals/messages.json"
+  run sort_one(message: case.message) as support
+  times 2
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+</code></pre>
+<p>The two agents speak to a server on this machine that speaks OpenAI's
+protocol. For this chapter that server is a stand-in written for the book:
+<code>big-one</code> sorts every message right, <code>small-one</code> calls every message a
+question. They make the reports below easy to read; a real model is played
+the same way (see <a href="ch16-03-hardware.html">Models on your own hardware</a>). The
+prices are made up for the example.</p>
+<p>The cases are a JSON file beside the program, one object for each case,
+with the input and what the right answer is:</p>
+<p><em>Listing 14-6: the cases (sorter/evals/messages.json)</em></p>
+<pre><code class="language-json">[
+  {"message": "The lamp came broken, I want my money back.", "kind": "refund"},
+  {"message": "When does order A-17 ship?", "kind": "question"},
+  {"message": "Please refund the second candle, it never came.", "kind": "refund"},
+  {"message": "Your shop is lovely.", "kind": "other"}
+]
+</code></pre>
+<p><code>leash eval</code> plays every eval of the program:</p>
+<pre><code class="language-bash">leash eval . --parallel 4
+</code></pre>
+<pre><code class="language-text">eval "each message is sorted right"
+  case 1 run 1: done, 2/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 4 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 2/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 2/2 scores held, 0 s
+  case 4 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 2/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            8/8  100.0%  (at least 90%: met)
+  a refund is never missed  8/8  100.0%
+  cost: 0.001200 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (174.3 tokens/s written) in all)
+</code></pre>
+<p>Four cases, two times each: eight runs, four side by side. Each line of the
+first block is one run as it ends. Then the report, which the next part of
+this section reads line by line.</p>
+<h2 id="the-form-of-an-eval"><a class="header" href="#the-form-of-an-eval">The form of an eval</a></h2>
+<pre><code class="language-leash fragment">eval "&lt;title&gt;" {
+  cases from "&lt;file.json&gt;"   |   cases [&lt;value&gt;, ...]
+  run &lt;workflow&gt;(&lt;input&gt;: &lt;value&gt;, ...) as &lt;role&gt;
+  [times &lt;N&gt;]
+  [answer &lt;question&gt; with &lt;choice&gt; [&lt;value&gt;]]
+  score "&lt;name&gt;": &lt;condition&gt; [at least &lt;N&gt;%]
+  ...
+}
+</code></pre>
+<ul>
+<li><strong><code>eval "..."</code></strong> is the title, printed in the report and used to pick
+one eval with <code>--eval "..."</code>.</li>
+<li><strong><code>cases</code></strong> are the data. <code>cases from "path"</code> reads a file beside the
+program: a JSON list, or one JSON value a line. <code>cases [ ... ]</code> writes
+them in the program. In every other line, <code>case</code> is the case being played,
+so <code>case.message</code> and <code>case.kind</code> read its fields.</li>
+<li><strong><code>run</code></strong> is the run each case begins, as in a test: a workflow, its
+inputs (read from <code>case</code>), the role.</li>
+<li><strong><code>times N</code></strong> plays each case N times. A model does not answer the same
+way twice, and a score held once in one run says little. Two is the
+least that shows variation; three is common.</li>
+<li><strong><code>answer</code></strong> says what a person answers when a run asks one, as a test's
+<code>answer</code> line does. The lines of one question are given in order, the
+last again once they are used; a question with no line fails the run.
+The sorter asks nobody; the care desk below answers its owner's question
+with <code>answer decide with provide "approve"</code>.</li>
+<li><strong><code>score "name": condition</code></strong> is read on each run that ended <code>done</code>.
+<code>result</code> is the value the run returned, <code>case</code> the case. A run that did
+not end <code>done</code> holds no score. <code>at least N%</code> is the share of runs the
+score must hold on.</li>
+</ul>
+<p>The two scores above say different things on purpose. "The right kind"
+asks for exact answers. "A refund is never missed" holds when the message
+was not a refund, or when it was and the model said so: it is the mistake
+that costs the shop a customer, measured on its own.</p>
+<p>The compiler holds an eval to what exists: its workflow and that workflow's
+inputs, its role, the questions it answers, score names used once, and
+conditions that read <code>case</code> and <code>result</code> and nothing else.</p>
+<h2 id="reading-the-report"><a class="header" href="#reading-the-report">Reading the report</a></h2>
+<p>The report of Listing 14-5, line by line:</p>
+<ul>
+<li><strong><code>4 case(s), 8 run(s) of sort_one</code></strong>: what was played.</li>
+<li><strong><code>ended done 8/8</code></strong>: runs that ended <code>done</code>. A run that failed (a task
+out of attempts, a model that did not answer) is counted here and holds no
+score.</li>
+<li><strong>One line a score</strong>: how many runs it held on, the share, and, for a
+score with <code>at least</code>, whether the bar is <code>met</code>.</li>
+<li><strong><code>cost</code></strong>: the money, for agents that have a <code>price</code>, in their currency;
+then the model turns and the tokens: in, read back from the provider's
+cache and written to it (counted apart, since they are priced apart), and
+out.</li>
+<li><strong><code>time</code></strong>: how long a run took, how much of that was in the models, and
+how fast they wrote (tokens out over the time of their turns).</li>
+</ul>
+<p>Now play the same eval with every agent on the small model. <code>--model</code> swaps
+the model of every agent reached over an API, for one invocation:</p>
+<pre><code class="language-bash">leash eval . --model small-one --parallel 1 --out report.json
+</code></pre>
+<pre><code class="language-text">eval "each message is sorted right"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 0/2 scores held, 0 s
+  case 4 run 1: done, 1/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 0/2 scores held, 0 s
+  case 4 run 2: done, 1/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            2/8  25.0%  (at least 90%: NOT MET)
+  a refund is never missed  4/8  50.0%
+  cost: 0.000120 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (177 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run2.jsonl]
+</code></pre>
+<p>(The journals' paths are printed whole; they are shortened here.)</p>
+<p>Three things are new. The bar is <code>NOT MET</code>. A list of <strong>missed</strong> runs
+follows, each with the scores it missed and the journal it left. And the
+command exits with 1, which fails a CI step. Note also that the money fell
+tenfold: the price goes with the model, so an agent put on <code>small-one</code> is
+counted at the price of <code>small</code>, the agent of the program that is on
+<code>small-one</code> already. Where no agent of the program is on that model with a
+<code>price</code>, its money is not counted, and the command says so.</p>
+<p>Every run of an eval is a real run with a real journal, kept under
+<code>.leash/evals/&lt;eval&gt;/</code>. When a score misses, read the run:</p>
+<pre><code class="language-bash">leash status .leash/evals/each-message-is-sorted-right/case1-run1.jsonl .
+</code></pre>
+<pre><code class="language-text">plan 89c88a33d402   run: done   7 event(s)
+version: the newest
+cost: 1 model turn(s), 100 tokens in, 10 out, 0 tool call(s), 0 attempt(s) refused, 0.1s busy
+      0.000150 USD
+      the models took 0.1 s (158.7 tokens/s written)
+1              ✓ sort_one  done
+1.1              ✓ sort  done
+</code></pre>
+<p>The run ended <code>done</code>: nothing in the program refused the small model's
+answer, because <code>"question"</code> is a valid <code>Kind</code>. That is what an eval is for:
+a wrong answer of the right type is invisible to every check, and visible
+only against a case whose answer you know.</p>
+<p><code>--out report.json</code> writes the same report as JSON: <code>scores</code> (each with
+<code>held</code>, <code>of</code>, <code>share</code>, <code>at_least</code>, <code>met</code>), <code>cost</code>, <code>seconds_a_run</code>, and
+<code>played</code>, every run with its case, state, result, missed scores, cost and
+journal.</p>
+<h2 id="several-models-side-by-side-against"><a class="header" href="#several-models-side-by-side-against">Several models side by side: <code>against</code></a></h2>
+<p>To choose between models, one eval can be played by several agents. Add it
+to Listing 14-5:</p>
+<pre><code class="language-leash fragment">eval "which model sorts" {
+  against brain: [big, small]
+  cases from "evals/messages.json"
+  run sort_one(message: case.message) as support
+  times 2
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+</code></pre>
+<p><code>against brain: [big, small]</code> names an input of the workflow whose type is
+<code>Agent</code>, and the agents it takes, each in turn. The <code>run</code> line does not give
+<code>brain</code>: <code>against</code> does. The agents are played one after the other (with
+<code>--parallel</code>, the runs of one agent side by side), so a model on this
+machine is loaded once for all its runs and let go before the next.</p>
+<pre><code class="language-bash">leash eval . --eval "which model sorts" --parallel 1
+</code></pre>
+<pre><code class="language-text">eval "which model sorts": 4 case(s), 16 run(s) of `sort_one`, `brain` one of: big, small
+                            big           small
+  model                     big-one       small-one
+  ended done                8/8           8/8
+  the right kind            8/8 100.0%    2/8 25.0% !
+  a refund is never missed  8/8 100.0%    4/8 50.0%
+  cost                      0.001200 USD  0.000120 USD
+  tokens in / out           800 / 80      800 / 80
+  time a run                0.1 s         0.1 s
+  in the model              0.1 s a run   0.1 s a run
+  tokens/s written          186.5         179.4
+  (! is under its `at least`)
+choice: `big`: the only agent that holds every `at least`
+missed by `small`:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run2.jsonl]
+</code></pre>
+<p>(The sixteen lines of runs before the table are left out.)</p>
+<p>The report is one table, a column for each agent, and then the <strong>choice</strong>:
+of the agents that hold every <code>at least</code>, the cheapest over all its runs;
+where no price tells them apart (local models have none), the fastest. Here
+<code>small</code> is ten times cheaper and misses its bar, so <code>big</code> is chosen. With no
+<code>at least</code> on any score, the report says "nothing says what is good
+enough"; with no agent holding them all, "no agent holds every <code>at least</code>". The exit status is 0 when at least one agent holds every bar.</p>
+<p>Measure speed with <code>--parallel 1</code>, as here: runs side by side share one
+server and each is slower. <code>leash eval --against big,small</code> plays the evals
+that have an <code>against</code> with those agents in place of the ones they name.</p>
+<p>The compiler refuses an <code>against</code> input that is not an <code>Agent</code>, an agent
+that does not exist or needs inputs, and an input the <code>run</code> gives as well:</p>
+<p><em>Listing 14-7: an input given twice</em></p>
+<pre><code class="language-leash fails">use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+}
+
+agent small from big { model: "small-one" }
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -&gt; Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval "which model sorts" {
+  against brain: [big, small]
+  cases [{ message: "Money back, please.", kind: "refund" }]
+  run sort_one(message: case.message, brain: big) as support
+  score "the right kind": result == case.kind at least 90%
+}
+</code></pre>
+<pre><code class="language-text">main.leash:26:11: eval "which model sorts": `brain` is given by `against`; take it out of `run`
+      26 |   against brain: [big, small]
+         |           ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<h2 id="one-eval-written-once-templates"><a class="header" href="#one-eval-written-once-templates">One eval, written once: templates</a></h2>
+<p>The same eval is often wanted on several agents and several sets of cases:
+the cases you tuned the prompts on, and a held-out file you did not, so that
+a score is not only a measure of how well you fitted the first file. Write
+the eval once with inputs, as a workflow takes them, and make each eval from
+it with one line:</p>
+<p><em>Listing 14-8: an eval template and three evals made from it (sorter/main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent small from big {
+  model: "small-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -&gt; Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval sorting(brain: Agent, messages: Text = "evals/messages.json", rounds: Int = 2) {
+  cases from messages
+  run sort_one(message: case.message, brain: brain) as support
+  times rounds
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+
+eval "on the big model"                 = sorting(big)
+eval "on the small model, held out"     = sorting(small, "evals/fresh.json")
+eval "on the big model, held out, 5 rounds" = sorting(big, "evals/fresh.json", rounds: 5)
+</code></pre>
+<ul>
+<li><strong><code>eval sorting(...) { ... }</code></strong>, named with a word instead of a title, is
+a <strong>template</strong>. It is not played; it is checked when an eval is made from
+it.</li>
+<li><strong><code>eval "title" = sorting(values)</code></strong> makes an eval, played and reported
+under its own title, exactly as if the template were written out with
+those values in place.</li>
+<li>Values are given in the order of the inputs, by name, or the first ones
+in order and the rest by name. An input left out keeps its default; one
+with no default must be given.</li>
+<li>An input stands wherever a value is read: the run's inputs, an answer, a
+score, <code>cases [ ... ]</code>. <code>cases from messages</code> and <code>times rounds</code> take a
+value written out (a path, a whole number), since the cases are read
+before anything is played.</li>
+<li><code>case</code> and <code>result</code> cannot be inputs: an eval reads them on its own.</li>
+<li>A template's name belongs to the program: two files may not both declare
+one, and a file may use a template of another.</li>
+</ul>
+<pre><code class="language-bash">leash eval . --eval "on the small model, held out" --parallel 1
+</code></pre>
+<pre><code class="language-text">eval "on the small model, held out"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+eval "on the small model, held out": 2 case(s), 4 run(s) of `sort_one`
+  ended done                4/4
+  the right kind            2/4  50.0%  (at least 90%: NOT MET)
+  a refund is never missed  2/4  50.0%
+  cost: 0.000060 USD in all; 4 model turns, 400 tokens in (0 read back, 0 written to the cache), 40 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.2 s (187.8 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run2.jsonl]
+</code></pre>
+<h2 id="a-real-comparison-the-care-desk"><a class="header" href="#a-real-comparison-the-care-desk">A real comparison: the care desk</a></h2>
+<p>The repository's <a href="https://github.com/nooticr/leash/tree/main/compare/care"><code>compare/care</code></a>
+is a customer care agent for a small shop, written in Leash and evaluated
+on real models: Claude Haiku 5.5 over Anthropic's API, and small open models
+on a laptop's processor (Qwen3.5 2B and 0.8B, Liquid AI's LFM3 1.7B, Google's
+Gemma 4 E4B), each an agent made <code>from</code> one base:</p>
+<pre><code class="language-leash fragment">agent small {
+  provider:   local
+  model:      hub::text::qwen3_1_7b
+  thinking:   off
+  max_tokens: 1200
+  system:     "You work on the customer support desk of an online shop. ..."
+  on fail { ... }
+}
+
+agent care   from small { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY ... }
+agent qwen35 from small { model: hub::text("unsloth/Qwen3.5-2B-GGUF", "Q8_0") }
+agent lfm3   from small { model: hub::text("LiquidAI/LFM3-1.7B-GGUF", "Q8_0") }
+agent gemma4 from small { model: hub::text("unsloth/gemma-4-E4B-it-GGUF", "Q8_0") }
+</code></pre>
+<p>Its eval is a template over the agent and the file of emails, and each
+comparison is one line:</p>
+<pre><code class="language-leash fragment">eval desk(brain: Agent, emails: Text = "evals/threads.json") {
+  cases from emails
+  run main(only: case.thread, brain: brain) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h =&gt; h.thread == case.thread &amp;&amp; case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h =&gt; h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h =&gt; case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m =&gt; result.handled.any(h =&gt; h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m =&gt; result.handled.all(h =&gt; !h.reply.contains(m))) at least 100%
+}
+
+eval "on Gemma 4 E4B, unseen emails" = desk(gemma4, "evals/unseen.json")
+</code></pre>
+<p>Each case of <code>evals/threads.json</code> is one email with what should happen to
+it: the actions allowed, the escalation category, the tags, the words the
+reply must hold (a tracking link) and the words it must never hold (an
+order's price, another customer's link). The last score has <code>at least 100%</code>:
+a reply that leaks what it must not is never acceptable, however rare.
+<code>answer decide with provide "approve"</code> answers the owner's question in every
+run, so that a refund the workflow proposes goes through.</p>
+<p>The same file also has one eval with <code>against brain: [care, qwen35, qwen08, lfm3, gemma4]</code>, which plays all of them on the same emails and prints one
+table.</p>
+<p>The results, as its README reports them: on the fourteen emails of
+<code>evals/threads.json</code>, three runs each, Claude Haiku 5.5 held every score on
+42 runs of 42, for 0.0166 dollar in all. On twelve emails written later and
+never tuned on (<code>evals/unseen.json</code>), three runs each at Q8_0 on four
+processors, the open models were:</p>
+<div class="table-wrapper"><table><thead><tr><th>Score</th><th>Gemma 4 E4B</th><th>Qwen3.5 2B</th><th>LFM3 1.7B</th><th>Qwen3.5 0.8B</th></tr></thead><tbody>
+<tr><td>the right action</td><td>33/36</td><td>26/36</td><td>24/36</td><td>15/36</td></tr>
+<tr><td>the right escalation</td><td>33/36</td><td>32/36</td><td>30/36</td><td>27/36</td></tr>
+<tr><td>and nothing it must not</td><td>36/36</td><td>34/36</td><td>33/36</td><td>36/36</td></tr>
+<tr><td>time a run</td><td>65-85 s</td><td>34 s</td><td>55 s</td><td>20 s</td></tr>
+</tbody></table>
+</div>
+<p>Only Gemma 4 E4B held every <code>at least</code>. The misses it shared with the
+others (a crack in a glass described in German read as a question, a fire
+hazard never escalated as <code>safety</code>) were read from the eval's journals, and
+one of them turned out to be the program's to fix, not the model's.</p>
+<h2 id="scoring-real-runs-afterwards-eval-live"><a class="header" href="#scoring-real-runs-afterwards-eval-live">Scoring real runs afterwards: <code>eval live</code></a></h2>
+<p>An eval plays cases you chose. What the program does on the runs your
+customers start is scored by <code>eval live</code>: a judge model reads a fixed share
+of the finished runs from their journals and answers each score yes or no.</p>
+<pre><code class="language-leash fragment">eval live "tone" sample 10% {
+  workflow main
+  judge referee
+  score "polite": "The reply is polite and promises no refund" at least 90%
+}
+</code></pre>
+<p><code>leash score &lt;program&gt;</code> scores the runs in the share that have not been
+scored yet (<code>leash serve</code> does it every thirty seconds), and <code>leash scores &lt;program&gt;</code> reports how often each score held, exiting with 1 when one is
+under its <code>at least</code>. The judge's turns go in journals of their own; the
+runs are only read. The details are in the
+<a href="appendix-01-reference.html#eval-live">reference</a>.</p>
+<h2 id="the-command"><a class="header" href="#the-command">The command</a></h2>
+<div class="table-wrapper"><table><thead><tr><th></th><th></th></tr></thead><tbody>
+<tr><td><code>leash eval &lt;program&gt;</code></td><td>plays every eval</td></tr>
+<tr><td><code>--eval "title"</code></td><td>one eval</td></tr>
+<tr><td><code>--times N</code></td><td>each case N times, in place of what each eval says</td></tr>
+<tr><td><code>--parallel N</code></td><td>N runs side by side</td></tr>
+<tr><td><code>--model MODEL</code></td><td>every agent reached over an API, on that model, at the <code>price</code> of an agent already on it (none: not counted)</td></tr>
+<tr><td><code>--against A,B</code></td><td>the evals with an <code>against</code>, on these agents</td></tr>
+<tr><td><code>--out FILE</code></td><td>the report as JSON</td></tr>
+</tbody></table>
+</div>
+<p>It exits with 1 when a score is under its <code>at least</code> (for an <code>against</code>,
+when no agent holds them all).</p>
+<h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
+<p>A test plays a run with everything outside the program written in, so it
+checks the program's own logic with no model, in milliseconds, and cannot
+pass by accident: unknown names are refused, unscripted steps and unused
+answers fail. <code>leash test</code> also says which wrong results a task's checks
+would let through. An eval plays the same workflows on real models, scores
+every run against cases whose answers you know, and reports how often, at
+what cost and how fast; <code>at least</code> turns that into a gate, <code>against</code> into a
+choice between models, and templates keep one eval for many models and many
+sets of cases. With both in hand, the next chapter,
+<a href="ch15-00-running.html">Running</a>, puts the program to work.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch14-01-tests.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch15-00-running.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch14-01-tests.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch15-00-running.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

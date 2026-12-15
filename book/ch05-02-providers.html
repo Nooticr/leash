@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Providers and models - The Leash book</title>
+<meta name="description" content="The provider: of an agent is the door its model is reached through.">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=localStorage.getItem('leash-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="icon" href="../logo.png" type="image/png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="bookpage">
+<a class="skip" href="#content">Skip to the text</a>
+<header class="topbar">
+  <button id="menu" class="iconbtn menubtn" type="button" aria-label="Show the table of contents" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button><a class="brand" href="../index.html" aria-label="Leash, home"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg><span>Leash</span></a>
+  <nav class="topnav" aria-label="Site"><a href="../book/ch00-00-introduction.html">Book</a><a href="../std/index.html">Library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../llms.txt">llms.txt</a></nav>
+  <div class="search" role="search">
+    <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+    <input id="q" type="search" placeholder="Search the book" aria-label="Search the book" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    <div id="results" class="results" role="listbox" aria-label="Search results"></div>
+  </div>
+  <button id="theme" class="iconbtn themeico" type="button" aria-label="Switch theme"><svg class="moon-i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 12.5A7 7 0 0 1 7.5 4a7 7 0 1 0 8.5 8.5z"/></svg><svg class="sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg></button>
+</header>
+<div class="book"><nav class="sidebar" id="sidebar" aria-label="Table of contents"><div class="sb-inner"><a class="sb-home" href="../index.html">The Leash book</a><ol class="sb-toc"><li class="sb-ch"><div class="sb-row"><a href="foreword.html"><span class="tt">Foreword</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch00-00-introduction.html"><span class="tt">Introduction</span></a></div></li><li class="sb-part">Getting started</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch01-00-getting-started.html"><span class="no">1.</span><span class="tt">Getting started</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Getting started"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch01-01-installation.html"><span class="no">1.1.</span><span class="tt">Installation</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-02-hello-world.html"><span class="no">1.2.</span><span class="tt">Hello, world!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-03-hello-agent.html"><span class="no">1.3.</span><span class="tt">Hello, agent!</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch01-04-editors.html"><span class="no">1.4.</span><span class="tt">Setting up an editor</span></a></div></li></ol></li><li class="sb-ch"><div class="sb-row"><a href="ch02-00-support-desk.html"><span class="no">2.</span><span class="tt">Tutorial: a support desk</span></a></div></li><li class="sb-part">The language</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch03-00-common-concepts.html"><span class="no">3.</span><span class="tt">Common concepts</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Common concepts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch03-01-values.html"><span class="no">3.1.</span><span class="tt">Values and <code>let</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-02-types.html"><span class="no">3.2.</span><span class="tt">Types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-03-functions.html"><span class="no">3.3.</span><span class="tt">Functions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-04-comments.html"><span class="no">3.4.</span><span class="tt">Comments</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch03-05-control-flow.html"><span class="no">3.5.</span><span class="tt">Control flow</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch04-00-workflows.html"><span class="no">4.</span><span class="tt">Workflows</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Workflows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch04-01-declaring.html"><span class="no">4.1.</span><span class="tt">Declaring a workflow</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-02-the-plan.html"><span class="no">4.2.</span><span class="tt">The plan</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch04-03-calling.html"><span class="no">4.3.</span><span class="tt">Calling workflows</span></a></div></li></ol></li><li class="sb-ch has-kids open"><div class="sb-row"><a href="ch05-00-agents.html"><span class="no">5.</span><span class="tt">Agents and models</span></a><button type="button" class="sb-fold" aria-expanded="true" aria-label="Sections of Agents and models"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch05-01-declaring.html"><span class="no">5.1.</span><span class="tt">Declaring an agent</span></a></div></li><li class="sb-ch current"><div class="sb-row"><a href="ch05-02-providers.html" aria-current="page"><span class="no">5.2.</span><span class="tt">Providers and models</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch05-03-variants.html"><span class="no">5.3.</span><span class="tt">Variants, fallbacks and agent values</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch06-00-tasks.html"><span class="no">6.</span><span class="tt">Tasks and <code>ensure</code></span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tasks and ensure"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch06-01-tasks.html"><span class="no">6.1.</span><span class="tt">Tasks</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-02-ensure.html"><span class="no">6.2.</span><span class="tt"><code>ensure</code>: what done means</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-03-judges.html"><span class="no">6.3.</span><span class="tt">Judges</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch06-04-learning.html"><span class="no">6.4.</span><span class="tt">Best of N, lessons and learning</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch07-00-custom-types.html"><span class="no">7.</span><span class="tt">Custom types</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Custom types"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch07-01-records.html"><span class="no">7.1.</span><span class="tt">Records</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-02-enums.html"><span class="no">7.2.</span><span class="tt">Choices and <code>enum</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-03-match.html"><span class="no">7.3.</span><span class="tt"><code>match</code> and patterns</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch07-04-traits.html"><span class="no">7.4.</span><span class="tt">Generics, traits and methods</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch08-00-tools.html"><span class="no">8.</span><span class="tt">Tools</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tools"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch08-01-declaring.html"><span class="no">8.1.</span><span class="tt">Declaring tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-02-untrusted.html"><span class="no">8.2.</span><span class="tt">Untrusted text and acting tools</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch08-03-data.html"><span class="no">8.3.</span><span class="tt">Protecting data</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch09-00-people.html"><span class="no">9.</span><span class="tt">People and approvals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of People and approvals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch09-01-ask.html"><span class="no">9.1.</span><span class="tt">Roles and <code>ask</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-02-approvals.html"><span class="no">9.2.</span><span class="tt">Approvals and gates</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch09-03-autonomy.html"><span class="no">9.3.</span><span class="tt">Autonomy rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch10-00-failures.html"><span class="no">10.</span><span class="tt">Failures</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Failures"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch10-01-on-fail.html"><span class="no">10.1.</span><span class="tt"><code>on fail</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch10-02-kinds.html"><span class="no">10.2.</span><span class="tt">Kinds of failure</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch11-00-teams.html"><span class="no">11.</span><span class="tt">Teams, signals and waiting</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Teams, signals and waiting"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch11-01-signals.html"><span class="no">11.1.</span><span class="tt">Signals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-02-waiting.html"><span class="no">11.2.</span><span class="tt">Waiting</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-03-watchers.html"><span class="no">11.3.</span><span class="tt">Watchers and follow-ups</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch11-04-figures.html"><span class="no">11.4.</span><span class="tt">Shared figures and team rules</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch12-00-outlive.html"><span class="no">12.</span><span class="tt">What outlives a run</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of What outlives a run"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch12-01-memory.html"><span class="no">12.1.</span><span class="tt">Memory and sessions</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-02-knowledge.html"><span class="no">12.2.</span><span class="tt">Knowledge</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch12-03-notes.html"><span class="no">12.3.</span><span class="tt">Notes and carried work</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch13-00-modules.html"><span class="no">13.</span><span class="tt">Modules and workspaces</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Modules and workspaces"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch13-01-files.html"><span class="no">13.1.</span><span class="tt">Files and modules</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch13-02-workspaces.html"><span class="no">13.2.</span><span class="tt">Workspaces and the organisation</span></a></div></li></ol></li><li class="sb-part">Shipping</li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch14-00-testing.html"><span class="no">14.</span><span class="tt">Tests and evals</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Tests and evals"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch14-01-tests.html"><span class="no">14.1.</span><span class="tt">Tests</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch14-02-evals.html"><span class="no">14.2.</span><span class="tt">Evals</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch15-00-running.html"><span class="no">15.</span><span class="tt">Running</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Running"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch15-01-runs.html"><span class="no">15.1.</span><span class="tt">Runs and journals</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-02-serving.html"><span class="no">15.2.</span><span class="tt">Serving</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-03-versions.html"><span class="no">15.3.</span><span class="tt">Versions and migration</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch15-04-tenants.html"><span class="no">15.4.</span><span class="tt">Tenants</span></a></div></li></ol></li><li class="sb-ch has-kids"><div class="sb-row"><a href="ch16-00-deploying.html"><span class="no">16.</span><span class="tt">Deploying</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Deploying"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="ch16-01-deploy.html"><span class="no">16.1.</span><span class="tt">Containers and <code>deploy.toml</code></span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-02-nats.html"><span class="no">16.2.</span><span class="tt">NATS and several machines</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="ch16-03-hardware.html"><span class="no">16.3.</span><span class="tt">Models on your own hardware</span></a></div></li></ol></li><li class="sb-part">Library</li><li class="sb-ch has-kids"><div class="sb-row"><a href="../std/index.html"><span class="tt">Standard library</span></a><button type="button" class="sb-fold" aria-expanded="false" aria-label="Sections of Standard library"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg></button></div><ol class="sb-sub"><li class="sb-ch"><div class="sb-row"><a href="../std/text.html"><span class="tt">Text</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/numbers.html"><span class="tt">Int</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/bool.html"><span class="tt">Bool</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/list.html"><span class="tt">List</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/map.html"><span class="tt">Keys and values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/optional.html"><span class="tt">Optional values</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/time.html"><span class="tt">Time and durations</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/builtin-types.html"><span class="tt">Approval and other built-in types</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="../std/functions.html"><span class="tt">Built-in functions</span></a></div></li></ol></li><li class="sb-part">Appendix</li><li class="sb-ch"><div class="sb-row"><a href="appendix-01-reference.html"><span class="no">A.</span><span class="tt">Reference</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-02-keywords.html"><span class="no">B.</span><span class="tt">Keywords</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-03-operators.html"><span class="no">C.</span><span class="tt">Operators</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-04-cli.html"><span class="no">D.</span><span class="tt">Command line</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-05-guarantees.html"><span class="no">E.</span><span class="tt">What the engine guarantees</span></a></div></li><li class="sb-ch"><div class="sb-row"><a href="appendix-06-status.html"><span class="no">F.</span><span class="tt">Status and limits</span></a></div></li></ol></div></nav><div class="sb-backdrop" id="sb-backdrop" hidden></div><main class="page" id="main"><article class="content" id="content"><div class="crumb">Chapter 5 &middot; Agents and models</div><h1>Providers and models</h1><div class="mdtools"><button type="button" class="mdcopy" data-copy-md="page" aria-label="Copy this page as Markdown"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy as Markdown</span></button><a class="mdlink" href="../md/ch05-02-providers.md">ch05-02-providers.md</a></div><details class="otp-inline"><summary>On this page</summary><ol><li class="l2"><a href="#anthropic">anthropic</a></li><li class="l2"><a href="#openai-and-the-servers-that-speak-its-protocol">openai, and the servers that speak its protocol</a></li><li class="l3"><a href="#vllm-and-aws-inferentia">vLLM, and AWS Inferentia</a></li><li class="l2"><a href="#http-any-program-behind-a-url">http: any program behind a URL</a></li><li class="l2"><a href="#local-models-the-engine-serves">local: models the engine serves</a></li><li class="l3"><a href="#the-catalogue">The catalogue</a></li><li class="l3"><a href="#any-other-model-and-naming-one-once">Any other model, and naming one once</a></li><li class="l3"><a href="#what-the-engine-does-for-a-local-model">What the engine does for a local model</a></li><li class="l2"><a href="#remote-another-leash-program">remote: another Leash program</a></li><li class="l2"><a href="#models-that-hear-speak-and-draw">Models that hear, speak and draw</a></li></ol></details><p>The <code>provider:</code> of an agent is the door its model is reached through. There are five, and between them they reach any model you are likely to use: a hosted API, any server that speaks the OpenAI protocol, a program of your own behind a URL, a model the engine serves on this machine, and another Leash program. This section takes them in turn and ends with models that hear, speak and draw.</p>
+<p>Whatever the door, the rest of the program does not change. A task's goal, its checks, its retries, its tools and its journal are the same for a hosted model and for one on your laptop. That is what lets you start on a small local model, measure where it falls short, and move one task, or one agent, to a bigger model with a one-line change.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th><code>provider</code></th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>anthropic</code></td>
+<td>Claude's Messages API.</td>
+</tr>
+<tr class="even">
+<td><code>openai</code></td>
+<td>Any endpoint that speaks the OpenAI protocol: OpenAI's own, and most servers you run yourself (Ollama, LM Studio, llama.cpp's server, vLLM).</td>
+</tr>
+<tr class="odd">
+<td><code>http</code></td>
+<td>Any program behind a URL: it receives one turn as JSON and answers <code>{"text", "calls"}</code>.</td>
+</tr>
+<tr class="even">
+<td><code>local</code></td>
+<td>A model the engine fetches once and serves on this machine.</td>
+</tr>
+<tr class="odd">
+<td><code>remote</code></td>
+<td>A workflow another Leash server exposes: the whole task is handed to it.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="anthropic"><a class="anchor" href="#anthropic"><code>anthropic</code></a></h2>
+<figure class="listing"><figcaption>Listing 5-14: Claude, with a price (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer {
+  <span class="t-k">provider</span>: anthropic
+  model:    <span class="t-s">"claude-haiku-5-5"</span>
+  key:      <span class="t-t">ANTHROPIC_API_KEY</span>
+  thinking: low
+  price { input: <span class="t-s">"1.00"</span> output: <span class="t-s">"5.00"</span> currency: USD }
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
+}</code></pre></div></figure>
+<p><code>model:</code> is Anthropic's id for the model. <code>thinking:</code> maps to the API's own setting: a level, or <code>off</code>. <code>off</code> is refused for a model that thinks on every call. Anthropic takes <code>temperature</code>, <code>top_p</code> and <code>stop</code>, but no <code>seed</code> (the compiler refuses one). <code>price</code> is per million tokens; add <code>cached: "0.10"</code> for a token read back from the provider's cache.</p>
+<h2 id="openai-and-the-servers-that-speak-its-protocol"><a class="anchor" href="#openai-and-the-servers-that-speak-its-protocol"><code>openai</code>, and the servers that speak its protocol</a></h2>
+<p>The <code>openai</code> door is the most general. OpenAI's own API is one server behind it; so is any program that answers <code>POST /v1/chat/completions</code>. Most local model servers do: Ollama, LM Studio, llama.cpp's <code>llama-server</code>, vLLM. Point <code>url:</code> at the server and give the model the name the server knows it by:</p>
+<figure class="listing"><figcaption>Listing 5-15: a model served by Ollama on this machine (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> office {
+  <span class="t-k">provider</span>:   openai
+  url:        <span class="t-t">MODEL_URL</span>
+  model:      <span class="t-s">"qwen2.5:1.5b"</span>
+  tool_calls: json
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
+}</code></pre></div></figure>
+<ul>
+<li><code>url: MODEL_URL</code> is the name of a variable. On a laptop it holds <code>http://127.0.0.1:11434/v1</code>; in a container, another host. <code>leash run</code> refuses to start without it.</li>
+<li><code>key:</code> is left out. A server on your own machine usually needs none; for OpenAI's API, write <code>key: OPENAI_API_KEY</code>.</li>
+<li><code>tool_calls: json</code> is for models and servers with no tool calls of their own. The engine describes the tools in words, asks for JSON, and reads one object a turn, <code>{"tool": name, "args": {...}}</code>. Nothing else changes: the tool allowlist, the gates and every <code>ensure</code> apply as for any model.</li>
+</ul>
+<p>Where the server can hold a reply to a JSON schema, the engine sends one: the shape of the result, or of one tool call. A model decoding under that schema cannot hand in a text where a number was wanted, or call a tool that does not exist. The engine tries the strictest way the server takes first, and remembers what worked for that server and model.</p>
+<h3 id="vllm-and-aws-inferentia"><a class="anchor" href="#vllm-and-aws-inferentia">vLLM, and AWS Inferentia</a></h3>
+<p>A model on an accelerator llama.cpp does not use is reached the same way, through a server built for that hardware. On an AWS <code>inf2</code> instance, that is vLLM for Neuron (or optimum-neuron's server), which speaks the OpenAI protocol. It loads a compiled model onto the chip, which takes minutes, so it is started once and kept running, apart from the program:</p>
+<figure class="listing"><figcaption>Listing 5-16: Qwen3 4B on an Inferentia chip, through vLLM (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> neuron {
+  <span class="t-k">provider</span>:   openai
+  url:        <span class="t-s">"http://127.0.0.1:8000/v1"</span>
+  model:      <span class="t-s">"Qwen/Qwen3-4B"</span>
+  tool_calls: json
+  thinking:   off
+  max_tokens: <span class="t-n">1024</span>
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
+}</code></pre></div></figure>
+<p>Three things matter on such a server. <code>model:</code> must be the name it serves (vLLM answers 404 to any other). A model compiled for Neuron has a fixed length, often 2048 or 4096 tokens for the prompt and the answer together, so give <code>max_tokens</code>, keep <code>max_turns</code> low, and give a task little to read. And <code>thinking: off</code> is passed to the model's chat template, which vLLM honours. Which models AWS keeps compiled, and how to start the server, is in <a href="ch16-03-hardware.html">Models on your own hardware</a>.</p>
+<h2 id="http-any-program-behind-a-url"><a class="anchor" href="#http-any-program-behind-a-url"><code>http</code>: any program behind a URL</a></h2>
+<p>When the "model" is a program of your own, a rules engine, a model behind a gateway with its own protocol, a stub for a demonstration, the <code>http</code> door sends it each turn as one JSON document and reads its answer.</p>
+<figure class="listing"><figcaption>Listing 5-17: an agent that is a program of your own (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> writer {
+  <span class="t-k">provider</span>: http
+  url:      <span class="t-s">"http://127.0.0.1:8765/turn"</span>
+  system:   <span class="t-s">"You write for the customers of a small pottery shop."</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No thank-you note"</span>  <span class="t-k">abort</span> }
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">note</span>: <span class="t-t">Text</span> = <span class="t-k">task</span> thanks {
+    <span class="t-k">goal</span>: <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
+    <span class="t-k">ensure</span> <span class="t-k">note</span>.contains(name)   <span class="t-k">else</span> <span class="t-s">"the sentence names the customer"</span>
+    <span class="t-k">ensure</span> <span class="t-k">note</span>.words &gt;= <span class="t-n">5</span>       <span class="t-k">else</span> <span class="t-s">"a sentence, not a name"</span>
+  }
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}</code></pre></div></figure>
+<p>The program at that URL receives a POST with the agent's name and model, the task, its address and attempt, the system prompt, the conversation so far, the values the task reads and the tools it may call. It answers with what the model would have said: <code>{"text": "...", "calls": [{"id", "name", "args"}]}</code>. Handing in the result is a call to the tool <code>submit</code>, with the result under its name: <code>{"name": "submit", "args": {"note": "..."}}</code>.</p>
+<p>Here is a run against a small script that hands in <code>"Ana"</code> first, then a sentence:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> run desk --view lines</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>#1    1             main             run.started         main by owner  plan 2e4d9ecc6d35…
+#2    1             main             workflow.started    
+#3    1.1           thanks           task.started        attempt 1  agent writer
+#4    1.1           thanks           agent.turn          turn 0 -&gt; submit
+#5    1.1           thanks           ensure.passed       note.contains(name)
+#6    1.1           thanks           ensure.failed       note.words &gt;= 5
+#7    1.1           thanks           task.attempt_failed output: ensure failed: note.words &gt;= 5 (note.words is 1): a sentence, not a name
+#8    1.1           thanks           task.started        attempt 2  agent writer
+#9    1.1           thanks           agent.turn          turn 0 -&gt; submit
+#10   1.1           thanks           ensure.passed       note.contains(name)
+#11   1.1           thanks           ensure.passed       note.words &gt;= 5
+#12   1.1           thanks           task.done           by writer  Thank you, Ana, for your order!
+#13   1             main             workflow.done       
+#14   1             main             run.done            Thank you, Ana, for your order!
+-- done
+"Thank you, Ana, for your order!"</code></pre></div>
+<p>And here is the second turn the program received, with the tools cut down to their names:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{
+  "agent": "writer",
+  "model": "",
+  "thinking": null,
+  "task": "thanks",
+  "path": "main/thanks",
+  "attempt": 2,
+  "turn": 0,
+  "system": "You write for the customers of a small pottery shop.",
+  "messages": [
+    {
+      "role": "user",
+      "text": "One friendly sentence thanking Ana for an order\n\nWhat you can read:\n{\n  \"name\": \"Ana\"\n}\n\nWhen `note` is ready, call `submit` with it. Nothing else counts as finishing.\n\n`note` is accepted only if every one of these holds:\n- note.contains(name): the sentence names the customer\n- note.words &gt;= 5: a sentence, not a name\n\nYour earlier attempts at this task were rejected:\n- attempt 1: ensure failed: note.words &gt;= 5 (note.words is 1): a sentence, not a name\nThe result must get past all of these at once."
+    }
+  ],
+  "inputs": {
+    "name": "Ana"
+  },
+  "tools": [
+    "calc",
+    "submit"
+  ]
+}</code></pre></div>
+<p>The engine did the checking, not the program behind the URL: an <code>http</code> agent is held to the task's type and checks exactly as a model is. <code>temperature</code>, <code>top_p</code>, <code>stop</code> and <code>seed</code>, when the agent sets them, arrive as a <code>settings</code> object. With <code>key:</code>, the key is sent as <code>Authorization: Bearer</code>.</p>
+<h2 id="local-models-the-engine-serves"><a class="anchor" href="#local-models-the-engine-serves"><code>local</code>: models the engine serves</a></h2>
+<p>A <code>local</code> agent names a model, and the engine does the rest: it fetches the model from Hugging Face into a cache, starts a server for it on a free port of this machine, waits until it answers, and stops it when the run ends. No model runtime is built into the engine; the serving is done by open servers, llama.cpp's <code>llama-server</code> for text models.</p>
+<h3 id="the-catalogue"><a class="anchor" href="#the-catalogue">The catalogue</a></h3>
+<p>The engine carries a small catalogue of open models that run on a laptop, each pinned to its repository. A model of the catalogue is named by a path that says what it does, then which one it is: <code>hub::text::qwen_0_5b</code>. <code>leash models</code> prints it. Here is the text part:</p>
+<div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">leash</span> models</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>hub::text  a model that answers in words; served by `llama-server` (llama.cpp)
+  qwen_0_5b     491 MB  Qwen2.5, 0.5B: the smallest that follows an instruction; one choice a task
+                        Qwen/Qwen2.5-0.5B-Instruct-GGUF
+  qwen_1_5b     1.1 GB  Qwen2.5, 1.5B: short structured results on a laptop
+                        Qwen/Qwen2.5-1.5B-Instruct-GGUF
+  qwen_3b       2.1 GB  Qwen2.5, 3B: tools and longer results
+                        Qwen/Qwen2.5-3B-Instruct-GGUF
+  qwen3_0_6b    639 MB  Qwen3, 0.6B: small, and can think before it answers
+                        Qwen/Qwen3-0.6B-GGUF
+  qwen3_1_7b    1.8 GB  Qwen3, 1.7B
+                        Qwen/Qwen3-1.7B-GGUF
+  qwen3_4b      2.5 GB  Qwen3, 4B: the most able of this list on a machine without a graphics card
+                        Qwen/Qwen3-4B-GGUF
+  smollm_360m   386 MB  SmolLM2, 360M: to try a workflow end to end in seconds
+                        HuggingFaceTB/SmolLM2-360M-Instruct-GGUF
+  smollm_1_7b   1.1 GB  SmolLM2, 1.7B
+                        HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF
+  gemma_1b      806 MB  Gemma 3, 1B
+                        ggml-org/gemma-3-1b-it-GGUF
+  gemma_4b      2.5 GB  Gemma 3, 4B
+                        ggml-org/gemma-3-4b-it-GGUF
+  gemma4_e2b    3.1 GB  Gemma 4 E2B: 2.3B at work of 5.1B; a system role, thinks when let
+                        unsloth/gemma-4-E2B-it-GGUF
+  gemma4_e4b    5.0 GB  Gemma 4 E4B: 4.5B at work of 8B; a system role, thinks when let
+                        unsloth/gemma-4-E4B-it-GGUF
+  gemma4_12b    7.1 GB  Gemma 4, 12B: the most able Gemma here; slow on a processor alone
+                        unsloth/gemma-4-12b-it-GGUF
+  llama_1b      808 MB  Llama 3.2, 1B
+                        bartowski/Llama-3.2-1B-Instruct-GGUF
+  llama_3b      2.0 GB  Llama 3.2, 3B
+                        bartowski/Llama-3.2-3B-Instruct-GGUF
+  phi_mini      2.4 GB  Phi-3 mini, 3.8B
+                        microsoft/Phi-3-mini-4k-instruct-gguf
+  phi4_mini     2.5 GB  Phi-4 mini, 3.8B: Microsoft's small one; no thinking
+                        unsloth/Phi-4-mini-instruct-GGUF
+  phi4          9.1 GB  Phi-4, 14B: Microsoft's; slow on a processor alone
+                        microsoft/phi-4-gguf</code></pre></div>
+<p>The same command lists <code>hub::speech_to_text</code>, <code>hub::text_to_speech</code> and <code>hub::text_to_image</code>, covered at the end of this section. A name the catalogue does not have is refused, with the names it has:</p>
+<figure class="listing"><figcaption>Listing 5-18: a model the catalogue does not have</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_9b }
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
+}</code></pre></div></figure>
+<div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:1:40: the catalogue has no `hub::text::qwen_9b`. `hub::text` has: qwen_0_5b, qwen_1_5b, qwen_3b, qwen3_0_6b, qwen3_1_7b, qwen3_4b, smollm_360m, smollm_1_7b, gemma_1b, gemma_4b, gemma4_e2b, gemma4_e4b, gemma4_12b, llama_1b, llama_3b, phi_mini, phi4_mini, phi4. Any other model of the hub is written out: `hub::text("owner/name", "file")`</code></pre></div>
+<h3 id="any-other-model-and-naming-one-once"><a class="anchor" href="#any-other-model-and-naming-one-once">Any other model, and naming one once</a></h3>
+<p>Any other model of the hub is written out by its repository and a part of its file name; a model several agents share is named once at the top of the file with <code>let</code>:</p>
+<figure class="listing"><figcaption>Listing 5-19: local models three ways (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">let</span> small = <span class="t-k">await</span> hub::text::qwen3_1_7b
+
+<span class="t-k">agent</span> here {
+  <span class="t-k">provider</span>: local
+  model:    small
+  thinking: off
+}
+
+<span class="t-k">agent</span> gemma {
+  <span class="t-k">provider</span>: local
+  model:    hub::text::gemma4_e2b
+  context:  <span class="t-n">8192</span>
+}
+
+<span class="t-k">agent</span> phi {
+  <span class="t-k">provider</span>: local
+  model:    hub::text(<span class="t-s">"unsloth/Phi-4-mini-instruct-GGUF"</span>, <span class="t-s">"Q4_K_M"</span>)
+}
+
+<span class="t-k">main</span>(name: <span class="t-t">Text</span> = <span class="t-s">"Ana"</span>) {
+  agents: [here, gemma, phi]
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"No note"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">let</span> a = <span class="t-k">task</span> <span class="t-s">"One friendly sentence to {name}"</span>
+  <span class="t-k">let</span> b = <span class="t-k">task</span> <span class="t-s">"Say this again, shorter: {a}"</span> { <span class="t-k">by</span>: gemma }
+  <span class="t-k">let</span> c = <span class="t-k">task</span> <span class="t-s">"Say this again, in five words: {b}"</span> { <span class="t-k">by</span>: phi }
+  <span class="t-k">return</span> c
+}</code></pre></div></figure>
+<ul>
+<li><code>let small = await hub::text::qwen3_1_7b</code> at the top of a file names a model, once, for several agents. At the top of a file, <code>let</code> names models and nothing else.</li>
+<li><code>hub::text("unsloth/Phi-4-mini-instruct-GGUF", "Q4_K_M")</code> is any GGUF model of the hub. The second text is a part of the file's name, or a pattern with <code>*</code>, and must name one file; a refusal lists those there are. A third text names a second file some models need beside the first.</li>
+<li><code>agents: [here, gemma, phi]</code> lists the workflow's agents; the first does every task that names none, and <code>by:</code> gives a task to another. See <a href="ch05-03-variants.html">Variants, fallbacks and agent values</a>.</li>
+</ul>
+<p><code>leash doctor</code> says what each local model needs on this machine:</p>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>This program names no key and no variable
+agent here               local Qwen/Qwen3-1.7B-GGUF (Q8_0), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+agent gemma              local unsloth/gemma-4-E2B-it-GGUF (gemma-4-E2B-it-Q4_K_M), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+agent phi                local unsloth/Phi-4-mini-instruct-GGUF (Q4_K_M), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)</code></pre></div>
+<h3 id="what-the-engine-does-for-a-local-model"><a class="anchor" href="#what-the-engine-does-for-a-local-model">What the engine does for a local model</a></h3>
+<ul>
+<li><strong>Fetching.</strong> A model is downloaded once, into <code>~/.cache/leash/models</code> (or the folder <code>LEASH_MODELS</code> names), and kept only if its size is the one the hub announced. <code>HF_TOKEN</code> is sent for gated models. <code>leash clean</code> removes downloaded models.</li>
+<li><strong>Serving.</strong> A <code>llama-server</code> already on the machine is used as it is. One that is missing is built from llama.cpp's sources the first time, at a version pinned in the engine, for the processor it runs on (and for a graphics card when the machine can build for one), and kept under <code>~/.cache/leash/servers</code>. <code>leash prepare &lt;program&gt;</code> does the fetching and building ahead of the first run, so a machine can then go offline.</li>
+<li><strong>The command.</strong> By default a text model is served with <code>llama-server -m {model} --port {port} --ctx-size 8192</code>. <code>serve:</code> replaces it with any command that serves the OpenAI protocol, written with <code>{model}</code> and <code>{port}</code>.</li>
+<li><strong>Context.</strong> <code>context: N</code> starts the server with <code>--ctx-size N</code>, and the engine refuses to send a turn that cannot fit, before any time is spent.</li>
+<li><strong>Thinking.</strong> Qwen3 and Gemma 4 can think before they answer. <code>thinking: off</code> keeps it out, any level lets it in, and no <code>thinking</code> leaves the server's default, which is to think. Thinking costs time on a processor (a sorting turn of Qwen3 1.7B took 44 seconds with it, 10 without), so a small local model is usually best <code>thinking: off</code>. Phi-4, Phi-4 mini and Gemma 3 do not think, and the setting changes nothing for them.</li>
+<li><strong>System prompts.</strong> Gemma 4, Phi-4 and Phi-4 mini have a system role of their own; Gemma 3 has none, and its chat template puts the system text at the head of the first user turn. The engine leaves that to each model's template.</li>
+</ul>
+<p>A task given to a small local model is worded for small models: what it may read first, then its checks in the program's words (<code>else "..."</code>), and the task itself last. The house-rules listing of <a href="ch05-01-declaring.html#house-rules">Declaring an agent</a> shows that order. Why it matters, measured, and how to run models on your own hardware, including graphics cards and Inferentia, is in <a href="ch16-03-hardware.html">Models on your own hardware</a>.</p>
+<h2 id="remote-another-leash-program"><a class="anchor" href="#remote-another-leash-program"><code>remote</code>: another Leash program</a></h2>
+<p>An agent need not be a model at all. <code>provider: remote</code> names a workflow that another Leash server exposes (see <a href="ch15-02-serving.html">Serving</a>). The task is handed over whole, done there with that program's own model, tools, checks and people, and what comes back is the task's result here.</p>
+<figure class="listing"><figcaption>Listing 5-20: a task handed to another program (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">type</span> <span class="t-t">Outreach</span> { company: <span class="t-t">Text</span>, message: <span class="t-t">Text</span> }
+
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">agent</span> sdr(seller: <span class="t-t">Text</span>) {
+  <span class="t-k">provider</span>: remote
+  url:      <span class="t-t">SDR_URL</span>
+  key:      <span class="t-t">SDR_KEY</span>
+  <span class="t-k">timeout</span>:  <span class="t-n">5m</span>
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">escalate</span> <span class="t-k">to</span> writer  <span class="t-k">notify</span> owner <span class="t-s">"No message"</span>  <span class="t-k">abort</span> }
+}
+
+<span class="t-k">main</span>(company: <span class="t-t">Text</span> = <span class="t-s">"Nord"</span>) {
+  out: <span class="t-t">Outreach</span> = <span class="t-k">task</span> reach {
+    <span class="t-k">by</span>:   sdr(<span class="t-s">"Atelier Nord"</span>)
+    <span class="t-k">goal</span>: <span class="t-s">"Qualify {company} and draft the first message to it."</span>
+    <span class="t-k">ensure</span> out.message.contains(company)
+  }
+  <span class="t-k">return</span> out.message
+}</code></pre></div></figure>
+<ul>
+<li>The agent's inputs are the inputs of the workflow on the other side, by name: <code>seller</code> here is <code>seller</code> there. If that workflow has an input named <code>goal</code>, it receives the task's goal.</li>
+<li>What comes back is held to the task's type and its <code>ensure</code>s here, as a model's answer would be. A remote agent is trusted no more than a local one.</li>
+<li>A run that fails there, an address that does not answer, or a result refused here is a failed attempt, and <code>on fail</code> plays: here, one retry, then the task goes to the local <code>writer</code>.</li>
+<li><code>timeout:</code> is how long a task waits for the other side (10 minutes unset). When it passes, or this run is stopped, the other side is told to stop the run it began.</li>
+<li><code>model</code>, <code>system</code>, <code>thinking</code>, <code>max_tokens</code> and <code>tool_calls</code> are the other program's to say, and are refused here:</li>
+</ul>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/tree/main/examples/sdr/"><code>examples/sdr</code></a> and <a href="https://github.com/nooticr/leash/tree/main/examples/handoff/"><code>examples/handoff</code></a> are the two sides of such a pair.</p>
+<h2 id="models-that-hear-speak-and-draw"><a class="anchor" href="#models-that-hear-speak-and-draw">Models that hear, speak and draw</a></h2>
+<p>A model that writes down a recording, one that reads a text aloud and one that draws are agents too, and their work is a task like any other, with a result, <code>ensure</code> and <code>on fail</code>. Their catalogue paths say what they do:</p>
+<figure class="listing"><figcaption>Listing 5-21: a voice memo answered aloud (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> ear    { <span class="t-k">provider</span>: local  model: hub::speech_to_text::whisper_tiny }
+<span class="t-k">agent</span> voice  { <span class="t-k">provider</span>: local  model: hub::text_to_speech::tiny_voca }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">main</span>(memo: <span class="t-t">Audio</span> = <span class="t-s">"memo.wav"</span>) {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">task</span> hear -&gt; said: <span class="t-t">Text</span> {
+    <span class="t-k">by</span>:    ear
+    <span class="t-k">reads</span>: [memo]
+    <span class="t-k">ensure</span> said.words &gt;= <span class="t-n">2</span>
+  }
+  <span class="t-k">task</span> <span class="t-k">answer</span> -&gt; reply: <span class="t-t">Text</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer this voice memo in one friendly sentence: {said}"</span>
+    <span class="t-k">ensure</span> reply.words &lt;= <span class="t-n">30</span>
+  }
+  <span class="t-k">task</span> speak -&gt; spoken: <span class="t-t">Audio</span> {
+    <span class="t-k">by</span>:   voice
+    <span class="t-k">goal</span>: <span class="t-s">"{reply}"</span>
+    <span class="t-k">ensure</span> spoken.exists
+  }
+  <span class="t-k">return</span> spoken
+}</code></pre></div></figure>
+<p>A model that hears reads the one <code>Audio</code> its task <code>reads:</code> and hands in a <code>Text</code>; one that speaks hands in an <code>Audio</code>, one that draws an <code>Image</code>, each a file the engine writes under <code>out/&lt;run&gt;/</code>. They are served by whisper.cpp and stable-diffusion.cpp, which the engine builds as it builds llama.cpp. A hosted service with the same API is an <code>openai</code> agent with <code>does: speech_to_text</code>, <code>text_to_speech</code> or <code>text_to_image</code>; <code>voice:</code>, <code>size:</code> and <code>language:</code> are passed to it. These models take no <code>system</code>, <code>thinking</code>, <code>tool_calls</code> or <code>tools</code>. The details are in <a href="appendix-01-reference.html#models-that-hear-speak-and-draw">Models that hear, speak and draw</a>.</p>
+<p>The <a href="ch05-03-variants.html">next section</a> uses several of these agents at once: variants of one agent, a small model that hands a failed task to a large one, and agents passed around as values.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="ch05-01-declaring.html" rel="prev"><small>Previous</small><b><span class="no">5.1.</span> Declaring an agent</b></a><a class="next" href="ch05-03-variants.html" rel="next"><small>Next</small><b><span class="no">5.3.</span> Variants, fallbacks and agent values</b></a></nav></article><aside class="otp" aria-labelledby="otp-h"><div class="otp-title" id="otp-h">On this page</div><ol><li class="l2"><a href="#anthropic">anthropic</a></li><li class="l2"><a href="#openai-and-the-servers-that-speak-its-protocol">openai, and the servers that speak its protocol</a></li><li class="l3"><a href="#vllm-and-aws-inferentia">vLLM, and AWS Inferentia</a></li><li class="l2"><a href="#http-any-program-behind-a-url">http: any program behind a URL</a></li><li class="l2"><a href="#local-models-the-engine-serves">local: models the engine serves</a></li><li class="l3"><a href="#the-catalogue">The catalogue</a></li><li class="l3"><a href="#any-other-model-and-naming-one-once">Any other model, and naming one once</a></li><li class="l3"><a href="#what-the-engine-does-for-a-local-model">What the engine does for a local model</a></li><li class="l2"><a href="#remote-another-leash-program">remote: another Leash program</a></li><li class="l2"><a href="#models-that-hear-speak-and-draw">Models that hear, speak and draw</a></li></ol></aside></main></div><script type="text/markdown" id="md-page"># Providers and models
+
+The `provider:` of an agent is the door its model is reached through. There
+are five, and between them they reach any model you are likely to use: a
+hosted API, any server that speaks the OpenAI protocol, a program of your own
+behind a URL, a model the engine serves on this machine, and another Leash
+program. This section takes them in turn and ends with models that hear,
+speak and draw.
+
+Whatever the door, the rest of the program does not change. A task's goal,
+its checks, its retries, its tools and its journal are the same for a hosted
+model and for one on your laptop. That is what lets you start on a small local
+model, measure where it falls short, and move one task, or one agent, to a
+bigger model with a one-line change.
+
+| `provider` | What it is |
+|---|---|
+| `anthropic` | Claude's Messages API. |
+| `openai` | Any endpoint that speaks the OpenAI protocol: OpenAI's own, and most servers you run yourself (Ollama, LM Studio, llama.cpp's server, vLLM). |
+| `http` | Any program behind a URL: it receives one turn as JSON and answers `{"text", "calls"}`. |
+| `local` | A model the engine fetches once and serves on this machine. |
+| `remote` | A workflow another Leash server exposes: the whole task is handed to it. |
+
+## `anthropic`
+
+*Listing 5-14: Claude, with a price (desk/main.leash)*
+
+```leash
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  thinking: low
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+```
+
+`model:` is Anthropic's id for the model. `thinking:` maps to the API's own
+setting: a level, or `off`. `off` is refused for a model that thinks on every
+call. Anthropic takes `temperature`, `top_p` and `stop`, but no `seed` (the
+compiler refuses one). `price` is per million tokens; add `cached: "0.10"`
+for a token read back from the provider's cache.
+
+## `openai`, and the servers that speak its protocol
+
+The `openai` door is the most general. OpenAI's own API is one server behind
+it; so is any program that answers `POST /v1/chat/completions`. Most local
+model servers do: Ollama, LM Studio, llama.cpp's `llama-server`, vLLM. Point
+`url:` at the server and give the model the name the server knows it by:
+
+*Listing 5-15: a model served by Ollama on this machine (desk/main.leash)*
+
+```leash
+agent office {
+  provider:   openai
+  url:        MODEL_URL
+  model:      "qwen2.5:1.5b"
+  tool_calls: json
+}
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+```
+
+- `url: MODEL_URL` is the name of a variable. On a laptop it holds
+  `http://127.0.0.1:11434/v1`; in a container, another host. `leash run`
+  refuses to start without it.
+- `key:` is left out. A server on your own machine usually needs none; for
+  OpenAI's API, write `key: OPENAI_API_KEY`.
+- `tool_calls: json` is for models and servers with no tool calls of their
+  own. The engine describes the tools in words, asks for JSON, and reads one
+  object a turn, `{"tool": name, "args": {...}}`. Nothing else changes: the
+  tool allowlist, the gates and every `ensure` apply as for any model.
+
+Where the server can hold a reply to a JSON schema, the engine sends one: the
+shape of the result, or of one tool call. A model decoding under that schema
+cannot hand in a text where a number was wanted, or call a tool that does not
+exist. The engine tries the strictest way the server takes first, and
+remembers what worked for that server and model.
+
+### vLLM, and AWS Inferentia
+
+A model on an accelerator llama.cpp does not use is reached the same way,
+through a server built for that hardware. On an AWS `inf2` instance, that is
+vLLM for Neuron (or optimum-neuron's server), which speaks the OpenAI
+protocol. It loads a compiled model onto the chip, which takes minutes, so it
+is started once and kept running, apart from the program:
+
+*Listing 5-16: Qwen3 4B on an Inferentia chip, through vLLM (desk/main.leash)*
+
+```leash
+agent neuron {
+  provider:   openai
+  url:        "http://127.0.0.1:8000/v1"
+  model:      "Qwen/Qwen3-4B"
+  tool_calls: json
+  thinking:   off
+  max_tokens: 1024
+}
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+```
+
+Three things matter on such a server. `model:` must be the name it serves
+(vLLM answers 404 to any other). A model compiled for Neuron has a fixed
+length, often 2048 or 4096 tokens for the prompt and the answer together, so
+give `max_tokens`, keep `max_turns` low, and give a task little to read. And
+`thinking: off` is passed to the model's chat template, which vLLM honours.
+Which models AWS keeps compiled, and how to start the server, is in
+[Models on your own hardware](ch16-03-hardware.md).
+
+## `http`: any program behind a URL
+
+When the "model" is a program of your own, a rules engine, a model behind a
+gateway with its own protocol, a stub for a demonstration, the `http` door
+sends it each turn as one JSON document and reads its answer.
+
+*Listing 5-17: an agent that is a program of your own (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider: http
+  url:      "http://127.0.0.1:8765/turn"
+  system:   "You write for the customers of a small pottery shop."
+  on fail { retry 1  notify owner "No thank-you note"  abort }
+}
+
+main(name: Text = "Ana") {
+  note: Text = task thanks {
+    goal: "One friendly sentence thanking {name} for an order"
+    ensure note.contains(name)   else "the sentence names the customer"
+    ensure note.words >= 5       else "a sentence, not a name"
+  }
+  return note
+}
+```
+
+The program at that URL receives a POST with the agent's name and model, the
+task, its address and attempt, the system prompt, the conversation so far,
+the values the task reads and the tools it may call. It answers with what the
+model would have said: `{"text": "...", "calls": [{"id", "name", "args"}]}`.
+Handing in the result is a call to the tool `submit`, with the result under
+its name: `{"name": "submit", "args": {"note": "..."}}`.
+
+Here is a run against a small script that hands in `"Ana"` first, then a
+sentence:
+
+```bash
+leash run desk --view lines
+```
+
+```text
+#1    1             main             run.started         main by owner  plan 2e4d9ecc6d35…
+#2    1             main             workflow.started    
+#3    1.1           thanks           task.started        attempt 1  agent writer
+#4    1.1           thanks           agent.turn          turn 0 -> submit
+#5    1.1           thanks           ensure.passed       note.contains(name)
+#6    1.1           thanks           ensure.failed       note.words >= 5
+#7    1.1           thanks           task.attempt_failed output: ensure failed: note.words >= 5 (note.words is 1): a sentence, not a name
+#8    1.1           thanks           task.started        attempt 2  agent writer
+#9    1.1           thanks           agent.turn          turn 0 -> submit
+#10   1.1           thanks           ensure.passed       note.contains(name)
+#11   1.1           thanks           ensure.passed       note.words >= 5
+#12   1.1           thanks           task.done           by writer  Thank you, Ana, for your order!
+#13   1             main             workflow.done       
+#14   1             main             run.done            Thank you, Ana, for your order!
+-- done
+"Thank you, Ana, for your order!"
+```
+
+And here is the second turn the program received, with the tools cut down to
+their names:
+
+```text
+{
+  "agent": "writer",
+  "model": "",
+  "thinking": null,
+  "task": "thanks",
+  "path": "main/thanks",
+  "attempt": 2,
+  "turn": 0,
+  "system": "You write for the customers of a small pottery shop.",
+  "messages": [
+    {
+      "role": "user",
+      "text": "One friendly sentence thanking Ana for an order\n\nWhat you can read:\n{\n  \"name\": \"Ana\"\n}\n\nWhen `note` is ready, call `submit` with it. Nothing else counts as finishing.\n\n`note` is accepted only if every one of these holds:\n- note.contains(name): the sentence names the customer\n- note.words >= 5: a sentence, not a name\n\nYour earlier attempts at this task were rejected:\n- attempt 1: ensure failed: note.words >= 5 (note.words is 1): a sentence, not a name\nThe result must get past all of these at once."
+    }
+  ],
+  "inputs": {
+    "name": "Ana"
+  },
+  "tools": [
+    "calc",
+    "submit"
+  ]
+}
+```
+
+The engine did the checking, not the program behind the URL: an `http` agent
+is held to the task's type and checks exactly as a model is. `temperature`,
+`top_p`, `stop` and `seed`, when the agent sets them, arrive as a `settings`
+object. With `key:`, the key is sent as `Authorization: Bearer`.
+
+## `local`: models the engine serves
+
+A `local` agent names a model, and the engine does the rest: it fetches the
+model from Hugging Face into a cache, starts a server for it on a free port of
+this machine, waits until it answers, and stops it when the run ends. No
+model runtime is built into the engine; the serving is done by open servers,
+llama.cpp's `llama-server` for text models.
+
+### The catalogue
+
+The engine carries a small catalogue of open models that run on a laptop,
+each pinned to its repository. A model of the catalogue is named by a path
+that says what it does, then which one it is: `hub::text::qwen_0_5b`.
+`leash models` prints it. Here is the text part:
+
+```bash
+leash models
+```
+
+```text
+hub::text  a model that answers in words; served by `llama-server` (llama.cpp)
+  qwen_0_5b     491 MB  Qwen2.5, 0.5B: the smallest that follows an instruction; one choice a task
+                        Qwen/Qwen2.5-0.5B-Instruct-GGUF
+  qwen_1_5b     1.1 GB  Qwen2.5, 1.5B: short structured results on a laptop
+                        Qwen/Qwen2.5-1.5B-Instruct-GGUF
+  qwen_3b       2.1 GB  Qwen2.5, 3B: tools and longer results
+                        Qwen/Qwen2.5-3B-Instruct-GGUF
+  qwen3_0_6b    639 MB  Qwen3, 0.6B: small, and can think before it answers
+                        Qwen/Qwen3-0.6B-GGUF
+  qwen3_1_7b    1.8 GB  Qwen3, 1.7B
+                        Qwen/Qwen3-1.7B-GGUF
+  qwen3_4b      2.5 GB  Qwen3, 4B: the most able of this list on a machine without a graphics card
+                        Qwen/Qwen3-4B-GGUF
+  smollm_360m   386 MB  SmolLM2, 360M: to try a workflow end to end in seconds
+                        HuggingFaceTB/SmolLM2-360M-Instruct-GGUF
+  smollm_1_7b   1.1 GB  SmolLM2, 1.7B
+                        HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF
+  gemma_1b      806 MB  Gemma 3, 1B
+                        ggml-org/gemma-3-1b-it-GGUF
+  gemma_4b      2.5 GB  Gemma 3, 4B
+                        ggml-org/gemma-3-4b-it-GGUF
+  gemma4_e2b    3.1 GB  Gemma 4 E2B: 2.3B at work of 5.1B; a system role, thinks when let
+                        unsloth/gemma-4-E2B-it-GGUF
+  gemma4_e4b    5.0 GB  Gemma 4 E4B: 4.5B at work of 8B; a system role, thinks when let
+                        unsloth/gemma-4-E4B-it-GGUF
+  gemma4_12b    7.1 GB  Gemma 4, 12B: the most able Gemma here; slow on a processor alone
+                        unsloth/gemma-4-12b-it-GGUF
+  llama_1b      808 MB  Llama 3.2, 1B
+                        bartowski/Llama-3.2-1B-Instruct-GGUF
+  llama_3b      2.0 GB  Llama 3.2, 3B
+                        bartowski/Llama-3.2-3B-Instruct-GGUF
+  phi_mini      2.4 GB  Phi-3 mini, 3.8B
+                        microsoft/Phi-3-mini-4k-instruct-gguf
+  phi4_mini     2.5 GB  Phi-4 mini, 3.8B: Microsoft's small one; no thinking
+                        unsloth/Phi-4-mini-instruct-GGUF
+  phi4          9.1 GB  Phi-4, 14B: Microsoft's; slow on a processor alone
+                        microsoft/phi-4-gguf
+```
+
+The same command lists `hub::speech_to_text`, `hub::text_to_speech` and
+`hub::text_to_image`, covered at the end of this section. A name the catalogue
+does not have is refused, with the names it has:
+
+*Listing 5-18: a model the catalogue does not have*
+
+```leash,fails
+agent writer { provider: local  model: hub::text::qwen_9b }
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+```
+
+```text
+main.leash:1:40: the catalogue has no `hub::text::qwen_9b`. `hub::text` has: qwen_0_5b, qwen_1_5b, qwen_3b, qwen3_0_6b, qwen3_1_7b, qwen3_4b, smollm_360m, smollm_1_7b, gemma_1b, gemma_4b, gemma4_e2b, gemma4_e4b, gemma4_12b, llama_1b, llama_3b, phi_mini, phi4_mini, phi4. Any other model of the hub is written out: `hub::text("owner/name", "file")`
+```
+
+### Any other model, and naming one once
+
+Any other model of the hub is written out by its repository and a part of its
+file name; a model several agents share is named once at the top of the file
+with `let`:
+
+*Listing 5-19: local models three ways (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+let small = await hub::text::qwen3_1_7b
+
+agent here {
+  provider: local
+  model:    small
+  thinking: off
+}
+
+agent gemma {
+  provider: local
+  model:    hub::text::gemma4_e2b
+  context:  8192
+}
+
+agent phi {
+  provider: local
+  model:    hub::text("unsloth/Phi-4-mini-instruct-GGUF", "Q4_K_M")
+}
+
+main(name: Text = "Ana") {
+  agents: [here, gemma, phi]
+  on fail { retry 1  notify owner "No note"  abort }
+  let a = task "One friendly sentence to {name}"
+  let b = task "Say this again, shorter: {a}" { by: gemma }
+  let c = task "Say this again, in five words: {b}" { by: phi }
+  return c
+}
+```
+
+- `let small = await hub::text::qwen3_1_7b` at the top of a file names a
+  model, once, for several agents. At the top of a file, `let` names models
+  and nothing else.
+- `hub::text("unsloth/Phi-4-mini-instruct-GGUF", "Q4_K_M")` is any GGUF model
+  of the hub. The second text is a part of the file's name, or a pattern with
+  `*`, and must name one file; a refusal lists those there are. A third text
+  names a second file some models need beside the first.
+- `agents: [here, gemma, phi]` lists the workflow's agents; the first does
+  every task that names none, and `by:` gives a task to another. See
+  [Variants, fallbacks and agent values](ch05-03-variants.md).
+
+`leash doctor` says what each local model needs on this machine:
+
+```text
+This program names no key and no variable
+agent here               local Qwen/Qwen3-1.7B-GGUF (Q8_0), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+agent gemma              local unsloth/gemma-4-E2B-it-GGUF (gemma-4-E2B-it-Q4_K_M), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+agent phi                local unsloth/Phi-4-mini-instruct-GGUF (Q4_K_M), answers in words; served by `llama-server`: not on this machine: the engine builds it at the first run (minutes, once)
+```
+
+### What the engine does for a local model
+
+- **Fetching.** A model is downloaded once, into `~/.cache/leash/models` (or
+  the folder `LEASH_MODELS` names), and kept only if its size is the one the
+  hub announced. `HF_TOKEN` is sent for gated models. `leash clean` removes
+  downloaded models.
+- **Serving.** A `llama-server` already on the machine is used as it is. One
+  that is missing is built from llama.cpp's sources the first time, at a
+  version pinned in the engine, for the processor it runs on (and for a
+  graphics card when the machine can build for one), and kept under
+  `~/.cache/leash/servers`. `leash prepare <program>` does the fetching and
+  building ahead of the first run, so a machine can then go offline.
+- **The command.** By default a text model is served with
+  `llama-server -m {model} --port {port} --ctx-size 8192`. `serve:` replaces
+  it with any command that serves the OpenAI protocol, written with `{model}`
+  and `{port}`.
+- **Context.** `context: N` starts the server with `--ctx-size N`, and the
+  engine refuses to send a turn that cannot fit, before any time is spent.
+- **Thinking.** Qwen3 and Gemma 4 can think before they answer. `thinking:
+  off` keeps it out, any level lets it in, and no `thinking` leaves the
+  server's default, which is to think. Thinking costs time on a processor (a
+  sorting turn of Qwen3 1.7B took 44 seconds with it, 10 without), so a small
+  local model is usually best `thinking: off`. Phi-4, Phi-4 mini and Gemma 3
+  do not think, and the setting changes nothing for them.
+- **System prompts.** Gemma 4, Phi-4 and Phi-4 mini have a system role of
+  their own; Gemma 3 has none, and its chat template puts the system text at
+  the head of the first user turn. The engine leaves that to each model's
+  template.
+
+A task given to a small local model is worded for small models: what it may
+read first, then its checks in the program's words (`else "..."`), and the
+task itself last. The house-rules listing of
+[Declaring an agent](ch05-01-declaring.md#house-rules) shows that order. Why
+it matters, measured, and how to run models on your own hardware, including
+graphics cards and Inferentia, is in
+[Models on your own hardware](ch16-03-hardware.md).
+
+## `remote`: another Leash program
+
+An agent need not be a model at all. `provider: remote` names a workflow that
+another Leash server exposes (see [Serving](ch15-02-serving.md)). The task is
+handed over whole, done there with that program's own model, tools, checks
+and people, and what comes back is the task's result here.
+
+*Listing 5-20: a task handed to another program (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+type Outreach { company: Text, message: Text }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+agent sdr(seller: Text) {
+  provider: remote
+  url:      SDR_URL
+  key:      SDR_KEY
+  timeout:  5m
+  on fail { retry 1  escalate to writer  notify owner "No message"  abort }
+}
+
+main(company: Text = "Nord") {
+  out: Outreach = task reach {
+    by:   sdr("Atelier Nord")
+    goal: "Qualify {company} and draft the first message to it."
+    ensure out.message.contains(company)
+  }
+  return out.message
+}
+```
+
+- The agent's inputs are the inputs of the workflow on the other side, by
+  name: `seller` here is `seller` there. If that workflow has an input named
+  `goal`, it receives the task's goal.
+- What comes back is held to the task's type and its `ensure`s here, as a
+  model's answer would be. A remote agent is trusted no more than a local one.
+- A run that fails there, an address that does not answer, or a result
+  refused here is a failed attempt, and `on fail` plays: here, one retry,
+  then the task goes to the local `writer`.
+- `timeout:` is how long a task waits for the other side (10 minutes unset).
+  When it passes, or this run is stopped, the other side is told to stop the
+  run it began.
+- `model`, `system`, `thinking`, `max_tokens` and `tool_calls` are the other
+  program's to say, and are refused here:
+
+```text
+main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`
+```
+
+[`examples/sdr`](https://github.com/nooticr/leash/tree/main/examples/sdr/) and
+[`examples/handoff`](https://github.com/nooticr/leash/tree/main/examples/handoff/)
+are the two sides of such a pair.
+
+## Models that hear, speak and draw
+
+A model that writes down a recording, one that reads a text aloud and one
+that draws are agents too, and their work is a task like any other, with a
+result, `ensure` and `on fail`. Their catalogue paths say what they do:
+
+*Listing 5-21: a voice memo answered aloud (desk/main.leash)*
+
+```leash
+agent ear    { provider: local  model: hub::speech_to_text::whisper_tiny }
+agent voice  { provider: local  model: hub::text_to_speech::tiny_voca }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(memo: Audio = "memo.wav") {
+  agent: writer
+  task hear -> said: Text {
+    by:    ear
+    reads: [memo]
+    ensure said.words >= 2
+  }
+  task answer -> reply: Text {
+    goal: "Answer this voice memo in one friendly sentence: {said}"
+    ensure reply.words <= 30
+  }
+  task speak -> spoken: Audio {
+    by:   voice
+    goal: "{reply}"
+    ensure spoken.exists
+  }
+  return spoken
+}
+```
+
+A model that hears reads the one `Audio` its task `reads:` and hands in a
+`Text`; one that speaks hands in an `Audio`, one that draws an `Image`, each a
+file the engine writes under `out/<run>/`. They are served by whisper.cpp and
+stable-diffusion.cpp, which the engine builds as it builds llama.cpp. A hosted
+service with the same API is an `openai` agent with `does: speech_to_text`,
+`text_to_speech` or `text_to_image`; `voice:`, `size:` and `language:` are
+passed to it. These models take no `system`, `thinking`, `tool_calls` or
+`tools`. The details are in
+[Models that hear, speak and draw](appendix-01-reference.md#models-that-hear-speak-and-draw).
+
+The [next section](ch05-03-variants.md) uses several of these agents at once:
+variants of one agent, a small model that hands a failed task to a large one,
+and agents passed around as values.
+</script>
+<footer class="site"><div class="wrap">
+  <p><b>Leash</b> (Leashlang), by Nooticr. The rules are in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md">SPEC.md</a>; this book explains them.</p>
+  <nav class="foot-links" aria-label="More"><a href="../book/ch00-00-introduction.html">The book</a><a href="../std/index.html">Standard library</a><a href="../book/appendix-01-reference.html">Reference</a><a href="../docs/ch05-02-providers.html">This page in the printable book</a><a href="../llms.txt">llms.txt</a><a href="../llms-full.txt">llms-full.txt</a><a href="https://github.com/nooticr/leash">GitHub</a></nav>
+</div></footer>
+<script src="../app.js"></script>
+</body>
+</html>

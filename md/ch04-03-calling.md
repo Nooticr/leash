@@ -1,0 +1,418 @@
+# Calling workflows
+
+One workflow is enough for a small job. As a program grows, parts of it
+repeat (a total computed in three places), parts of it are worth naming (the
+invoice text), and parts of it need not wait for each other (the shipping rate
+and the thank-you note). This section shows the five ways a workflow uses
+another piece of work: `run`, a workflow written inside another, `start …
+await`, `spawn`, and a task declared once at the top of a file.
+
+All five keep the property of the [last section](ch04-02-the-plan.md): what is
+called is a step of the plan, with an address, on the journal, and in the
+audit.
+
+## `run`: play a workflow and wait for it
+
+Split the order desk in three: a workflow that totals, one that prices
+shipping, and `main`, which uses both.
+
+*Listing 4-13: main runs two other workflows (desk/main.leash)*
+
+```leash
+type Line { item: Text, cents: Int }
+
+workflow total(lines: List<Line>, discount: Int = 0) -> Int {
+  let sum = lines.map(l => l.cents).sum
+  ensure sum >= discount   else "the discount is larger than the order"
+  return sum - discount
+}
+
+workflow shipping(cents: Int, free_from: Int = 5000) -> Int {
+  return if cents >= free_from { 0 } else { 490 }
+}
+
+main(lines: List<Line>, discount: Int = 0) {
+  run total(lines, discount: discount) -> sum
+  run shipping(sum) -> postage
+  run shipping(cents: sum, free_from: 10000) -> postage_later
+  say "{sum} cents, shipping {postage} (from next month: {postage_later})"
+  return "{sum + postage}"
+}
+```
+
+The form is:
+
+```leash,fragment
+run <workflow>(<value>, <input>: <value>, ...) -> <name>
+```
+
+- `<workflow>` is a workflow of the program. In a program of several files it
+  may be a path, `workflows::billing::total`; see
+  [Files and modules](ch13-01-files.md).
+- The values are given **in the order of its inputs** (`shipping(sum)`), **by
+  name** (`shipping(cents: sum, free_from: 10000)`), or the first ones in order
+  and the rest by name (`total(lines, discount: discount)`). An input passed
+  over keeps its default; one with no default must be given, and the compiler
+  says which is missing.
+- `-> <name>` names the result for the steps after it. Its type is the called
+  workflow's result type.
+
+The called workflow reads only what it is given: it cannot see `main`'s
+names. And it is checked as it would be if started alone: a role that may not
+run `total` may not run it through `main` either.
+
+```bash
+leash run desk --view lines lines=@order.json discount=500
+```
+
+```text
+#1    1             main             run.started         main  plan 2cc978ef8f24…
+#2    1             main             workflow.started    
+#3    1.1           total            workflow.started    
+#4    1.1           total            ensure.passed       sum >= discount
+#5    1.1           total            workflow.done       
+#6    1.2           shipping         workflow.started    
+#7    1.2           shipping         workflow.done       
+#8    1.3           shipping         workflow.started    
+#9    1.3           shipping         workflow.done       
+#10   1.4           say              said                5500 cents, shipping 0 (from next month: 490)
+#11   1             main             workflow.done       
+#12   1             main             run.done            5500
+-- done
+"5500"
+```
+
+Each `run` is a step of `main` (`1.1`, `1.2`, `1.3`), and the called
+workflow's events are written under it. When a called workflow fails, the
+step fails, and so does the workflow that ran it unless its `on fail` says
+otherwise. With a discount of 9000 cents:
+
+```text
+#1    1             main             run.started         main  plan 2cc978ef8f24…
+#2    1             main             workflow.started    
+#3    1.1           total            workflow.started    
+#4    1.1           total            ensure.failed       sum >= discount
+#5    1.1           total            workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
+#6    1             main             workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
+#7    1             main             run.failed          ensure failed: sum >= discount: the discount is larger than the order
+-- failed: ensure failed: sum >= discount: the discount is larger than the order
+```
+
+## A workflow inside another
+
+Sometimes a part of a workflow is worth a name, its own checks or its own
+settings, but is used in one place only. Write it where it is used:
+
+*Listing 4-14: a nested workflow (desk/main.leash)*
+
+```leash
+type Line { item: Text, cents: Int }
+
+main(lines: List<Line>, discount: Int = 0) {
+  let sum = lines.map(l => l.cents).sum
+
+  workflow invoice(rows: List<Line> = lines, cut: Int = discount) -> text: Text {
+    let due = sum - cut
+    ensure due >= 0   else "the discount is larger than the order"
+    let body = rows.map(l => "{l.item}: {l.cents}").join("\n")
+    let text = "{body}\ndiscount: {cut}\ndue: {due}"
+  }
+
+  say "invoice ready, {text.lines.len} line(s)"
+  return text
+}
+```
+
+The form differs from a workflow at the top of a file in two places:
+
+```leash,fragment
+workflow <name>(<input>: <type> = <value>, ...) -> <output>: <type> {
+  ...
+}
+```
+
+- **Every input says its value.** Nobody calls a nested workflow: it is
+  played where it stands. So each input is given there, from what the parent
+  can read (`rows: List<Line> = lines`). The body may also read the parent's
+  names directly, as `sum` does here.
+- **The result has a name.** `-> text: Text` says the workflow's result is
+  bound to `text` for the steps after it. Inside, the workflow gives that name
+  a value (`let text = ...`), and the parent reads it once the workflow is
+  done.
+
+The names inside are the nested workflow's own. `main` cannot read `due` or
+`body`; trying to is refused: `` `due` is read before anything produces it
+(did you mean `sum`?)``. A nested workflow may also
+carry settings and hooks of its own, an `agent:`, an `on fail`, an `after
+workflow { notify ... }`, and may narrow its parent's `access` and
+`autonomy`, never widen them. Moved to the top of the file, it is a workflow
+that a `run` gives the same inputs.
+
+```text
+#1    1             main             run.started         main  plan d9b470d98b0a…
+#2    1             main             workflow.started    
+#3    1.1           invoice          workflow.started    
+#4    1.1           invoice          ensure.passed       due >= 0
+#5    1.1           invoice          workflow.done       
+#6    1.2           say              said                invoice ready, 4 line(s)
+#7    1             main             workflow.done       
+#8    1             main             run.done            mug: 1800
+teapot: 4200
+discount: 500
+due: 5500
+-- done
+"mug: 1800\nteapot: 4200\ndiscount: 500\ndue: 5500"
+```
+
+## `start` and `await`: two things at once
+
+`run` waits for the workflow it plays. When the next steps do not need its
+result yet, `start` begins it and lets them go on; `await` waits for it where
+its result is needed.
+
+```leash,fragment
+start <workflow>(<values>) -> <job>
+<steps that go on at the same time>
+await <job> -> <name>
+```
+
+`<job>` is a handle, not a result: the only thing you can do with it is
+`await` it. The result is bound to `<name>` at the `await`, and cannot be read
+before.
+
+*Listing 4-15: start, await and spawn (desk/main.leash)*
+
+```leash
+type Line { item: Text, cents: Int }
+
+workflow total(lines: List<Line>) -> Int {
+  return lines.map(l => l.cents).sum
+}
+
+workflow shipping(lines: List<Line>, free_from: Int = 5000) -> Int {
+  let sum = lines.map(l => l.cents).sum
+  return if sum >= free_from { 0 } else { 490 }
+}
+
+workflow archive(note: Text) -> Text {
+  say "archived: {note}"
+  return note
+}
+
+main(lines: List<Line>) {
+  start shipping(lines) -> postage
+  run total(lines) -> sum
+  say "{lines.len} line(s), {sum} cents before shipping"
+  await postage -> ship
+  spawn archive("order of {sum} cents") -> child
+  return "{sum + ship} cents to pay ({child})"
+}
+```
+
+The plan shows the pair as one block, played side by side:
+
+```text
+plan 787c268c0401
+1               main                       workflow  
+1                 start, until its await     
+1.1                 shipping               workflow (run)  
+1.2                 total                  workflow (run)  
+1.3                 say                    say       
+1.4               archive                  spawn     a run of its own, not waited for
+```
+
+A `start … await` is a `parallel` of the started workflow and of the steps
+between the two (see [Control flow](ch03-05-control-flow.md)). Being one block
+of the plan, it is recorded, resumed and audited like any other step.
+
+The compiler holds you to the `await`. A `start` with no `await` in the same
+block is refused, so nothing begun is left behind:
+
+*Listing 4-16: a start that is never awaited*
+
+```leash,fails
+workflow enrich(company: Text) -> Text {
+  return "{company}: 40 people"
+}
+
+main(company: Text = "Nord") {
+  start enrich(company) -> job
+  return "begun"
+}
+```
+
+```text
+main.leash:6:3: `start enrich(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
+```
+
+With several jobs, what is started last is awaited first.
+
+## `spawn`: a run of its own
+
+Listing 4-15 ends with `spawn archive(...) -> child`. A spawned workflow is
+not part of this run at all. It is a **separate run**, with its own id, its
+own journal and its own audit, started as the same role, and this run does
+not wait for it. `child` is the new run's id, a `Text`.
+
+```bash
+leash run desk --view lines --journal order-run.jsonl lines=@order.json
+```
+
+```text
+#1    1             main             run.started         main  plan 787c268c0401…
+#2    1             main             workflow.started    
+#3    1.1           shipping         workflow.started    
+#4    1.2           total            workflow.started    
+#5    1.2           total            workflow.done       
+#6    1.3           say              said                2 line(s), 6000 cents before shipping
+#7    1.1           shipping         workflow.done       
+#8    1.4           archive          run.spawned         archive begun on its own as 1a27627dc52-33ae-0-1_4
+#9    1             main             workflow.done       
+#10   1             main             run.done            6000 cents to pay (1a27627dc52-33ae-0-1_4)
+-- done
+"6000 cents to pay (1a27627dc52-33ae-0-1_4)"
+```
+
+`leash run` began the child in a process of its own, with a journal beside
+this one, `1a27627dc52-33ae-0-1_4.jsonl`, and its log beside that:
+
+```text
+#1    1             archive          run.started         archive  plan 787c268c0401…
+#2    1             archive          workflow.started    
+#3    1.1           say              said                archived: order of 6000 cents
+#4    1             archive          workflow.done       
+#5    1             archive          run.done            order of 6000 cents
+-- done
+"order of 6000 cents"
+```
+
+Under `leash serve` the child is a run of the same server. The child's id is
+the same each time that step of that run is played, so a run resumed from its
+journal begins no second child. Use `spawn` for work whose result this run
+does not need: archiving, a follow-up, a report to someone else. Stopping a
+run does not stop what it spawned unless asked (`leash cancel ... --spawned
+yes`).
+
+A workflow cannot spawn itself, or run itself, directly or through others.
+The compiler refuses it, since the plan would never end:
+
+*Listing 4-17: a workflow that runs itself*
+
+```leash,fails
+workflow again(n: Int) -> Text {
+  run again(n) -> r
+  return r
+}
+
+main {
+  run again(1) -> r
+  return r
+}
+```
+
+```text
+main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
+```
+
+A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md).
+
+## A task at the top of a file
+
+The last kind of reusable work is a single task. A **task** is the step that
+asks a model for a result; it is the subject of
+[Tasks and `ensure`](ch06-00-tasks.md). A task you use in several workflows
+can be declared once, at the top of a file, and played with `run` as a
+workflow is.
+
+*Listing 4-18: a task declared once, run from main (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+type Line { item: Text, cents: Int }
+
+task thanks(name: Text, items: Int) -> note: Text {
+  goal: "One friendly sentence thanking {name} for an order of {items} item(s)"
+  ensure note.contains(name)   else "the sentence names the customer"
+  ensure note.words >= 5       else "a sentence, not a name"
+  ensure note.words <= 25      else "at most twenty-five words"
+}
+
+workflow total(lines: List<Line>) -> Int {
+  return lines.map(l => l.cents).sum
+}
+
+main(name: Text, lines: List<Line>) {
+  agent: writer
+  on fail { retry 1  notify owner "No thank-you note for {name}"  abort }
+  start total(lines) -> job
+  run thanks(name, lines.len) -> note
+  await job -> sum
+  return "{note}\nTotal: {sum} cents"
+}
+
+test "the note and the total" {
+  run main(name: "Ana", lines: [Line { item: "mug", cents: 1800 }])
+  task thanks returns "Thank you, Ana, for your order of one mug!"
+  expect done
+  expect result.contains("1800 cents")
+}
+```
+
+```leash,fragment
+task <name>(<input>: <type>, ...) -> <result>: <type> {
+  goal: "..."
+  ensure ...
+}
+```
+
+A task at the top of a file takes inputs as a workflow does, and names its
+result (`-> note: Text`), which `run thanks(...) -> note` binds in the
+workflow that plays it. The task borrows two things from that workflow:
+
+- **its agent**: the `agent:` of the workflow that runs it, unless the task
+  says `by:`;
+- **its failure policy**: its own `on fail` if it has one, else its agent's,
+  else that of the workflow that runs it.
+
+Left unsaid, both have the defaults they have everywhere else. Take
+`agent:` and `on fail` out of `main` and the program still compiles:
+`writer` is its only agent, so it does the task, and with no `on fail`
+anywhere the engine's own holds (the task is tried three times, then the run
+fails and whoever started it is told). In a program with more than one
+agent, the compiler checks where the task is run that someone does it:
+
+```text
+main.leash:20:3: `run thanks`: the task has no agent: add `by: name` to it, or `agent: name` here
+```
+
+The program ends with a **test**, which plays `main` with no model: the
+line `task thanks returns "..."` is what the model would have handed in.
+Tests are the subject of [Tests](ch14-01-tests.md); here they let you run the
+listing with no key:
+
+```bash
+leash test desk
+```
+
+```text
+ok    the note and the total  (14 events)
+1 test(s), 0 failed
+```
+
+Listing 4-18 also puts this section's pieces together: `total` runs while the
+model writes the note, and `main` awaits it only when it needs the sum.
+
+## Summary
+
+A workflow is the part of a program you decide: typed inputs, a typed result,
+and steps in the order written. The compiler makes it a plan before anything
+runs, and the run writes a journal as it walks that plan, so that a run can
+wait, resume, be audited and finish on its own version. Workflows call each
+other with `run`, nest where a part is used once, go side by side with `start
+… await`, and begin separate runs with `spawn`; a task declared at the top of
+a file is played the same way. So far every step has been computed; the
+[next chapter](ch05-00-agents.md) brings in the agents that do the work a
+program cannot compute.

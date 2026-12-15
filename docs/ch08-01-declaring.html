@@ -1,0 +1,727 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Declaring tools - Leash</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="Leash: a programming language for agent workflows">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon.svg">
+        <link rel="shortcut icon" href="favicon.png">
+        <link rel="stylesheet" href="css/variables.css">
+        <link rel="stylesheet" href="css/general.css">
+        <link rel="stylesheet" href="css/chrome.css">
+        <link rel="stylesheet" href="css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Leash</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/nooticr/leash/edit/main/docs/src/ch08-01-declaring.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="declaring-tools"><a class="header" href="#declaring-tools">Declaring tools</a></h1>
+<p>A declaration tells the program where a tool lives and what it is: what it
+takes, what it answers, whether it changes something. This section declares
+the shop's API, calls it from the program and from an agent, holds its
+arguments to conditions, and then covers the other places tools come from:
+an MCP server, the engine itself, the programs of the machine, and the
+application's own hooks.</p>
+<h2 id="a-service-with-an-http-api-api"><a class="header" href="#a-service-with-an-http-api-api">A service with an HTTP API: <code>api</code></a></h2>
+<p>Most services a workflow touches have an HTTP API and no MCP server. An
+<code>api</code> block turns each request into a tool:</p>
+<p><em>Listing 8-1: the shop's API, called by the engine (main.leash)</em></p>
+<pre><code class="language-leash">type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -&gt; Order                get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -&gt; Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+main(order: Text = "A-17") {
+  call find_order(order: order) -&gt; found: Order
+  call refund(order: found.number, cents: found.cents) -&gt; receipt: Text
+  say "{found.number}: {found.cents.to_money} - {receipt}"
+}
+</code></pre>
+<p>The form of the block:</p>
+<pre><code class="language-leash fragment">api &lt;name&gt; {
+  url: "&lt;base address&gt;" | &lt;VARIABLE&gt;
+  [key: &lt;VARIABLE&gt;]
+  [header: "&lt;header name&gt;"]
+  [timeout: &lt;duration&gt;]
+  tool &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; [once] [acts | reads] &lt;get|post|put|patch|delete&gt; "&lt;path&gt;" "&lt;description&gt;"
+  ...
+}
+</code></pre>
+<ul>
+<li><code>api shop</code> names the set. The policy speaks of its tools as <code>shop.refund</code>,
+<code>shop.*</code>.</li>
+<li><code>url:</code> is the base address, written out in quotes or given as the NAME of
+a variable of the machine (<code>SHOP_URL</code>), for a service that is not at the
+same place everywhere.</li>
+<li><code>key:</code> is the NAME of the variable that holds the token, never the token:
+a key written in quotes is refused. The key is sent as <code>Authorization: Bearer ...</code>, or in the header <code>header:</code> names (<code>header: "X-Api-Key"</code>).</li>
+<li><code>timeout:</code> is how long one call may take (60s if unset). A call with no
+answer in that time is tried again, then fails.</li>
+<li>Each <code>tool</code> line is one request: its name, its inputs and their types,
+<code>-&gt;</code> and the type of its answer, then the method, the path and the
+description an agent is told.</li>
+</ul>
+<p>How a call becomes a request:</p>
+<ul>
+<li>An input named in the path (<code>{order}</code>) goes into the path, encoded as one
+segment: a value of <code>..</code> or <code>/</code> cannot reach another route.</li>
+<li>The other inputs go in the query for <code>get</code> and <code>delete</code>, and in a JSON
+body for <code>post</code>, <code>put</code> and <code>patch</code>.</li>
+<li>A JSON answer is read as the value it is, and held to the answer type. Of
+a record, only the fields the type names are passed on.</li>
+<li>Each call carries an <code>Idempotency-Key</code> header, the same key if the call is
+made again after a crash, so a service that honours it does the work once.</li>
+</ul>
+<p>A variable comes from the environment, from a <code>.env</code> file beside the
+program, or from <code>--env-file</code>. Without them nothing runs: <code>leash run</code> stops
+before the first step and names each variable that is missing, and who
+needs it. <code>leash doctor</code> lists them before you try:</p>
+<pre><code class="language-bash">leash doctor .
+</code></pre>
+<pre><code class="language-text">tools shop               SHOP_TOKEN                 MISSING
+tools shop (its address) SHOP_URL                   MISSING
+shop                     $SHOP_URL
+</code></pre>
+<p>With the two variables set, against a small test server on this machine
+that answers each order with <code>{"number": ..., "cents": 4500, "email": ...}</code>,
+the run goes through. <code>--view lines</code> prints each event as it happens:</p>
+<pre><code class="language-bash">SHOP_URL=http://127.0.0.1:17923 SHOP_TOKEN=test-token leash run . --view lines
+</code></pre>
+<pre><code class="language-text">#1    1             main             run.started         main  plan bf6b0e41b4f3…
+#2    1             main             workflow.started    
+#3    1.1           found            tool.called         shop.find_order({"order":"A-17"})
+#4    1.1           found            tool.returned       ok  {"number":"A-17","cents":4500,"email":"ana@example…
+#5    1.1           found            call.done           
+#6    1.2           receipt          tool.called         shop.refund({"order":"A-17","cents":4500})
+#7    1.2           receipt          tool.returned       ok  refunded A-17
+#8    1.2           receipt          call.done           
+#9    1.3           say              said                A-17: 45.00 - refunded A-17
+#10   1             main             workflow.done       
+#11   1             main             run.done            
+-- done
+""
+</code></pre>
+<p>The server received <code>GET /orders/A-17</code> with <code>Authorization: Bearer test-token</code>, then <code>POST /orders/A-17/refund</code> with the body <code>{"cents":4500}</code>
+and an <code>Idempotency-Key</code>. The <code>email</code> the server sent is not in <code>found</code>: an
+<code>Order</code> has no such field.</p>
+<h3 id="the-call-step"><a class="header" href="#the-call-step">The <code>call</code> step</a></h3>
+<p><code>call</code> is how the engine calls a tool itself:</p>
+<pre><code class="language-leash fragment">call &lt;tool&gt;(&lt;input&gt;: &lt;value&gt;, ...) -&gt; &lt;name&gt;: &lt;type&gt;
+</code></pre>
+<p>Each input is given by name. The result gets a name and a type, which must
+be the contract's answer type. The call is a step of the plan: it is on the
+journal (<code>tool.called</code>, <code>tool.returned</code>), and a run played again from its
+journal reads the answer there and calls nothing. A <code>call</code> is checked
+against the contract before anything runs:</p>
+<p><em>Listing 8-2: a <code>call</code> that leaves out an input</em></p>
+<pre><code class="language-leash fails">api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, cents: Int) -&gt; Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+main {
+  call refund(order: "A-17") -&gt; receipt: Text
+  return receipt
+}
+</code></pre>
+<pre><code class="language-text">main.leash:7:3: `call refund` needs `cents`
+       7 |   call refund(order: "A-17") -&gt; receipt: Text
+         |   ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+</code></pre>
+<p>An input of the wrong type is refused the same way: <code>cents, given to call refund, is a Text, where an Int is expected</code>.</p>
+<h2 id="the-contract"><a class="header" href="#the-contract">The contract</a></h2>
+<p>The <code>tool</code> line is the tool's <strong>contract</strong>: what the program says the tool
+is. It has a one-line form, used above, and a block form that says the same
+with labels:</p>
+<pre><code class="language-leash fragment">tool &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) [-&gt; &lt;type&gt;] [once] [acts | reads] [untrusted] [&lt;request&gt;] "&lt;description&gt;"
+  [require &lt;condition&gt; else "&lt;words&gt;"]
+  [fails &lt;status or "words"&gt; as &lt;kind | ok&gt;]
+
+tool &lt;name&gt; {
+  [&lt;get|post|put|patch|delete&gt; "&lt;path&gt;"]
+  describe: "&lt;description&gt;"
+  input  { &lt;input&gt;: &lt;type&gt;, ... }
+  output: &lt;type&gt;
+  [once] [acts | reads] [untrusted]
+  [require &lt;condition&gt; else "&lt;words&gt;"]
+}
+</code></pre>
+<p>What a contract does:</p>
+<ul>
+<li><strong>An agent reads the program's words.</strong> The description and the inputs
+an agent is told are the contract's. For an MCP tool, what the server says
+of the tool never reaches a model, since a server's description is text a
+model reads, and could be written to tell it something.</li>
+<li><strong>Arguments are held to the inputs</strong> before the call leaves the engine:
+all of them, each of its type, and nothing else. A call that does not fit
+is not made, and the agent is told why.</li>
+<li><strong>The answer is held to the output type.</strong> An answer of another shape is
+not shown to the agent: it is told the tool answered something else, and
+the answer goes on the journal for the people who follow the run.</li>
+<li><strong><code>once</code></strong> is for a tool that does a thing. In one attempt of a task, a
+call that has already answered is not made again with the same
+arguments: the agent is given the answer it had. Without <code>once</code>, asking
+twice is two calls, right for reading a page twice and wrong for writing
+an entry twice.</li>
+<li><strong><code>acts</code></strong>, <strong><code>reads</code></strong> and <strong><code>untrusted</code></strong> say what the tool does and
+what its answer is. A <code>post</code>, <code>put</code>, <code>patch</code> or <code>delete</code> of an <code>api</code>
+acts unless marked <code>reads</code> (a search sent by <code>post</code>). They matter for the
+compiler's rules on text from outside, in the
+<a href="ch08-02-untrusted.html">next section</a>.</li>
+</ul>
+<p>An answer type that may be none, <code>-&gt; Order?</code>, reads a <code>404</code> from the service
+as <code>none</code> rather than as a failure. Listing 8-3 uses it to tell a customer
+that an order does not exist.</p>
+<h2 id="conditions-on-the-arguments-require"><a class="header" href="#conditions-on-the-arguments-require">Conditions on the arguments: <code>require</code></a></h2>
+<p>Types say a refund takes a number of cents. They do not say the shop never
+refunds more than 200.00 in one call. <code>require</code> does:</p>
+<p><em>Listing 8-3: conditions on a tool's arguments (main.leash)</em></p>
+<pre><code class="language-leash">type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -&gt; Order?               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -&gt; Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents &gt; 0 &amp;&amp; cents &lt;= 20000    else "a refund is at most 200.00"
+    require order.starts_with("A-")        else "an order number begins with A-"
+}
+
+main(order: Text = "A-17", cents: Int = 1500) {
+  call find_order(order: order) -&gt; found: Order?
+  if found == none { fail "there is no order {order}" }
+  call refund(order: found.number, cents: cents) -&gt; receipt: Text
+  say "{found.number}: {receipt}"
+}
+</code></pre>
+<pre><code class="language-leash fragment">tool &lt;name&gt;(...) ... "&lt;description&gt;"
+  require &lt;condition over the inputs&gt; else "&lt;words&gt;"
+</code></pre>
+<ul>
+<li><code>require</code> follows the tool line, indented. A tool may have several.</li>
+<li>The condition reads the tool's inputs by name and nothing else. It may
+ask a <a href="ch07-04-traits.html#rules-a-condition-with-a-name">rule</a>.</li>
+<li><code>else "&lt;words&gt;"</code> is required: it is what the agent, and whoever reads the
+journal, is told when a call does not meet the condition.</li>
+</ul>
+<p>It is checked before every call of the tool, whoever makes it: a <code>call</code>
+step, an agent, a <code>check</code> in an <code>ensure</code>. A call that does not meet it is not
+made and is not put to a person to approve. The agent is told the words and
+the values, and its attempt goes on. Three runs of Listing 8-3, against the
+test server, which answers <code>404</code> for order <code>A-404</code>:</p>
+<pre><code class="language-bash">leash run . --quiet yes
+leash run . --quiet yes order=A-404
+leash run . --quiet yes cents=90000
+</code></pre>
+<pre><code class="language-text">A-17: refunded A-17
+
+-- failed: there is no order A-404
+-- failed: `call refund` was not made: a refund is at most 200.00 (`require cents &gt; 0 &amp;&amp; cents &lt;= 20000` does not hold for order: A-17, cents: 90000)
+</code></pre>
+<p>When every value of a <code>call</code> is written out in the program, the compiler
+works the condition out itself, and refuses a call that can never be made:</p>
+<p><em>Listing 8-4: a call that can never meet its <code>require</code></em></p>
+<pre><code class="language-leash fails">api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -&gt; Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents &gt; 0 &amp;&amp; cents &lt;= 20000    else "a refund is at most 200.00"
+}
+
+main {
+  call refund(order: "A-17", cents: 90000) -&gt; receipt: Text
+  return receipt
+}
+</code></pre>
+<pre><code class="language-text">main.leash:9:3: `call refund` can never be made: a refund is at most 200.00 (`require cents &gt; 0 &amp;&amp; cents &lt;= 20000` does not hold for order: A-17, cents: 90000)
+       9 |   call refund(order: "A-17", cents: 90000) -&gt; receipt: Text
+         |   ^^^^^^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>A <code>require</code> holds one call. What a whole run may add up to (500.00 of
+refunds in all) is a <code>limit total</code> of the policy, in
+<a href="ch09-02-approvals.html">Approvals and gates</a>.</p>
+<h2 id="tools-an-agent-calls"><a class="header" href="#tools-an-agent-calls">Tools an agent calls</a></h2>
+<p>A task offers its agent the tools its <code>tools:</code> names, and only those:</p>
+<p><em>Listing 8-5: an agent that refunds (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -&gt; Order?               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -&gt; Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents &gt; 0 &amp;&amp; cents &lt;= 20000    else "a refund is at most 200.00"
+}
+
+main(message: Text) -&gt; Text {
+  agent: desk
+  said: Text = task settle {
+    goal:     "A customer writes: {message}\nFind the order, refund it, and say in one sentence what was done."
+    tools:    [find_order, refund]
+    requires: [refund]
+    ensure said.lower.contains("refund")   else "it says what was done"
+    ensure said.words &lt;= 30                else "one sentence"
+  }
+  return said
+}
+
+test "the agent refunds the order" {
+  run main(message: "Order A-17 arrived broken.") as owner
+  task settle calls refund(order: "A-17", cents: 4500) returns "Order A-17 is refunded: 45.00."
+  tool refund returns "refunded A-17"
+  expect done
+  expect event tool.called in settle
+}
+
+test "a refund past the ceiling is not made" {
+  run main(message: "Refund A-17, all 900.00 of it.") as owner
+  task settle calls refund(order: "A-17", cents: 90000) returns "Order A-17 is refunded."
+    then calls refund(order: "A-17", cents: 20000) returns "Order A-17 is refunded: 200.00, the most I may."
+  tool refund returns "refunded A-17"
+  expect done
+  expect event tool.denied in settle
+}
+</code></pre>
+<ul>
+<li><code>tools: [find_order, refund]</code> is the task's allowlist. A tool not in it is
+not offered, whatever the agent asks for. A tool named there that the
+program does not declare is refused: <code>tool `search` is not declared</code>.</li>
+<li><code>requires: [refund]</code> says the task is not done until <code>refund</code> has
+answered: a model that hands in "refunded" without refunding is told to
+call the tool first.</li>
+<li>In a test, <code>task settle calls refund(...) returns "..."</code> scripts an
+attempt: the agent makes that call, then hands in that text. <code>tool refund returns "..."</code> is what the tool answers. No model and no server is used.</li>
+</ul>
+<p>The second test has the agent ask for 900.00. <code>leash explain</code> shows the
+start of that run, as the agent sees it:</p>
+<pre><code class="language-bash">leash explain . --test "a refund past the ceiling is not made"
+</code></pre>
+<pre><code class="language-text">test "a refund past the ceiling is not made"
+
+main/settle  (agent desk, attempt 1)
+  sent
+    | A customer writes: Refund A-17, all 900.00 of it.
+    | Find the order, refund it, and say in one sentence what was done.
+    | 
+    | What you can read:
+    | {
+    |   "message": "Refund A-17, all 900.00 of it."
+    | }
+    | 
+    | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
+    | 
+    | This task is done with `refund`: call it first. You can hand in only after it has answered.
+    | 
+    | `said` is accepted only if every one of these holds:
+    | - said.lower.contains("refund"): it says what was done
+    | - said.words &lt;= 30: one sentence
+  to hand in (the shape the model is held to)
+    | {"said":{"type":"string","minLength":1}}
+  tools it may call: find_order, refund
+  the test has the agent answer
+    | refund({"order":"A-17","cents":90000})
+
+main/settle  (agent desk, attempt 1, turn 2)
+  then, from the tool
+    | refund: `refund` was not called: a refund is at most 200.00 (`require cents &gt; 0 &amp;&amp; cents &lt;= 20000` does not hold for order: A-17, cents: 90000).
+  the test has the agent answer
+    | submit({"said":"Order A-17 is refunded."})
+
+main/settle  (agent desk, attempt 1, turn 3)
+  then, from the tool
+    | submit: Not yet: this task is done by calling `refund` first. Call it, then hand in the result.
+</code></pre>
+<p>The refusal reached the agent as the tool's answer, with the words of the
+<code>require</code>. The scripted agent then tries to hand in without a refund, and
+is turned back each turn until the attempt runs out of turns; the output
+goes on in the same way. Its second attempt asks for 200.00, which is
+refunded, and the test passes:</p>
+<pre><code class="language-bash">leash test .
+</code></pre>
+<pre><code class="language-text">ok    the agent refunds the order  (12 events)
+ok    a refund past the ceiling is not made  (27 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/settle
+      `said` would pass as its input `message` given back (Refund A-17, all 900.00 of it.)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+</code></pre>
+<p>Where the program knows the arguments, prefer a <code>call</code>: it is exact, and
+asks no model. Give a tool to an agent when choosing the call is the work.</p>
+<h2 id="when-a-tool-fails-fails"><a class="header" href="#when-a-tool-fails-fails">When a tool fails: <code>fails</code></a></h2>
+<p>A tool's failure has a kind (<code>transient</code>, <code>auth</code>, <code>quota</code>, <code>validation</code>...),
+read by the engine from the status and the words of the answer, and an <code>on fail</code> can treat each kind its own way (<a href="ch10-02-kinds.html">Kinds of failure</a>).
+Where the engine's reading is wrong for one tool, its contract says so:</p>
+<pre><code class="language-leash fragment">tool reply(to: Text, text: Text) -&gt; Text  once post "/mail/reply"  "Send a reply to a customer."
+  fails 409 as ok                   // already sent: that is the answer
+  fails "plan limit" as quota       // whatever the status
+</code></pre>
+<p>A status, or words found anywhere in what the tool said, then <code>as</code> a kind
+or <code>as ok</code>. <code>as ok</code> makes what the service said the tool's answer. The
+first <code>fails</code> that matches wins.</p>
+<h2 id="a-tool-server-tools"><a class="header" href="#a-tool-server-tools">A tool server: <code>tools</code></a></h2>
+<p>A tool on an MCP server is declared in a <code>tools</code> block:</p>
+<p><em>Listing 8-6: tools of an MCP server (main.leash)</em></p>
+<pre><code class="language-leash">agent researcher { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url:     "https://tools.example/mcp"
+  key:     WEB_TOKEN
+  use:     [search]
+  timeout: 30s
+  tool fetch_page {
+    describe: "Read one page of a company's site."
+    input  { url: Text }
+    output: Text
+  }
+}
+
+main(company: Text = "Nord") {
+  agent: researcher
+  fact: Text = task research {
+    goal:  "One fact about {company}, found with search or read on its site"
+    tools: [search, fetch_page]
+    ensure fact.contains(company)
+  }
+  return fact
+}
+</code></pre>
+<ul>
+<li><code>url</code>, <code>key</code> and <code>timeout</code> are as for an <code>api</code>.</li>
+<li><code>use: [search]</code> lets a tool of the server in by name, described by the
+server itself.</li>
+<li>A <code>tool</code> with a contract is let in without being listed in <code>use:</code>. An MCP
+tool's contract has no request (the server has its own way of calling it)
+and must say <code>describe</code> and <code>input</code>; one without is refused:
+<code>tool `fetch_page` has no `describe: "..."`: it is what the agent is told of it, in place of what the server says</code>.</li>
+</ul>
+<p>A server can change a tool's description or arguments without telling
+anyone. <code>leash tools lock &lt;program&gt;</code> writes <code>tools.lock</code> beside the program:
+a fingerprint of each MCP tool as its server describes it today, written
+only after it prints what each server says, so a person reads it first.
+From then on, a run whose tools are no longer what was locked does not
+start, and a run already under way waits, <code>held</code>, until a person has read
+the change and locked again. <code>leash tools check &lt;program&gt;</code> says whether
+anything has changed. An <code>api</code> has no entry: its tools are the program's own
+words.</p>
+<p><code>tools verified only</code> in the policy goes further: every tool needs a
+contract with <code>describe</code> and <code>output</code>, a test that calls it, and, on an MCP
+server, a lock entry, or the program is refused.</p>
+<h2 id="the-engines-own-tools-use-tools"><a class="header" href="#the-engines-own-tools-use-tools">The engine's own tools: <code>use tools</code></a></h2>
+<p>Some things a model gets wrong and a program gets right every time: a sum,
+the number of words in a text, a date fifteen days on. The engine brings
+tools for them, with no server and no key:</p>
+<pre><code class="language-leash fragment">use tools { calc, word_count, read_file }
+</code></pre>
+<div class="table-wrapper"><table><thead><tr><th>Tool</th><th>Takes</th><th>Answers</th></tr></thead><tbody>
+<tr><td><code>calc</code></td><td><code>expression: Text</code></td><td><code>Text</code>: an exact result, a date, or a day's name</td></tr>
+<tr><td><code>sum</code></td><td><code>numbers: List&lt;Int&gt;</code></td><td><code>Int</code></td></tr>
+<tr><td><code>word_count</code>, <code>char_count</code></td><td><code>text: Text</code></td><td><code>Int</code></td></tr>
+<tr><td><code>first_words</code></td><td><code>text: Text, words: Int</code></td><td><code>Text</code></td></tr>
+<tr><td><code>contains</code></td><td><code>text: Text, part: Text</code></td><td><code>Bool</code></td></tr>
+<tr><td><code>run_python</code></td><td><code>code: Text</code></td><td><code>Text</code>: what the code printed, run with no network</td></tr>
+<tr><td><code>read_file</code>, <code>list_files</code>, <code>file_exists</code></td><td><code>path: Text</code></td><td>the file's text; its names; <code>Bool</code></td></tr>
+<tr><td><code>write_file</code></td><td><code>path: Text, text: Text</code></td><td>what was written</td></tr>
+<tr><td><code>find_files</code></td><td><code>pattern: Text</code></td><td>the paths that match</td></tr>
+<tr><td><code>grep</code></td><td><code>text: Text, path: Text</code></td><td><code>path:line: text</code> for each line that holds the text</td></tr>
+<tr><td><code>moderate</code>, <code>injection_scan</code></td><td><code>text: Text</code></td><td><code>ok</code>, or what was found (<a href="ch08-02-untrusted.html#the-engines-screens-moderate-and-injection_scan">next section</a>)</td></tr>
+</tbody></table>
+</div>
+<p>Every model task is offered <code>calc</code> whether or not it is listed (except on
+small local models and remote agents), so a figure a model writes can be
+worked out rather than guessed. Files stay inside the program's directory:
+an absolute path, a <code>..</code> or a link is refused, and an agent never writes the
+program itself, <code>.env</code> or a journal. The policy names these tools
+<code>leash.calc</code>, <code>leash.write_file</code>. A name the engine does not bring is
+refused, with the list of those it does.</p>
+<h2 id="programs-of-the-machine"><a class="header" href="#programs-of-the-machine">Programs of the machine</a></h2>
+<p>A <code>tools</code> block with <code>allow</code> makes programs of the machine into tools:</p>
+<pre><code class="language-leash fragment">tools &lt;name&gt; { allow: [&lt;program&gt;, ...]  [root: "&lt;folder&gt;"]  [timeout: &lt;duration&gt;] }
+</code></pre>
+<p>Each program listed is a tool that takes <code>args: List&lt;Text&gt;</code> and answers what
+it printed. It is started directly, never through a shell, so an argument is
+an argument and not a command line. It runs in <code>root</code>, a folder inside the
+program's directory; a path outside it, a <code>..</code> or a link is refused. Only
+<code>PATH</code>, <code>HOME</code>, <code>LANG</code>, <code>TERM</code> and <code>TMPDIR</code> of the environment are passed.
+This keeps mistakes inside the directory. It is not a sandbox: a program
+listed does what its options let it do, and listing <code>bash</code> gives an agent
+everything the engine can do.</p>
+<h2 id="the-applications-own-code-handlers"><a class="header" href="#the-applications-own-code-handlers">The application's own code: <code>handlers</code></a></h2>
+<p>The last kind of declaration is not a tool an agent can call. A <strong>handler</strong>
+is the application's own code, reached by a <code>POST</code> when a hook of the
+workflow says <code>call</code> (<code>on error</code>, <code>on finalize</code>; hooks are in
+<a href="ch10-00-failures.html">Failures</a>). Listing 8-7 uses the engine's tools, a
+program of the machine and a handler together:</p>
+<p><em>Listing 8-7: the engine's tools, <code>wc</code>, and a handler (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+use tools { calc, word_count, read_file }
+
+tools cli { allow: [wc] root: "." timeout: 10s }
+
+handlers app {
+  url: "http://127.0.0.1:17923/hooks"
+  use: [archive_run]
+}
+
+main {
+  on finalize { call archive_run }
+  call read_file(path: "notes.txt") -&gt; notes: Text
+  call word_count(text: notes) -&gt; words: Int
+  call wc(args: ["-l", "notes.txt"]) -&gt; lines: Text
+  call calc(expression: "4500 * 3 / 100") -&gt; total: Text
+  say "{words} words; wc says {lines.trim}; {total} EUR"
+}
+</code></pre>
+<p>With a <code>notes.txt</code> of three lines beside the program:</p>
+<pre><code class="language-bash">leash run . --quiet yes
+</code></pre>
+<pre><code class="language-text">11 words; wc says 3 notes.txt; 135 EUR
+</code></pre>
+<p>When the workflow ended, the engine sent this body to the handler's address
+(as received by the test server):</p>
+<pre><code class="language-text">POST /hooks {"handler":"archive_run","hook":"on finalize","addr":"1","path":"main","status":"done","reason":null,"output":"","scope":{"today":"2026-12-14","started":"2026-12-14T19:46:40Z","total":"135","words":11,"notes":"Charged twice for May.\nCrash on start.\nWhen do you open?\n","lines":"3 notes.txt\n"}}
+</code></pre>
+<p>It carries the hook, the step, the status, the reason, the output and the
+values the workflow could see. The call is written to the journal first, so
+it leaves at most once per run. A handler that fails does not fail the run:
+it is an event, <code>handler.failed</code>, said at the end of the run.</p>
+<p>The Reference has every form: <a href="appendix-01-reference.html#tools">tools</a>,
+<a href="appendix-01-reference.html#tool-contracts">Tool contracts</a>,
+<a href="appendix-01-reference.html#api">api</a>, <a href="appendix-01-reference.html#require">require</a>,
+<a href="appendix-01-reference.html#fails">fails</a>, <a href="appendix-01-reference.html#use-tools">use tools</a>,
+<a href="appendix-01-reference.html#programs-of-the-machine">Programs of the machine</a> and
+<a href="appendix-01-reference.html#handlers">handlers</a>.</p>
+<p>The next section, <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>,
+gives the desk a customer's mail to read, and keeps that mail away from
+<code>refund</code>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ch08-00-tools.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="ch08-02-untrusted.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ch08-00-tools.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="ch08-02-untrusted.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr.min.js"></script>
+        <script src="mark.min.js"></script>
+        <script src="searcher.js"></script>
+
+        <script src="clipboard.min.js"></script>
+        <script src="highlight.js"></script>
+        <script src="book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>
