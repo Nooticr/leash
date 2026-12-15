@@ -25,6 +25,7 @@
 ; Literals
 (string) @string
 (block_string) @string
+(raw_string) @string
 (escape_sequence) @constant.character.escape
 ; (interpolation): no scope in Helix
 (interpolation

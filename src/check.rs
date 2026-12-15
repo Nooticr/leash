@@ -5043,6 +5043,25 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
+                    // `.matches(r"\\d+")`: a pattern written in the program is
+                    // read now, not when the run reaches it.
+                    m if crate::members::PATTERNS.contains(&m) => {
+                        if let Some(Arg::Expr(Expr::Str(parts))) = args.first() {
+                            if let [crate::ast::Part::Lit(p)] = parts.as_slice() {
+                                let p: String = p
+                                    .chars()
+                                    .map(|c| match c {
+                                        crate::lexer::OPEN => '{',
+                                        crate::lexer::CLOSE => '}',
+                                        c => c,
+                                    })
+                                    .collect();
+                                if let Err(e) = crate::members::pattern(&p) {
+                                    self.err(line, format!("`.{m}`: {e}"));
+                                }
+                            }
+                        }
+                    }
                     // `s.len()`: written with brackets or without.
                     _ if args.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {}
                     // `.to_cents()`, `.clamp(0, 10)`: a member of the

@@ -7,6 +7,15 @@
 - **A task that looks**: an `Image`, or a list of them, named in a task's
   `reads:` is shown to its model as the picture itself (`anthropic` and
   `openai` agents), so a model can look at what it made and mend it.
+- **Patterns**: `.matches`, `.find_all`, `.capture`, `.captures`,
+  `.replace_all` and `.split_by` search a text with a regular expression (Rust's
+  `regex`: linear time, whoever wrote the pattern). A pattern written in the
+  program is read by `leash check`.
+- **Raw texts**: `r"..."` and `r"""..."""` are read as written, with no escape
+  and no value between braces: `r"PO-(\d{4})"`.
+- **More on texts**: `.slice`, `.first_chars`, `.last_chars`, `.pad_start`,
+  `.pad_end`, `.shortened`, `.capitalized`, `.line_count`, `.sha256`,
+  `.to_base64` / `.from_base64`, `.url_encoded` / `.url_decoded`.
 
 ## 2.3.0 (2026-12-15)
 

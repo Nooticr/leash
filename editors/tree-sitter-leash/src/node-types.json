@@ -72,6 +72,10 @@
         "named": true
       },
       {
+        "type": "raw_string",
+        "named": true
+      },
+      {
         "type": "scoped_identifier",
         "named": true
       },
@@ -616,6 +620,10 @@
             "named": true
           },
           {
+            "type": "raw_string",
+            "named": true
+          },
+          {
             "type": "scoped_identifier",
             "named": true
           },
@@ -954,6 +962,10 @@
           },
           {
             "type": "percentage",
+            "named": true
+          },
+          {
+            "type": "raw_string",
             "named": true
           },
           {
@@ -2525,6 +2537,10 @@
   {
     "type": "public",
     "named": false
+  },
+  {
+    "type": "raw_string",
+    "named": true
   },
   {
     "type": "self",

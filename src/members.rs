@@ -95,6 +95,30 @@ const MEMBERS: &[M] = &[
     M { name: "count_of", on: On::Text, params: &[P::Text], gives: G::Int, says: "how many times a text is in it, without overlaps" },
     M { name: "repeat", on: On::Text, params: &[P::Int], gives: G::Text, says: "it, so many times over" },
     M { name: "labelled", on: On::Text, params: &[P::Text], gives: G::MaybeText, says: "what follows a label and its `:` (or `=`) on the first line that has them: \"Received: 2027-03-09\" for \"Received\" is \"2027-03-09\"" },
+    // Text: patterns (regular expressions, as Rust's `regex` reads them:
+    // no look-around, no back-references, and every search takes a time in
+    // proportion to the text, never more).
+    M { name: "matches", on: On::Text, params: &[P::Text], gives: G::Bool, says: "a pattern is found in it: \"PO-3101\".matches(r\"^PO-\\d+$\") (a regular expression, best written as a raw text r\"...\"; `(?i)` in front for capitals aside)" },
+    M { name: "find_all", on: On::Text, params: &[P::Text], gives: G::TextList, says: "every piece of it a pattern finds, in order: the whole piece, or its first group `( )` when the pattern has one" },
+    M { name: "capture", on: On::Text, params: &[P::Text], gives: G::MaybeText, says: "what the first group `( )` of a pattern holds where it is first found (the whole piece when the pattern has no group), or none" },
+    M { name: "captures", on: On::Text, params: &[P::Text], gives: G::TextList, says: "every group of a pattern where it is first found, in order (a group that took nothing is \"\"), or [] when it is not found" },
+    M { name: "replace_all", on: On::Text, params: &[P::Text, P::Text], gives: G::Text, says: "every piece a pattern finds put in place by a text, where $1, $2 are its groups: \"2027-03-08\".replace_all(r\"(\\d+)-(\\d+)-(\\d+)\", \"$3/$2/$1\") is \"08/03/2027\"" },
+    M { name: "split_by", on: On::Text, params: &[P::Text], gives: G::TextList, says: "cut wherever a pattern is found: \"a, b;c\".split_by(\"[,;] *\") is [\"a\", \"b\", \"c\"]" },
+    // Text: pieces and widths, counted in characters.
+    M { name: "slice", on: On::Text, params: &[P::Int, P::Int], gives: G::Text, says: "so many characters from a place, counted from 1: \"Leash\".slice(2, 3) is \"eas\" (what is past the end is left out)" },
+    M { name: "first_chars", on: On::Text, params: &[P::Int], gives: G::Text, says: "its first so many characters (all of it when it is shorter)" },
+    M { name: "last_chars", on: On::Text, params: &[P::Int], gives: G::Text, says: "its last so many characters (all of it when it is shorter)" },
+    M { name: "pad_start", on: On::Text, params: &[P::Int, P::Text], gives: G::Text, says: "a character in front up to a width: \"7\".pad_start(3, \"0\") is \"007\"" },
+    M { name: "pad_end", on: On::Text, params: &[P::Int, P::Text], gives: G::Text, says: "a character behind up to a width" },
+    M { name: "shortened", on: On::Text, params: &[P::Int], gives: G::Text, says: "cut to at most so many characters, ending in … when it was cut" },
+    M { name: "capitalized", on: On::Text, params: &[], gives: G::Text, says: "its first letter a capital" },
+    M { name: "line_count", on: On::Text, params: &[], gives: G::Int, says: "how many lines it has (0 for no text)" },
+    // Text: encodings.
+    M { name: "sha256", on: On::Text, params: &[], gives: G::Text, says: "its SHA-256, in hexadecimal (of its UTF-8 bytes)" },
+    M { name: "to_base64", on: On::Text, params: &[], gives: G::Text, says: "its UTF-8 bytes in base64 (the standard alphabet, padded)" },
+    M { name: "from_base64", on: On::Text, params: &[], gives: G::MaybeText, says: "the text base64 holds, or none when it is not base64 of UTF-8 text" },
+    M { name: "url_encoded", on: On::Text, params: &[], gives: G::Text, says: "written to go in a web address: every byte but letters, digits and - . _ ~ as %XX" },
+    M { name: "url_decoded", on: On::Text, params: &[], gives: G::MaybeText, says: "the text %XX stands for, + as a space, or none when it is not one" },
     // Dates, written YYYY-MM-DD.
     M { name: "add_days", on: On::Text, params: &[P::Int], gives: G::Text, says: "the date so many days on (back, below zero)" },
     M { name: "days_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the days from it to another date, below zero when that one comes first" },
@@ -473,6 +497,120 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                         .map(|at| Value::from(t[..at].chars().count() as i64 + 1)),
                 )
             }
+            "matches" => Value::Bool(pattern(&text_arg(0)?)?.is_match(t)),
+            "find_all" => {
+                let re = pattern(&text_arg(0)?)?;
+                let group = re.captures_len() > 1;
+                Value::Array(
+                    re.captures_iter(t)
+                        .filter_map(|c| c.get(if group { 1 } else { 0 }))
+                        .map(|m| Value::String(m.as_str().into()))
+                        .collect(),
+                )
+            }
+            "capture" => {
+                let re = pattern(&text_arg(0)?)?;
+                let group = if re.captures_len() > 1 { 1 } else { 0 };
+                some(
+                    re.captures(t)
+                        .and_then(|c| c.get(group))
+                        .map(|m| Value::String(m.as_str().into())),
+                )
+            }
+            "captures" => {
+                let re = pattern(&text_arg(0)?)?;
+                Value::Array(match re.captures(t) {
+                    Some(c) => (1..c.len())
+                        .map(|i| Value::String(c.get(i).map(|m| m.as_str()).unwrap_or("").into()))
+                        .collect(),
+                    None => vec![],
+                })
+            }
+            "replace_all" => Value::String(
+                pattern(&text_arg(0)?)?
+                    .replace_all(t, text_arg(1)?.as_str())
+                    .into_owned(),
+            ),
+            "split_by" => Value::Array(
+                pattern(&text_arg(0)?)?
+                    .split(t)
+                    .map(|p| Value::String(p.into()))
+                    .collect(),
+            ),
+            "slice" => {
+                let from = int_arg(0)?;
+                let n = int_arg(1)?;
+                if from < 1 {
+                    return Err(format!("`.slice` counts from 1, not {from}"));
+                }
+                Value::String(t.chars().skip(from as usize - 1).take(n.max(0) as usize).collect())
+            }
+            "first_chars" => Value::String(t.chars().take(int_arg(0)?.max(0) as usize).collect()),
+            "last_chars" => {
+                let n = int_arg(0)?.max(0) as usize;
+                let len = t.chars().count();
+                Value::String(t.chars().skip(len.saturating_sub(n)).collect())
+            }
+            "pad_start" | "pad_end" => {
+                let width = int_arg(0)?.clamp(0, 100_000) as usize;
+                let fill = text_arg(1)?;
+                let mut fc = fill.chars();
+                let (Some(c), None) = (fc.next(), fc.next()) else {
+                    return Err(format!("`.{name}` fills with one character, not {fill:?}"));
+                };
+                let len = t.chars().count();
+                let pad: String = std::iter::repeat(c).take(width.saturating_sub(len)).collect();
+                Value::String(if name == "pad_start" { pad + t } else { format!("{t}{pad}") })
+            }
+            "shortened" => {
+                let n = int_arg(0)?.max(0) as usize;
+                if t.chars().count() <= n {
+                    Value::String(t.into())
+                } else if n == 0 {
+                    Value::String(String::new())
+                } else {
+                    let kept: String = t.chars().take(n - 1).collect();
+                    Value::String(format!("{}…", kept.trim_end()))
+                }
+            }
+            "capitalized" => {
+                let mut cs = t.chars();
+                Value::String(match cs.next() {
+                    Some(c) => c.to_uppercase().collect::<String>() + cs.as_str(),
+                    None => String::new(),
+                })
+            }
+            "line_count" => Value::from(t.lines().count() as i64),
+            "sha256" => {
+                use sha2::Digest;
+                let d = sha2::Sha256::digest(t.as_bytes());
+                Value::String(d.iter().map(|b| format!("{b:02x}")).collect())
+            }
+            "to_base64" => {
+                use base64::Engine;
+                Value::String(base64::engine::general_purpose::STANDARD.encode(t.as_bytes()))
+            }
+            "from_base64" => {
+                use base64::Engine;
+                some(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(t.trim().as_bytes())
+                        .ok()
+                        .and_then(|b| String::from_utf8(b).ok())
+                        .map(Value::String),
+                )
+            }
+            "url_encoded" => Value::String(
+                t.bytes()
+                    .map(|b| match b {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                            (b as char).to_string()
+                        }
+                        _ => format!("%{b:02X}"),
+                    })
+                    .collect(),
+            ),
+            "url_decoded" => some(url_decode(t).map(Value::String)),
             "count_of" => {
                 let needle = text_arg(0)?;
                 Value::from(if needle.is_empty() {
@@ -934,3 +1072,71 @@ mod tests {
         assert_eq!(ask("to_text", json!(12), &[]), json!("12"));
     }
 }
+
+/// A pattern, as the `regex` crate reads it, held to a size: a pattern is
+/// a program's or a model's, and its search must stay in proportion to the
+/// text. The last few are kept, compiled.
+pub fn pattern(p: &str) -> Result<regex::Regex, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static KEPT: std::sync::OnceLock<Mutex<HashMap<String, regex::Regex>>> = std::sync::OnceLock::new();
+    let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(re) = kept.lock().ok().and_then(|k| k.get(p).cloned()) {
+        return Ok(re);
+    }
+    let re = regex::RegexBuilder::new(p)
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 22)
+        .build()
+        .map_err(|e| pattern_error(p, &e))?;
+    if let Ok(mut k) = kept.lock() {
+        if k.len() > 256 {
+            k.clear();
+        }
+        k.insert(p.to_string(), re.clone());
+    }
+    Ok(re)
+}
+
+/// Why a pattern cannot be read, in a line.
+pub fn pattern_error(p: &str, e: &regex::Error) -> String {
+    let why = match e {
+        regex::Error::CompiledTooBig(_) => "it is too large".to_string(),
+        other => other
+            .to_string()
+            .lines()
+            .filter(|l| l.trim_start().starts_with("error:"))
+            .map(|l| l.trim_start().trim_start_matches("error:").trim().to_string())
+            .next()
+            .unwrap_or_else(|| other.to_string()),
+    };
+    format!("the pattern {p:?} cannot be read: {why} (a regular expression, as Rust's regex reads it: no look-around, no back-references)")
+}
+
+/// The text `%XX` and `+` stand for, if it is UTF-8 once read.
+fn url_decode(t: &str) -> Option<String> {
+    let b = t.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The members that read their first value as a pattern.
+pub const PATTERNS: [&str; 6] = ["matches", "find_all", "capture", "captures", "replace_all", "split_by"];

@@ -348,6 +348,7 @@ module.exports = grammar({
       $.none,
       $.string,
       $.block_string,
+      $.raw_string,
       $.list,
       $.parenthesized_expression,
       $.tuple,
@@ -604,6 +605,12 @@ module.exports = grammar({
       )),
       '"',
     ),
+
+    // `r"\d{4}"`, `r"""..."""`: a raw text, read as written: no escape, no value.
+    raw_string: _ => token(choice(
+      seq('r"""', /([^"]|"[^"]|""[^"])*/, '"""'),
+      seq('r"', /[^"\n]*/, '"'),
+    )),
 
     // Three quotes open a text of several lines, closed by three.
     block_string: $ => seq(

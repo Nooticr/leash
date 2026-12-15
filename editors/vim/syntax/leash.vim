@@ -81,6 +81,9 @@ syn region  leashInterpBrace contained transparent start="{" end="}" contains=@l
 syn region  leashString      start=+"+ skip=+\\\\\|\\"+ end=+"+ contains=leashEscape,leashInterp,@Spell
 " Three quotes open a text of several lines.
 syn region  leashBlockString start=+"""+ end=+"""+ contains=leashEscape,leashInterp,@Spell
+" A raw text, r"..." or r"""...""": read as written, no escape, no value.
+syn region  leashRawString   start=+\<r"+ end=+"+ oneline
+syn region  leashRawString   start=+\<r"""+ end=+"""+
 
 " Comments: `//`, and `///` for documentation. Defined after the
 " operators, so that `//` is a comment and not two slashes.
@@ -129,6 +132,7 @@ hi def link leashEscape       SpecialChar
 hi def link leashInterpDelim  Delimiter
 hi def link leashString       String
 hi def link leashBlockString  String
+hi def link leashRawString    String
 
 let b:current_syntax = 'leash'
 

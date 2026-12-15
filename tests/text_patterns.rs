@@ -1,0 +1,174 @@
+//! Patterns, raw texts and the new methods on texts, played as Leash
+//! `test` blocks on the real runtime, and the patterns `leash check` refuses.
+
+use leash::Program;
+
+fn accepted(src: &str) -> Program {
+    Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")))
+}
+
+fn plays(src: &str) {
+    let p = accepted(src);
+    let reports = p.test();
+    assert!(!reports.is_empty(), "no test block in:\n{src}");
+    for r in reports {
+        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+    }
+}
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(src) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(errs) => assert!(
+            errs.iter().any(|e| e.contains(why)),
+            "refused, but not for `{why}`:\n{}",
+            errs.join("\n")
+        ),
+    }
+}
+
+#[test]
+fn patterns_find_capture_replace_and_split() {
+    plays(
+        r#"
+use roles { owner }
+workflow main(raw: Text = "Invoice PO-3101 due 2027-03-08, then PO-77 on 2027-04-01") -> Text {
+  let ids = raw.find_all(r"PO-(\d+)")
+  let whole = raw.find_all(r"PO-\d+")
+  let day = raw.capture(r"(\d{4}-\d{2}-\d{2})") ?? "none"
+  let none_found = raw.capture(r"ZZ(\d)") ?? "none"
+  let groups = raw.captures(r"PO-(\d+) due (\d{4})")
+  let flipped = "2027-03-08".replace_all(r"(\d+)-(\d+)-(\d+)", "$3/$2/$1")
+  let cut = "a, b;c".split_by(r"[,;] *")
+  ensure ids == ["3101", "77"]
+  ensure whole == ["PO-3101", "PO-77"]
+  ensure day == "2027-03-08"
+  ensure none_found == "none"
+  ensure groups == ["3101", "2027"]
+  ensure raw.captures(r"nothing (here)") == []
+  ensure flipped == "08/03/2027"
+  ensure cut == ["a", "b", "c"]
+  ensure raw.matches(r"(?i)^invoice")
+  ensure !raw.matches(r"^PO")
+  return "ok"
+}
+test "patterns" {
+  run main() as owner
+  expect done
+  expect result == "ok"
+}
+"#,
+    );
+}
+
+#[test]
+fn a_raw_text_keeps_its_backslashes_and_braces() {
+    plays(
+        r#"
+use roles { owner }
+workflow main(n: Int = 4) -> Text {
+  ensure r"\d{4}".len == 5
+  ensure r"{n}" != "{n}"
+  ensure "{n}" == "4"
+  ensure r"""
+    a {b}
+    c\d
+    """ == "a \{b\}\nc\\d"
+  return "ok"
+}
+test "raw" {
+  run main() as owner
+  expect result == "ok"
+}
+"#,
+    );
+}
+
+#[test]
+fn pieces_widths_and_encodings() {
+    plays(
+        r#"
+use roles { owner }
+workflow main() -> Text {
+  ensure "Leash".slice(2, 3) == "eas"
+  ensure "Leash".slice(4, 10) == "sh"
+  ensure "héllo".first_chars(2) == "hé"
+  ensure "héllo".last_chars(3) == "llo"
+  ensure "7".pad_start(3, "0") == "007"
+  ensure "ab".pad_end(4, ".") == "ab.."
+  ensure "hello world".shortened(8) == "hello w…"
+  ensure "short".shortened(8) == "short"
+  ensure "leash".capitalized == "Leash"
+  ensure "a\nb\nc".line_count == 3
+  ensure "abc".sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  ensure "héllo".to_base64 == "aMOpbGxv"
+  ensure ("aMOpbGxv".from_base64 ?? "") == "héllo"
+  ensure "%%%".from_base64 == none
+  ensure "a b&c/é".url_encoded == "a%20b%26c%2F%C3%A9"
+  ensure ("a+b%26c%2F%C3%A9".url_decoded ?? "") == "a b&c/é"
+  ensure "%zz".url_decoded == none
+  return "ok"
+}
+test "pieces" {
+  run main() as owner
+  expect result == "ok"
+}
+"#,
+    );
+}
+
+#[test]
+fn a_pattern_written_in_the_program_is_read_by_the_compiler() {
+    refused(
+        r#"
+use roles { owner }
+workflow main(t: Text = "x") -> Bool {
+  return t.matches(r"(unclosed")
+}
+"#,
+        "cannot be read: unclosed group",
+    );
+    refused(
+        r#"
+use roles { owner }
+workflow main(t: Text = "x") -> Bool {
+  return t.matches(r"(a)\1")
+}
+"#,
+        "cannot be read",
+    );
+}
+
+#[test]
+fn a_pattern_from_a_value_that_cannot_be_read_stops_the_run() {
+    plays(
+        r#"
+use roles { owner }
+workflow main(p: Text = "(oops") -> Bool {
+  on fail { retry 0 then notify owner "x" then abort }
+  return "x".matches(p)
+}
+test "bad pattern" {
+  run main() as owner
+  expect failed
+}
+"#,
+    );
+}
+
+#[test]
+fn a_pad_takes_one_character_and_a_slice_counts_from_one() {
+    plays(
+        r#"
+use roles { owner }
+workflow main(fill: Text = "ab", from: Int = 0) -> Text {
+  on fail { retry 0 then notify owner "x" then abort }
+  return "x".pad_start(3, fill)
+}
+test "pad" {
+  run main() as owner
+  expect failed
+}
+"#,
+    );
+}

@@ -124,3 +124,27 @@ run workflows::email::Example(to: lead.email)
           (field_expression
             (identifier)
             (field_identifier)))))))
+
+================================================================================
+Raw texts
+================================================================================
+
+main {
+  let a = r"PO-(\d{4})"
+  let b = r"""
+    {x}\d
+    """
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (let_statement
+        (identifier)
+        (raw_string))
+      (let_statement
+        (identifier)
+        (raw_string)))))

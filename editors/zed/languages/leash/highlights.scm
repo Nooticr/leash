@@ -29,6 +29,7 @@
 ; Literals
 (string) @string
 (block_string) @string
+(raw_string) @string
 (escape_sequence) @string.escape
 (interpolation) @embedded
 (interpolation

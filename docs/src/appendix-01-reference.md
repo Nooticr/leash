@@ -494,6 +494,10 @@ same line: `"{note ?? "none given"}"`. `\n` is a new line, `\"` a quote.
 
 A value that may be `none` shows as `none`. An agent shows as its name.
 
+A raw text, `r"..."`, is read as written: no escape, no value between
+braces. Write patterns this way: `r"\d{4}-\d{2}"`. `r"""..."""` may hold
+several lines.
+
 **Example.**
 
 ```leash
@@ -502,6 +506,7 @@ main(name: Text = "Ana", note: Text? = none) {
   say "Hello, {name.upper}! You have {n * 2} messages."
   say "Note: {note ?? "none given"}"
   say "JSON: {\"name\": \"{name}\"} and a brace: \{"
+  say "Year: {"Invoice 2027-03-08".capture(r"(\d{4})-\d{2}") ?? "?"}"
 }
 ```
 
@@ -806,6 +811,15 @@ A method with nothing to give may be written with or without `()`:
 | `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
 | `.to_upper`, `.to_lower` | `Text` |
 | `.paragraphs`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
+| `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |
+| `.find_all(p)`, `.captures(p)`, `.split_by(p)` | `List<Text>`: the pieces a pattern finds (its first group when it has one), the groups where it is first found, the pieces between |
+| `.capture(p)` | `Text?`: the first group where the pattern is first found |
+| `.replace_all(p, with)` | `Text`: each piece found replaced, `$1`, `$2` its groups |
+| `.slice(from, n)`, `.first_chars(n)`, `.last_chars(n)`, `.shortened(n)` | `Text`, counted in characters, from 1 |
+| `.pad_start(width, c)`, `.pad_end(width, c)`, `.capitalized` | `Text` |
+| `.line_count` | `Int` |
+| `.sha256`, `.to_base64`, `.url_encoded` | `Text` |
+| `.from_base64`, `.url_decoded` | `Text?` |
 
 **Example.**
 

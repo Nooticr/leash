@@ -3123,6 +3123,39 @@ its own braces). A brace opened elsewhere and never closed is still refused.
 The other escapes are `\"`, `\\`, `\n` (a new line) and `\t` (a tab); any
 other backslash is refused.
 
+**A raw text**, `r"..."`, is read as it is written: no escape and no value
+between braces, as Rust's and Python's raw strings. Patterns are written
+this way: `r"PO-(\d{4})"` is the seven characters it shows, where
+`"PO-(\d{4})"` would refuse `\d` and read `{4}` as a value. It ends on its
+own line; `r"""..."""` may hold several, its margin left out as in any text
+of several lines.
+
+**Patterns.** A text is searched with a regular expression, as Rust's
+`regex` crate reads one: no look-around and no back-references, and every
+search takes a time in proportion to the text, never more, whoever wrote the
+pattern (a model's, too). A pattern written in the program is read by `leash
+check`, and one that cannot be read is refused there with the reason; one
+that comes from a value is read when the run reaches it, and stops the run
+if it cannot be. `(?i)` in front leaves capitals aside.
+
+| Method | Gives |
+|---|---|
+| `.matches(p)` | `Bool`: the pattern is found in it (anchor it with `^` and `$` to ask for the whole text) |
+| `.find_all(p)` | `List<Text>`: every piece the pattern finds, in order; its first group `( )` instead when the pattern has one: `"PO-3101, PO-77".find_all(r"PO-(\d+)")` is `["3101", "77"]` |
+| `.capture(p)` | `Text?`: what the first group holds where the pattern is first found (the whole piece when it has no group) |
+| `.captures(p)` | `List<Text>`: every group where the pattern is first found (`""` for a group that took nothing), or `[]` |
+| `.replace_all(p, with)` | `Text`: every piece found put in place by `with`, where `$1`, `$2` are the groups: `"2027-03-08".replace_all(r"(\d+)-(\d+)-(\d+)", "$3/$2/$1")` is `"08/03/2027"` |
+| `.split_by(p)` | `List<Text>`: cut wherever the pattern is found: `"a, b;c".split_by(r"[,;] *")` |
+
+**Pieces, widths and encodings** of a text, counted in characters, not bytes:
+`.slice(from, n)` (`"Leash".slice(2, 3)` is `"eas"`; from 1, as lists count),
+`.first_chars(n)`, `.last_chars(n)`, `.pad_start(width, "0")` and
+`.pad_end(width, " ")` (one character to fill with), `.shortened(n)` (at most
+`n` characters, ending in `…` when cut), `.capitalized`, `.line_count`;
+`.sha256` (hexadecimal, of its UTF-8 bytes), `.to_base64` and `.from_base64`
+(`Text?`: none when it is not base64 of UTF-8 text), `.url_encoded` and
+`.url_decoded` (`Text?`).
+
 **Files.** `read_file`, for a model as for a program, reads PDFs (the text
 they show) and Word `.docx` files (their paragraphs) as it reads text. A PDF
 of scanned pages has no text: that is said, and an agent that reads images

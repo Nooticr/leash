@@ -54,6 +54,47 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         }
         let start = i;
         let start_line = line;
+        // `r"\d{4}-\d{2}"`: a raw text, read as it is written: no escape,
+        // no value between braces. Patterns are written this way.
+        if c == 'r' && b.get(i + 1) == Some(&b'"') {
+            let block = b[i + 1..].starts_with(BLOCK);
+            let close: &[u8] = if block { BLOCK } else { b"\"" };
+            i += 1 + close.len();
+            let from = i;
+            loop {
+                if i >= b.len() || (!block && b[i] == b'\n') {
+                    return Err(format!(
+                        "line {start_line}: unterminated raw text (r\"...\" ends on its own line; r\"\"\"...\"\"\" may hold several)"
+                    ));
+                }
+                if b[i..].starts_with(close) {
+                    break;
+                }
+                if b[i] == b'\n' {
+                    line += 1;
+                }
+                i += 1;
+            }
+            let mut raw: String = src[from..i]
+                .chars()
+                .map(|ch| match ch {
+                    '{' => OPEN,
+                    '}' => CLOSE,
+                    other => other,
+                })
+                .collect();
+            if block {
+                raw = without_margin(&raw);
+            }
+            i += close.len();
+            out.push(Token {
+                tok: Tok::Str(raw),
+                line: start_line,
+                start,
+                end: i,
+            });
+            continue;
+        }
         // Names are for people: any alphabet's letters, so `rédacteur` works.
         if c.is_alphabetic() || c == '_' {
             while let Some(ch) = src[i..].chars().next() {

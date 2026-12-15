@@ -6,6 +6,9 @@
       "include": "#comment"
     },
     {
+      "include": "#raw-string"
+    },
+    {
       "include": "#string"
     },
     {
@@ -255,6 +258,20 @@
     "env": {
       "name": "constant.other.caps.leash",
       "match": "\\b[A-Z][A-Z0-9_]{2,}\\b"
+    },
+    "raw-string": {
+      "patterns": [
+        {
+          "name": "string.quoted.raw.block.leash",
+          "begin": "r\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.quoted.raw.leash",
+          "begin": "\\br\"",
+          "end": "\""
+        }
+      ]
     }
   }
 }
