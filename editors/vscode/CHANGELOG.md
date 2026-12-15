@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The new Leash logo for the extension and for `.leash` files.
+
 ## 1.0.0
 
 The first release on the Marketplace and Open VSX.

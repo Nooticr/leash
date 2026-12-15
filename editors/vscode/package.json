@@ -2,7 +2,7 @@
   "name": "leash",
   "displayName": "Leash",
   "description": "Leash, the workflow language for agents: colours, snippets, and the analyzer as you type (errors, hover, go to definition, rename, completion, formatting).",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "nooticr",
   "license": "(MIT OR Apache-2.0)",
   "homepage": "https://nooticr.github.io/leash/",
