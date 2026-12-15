@@ -153,7 +153,7 @@ leash --version
 ```
 
 ```text
-leash 2.1.0 (37c254a9c 2026-12-15)
+leash 2.2.0 (26a532d00 2026-12-15)
 ```
 
 The line holds the version, and in brackets the commit the binary was
