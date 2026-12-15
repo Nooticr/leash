@@ -265,8 +265,9 @@ brackets (<code>d.weekday</code>) gives <code>none</code> for a text that is not
 <h2 id="the-day-the-run-began-today-and-started"><a class="header" href="#the-day-the-run-began-today-and-started">The day the run began: <code>today</code> and <code>started</code></a></h2>
 <p>Two names are always there:</p>
 <ul>
-<li><code>today</code> is the day the run began, <code>YYYY-MM-DD</code>, in UTC.</li>
-<li><code>started</code> is the moment it began, <code>YYYY-MM-DDTHH:MM:SSZ</code>, in UTC.</li>
+<li><code>today</code> is the day the run began, <code>YYYY-MM-DD</code>, in the program's time zone
+(UTC unless the program says otherwise, below).</li>
+<li><code>started</code> is the moment it began, <code>YYYY-MM-DDTHH:MM:SSZ</code>, always in UTC.</li>
 </ul>
 <p>Both are read from the first line of the run's journal, so they are the
 same every time the run is played or resumed, on whichever machine and
@@ -287,9 +288,43 @@ test "today is a date, started a moment" {
   expect result == true
 }
 </code></pre>
-<p>There is no clock to read in the middle of a run, and no time zone but UTC.
-A time of day that matters to a business (opening hours, a cut-off) is an
-input, a context value, or something a tool answers.</p>
+<h3 id="whose-day-zone"><a class="header" href="#whose-day-zone">Whose day: <code>zone</code></a></h3>
+<p>A program whose people live in Paris wants a run begun at half past midnight
+on 2 January to read <code>today == "2027-01-02"</code>, not the first. One line at the
+top of a file says so:</p>
+<pre><code class="language-leash">zone "Europe/Paris"
+
+workflow stamp() -&gt; Text {
+  return "{today} {started}"
+}
+
+test "half past midnight in Paris is already the second" {
+  clock "2027-01-01T23:30:00Z"
+  run stamp()
+  expect result == "2027-01-02 2027-01-01T23:30:00Z"
+  expect today == "2027-01-02"
+}
+</code></pre>
+<ul>
+<li>The name is one of the IANA database (<code>Europe/Paris</code>, <code>America/New_York</code>,
+<code>UTC</code>). Anything else is refused, with the zone you most likely meant
+(<code>`Paris` is not a time zone of the IANA database (did you mean `Europe/Paris`?)</code>). A program has one <code>zone</code>, in whichever of its files.</li>
+<li>Only the day moves: <code>started</code> is still the moment in UTC, so in a program
+with a zone <code>started.starts_with(today)</code> does not always hold.</li>
+<li>A <code>schedule</code> that names no <code>zone</code> counts its hours in the program's.</li>
+<li>A program that serves several businesses (see
+<a href="../ch15-04-tenants.html#the-tenants-day-zone">Tenants</a>) can give each its own
+zone in its profile, which wins over the program's.</li>
+<li>The zone is written on the run's first line, like the moment it began. A
+run played again, resumed or audited reads the same <code>today</code> even if the
+program's <code>zone</code> has changed since; a run recorded before there were zones
+reads UTC's day.</li>
+<li>A test's <code>clock</code> is read in the zone too, as above.</li>
+</ul>
+<p>Without a <code>zone</code>, the day is UTC's, as it always was. There is still no clock
+to read in the middle of a run: a time of day that matters to a business
+(opening hours, a cut-off) is an input, a context value, or something a tool
+answers.</p>
 <h2 id="durations"><a class="header" href="#durations">Durations</a></h2>
 <p>A duration is a whole number and a unit, written together:</p>
 <div class="table-wrapper"><table><thead><tr><th>Written</th><th>Means</th></tr></thead><tbody>

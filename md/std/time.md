@@ -103,8 +103,9 @@ brackets (`d.weekday`) gives `none` for a text that is not a date; write
 
 Two names are always there:
 
-- `today` is the day the run began, `YYYY-MM-DD`, in UTC.
-- `started` is the moment it began, `YYYY-MM-DDTHH:MM:SSZ`, in UTC.
+- `today` is the day the run began, `YYYY-MM-DD`, in the program's time zone
+  (UTC unless the program says otherwise, below).
+- `started` is the moment it began, `YYYY-MM-DDTHH:MM:SSZ`, always in UTC.
 
 Both are read from the first line of the run's journal, so they are the
 same every time the run is played or resumed, on whichever machine and
@@ -129,9 +130,47 @@ test "today is a date, started a moment" {
 }
 ```
 
-There is no clock to read in the middle of a run, and no time zone but UTC.
-A time of day that matters to a business (opening hours, a cut-off) is an
-input, a context value, or something a tool answers.
+### Whose day: `zone`
+
+A program whose people live in Paris wants a run begun at half past midnight
+on 2 January to read `today == "2027-01-02"`, not the first. One line at the
+top of a file says so:
+
+```leash
+zone "Europe/Paris"
+
+workflow stamp() -> Text {
+  return "{today} {started}"
+}
+
+test "half past midnight in Paris is already the second" {
+  clock "2027-01-01T23:30:00Z"
+  run stamp()
+  expect result == "2027-01-02 2027-01-01T23:30:00Z"
+  expect today == "2027-01-02"
+}
+```
+
+- The name is one of the IANA database (`Europe/Paris`, `America/New_York`,
+  `UTC`). Anything else is refused, with the zone you most likely meant
+  (`` `Paris` is not a time zone of the IANA database (did you mean
+  `Europe/Paris`?) ``). A program has one `zone`, in whichever of its files.
+- Only the day moves: `started` is still the moment in UTC, so in a program
+  with a zone `started.starts_with(today)` does not always hold.
+- A `schedule` that names no `zone` counts its hours in the program's.
+- A program that serves several businesses (see
+  [Tenants](../ch15-04-tenants.md#the-tenants-day-zone)) can give each its own
+  zone in its profile, which wins over the program's.
+- The zone is written on the run's first line, like the moment it began. A
+  run played again, resumed or audited reads the same `today` even if the
+  program's `zone` has changed since; a run recorded before there were zones
+  reads UTC's day.
+- A test's `clock` is read in the zone too, as above.
+
+Without a `zone`, the day is UTC's, as it always was. There is still no clock
+to read in the middle of a run: a time of day that matters to a business
+(opening hours, a cut-off) is an input, a context value, or something a tool
+answers.
 
 ## Durations
 

@@ -353,7 +353,7 @@ skipped it or gathered it (the next section explains those):</p>
 <pre><code class="language-bash">$ curl -s -X POST http://127.0.0.1:7731/signals -H 'Content-Type: application/json' \
     -d '{"signal":"signup_spike","value":{"day":"Sunday","signups":250},"as":"owner"}'
 </code></pre>
-<pre><code class="language-text">{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[]}
+<pre><code class="language-text">{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}
 </code></pre>
 <p>An <code>Idempotency-Key</code> header, or an <code>id</code> in the body, plays the part of
 <code>--id</code>.</p>

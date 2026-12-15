@@ -373,9 +373,13 @@
                                          (`leash serve` does it by itself)
   leash notes  &lt;program&gt; [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
-  leash carried &lt;program&gt; [queue [state]] [--runs DIR]
+  leash carried &lt;program&gt; [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [until DATE]`,
-                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
+                                         `--figures`: time to take and close, reopened, overdue, approvals
+  leash once   &lt;program&gt; [tool] [--runs DIR]
+                                         what was done once by an input (`once by`), by which run, and
+                                         what it answered; `clear TOOL [VALUE]`: the next run does it again
   leash policy show &lt;program&gt;            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory &lt;program&gt; [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -409,7 +413,8 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 <h2 id="the-same-as-a-table"><a class="header" href="#the-same-as-a-table">The same, as a table</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>leash new &lt;name&gt;</code></td><td>a program to start from</td></tr>
-<tr><td><code>leash check [program]</code></td><td>what the compiler refuses: every error, as <code>path:line:column: message</code> with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of)</td></tr>
+<tr><td><code>leash check [program]</code></td><td>what the compiler refuses: every error, as <code>path:line:column: message</code> with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of). On a program it accepts, it also warns of each task that can be tried again and is offered a tool that acts and is not <code>once</code> (<a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Done once</a>)</td></tr>
+<tr><td><code>leash once &lt;program&gt; [tool]</code>, <code>leash once &lt;program&gt; clear &lt;tool&gt; [value]</code></td><td>what tools done <code>once by</code> an input have done (the value, the run, the state, the version, the answer); <code>clear</code> forgets one value, or every value of the tool, and the next run that asks does it again. The server: <code>GET /once[/{tool}]</code>, <code>DELETE /once/{tool}[/{value}]</code></td></tr>
 <tr><td><code>leash test [program] [--holes fail|off|ask]</code></td><td>plays the tests written in Leash, then says which wrong results each task's checks would let through; <code>ask</code> puts them to the program's judges, for real</td></tr>
 <tr><td><code>leash explain &lt;program&gt; [--test NAME] [--task NAME] [--unsaid yes]</code></td><td>what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal</td></tr>
 <tr><td><code>leash plan &lt;program&gt;</code></td><td>the plan, its addresses and its fingerprint</td></tr>

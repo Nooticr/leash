@@ -69,8 +69,9 @@ notes {
 Each note has a name, a type (any type) and a start value: what it holds
 before any run has written it. A note is read by its name, like an input:
 `{runs + 1}`, `seen.contains(store)`. Notes belong to their workflow: no
-workflow reads another's. What workflows share goes through a figure, a
-signal or a queue.
+workflow reads another's. What workflows share is declared as [shared
+notes](#notes-several-workflows-keep), or goes through a figure,
+a signal or a queue.
 
 Notes belong to a workflow that *begins* runs: one started from the command
 line or a server, by a `schedule`, a signal, a `spawn`, or ready work. A
@@ -398,7 +399,8 @@ question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says `leash carried <program> fixes
 release ID`.
 
-No step reads a queue except by taking what is ready, so no run decides on a
+No step reads a queue except by taking what is ready, or by looking one item
+up by its key ([below](#where-an-item-stands-status)), so no run decides on a
 list another run is changing:
 
 *Listing 12-15: counting a queue (main.leash)*
@@ -449,13 +451,410 @@ main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, 
 
 | | Command line | Server |
 |---|---|---|
-| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
-| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
+| the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
 its items, each with its fields and `id`, `state`, `attempts` and `reason`.
+
+## Work shared by several workflows
+
+A desk that does one thing a day keeps its past in its notes and its
+unfinished work in a queue. A business soon has more: several employees, each
+with several routines. Two needs come with them. One employee's work is
+better split into workflows that each do one thing, on their own schedule (the
+events of the day, a daily triage, a weekly review), and those still share
+one past. And work that several employees come across must have one owner,
+with a way for the others to see where it stands.
+
+### Notes several workflows keep
+
+Notes declared at the top of a file, under a name, belong to no one
+workflow. Every workflow that begins a run reads them by the name and the
+note, `care.week`, and writes them with `note care.week = 0`:
+
+*Listing 12-17: three workflows of one care desk, and what they keep together (main.leash)*
+
+```leash
+use roles { owner }
+
+type Event { kind: Text, about: Text }
+
+// What the care desk keeps, for every workflow of it.
+notes care {
+  last_run: Text = ""
+  handled:  List<Text> = []
+  week:     Int = 0
+}
+
+// The events of the day: what came in is counted for the week.
+workflow on_events(events: List<Event> = []) -> Text {
+  for e in events {
+    if !care.handled.contains(e.about) {
+      note care.handled += e.about
+    }
+  }
+  note care.week += events.len
+  return "{care.handled.len} handled in all"
+}
+
+// The daily triage.
+workflow triage() -> Text {
+  schedule cron "0 9 * * *" zone "Europe/Paris" as owner
+  note care.last_run = today
+  return "{care.handled.len} thread(s) handled so far"
+}
+
+// The weekly review, on its own schedule, reads what the others kept.
+workflow weekly() -> Text {
+  schedule cron "0 8 * * 1" zone "Europe/Paris" as owner
+  let week = care.week
+  note care.week = 0
+  return "{week} event(s) this week; the last triage was on {care.last_run}"
+}
+
+test "the weekly review reads the week and starts it again" {
+  given care.week = 12
+  given care.last_run = "2026-12-14"
+  run weekly() as owner
+  expect result == "12 event(s) this week; the last triage was on 2026-12-14"
+  expect care.week == 0
+}
+```
+
+The events come in, the triage runs, and on Monday the weekly review reads
+what both kept:
+
+```bash
+$ leash run . on_events events='[{"kind":"support.email","about":"t1"},{"kind":"support.email","about":"t2"}]' --journal runs/r1.jsonl
+$ leash run . triage --journal runs/r2.jsonl
+$ leash run . weekly --journal runs/r3.jsonl
+#1    1             weekly           run.started         weekly by owner  plan 1d220e7cb1af…
+#2    1             weekly           workflow.started    
+#3    1.1           note_care.week   note.written        care.week = 0 -> now 0 (version 2)
+#4    1             weekly           workflow.done       
+#5    1             weekly           run.done            2 event(s) this week; the last triage was on 2026-12-15
+-- done
+"2 event(s) this week; the last triage was on 2026-12-15"
+$ leash notes . care --runs runs
+care  (shared: read by on_events, triage, weekly)
+  last_run         = 2026-12-15   (version 1, written 2026-12-15 10:33:47Z by 1a27943f895-2f5-0)
+  handled          = ["t1","t2"]   (version 2, written 2026-12-15 10:33:47Z by 1a27943f88a-2f4-0)
+  week             = 0   (version 2, written 2026-12-15 10:33:47Z by 1a27943f8a5-2f6-0)
+```
+
+Shared notes are notes in all else, held to the same rules:
+
+- A run reads the sets its workflow uses as it begins, and they go on its
+  first line, under `shared`, with the version of each note; a workflow that
+  uses none reads none. A run played again reads them from there.
+- Two runs that write the same note are told of each other, whichever
+  workflows they are runs of: `note care.week = 0` fails, on record, if
+  another run wrote `care.week` since this one read it; `+=` adds to what is
+  there.
+- Each write is a line `note.written`, untrusted text is refused unless the
+  note says `untrusted`, and the `policy` keeps and redacts them as it does
+  a workflow's own.
+- `leash notes <program> care`, `GET /notes/care` and `PUT
+  /notes/care/{name}` show and edit them; `given care.week = 12` and `expect
+  care.week == 0` in a test.
+- A workflow that another `run`s may not use them, and the set's name is a
+  name of the program: no workflow, queue, figure, signal, input or note may
+  have it.
+
+### Whose work it is: `owned by`
+
+`owned by` gives a queue an owner: an agent, the employee whose workflows do
+that work. A workflow run by another agent may hand work over (`add`,
+`defer`), but not take it, close it, or begin when it is ready:
+
+*Listing 12-18: one employee taking another's reviews (main.leash)*
+
+```leash,fails
+use roles { owner }
+
+agent reputation { provider: http  url: "http://agent.invalid" }
+agent community { provider: http  url: "http://agent.invalid" }
+
+type Review { id: Text, stars: Int }
+
+queue reviews: Review by id owned by reputation
+
+workflow sweep() -> Text {
+  agent: community
+  for r in reviews.ready {
+    close reviews r done "answered"
+  }
+  return "swept"
+}
+```
+
+```text
+main.leash:12:12: `take reviews` takes the items of `reviews`, which `reputation` owns, and workflow `sweep` is run by community: hand the work over with `add` or `defer`, and let `reputation` take it, or read where it stands with `let s = reviews.status(key)`
+main.leash:13:5: `close reviews` closes the items of `reviews`, which `reputation` owns, and workflow `sweep` is run by community: hand the work over with `add` or `defer`, and let `reputation` take it, or read where it stands with `let s = reviews.status(key)`
+```
+
+The owner is an agent rather than a workflow because one employee's work is
+often several workflows, and any of them may take it. A person, on the
+command line or on the server, is not held to it.
+
+### Where an item stands: `status`
+
+`let s = reviews.status(key)` reads one item by its key, without taking it.
+`s` is a `Carried`: `s.state` is one of `"none"` (the queue does not have
+it), `"ready"`, `"deferred"`, `"taken"`, `"done"` and `"blocked"`; `s.by` is
+the workflow whose run took it, closed it or carried it last; `s.owner` is
+the queue's owner; `s.reason` and `s.attempts` are what a taken item says.
+Another employee can then leave what is someone else's, and hand over what
+is nobody's:
+
+*Listing 12-19: handing over what nobody has (main.leash)*
+
+```leash
+use roles { owner }
+
+agent reputation { provider: http  url: "http://agent.invalid" }
+agent community { provider: http  url: "http://agent.invalid" }
+
+type Review { id: Text, stars: Int }
+
+// The reputation manager's work: its workflows take and close reviews.
+queue reviews: Review by id owned by reputation
+
+workflow triage() -> Text {
+  agent: reputation
+  for r in reviews.ready {
+    close reviews r done "answered"
+  }
+  return "triaged"
+}
+
+// The community manager comes across reviews too. It hands them over, and
+// says where each stands.
+workflow sweep(found: List<Review> = []) -> Text {
+  agent: community
+  for r in found {
+    let s = reviews.status(r.id)
+    if s.state == "none" {
+      add reviews r "found under a video"
+      say "{r.id}: handed to {s.owner}"
+    } else {
+      say "{r.id}: {s.state}, by {s.by}"
+    }
+  }
+  return "{found.len} seen"
+}
+
+test "a review nobody has is handed over" {
+  run sweep(found: [Review { id: "r1", stars: 2 }]) as owner
+  expect done
+  expect reviews.first.state == "ready"
+}
+```
+
+The community manager hands `r1` over, the reputation manager answers it,
+and the next sweep sees that, and hands over only `r2`:
+
+```bash
+$ leash run . sweep found='[{"id":"r1","stars":2}]' --journal runs/r1.jsonl
+$ leash run . triage --journal runs/r2.jsonl
+$ leash run . sweep found='[{"id":"r1","stars":2},{"id":"r2","stars":1}]' --journal runs/r3.jsonl
+#1    1             sweep            run.started         sweep by owner  plan d838c8192756…
+#2    1             sweep            workflow.started    
+#3    1             sweep            loop.expanded       2 x r
+#4    1.1[0]        look_reviews[0]  queue.looked        reviews r1: done (by triage)
+#5    1[0]          sweep            branch.taken        s.state == "none"  (else branch)
+#6    1.4[0]        say[0]           said                r1: done, by triage
+#7    1.1[1]        look_reviews[1]  queue.looked        reviews r2: none
+#8    1[1]          sweep            branch.taken        s.state == "none"  (then branch)
+#9    1.2[1]        add_reviews[1]   queue.put           reviews r2: ready
+#10   1.3[1]        say[1]           said                r2: handed to reputation
+#11   1             sweep            workflow.done       
+#12   1             sweep            run.done            2 seen
+-- done
+"2 seen"
+$ leash carried . --runs runs
+reviews          1 ready, 1 done   (owned by reputation)
+```
+
+Each look is a step, a line `queue.looked` with what it answered: a run
+played again reads that line and decides as it did. It is written with `let`
+and nothing else on the right, so that each look is one line on record.
+
+### Work items: priority, due, next, evidence
+
+An item is more than a value waiting. `add` and `defer` may say, on the same
+line, how urgent it is, when it is due, who has it, at what stage it is and
+what is to be done next; `close` may say what proves it is done:
+
+```leash,fragment
+add fixes f "found" priority high due in 2d assign ops next "repair it"
+close fixes f done evidence "repaired {f.store}"
+mark fixes f stage "waiting for parts" next "call the supplier"
+```
+
+`priority` is one of `urgent`, `high`, `normal` (the default) and `low`.
+`due` is a date (`due "2026-12-20"`), or a time from now (`due in 2d`).
+`mark` changes them later, without taking the item. `evidence` is a text, or,
+with `evidence Photo` on the queue (`queue fixes: Fix by store evidence
+Photo`), a value of that type, checked as any other. Each is on record: the
+history of the item says who set it, in which run.
+
+A workflow reads them on the item it took: `f.priority`, `f.due`,
+`f.assignee`, `f.stage`, `f.next`, `f.evidence`, `f.reopened`, `f.overdue`.
+`q.ready` gives the items in the order they are to be done: the urgent first,
+then the ones due first, then the oldest. An item past its date is
+`overdue` (`leash carried` writes `OVERDUE`); an item closed and then put
+again counts `reopened`.
+
+### Handing over, with terms: `hand`
+
+`hand` gives an item to another queue, and says by when it is to be taken and
+by when done:
+
+```leash,fragment
+hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+```
+
+The item is closed in `fixes` (its stage is `handed to pricing`) and put in
+`pricing`, with the terms. It is accepted when a workflow of the receiver
+takes it, not before. If a day passes and nobody has, the board says so,
+once: the item is `escalated`, made `urgent`, and the role to tell is named
+on it. `leash serve`, `leash tick` and the next `take` look at the terms; a
+run that plays again reads what its take saw. The receiver may also say no:
+
+```leash,fragment
+refuse pricing p "the outlet sets its own prices"
+```
+
+The item is `blocked` in `pricing`, and the one it came from is open again in
+`fixes`, `reopened`, with the reason as its stage. The sender reads where its
+work stands with `let s = pricing.status(f.store)`: `s.handed_by`,
+`s.accepted`, `s.accept_by`, `s.done_by`, `s.escalated`, `s.refused`.
+
+### Several hands: `helped by`, and `at most N taken`
+
+An owner is one agent; others may help. `helped by care, sales` lets their
+workflows add evidence and a comment to an item with `mark`, and read where
+it stands, and hand items in with `add`; they may not take an item, close it,
+or change its priority, its date or who has it. `at most 2 taken` lets no
+more than two items of the queue be taken at once: a `take` over the limit
+takes what is left of it, and the rest stay ready.
+
+*Listing 12-20: fixes with a priority, a date and a proof; a handoff with terms; a helper (main.leash)*
+
+```leash
+use roles { owner }
+
+agent ops { provider: http  url: "http://agent.invalid" }
+agent pricer { provider: http  url: "http://agent.invalid" }
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Fix { store: Text, problem: Text }
+
+queue fixes: Fix by store owned by ops helped by care at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found on the morning scan" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "open {w.open}, overdue {w.overdue}, reopened {w.reopened}"
+}
+
+workflow price() -> Text {
+  agent: pricer
+  for p in pricing.ready {
+    if p.store == "outlet" {
+      refuse pricing p "the outlet sets its own prices"
+    } else {
+      close pricing p done evidence "price list sent to {p.store}"
+    }
+  }
+  return "priced"
+}
+
+workflow helper(f: Fix) -> Text {
+  agent: care
+  mark fixes f comment "the customer called again" evidence "call log 12"
+  let s = fixes.status(f.store)
+  return "{s.state} {s.priority}, {s.responsible} has it"
+}
+
+test "urgent first, at most two taken, a price handed on" {
+  run desk() as owner
+  clock "2026-12-15T10:00:00Z"
+  given queue fixes has [
+    { store: "a", problem: "x" },
+    { store: "b", problem: "price", priority: "urgent" },
+    { store: "c", problem: "y", due: "2026-12-14" },
+  ]
+  expect done
+  expect fixes.filter(x => x.store == "a").first.state == "ready"
+  expect fixes.filter(x => x.store == "b").first.stage == "handed to pricing"
+  expect pricing.first.accepted == false
+}
+
+test "a handoff not taken in a day escalates, once" {
+  run desk(scan: [Fix { store: "z", problem: "price" }]) as owner
+  clock "2026-12-15T10:00:00Z"
+  later 2d
+  expect done
+  expect pricing.first.escalated == true
+  expect pricing.first.history == ["handed in", "escalated"]
+}
+
+test "a refusal goes back, reopened" {
+  run price() as owner
+  given queue fixes has [{ store: "outlet", problem: "price", state: "done" }]
+  given queue pricing has [{ store: "outlet", problem: "price", handoff: { from: "fixes", by: "desk" } }]
+  expect done
+  expect fixes.first.state == "ready"
+  expect fixes.first.reopened == 1
+}
+```
+
+`given queue fixes has [...]` puts items in a queue before the run: the
+fields of the type, and those of the board (`state`, `priority`, `due`,
+`assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff`). A `later`
+after the run moves the clock on and lets the board look at its terms again:
+that is how a test sees an escalation. `expect` reads the items with what the
+board keeps on them: `history` is the list of what happened to each, by name.
+
+A desk that found two fixes, and a helper that added a call to one:
+
+```bash
+$ leash run . desk scan='[{"store":"north","problem":"price"},{"store":"south","problem":"fridge"}]' --journal runs/r1.jsonl
+$ leash run . helper f='{"store":"north","problem":"price"}' --journal runs/r2.jsonl
+$ leash carried . pricing --runs runs
+owned by pricer: only the workflows it works in take or close these
+north            ready     normal  (pricer) attempts 0  by desk    last: handed by desk
+    handed by desk from fixes, to take by 2026-12-16 11:28:41Z, to finish by 2026-12-18 11:28:41Z
+    2026-12-15 11:28:41Z handed in 1a279763c7f-7a90-0: handed by desk
+```
+
+### Work figures: `figures()`
+
+The history of the items says how the work goes. `let w = fixes.figures()`
+gives a `CarriedFigures`: how many items are `open`, `ready`, `taken`,
+`done`, `blocked`, `overdue`, `reopened`, `escalated` and `handed_in`, and
+the mean minutes from put to taken (`take_minutes`), to closed
+(`close_minutes`) and from handed to accepted (`accept_minutes`). It is a
+step: the run plays again with the figures it read. `leash carried <program>
+--figures` and `GET /carried/figures` give them per queue and per owner, and
+how long approvals waited (by agent and by role, how many went to a backup,
+how many were not answered in time), read from the journals.
 
 ## How long it is all kept
 

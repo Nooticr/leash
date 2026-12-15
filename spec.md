@@ -1165,6 +1165,38 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### A tool's own name, under a name of the program
+
+A tool is named in the program by a name of the program, and that name is
+the whole program's: a task's `tools:`, a `call`, the policy (`approve
+tool_call gitlab.gitlab_create_branch by owner`), a test (`tool
+gitlab_create_branch returns ...`), the journal. A server may name a tool
+otherwise: with a hyphen (Notion's `notion-fetch`), or as another server
+names one of its own (GitHub's and GitLab's `create_branch`). `as` gives it
+a name of the program, in `use:`:
+
+```
+tools notion {
+  url: NOTION_MCP_URL
+  key: NOTION_TOKEN
+  use: ["notion-fetch" as notion_fetch, "notion-search" as notion_search]
+}
+tools gitlab {
+  url: GITLAB_MCP_URL
+  key: GITLAB_TOKEN
+  use: [create_branch as gitlab_create_branch]
+}
+```
+
+The server's name, written in quotes or bare, is the one sent in the MCP
+`tools/call` and looked for in its `tools/list` (and in `tools.lock`); the
+agent is offered the tool under the program's name, and calls it by that.
+A name in quotes without `as` is refused, with the name of the program it
+could take. A tool held to a contract is renamed the same way: `tool
+"notion-fetch" as notion_fetch(id: Text) -> Text "Read a page."`. One tool
+of a server has one name in the program. A `handler`'s name is the one the
+application is sent: `as` is for the tools of a server.
+
 ### What the program says of a tool
 
 A tool on an MCP server is described by its server, and what a server says is
@@ -1225,8 +1257,15 @@ is new to both.
   sent. (Open, close, open again is three calls.) Without it, the same
   call asked twice in an attempt is two calls, each with a key of its own,
   which is right for reading a page twice and wrong for writing an entry
-  twice. Across attempts and after a crash, the call's key is what keeps a
-  write single, as for any tool.
+  twice. **Across the attempts of a task** (an `on fail` retry, a person's
+  `retry`, an attempt played again after a crash), a call that an earlier
+  attempt made with the same arguments, and that was answered, is not sent
+  again either: the agent is told it was done in that attempt and given its
+  answer (`once.found` in the journal). A call that failed, or whose answer
+  never came, may have done its work: asked again, it is sent again, under
+  the same key. `once by order` does a thing once **across runs**, for each
+  value of an input (*Done once*, below). A tool whose calls undo one
+  another (open, close) is not `once`.
 - **The engine's own calls are held too**: a `call` step reads the type the
   contract says the tool answers, and a `check` in an `ensure` gives it what
   it takes.
@@ -1259,11 +1298,131 @@ is new to both.
   for the compiler's rules on untrusted text (the next section) and for the
   audit (§11).
 
+**A short contract.** A server of three hundred tools is not given three
+hundred contracts, and its server already says which of them only read. A
+set says, beside `use:`, which of its tools only read, which answer text
+someone outside wrote, and which do a thing once:
+
+```
+tools care {
+  url: CARE_MCP_URL
+  key: CARE_TOKEN
+  use: [list_threads, read_thread, send_reply, refund_order, recall]
+  reads:     [list_threads, read_thread, recall]   // only read
+  untrusted: [list_threads, read_thread]           // answer what customers wrote
+  once:      [refund_order by order, send_reply]   // as `once` in a contract
+}
+```
+
+A tool of the set named in `reads:` only reads; every other tool of the set
+acts. That is the safe way round: a tool left out of the list is held as one
+that acts, never the other way, and it is what a server's own list gives
+(what is not a read is a write). A tool named in `untrusted:` answers
+untrusted text; the others answer the program's. Once a set has `reads:`
+(`reads: []` when every tool acts), each of its tools without a contract is
+described, for the rules of the next section and for the audit (§11), by
+these lists. Each name is one of the set's own tools, by its name in the
+program (after `as`); a tool with a contract says `reads`, `untrusted` or
+`once` in it, and is not named in the lists. `untrusted:` without `reads:`
+is refused, and so is `acts:`: what does not read, acts. A tool named in
+`once:` is one that does a thing, exactly as `once` (or `once by order`)
+says in a contract; it acts, with or without `reads:`, and is not named in
+`reads:` too.
+
+A short contract is weaker than a contract. What the agent is told of the
+tool, its description and its arguments, is still the server's; its
+arguments are not held to a type, nor its answer; there is no `require`
+(and the input after `once ... by` is not checked against the tool's: a
+call that does not give it is not sent). It says what the tool does and what it answers, which is what the
+compiler needs to follow untrusted text, for a server whose tools are too
+many to describe one by one. Give a contract to a tool that acts on what an
+agent chooses.
+
 A contract narrows what a server can say to an agent to values of a type. It
 does not make a `Text` safe: a tool whose answer is text can answer any text,
 and that text is data for the agent to work on. Give a tool the narrowest
 `output` its use allows, and say `untrusted` of a tool that answers what
 someone outside wrote.
+
+### Done once: what a retry does not do twice
+
+A program that refunds, writes to a customer, books an entry or publishes
+is tried again: a task's `on fail` retries it, a person answers `retry`, a
+process dies and the run is resumed, tomorrow's run of the same routine
+meets the same order. Each of these must find what was already done before
+it does it again. The program says which tools do a thing, and the engine
+holds them to it.
+
+```
+tools care {
+  url: CARE_MCP_URL
+  use: [read_order, refund_order, send_reply]
+  reads: [read_order]
+  once:  [refund_order by order, send_reply]
+}
+api books {
+  url: BOOKS_URL
+  tool post_entry(entry: Text, cents: Int) -> Text  once by entry  post "/entries"  "Book an entry."
+}
+```
+
+- **Within a run, across attempts** (`once`). The same call (the tool and
+  its arguments) that an attempt of the task made and that was answered is
+  not sent by a later attempt, nor by the attempt played again after a
+  crash: the agent is told it was already done, in which attempt, and what
+  it answered, and goes on (`once.found`, with the attempt and the key it was
+  sent under). A `call` step whose answer came back just before the process
+  died reads that answer back and sends nothing. The key of a call is the
+  same in every attempt, so a service that honours `Idempotency-Key` (or
+  `_meta.idempotencyKey`) can tell too.
+- **Across runs, by an input** (`once by order`). The value of that input
+  names the thing done: the program makes the call once for each value,
+  whichever run asks, and whatever its other arguments say. What was done is
+  kept on the board, beside the notes (§8), as one record a value: the run
+  that did it, the key it was sent under, its answer, its state and a
+  version that moves with each change. A run that asks again for a value
+  that is done is given the first answer and sends nothing (`once.found`,
+  with the run, the moment and the version); nobody is asked to approve it,
+  and no limit counts it. A `call` step reads the answer as the value of
+  its type. The thing is claimed for the run right before the call goes
+  (`once.claimed`, after the policy and its approvals have said yes), so two
+  runs side by side cannot both send it: the second is told it is under way
+  in the first, and is not sent. A call that failed stays on record as
+  failed: it may have done its work, so the next run that asks sends the
+  same call again, under the key it was first sent with, and a service that
+  honours the key does it once. The key of such a call is made from the
+  first run, the tool and the value. A call that gives no value for the
+  input is not sent.
+- **Seen and cleared by a person.** `leash once <program> [tool]` lists what
+  was done once, by whom, when, and what it answered; `leash once <program>
+  clear refund_order A-17` forgets one value (or, without it, every value of
+  the tool), and the next run that asks does it again, under a new key. The
+  server says the same at `GET /once`, `GET /once/{tool}` and `DELETE
+  /once/{tool}[/{value}]`.
+- **In a test**, `given refund_order("A-17") = "refunded"` says that the
+  thing was done before the run, with that answer (§9); `expect event
+  once.found` and `expect event once.claimed` say which way it went.
+
+**What may be done twice.** A task that can be tried again (by an `on fail`
+that retries it, escalates it or asks a person who may say `retry`, by the
+engine's own two retries when nothing says otherwise, or by a run resumed
+after a crash) and that is offered a tool that acts and is not `once` can do
+again, in its second attempt, what its first did. `leash check` says so, for
+each such task, with the retry it comes from and the line to write:
+
+```
+main.leash:42: warning: task `reply` can be tried again: the `on fail` of
+workflow `care` (line 12) tries it again (`retry 2`). It is offered
+`care.send_reply`, which acts and is not `once`: a second attempt can do
+again what the first did. To do it once, write `once: [send_reply]` in tools
+`care`; `once by <input>` keeps it done across runs too
+```
+
+A tool that nothing describes (no contract, and no `reads:` or `once:` in
+its set) is not warned of: whether it acts is not known. A policy that
+writes `retries idempotent only` makes each of these an error, and a tool
+that nothing describes one too: under it, every tool a task that can be
+tried again is offered either only reads or is `once` (§8).
 
 ### Text from outside, and what acts
 
@@ -1292,6 +1451,7 @@ type Mail { id: Text, from: Text, subject: Text untrusted, body: Text untrusted 
 main(note: Text untrusted = "") -> Text { ... }      // an input
 
 tool fetch_page(url: Text) -> Text untrusted   "Read one page."       // an answer
+untrusted: [read_thread]                     // an answer, in a tools set
 ```
 
 A field marked `untrusted` is untrusted wherever a value of its type goes;
@@ -1306,10 +1466,12 @@ read as it always was.
 does a thing), or an `api` tool whose request is a `post`, `put`, `patch` or
 `delete`; `reads` says that one of the last is a query all the same (a
 search by `post`). A tool the engine brings acts if it writes a file
-(`write_file`). In a program that marks something untrusted, a tool the
-program does not describe (no contract) is taken to act and to answer
-untrusted text: it may do anything, and the compiler asks for a contract
-that says which.
+(`write_file`). A tool of a set with a short contract acts unless the set
+names it in `reads:`, and answers untrusted text if it names it in
+`untrusted:`. In a program that marks something untrusted, a tool the
+program does not describe (no contract, and no `reads:` in its set) is
+taken to act and to answer untrusted text: it may do anything, and the
+compiler asks for a contract, or a `reads:`, that says which.
 
 **What the compiler refuses.** It follows untrusted text through the
 program, name by name, `let`, `fn`, task result, loop, `run`, and refuses
@@ -2745,7 +2907,8 @@ Expressions are pure and small. Anything heavier is a tool.
 
 Also: `range(1, 5)` (the numbers 1 to 5), `min(a, b)`, `max(a, b)`, `today`
 and `started` (the day and the moment the run began, the same however often it
-is played).
+is played: the day in the run's time zone, *Whose day it is: `zone`* in §6,
+the moment in UTC).
 
 **Math.** Numbers in a program are whole: an amount is held in cents (or
 any unit), so nothing is ever a float, and nothing is ever 0.1 short. The
@@ -3790,8 +3953,9 @@ workflow digest(topic: Text = "the week") -> Text {
 - `cron` takes the five usual fields (minute, hour, day of month, month, day
   of week), with lists, ranges, steps and names (`mon`, `jan`). `every` is
   counted from the round hour in UTC, not from when the server woke. `at`
-  happens once. `zone` is an IANA time zone, UTC if unset; an hour the clocks
-  skip does not happen, one they repeat happens once.
+  happens once. `zone` is an IANA time zone: the program's `zone` (below) if
+  unset, UTC if the program has none either; an hour the clocks skip does not
+  happen, one they repeat happens once.
 - A schedule belongs to a workflow of the file and starts a whole run as the
   role it names. Nobody is there to give it anything: `with (name: value)`
   says what the run is given, in values written out, and the compiler wants
@@ -3805,6 +3969,48 @@ workflow digest(topic: Text = "the week") -> Text {
   person), the next moment is skipped and the server says so. Add
   `overlap allow` to begin it anyway.
 - `leash schedule <program>` and `GET /schedules` give the next moments.
+
+### Whose day it is: `zone`
+
+```
+zone "Europe/Paris"
+
+workflow digest() -> Text {
+  schedule cron "0 0 * * *" as owner    // midnight in Paris
+  note last_run = today                 // the day in Paris: "2027-01-02" at 00:30
+  …
+}
+```
+
+`today` is the day the run began in the program's time zone. A program says
+which with one `zone "Europe/Paris"` at the top of a file (an IANA name);
+without one, the day is UTC's, as it always was. A run begun at 00:30 in
+Paris on 2 January reads `today == "2027-01-02"`; `started`, the moment, is
+still written in UTC (`"2027-01-01T23:30:00Z"`), so `started.starts_with(today)`
+holds only in UTC.
+
+- One `zone` per program, in whichever of its files: a second is refused, and
+  so is a name that is not a zone of the IANA database (`` `Europe/Pariss` is
+  not a time zone of the IANA database (did you mean `Europe/Paris`?) ``).
+- A program that serves tenants (§*One program, many client businesses*) and
+  declares a `zone: Text` field in its `tenant` profile reads each tenant's day
+  in the zone its profile names: the profile wins over the program, and a
+  profile whose `zone` is empty (or unset, with no default) takes the
+  program's. A profile whose `zone` is no zone is refused like any profile
+  that does not hold: the run is not begun, and `leash check` says so of the
+  file.
+- A `schedule` that names no zone of its own counts its hours in the
+  program's zone.
+- The zone a run reads its day in is written on its first line (`"zone":
+  "Europe/Paris"`, nothing when it is UTC), with its tenant's profile. A run
+  played again, resumed, audited, migrated or explained reads its `today` in
+  that zone, whatever the program or the profile say by then; a run recorded
+  before runs had a zone reads UTC's.
+- In a test, the moment a `clock` line sets is read the same way: with
+  `clock "2027-01-01T23:30:00Z"` in a program whose zone is `Europe/Paris`,
+  `today` is `"2027-01-02"`.
+- Only the day is the zone's. Windows of limits (`per day`, `per month`),
+  `wait 1d`, timeouts and the moments a journal keeps are UTC's, as before.
 
 ### Waiting for a signal: `wait for signal`
 
@@ -3881,9 +4087,40 @@ workflow triage(batch: List<Review>) -> Text {
   before its run begins, and the run's id is made from it. A process that dies
   between the two leaves a batch that the next look begins; no signal is in two
   batches. A signal waits at most a day to be gathered.
+- **`urgent e when …`**: what cannot wait for the window. Read for each
+  signal that is not skipped, as `skip` is (the signal as `e`, the program's
+  own values, no model, tool or person), a signal it holds for is a batch of
+  its own, made at the first look after it arrives: its run begins at once,
+  alone (given a list of one), named by the signal (`urgent-<workflow>-…`),
+  and `at most` neither holds it back nor counts it. The batch file says
+  `"urgent": true` and the condition, and so does the run's first line
+  (`origin`). An urgent signal is never in a routine batch, which is made of
+  what is left, so a signal is in one batch whichever process looks first.
+  `urgent` needs `gather`: without it every signal begins its run at once.
+
+  ```
+  on signal employee_event as owner gather 2m at most 6 per hour urgent e when e.kind == "site.down"
+  ```
+- **What began the run: `received`.** A workflow that listens for a signal
+  reads `received`, a `List<Received>`: one for each signal its run was
+  begun with, in the order of its batch (one for a run that does not
+  gather; none for a run begun otherwise). Each has `id` (the sender's own
+  id, or the one made when it arrived), `signal`, `at` (the moment it
+  arrived, `2026-12-15T10:00:00Z`), `by`, `priority` (what the signal's
+  declaration says, `signal site_down: Alert priority urgent`, else
+  `normal`) and `urgent` (begun by `urgent`). It is read from the run's
+  first line (`origin`, under `signals`), so a run played again reads the
+  same. The same delivery twice (a webhook that retried, with the same id)
+  is the same event: kept once, its moment the first's, its runs named by
+  its id and begun once; `leash emit` says `already received at ...: the
+  same event`, and `POST /signals` answers `200` with `"duplicate":
+  true`, the id and the first moment. In a test, a workflow begun by a
+  signal reads `received` as if each signal it is given had come as the
+  run began (`alert-test-1`, ...).
 - **Who looks**: `leash serve` every five seconds, `leash tick <program>`
   when asked, and `leash emit` after it kept the signal. `GET /follows` lists
-  what each gathering workflow holds.
+  what each gathering workflow holds (and, with `urgent`, the urgent runs of
+  the last hour).
 
 ### Watchers that cost no model: `watch`
 
@@ -4215,6 +4452,7 @@ policy {
   limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
   limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
+  retries idempotent only                                // a task tried again does nothing twice
   sign journals with JOURNAL_KEY                         // every journal line is signed (§11)
 }
 ```
@@ -4253,10 +4491,19 @@ for` that agent (below).
   says the tool is the one a person read and that its shape is held; it does
   not say the service behind it is honest. That is what `approve`, `limit`
   and each task's `ensure` are for.
+- **`retries idempotent only`**: the compiler refuses the program while a
+  task that can be tried again (by an `on fail`, by the engine's own retries,
+  or played again after a crash) is offered a tool that acts and is not
+  `once`, or a tool nothing describes, and says for each the retry it comes
+  from and what to write (§3, *Done once*). Without it, `leash check` warns
+  of the same tasks, and a tool nothing describes is not counted.
 - **`approve`**: no such call goes out before a person of that role has said
   yes to that very call, tool and arguments. The run waits, and while it waits
   no model is called. On a yes the agent is told which call was let through
-  and makes it. On a no the task fails there and then: nothing is sent, no
+  and makes it, in the same attempt: waiting on a person is not a new
+  attempt, spends none of the task's retries (`task.attempt_resumed` in the
+  journal), and a later attempt that asks for a `once` call the person let
+  through finds it done (`once.found`). On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must. Asked again with other arguments, it is another call and
   another question. Asked again with the same arguments after it was
@@ -4620,7 +4867,7 @@ policy {
   uncounted.
 - *Tests* play windows on the clock a `clock "2026-03-02T10:00:00Z"` line sets
   (§9), the same for every run of the test; it is also the moment the run
-  began, `started`, and its day, `today`.
+  began, `started`, and its day, `today` (in the run's `zone`, §6).
 
 ### Separation of duties: who may say yes
 
@@ -4655,6 +4902,18 @@ policy {
   engine reads it again from the journal when it goes on, and a yes that
   should not have been taken ends the task. `timeout` is for each question.
   The compiler refuses a role that is not declared.
+- *When nobody answers.* `approve tool_call shop.refund by finance, else
+  admin after 4h, timeout 24h`: a question nobody of `finance` answered in
+  four hours is put to `admin` as well (a line `ask.escalated`, once; the
+  question now names both roles, and either may answer); one nobody
+  answered in a day is a no, said in the engine's name, and the task fails
+  there. `timeout 24h skip "nobody was there to approve it"` ends it the
+  other way: the call is not made, the agent is told so (and why) and goes
+  on without it, and the run says so (`approval.skipped`). A `call` step
+  needs what its tool answers, so the compiler refuses one whose tool the
+  policy would skip. An `ask` step has the same backup: `ask finance -> ok:
+  Approval { label: "Go?"  else admin after 2h  timeout 1d then abort }`.
+  How long approvals waited is in `leash carried <program> --figures`.
 - *The clock.* `business_hours("Europe/Berlin")` in a gate's `require` (the
   program's or an agent's) is true on a weekday, in that IANA time zone, from
   09:00 up to 17:00; `business_hours("Europe/Berlin", "08:00", "18:00")` says
@@ -5199,6 +5458,35 @@ kept is held to it again when it is read.
   value). A value that still fits is read as it is. A note the program no
   longer declares stays on the board, listed as such, until it is cleared or
   the retention rules take it.
+- *Shared by several workflows.* Notes declared at the top of a file, under
+  a name, belong to no one workflow: every workflow that begins a run may
+  read them, by the name and the note (`care.last_run`), and write them
+  (`note care.last_run = today`, `note care.handled += id`). So a routine
+  can be split into workflows that each do one thing on their own schedule
+  (the events of the day, a daily triage, a weekly review) and still keep
+  one past.
+
+  ```
+  notes care {
+    last_run: Text = ""                    // the day of the last triage
+    handled:  List<Text> untrusted = []    // the threads already answered
+    week:     Int = 0                      // this week's figure
+  }
+  ```
+
+  They are notes like a workflow's own in all else: typed, versioned (two
+  runs that write the same one are told of each other), each write a line
+  `note.written` (with `"note": "care.last_run"` and `"shared": "care"`),
+  held to the same rules for untrusted text, kept and redacted by the same
+  `policy`, and shown and edited by the same commands and routes, under the
+  set's name (`leash notes <program> care`, `GET /notes/care`). A run reads
+  the sets its workflow uses (it names them, in its steps or in the workflows
+  nested in them) as it begins, and they go on its first line, under
+  `shared`, with the version of each note; a workflow that uses none reads
+  none. A workflow another `run`s may not use them, as it may not keep notes
+  of its own. The set's name is one name of the program: no workflow, queue,
+  figure, signal, memory, input or note may have it. In a test, `given
+  care.last_run = "2026-12-13"` and `expect care.week == 0`.
 - *Untrusted text.* What was written by someone outside does not become the
   program's own by waiting a day. A note written a value that untrusted text
   reached is refused by the compiler unless the note is declared `Text
@@ -5257,6 +5545,130 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *Untrusted text* is held as for notes: untrusted text carried into a field
   of an item that is not declared `untrusted` is refused by the compiler, and
   a field that is, is untrusted when taken.
+- *Whose work it is.* `queue reviews: Review by id owned by reputation`
+  gives the queue an owner: an agent, the employee whose workflows do that
+  work. A workflow that takes its items (`for r in reviews.ready`), closes
+  them or begins on them (`on ready reviews`) and is not run by that agent
+  (its `agent:` or `agents:` does not name it) is refused by the compiler;
+  any workflow may still hand work over with `add` and `defer`. The owner is
+  an agent and not a workflow because an employee's work is often several
+  workflows (one on events, one daily, one weekly), all of which may take it,
+  and because what decides who may handle a customer's review is who handles
+  it, whichever routine it runs in. A person on the command line or the
+  server is not held to it.
+- *Where an item stands.* `let s = reviews.status(r.id)` reads one item by
+  its key, without taking it: `s.state` is a `CarriedState` (`"none"` for an
+  item the queue does not have, `"ready"`, `"deferred"`, `"taken"`, `"done"`
+  or `"blocked"`), `s.by` the workflow whose run took, closed or last carried
+  it (`a person` for a person, `""` for none), `s.owner` the queue's owner
+  (`""` if it has none), `s.reason` and `s.attempts` as on a taken item. The
+  answer is the type `Carried`, which the language declares where a program
+  carries work. It is a step (`let` and nothing else on its right), a line
+  `queue.looked` of the journal with what it answered, and a run played again
+  reads that line, never the queue: so another employee can see an item is
+  someone else's and leave it, or hand it over when it is nobody's, and a
+  replay decides as the run did.
+
+**Work items: priority, due, who, what next, evidence.** What a queue
+carries is work, and work has more to it than being ready or taken. Where
+an item is carried, closed or marked, the step may say what it is as work,
+on the same line, in any order:
+
+```
+add fixes f "found by the scan" priority high due in 2d next "call the store"
+defer fixes f for 1d assign "ana" stage "waiting for the store"
+mark fixes f stage "waiting for approval" next "ask finance"
+mark fixes f comment "the customer called again" evidence "call log 12"
+close fixes f done "repaired" evidence receipt
+```
+
+| Clause | What it sets | Read as |
+|---|---|---|
+| `priority urgent\|high\|normal\|low` (or a `Priority` value) | how pressing it is; `normal` if never said | `f.priority` |
+| `due 2026-12-20`, `due "2026-12-20T09:00:00Z"`, `due in 2d` | when it should be done, a date or a moment | `f.due` (a moment as text, `""` for none), `f.overdue` |
+| `assign "ana"`, `assign ops` | who is responsible, when it is not the owner: a text, or a name as a word | `f.assignee`, `f.responsible` (the assignee, else the queue's owner) |
+| `stage "waiting for approval"` | where it stands beyond its state, in words | `f.stage` |
+| `next "ask finance"` | the next action | `f.next` |
+| `evidence e` | added to what shows it was done: a text, or a value of the queue's `evidence` type | `f.evidence` (a list) |
+| `comment "..."` | a line of its history, nothing else | `leash carried` |
+
+`mark q f ...` changes what an open (or closed) item is as work without
+taking it, a line `queue.marked`. `f.reopened` counts the times it was
+closed and opened again. `queue fixes: Fix by store evidence Receipt` says
+what evidence is (`Text` if not said), and the compiler holds `evidence ...`
+to it. A field of the item's own type with one of these names is the
+item's, and the queue does not write over it (`q.status(key)` still says
+the queue's). What a step says of an item as work is the program's own
+words to the next run, so untrusted text in it is refused as in a field.
+
+- *The order of `.ready`.* The most pressing first (`urgent`, `high`,
+  `normal`, `low`), then the soonest due (none last), then the oldest.
+- *Overdue.* An open item past its `due` is overdue: `f.overdue`,
+  `s.overdue`, `leash carried` (`OVERDUE since ...`, and `leash carried
+  <program> <queue> overdue` lists them), the count of each queue in
+  `leash carried` and `GET /carried`.
+- *Where it stands.* `q.status(key)` answers all of it too: `s.priority`,
+  `s.due`, `s.overdue`, `s.assignee`, `s.responsible`, `s.stage`,
+  `s.next`, `s.reopened`, and where a handoff stands (below).
+
+**Handing work over, with a time to take it and a time to finish it.**
+
+```
+hand fixes f to pricing within 1d done within 3d else notify owner "pricing has not taken {f.store}"
+hand f to pricing within 4h                          // an item of no queue of the sender's
+refuse pricing p "not a price question"              // the receiver says no
+```
+
+`hand` carries the item to another queue (the receiver's, usually owned by
+another employee), ready at once, with the handoff on it: who handed it,
+when, by when it is to be taken (`within`), by when it is to be done
+(`done within`), and who is told when a time passes (`else notify <role>
+"..."`). With a queue after `hand` (`hand fixes f ...`), the item is the
+sender's, of the same type: it is closed there, `done`, with the stage
+`handed to pricing`. It is one transaction, a line `queue.handed`.
+
+- *Accepted* is taken: the handoff counts as accepted when a run of the
+  receiver takes the item (`for p in pricing.ready`), and not before.
+- *Refused.* `refuse pricing p "why"` (the receiver's, as `close` is)
+  closes the item `blocked` and sends it back: the sender's item, when it
+  came from a queue, is open again, ready, with the stage `refused by
+  pricing` and the reason, its `reopened` one more. A line `queue.refused`.
+- *Late.* When a time passes (not taken within, or not done within), the
+  handoff escalates, once for each: the item becomes `urgent`, its history
+  says `escalated` (with who was told, and what), and the escalation is on
+  the board for `leash carried`, `GET /carried` and the figures. `leash
+  serve` looks at each of its looks (every ten seconds), `leash tick` when
+  asked, and a run before it takes work (the `queue.taken` line then holds
+  what escalated). A time that passes is the board's to see, not a run's:
+  nobody need be running for it to be said.
+- *The sender reads where it stands* with `let s = pricing.status(f.store)`:
+  `s.handed_by` (the workflow that handed it), `s.accepted`, `s.accept_by`
+  and `s.done_by` (moments as text), `s.escalated`, `s.refused`.
+
+**Who helps.** `queue reviews: Review by id owned by reputation helped by
+care, social` names agents that help the owner: their workflows may add
+evidence and comments to its items (`mark reviews r evidence ... comment
+...`) and hand items in (`add`, `defer`, `hand`), as anyone may; they may
+not take, close, refuse, or mark what is to be done (priority, due,
+assignee, stage, next). The compiler holds each workflow to it by the
+agents it is run by. A queue helped by agents has an owner.
+
+**Work in progress.** `queue fixes: Fix by store owned by ops at most 3
+taken`: at most three of its items are held by runs at once, all runs
+together; `.ready` takes what is left of the three, the rest stays ready
+for the next run. One transaction, as taking always is.
+
+**Work figures.** `let w = fixes.figures()` reads, from the queue's items
+and their history, a `CarriedFigures`: `w.open`, `w.ready`, `w.taken`,
+`w.done`, `w.blocked`, `w.overdue`, `w.reopened`, `w.escalated`,
+`w.handed_in`, and the mean minutes from carried to taken
+(`w.take_minutes`), to closed (`w.close_minutes`) and from handed to
+accepted (`w.accept_minutes`). A step, a line `queue.counted`, read back
+on replay. `leash carried <program> --figures` and `GET /carried/figures`
+show them for each queue and each owner (over the queues it owns), and,
+from the journals of the runs folder, how long approvals waited: by the
+agent whose run asked, by the role that answered, how many went to a
+backup and how many nobody answered.
 
 **Same-day continuation.** `on ready fixes as ops` in a workflow (every input
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
@@ -5279,8 +5691,9 @@ board is `--runs DIR`'s `board.json`.
 | notes of every workflow, or one | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
 | write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
-| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
-| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
+| the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue]` | `GET /carried/{queue}[?state=]` |
+| work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
 
@@ -5300,20 +5713,35 @@ and is never dropped or scrubbed by `redact`. Because a run reads its notes
 from its own journal, the journal's `keep journals` and `redact` hold what a
 run saw of them, and what a note held is not recoverable from a finished run
 once the journal is old. The first line holds only the notes of the
-workflow, and `redact` scrubs it like the rest of the journal.
+workflow and the shared notes it uses, and `redact` scrubs it like the rest
+of the journal.
 
-**In a test.** `given last_run = "2026-12-13"` sets a note as an earlier run
-left it; an `expect` reads each note as the run left it, and each queue as a
-list of its items (their fields, with `id`, `state`, `attempts`, `reason`):
-`expect fixes.first.state == "done"`. A test plays one run, on a board of its
+**In a test.** `given last_run = "2026-12-13"` (or `given care.last_run =
+…` for a shared note) sets a note as an earlier run left it; `given queue
+fixes has [Fix { ... }, { store: "b", problem: "x", priority: "urgent",
+state: "taken" }]` puts items in a queue as earlier runs left them (a field
+the item's type does not have is what the queue knows of it: `state`,
+`priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`,
+`attempts`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
+accept_by: "...", done_by: "...", accepted: true }`); a `later 2d` the
+run never waited for is time that goes by after it ends, and a handoff
+whose time passes escalates; an `expect`
+reads each note as the run left it, each set of shared notes as a record of
+its notes, and each queue as a
+list of its items (their fields, with `id`, `state`, `attempts`, `reason`,
+what each is as work, `accepted`, `escalated`, `refused`, `handed_by`, and
+`history`, the list of what it went through):
+`expect fixes.first.state == "done"`, `expect pricing.first.history ==
+["handed in", "escalated"]`. A test plays one run, on a board of its
 own; a second run of the same workflow is tested by a Rust test over
 `Engine::board`, with a `FileBoard` (`tests/carried.rs`). `Engine::clock_skew`
 moves the clock a run reads, for a deferral of days.
 
 What cannot be done, on purpose: no step reads a queue except by taking what
-is ready, so that no run decides on a list another run is changing; no
-workflow reads another's notes (what they share goes through a figure, a
-signal or a queue); and an item cannot be taken without being counted.
+is ready, or by looking up one item by its key, so that no run decides on a
+list another run is changing; no workflow reads another's own notes (what
+they share is declared as shared notes, or goes through a figure, a signal
+or a queue); and an item cannot be taken without being counted.
 
 ### What is remembered of each subject: `memory`
 
@@ -5581,7 +6009,7 @@ tenant Shop {                        // what the program must know of each clien
   name:               Text
   voice:              Text
   refund_limit_cents: Int  = 5000    // a default: the profile may leave it out
-  zone:               Text = "Europe/Paris"
+  zone:               Text = "Europe/Paris"   // the day of its runs (§6, `zone`)
 }
 
 quota {                              // what one tenant may use of a server
@@ -5638,6 +6066,13 @@ workflow main(order: Text, cents: Int) -> Text {
   fails if one does not hold); `leash tenants <program> check` says the same
   for each. `default` is a tenant like another where a program declares a
   profile: it needs `tenants/default.json`.
+- *The tenant's day.* A field `zone: Text` of the profile is the tenant's time
+  zone: its runs read `today` there, in place of the program's `zone` (§6,
+  *Whose day it is*). An empty one leaves the program's; one that is not a
+  zone of the IANA database refuses the run (``tenant `acme`: field `zone`:
+  `Mars/Olympus` is not a time zone of the IANA database``), and `leash check`
+  says so of its file. The zone is written on the run's first line beside the
+  profile, and read from there whenever the run is played.
 - *Quotas and fairness.* `quota` names, for each tenant of a server, the runs
   it may begin in a window (`per hour`, `day`, `week`, `month`, `30d`: windows
   as in *Limits over time and by key*), how many of its runs are played at
@@ -5736,11 +6171,15 @@ test "a note that is too long goes up to the owner" {
 
 A team is tested the same way. `given` also sets one of the team's figures as
 it stands when the run begins; an expectation reads the figures as the run
-left them, and `today` and `started` as the run read them (the moment a
+left them, and `today` and `started` as the run read them (the day in the
+run's `zone`, §6; the moment a
 `clock` line sets, else when the test began it); `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
 its own); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
+`given refund_order("A-17") = "refunded"` says that a tool done `once by` an
+input was done for that value before the run, with that answer (§3, *Done
+once*): the run is given it and sends nothing.
 
 ```
 test "a spike begins the campaign, from where the team stands" {
@@ -5755,6 +6194,8 @@ test "a spike begins the campaign, from where the team stands" {
 
 `returns … then returns …` is counted by attempts: the first for a task's
 first attempt, the next for its second, the last for every attempt after.
+An attempt that waits on a person's yes to one of its calls is one attempt,
+before and after the answer.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
 so a result refused once is refused once an item.
 
@@ -5762,8 +6203,13 @@ A task or a tool may have several lines, each with a `when`: the first whose
 condition holds answers, and the line without one answers the rest. A
 task's `when` reads what stands where the task runs (the loop's item,
 `round`, `previous(...)`, what earlier steps made); a tool's reads the
-call's arguments by name. A line with a `when` that never answered fails the
-test: it would have let it pass by accident.
+call's arguments by name. A line that never answered fails the test: it
+would have let it pass by accident. Two lines with no `when` are let be: a
+`tool` line for a tool that was never called, which says what a call the
+test shows is not made would have answered, and a `task` line for a task the
+run reached but stopped before its model was asked (a person's no to
+`autonomy: ask`, or a sibling in a `parallel` loop failing first, which
+races with it).
 
 `answer` lines are given in the order written, each to the first open question
 of that name. Questions open side by side (in a `parallel` loop) are taken in
@@ -5811,7 +6257,10 @@ skill, or read that file of it.
 - it is refused at compile time if it names a task, a tool, an input, a step or
   an event that does not exist;
 - it fails if a task ran without the test saying what it does, or if one of its
-  answers was never asked for;
+  answers was never asked for: an `answer` no question took, a `task` line
+  that never answered (the task never ran, or other lines answered every
+  time), a `tool` line other lines always answered first, a `when` that never
+  held;
 - a refused launch (role, inputs, context) is `refused`, not `failed`;
 - `cancel as` is played like `later`, when the run waits on a person and the
   test has no answer left to give; a run that ended first fails the test,
@@ -6341,7 +6790,16 @@ read.
   a contract on a handler, two inputs of one name; `use tools` naming a tool
   the engine does not bring;
   a `call` that does not give a tool what its contract takes;
+- a tool's server name in quotes without `as` and a name of the program; one
+  tool of a server given two names, or one name given two tools; `as` in a
+  `handlers` set; a `reads:` or `untrusted:` that names a tool the set does
+  not have, a tool with a contract, or one tool twice; `untrusted:` without
+  `reads:`; `acts:` in a set; the same for `once:`, a tool in both `once:`
+  and `reads:`, and `once: []`; `once by` an input the contract does not
+  take, and `once` twice;
 - under `tools verified only`, a tool with no contract, no test or no lock;
+- under `retries idempotent only`, a task that can be tried again offered a
+  tool that acts and is not `once`, or a tool nothing describes;
 - a `call` of a tool that acts given a value untrusted text reached, and a
   task that reads untrusted text, or may read the answer of an `untrusted`
   tool, offered a tool that acts, unless the policy has a person approve it;
@@ -6631,7 +7089,10 @@ the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
 writes can do the thing once. The order in which the arguments are written
 does not change the key; the same call made again within one attempt is
 another call, with a key of its own. A call that failed, or whose answer was
-lost, may have done its work: asked again, it carries the same key.
+lost, may have done its work: asked again, it carries the same key. A tool
+that is `once` is not asked again at all, in any attempt, once it has
+answered: the agent is given the answer (§3, *Done once*); one done `once by`
+an input carries the key it was first sent with, whichever run sends it.
 
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
@@ -7331,7 +7792,8 @@ that holds the certificate.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check` | what the compiler refuses, every error at its line and column, with the closest name |
+| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*) |
+| `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |

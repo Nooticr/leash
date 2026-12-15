@@ -493,8 +493,8 @@
 </tr>
 <tr class="odd">
 <td><code>reads</code></td>
-<td>what a task is given to read; a tool that only reads</td>
-<td><a href="ch06-01-tasks.html">Tasks</a></td>
+<td>what a task is given to read; a tool that only reads; in a <code>tools</code> set, the tools that only read</td>
+<td><a href="ch06-01-tasks.html">Tasks</a>, <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td>
 </tr>
 <tr class="even">
 <td><code>answer</code></td>
@@ -570,35 +570,50 @@
 </tr>
 <tr class="even">
 <td><code>untrusted</code></td>
-<td>text written by someone outside the program</td>
+<td>text written by someone outside the program; in a <code>tools</code> set, the tools that answer it</td>
 <td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td>
 </tr>
 <tr class="odd">
+<td><code>as</code></td>
+<td>in <code>use:</code> of a <code>tools</code> set: the program's name for a tool its server names otherwise</td>
+<td><a href="ch08-01-declaring.html">Declaring tools</a></td>
+</tr>
+<tr class="even">
 <td><code>acts</code></td>
 <td>a tool that changes something</td>
 <td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td>
 </tr>
+<tr class="odd">
+<td><code>once</code></td>
+<td>a tool that does a thing once: not again in a later attempt of the task; with <code>by &lt;input&gt;</code>, once for each value whichever run asks; in a <code>tools</code> set, the tools that do</td>
+<td><a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Declaring tools</a></td>
+</tr>
 <tr class="even">
+<td><code>retries</code>, <code>idempotent</code></td>
+<td><code>retries idempotent only</code> in a policy: a task that can be tried again is offered no tool that acts unless it is <code>once</code></td>
+<td><a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Declaring tools</a></td>
+</tr>
+<tr class="odd">
 <td><code>spotlight</code></td>
 <td>marks the text from outside in what a model reads</td>
 <td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>pii</code>, <code>secret</code></td>
 <td>after a type: it holds personal data, a secret</td>
 <td><a href="ch08-03-data.html">Protecting data</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>mask</code>, <code>allow</code>, <code>deny</code></td>
 <td>in a policy: what a model or tool may have of the data</td>
 <td><a href="ch08-03-data.html">Protecting data</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>egress</code></td>
 <td>in a policy: the hosts the engine may speak to</td>
 <td><a href="ch08-03-data.html">Protecting data</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>moderation</code>, <code>injection_scan</code></td>
 <td>where the engine's screens ask</td>
 <td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td>
@@ -648,6 +663,16 @@
 <tr class="odd">
 <td><code>starter</code></td>
 <td><code>not starter</code>: the person who started the run may not approve</td>
+<td><a href="ch09-02-approvals.html">Approvals and gates</a></td>
+</tr>
+<tr class="even">
+<td><code>else … after</code></td>
+<td><code>else admin after 4h</code>: a backup role for a question nobody answered</td>
+<td><a href="ch09-02-approvals.html">Approvals and gates</a></td>
+</tr>
+<tr class="odd">
+<td><code>skip</code>, <code>fail</code></td>
+<td>after <code>timeout</code>: an unanswered call is let go with a reason, or is a no</td>
 <td><a href="ch09-02-approvals.html">Approvals and gates</a></td>
 </tr>
 <tr class="even">
@@ -713,46 +738,71 @@
 <td><a href="ch11-03-watchers.html">Watchers and follow-ups</a></td>
 </tr>
 <tr class="odd">
-<td><code>gather</code>, <code>skip</code></td>
-<td>on a signal: wait and take several at once; pass some over</td>
-<td><a href="ch11-01-signals.html">Signals</a></td>
+<td><code>zone</code></td>
+<td>at the top: the time zone of the run's day; in a <code>schedule</code>, the zone of its clock</td>
+<td><a href="../std/time.html#the-day-the-run-began-today-and-started">Time and durations</a></td>
 </tr>
 <tr class="even">
+<td><code>gather</code>, <code>skip</code>, <code>urgent</code></td>
+<td>on a signal: wait and take several at once; pass some over; begin at once for some</td>
+<td><a href="ch11-02-waiting.html">Waiting</a></td>
+</tr>
+<tr class="odd">
 <td><code>metric</code>, <code>target</code></td>
 <td>a figure the team reads and moves</td>
 <td><a href="ch11-04-figures.html">Shared figures and team rules</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>workspace</code></td>
 <td>several programs that work as one organisation</td>
 <td><a href="ch13-02-workspaces.html">Workspaces and the organisation</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>memory</code>, <code>remembers</code></td>
 <td>what the program remembers of each subject</td>
 <td><a href="ch12-01-memory.html">Memory and sessions</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>session</code></td>
 <td>the last turns of each conversation</td>
 <td><a href="ch12-01-memory.html">Memory and sessions</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>knowledge</code>, <code>knows</code></td>
 <td>text the program holds, found before a model is asked</td>
 <td><a href="ch12-02-knowledge.html">Knowledge</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>notes</code>, <code>note</code>, <code>anyway</code></td>
 <td>values kept between runs, and a write over another run's</td>
 <td><a href="ch12-03-notes.html">Notes and carried work</a></td>
 </tr>
+<tr class="odd">
+<td><code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>status</code></td>
+<td>work carried between runs, and where an item stands</td>
+<td><a href="ch12-03-notes.html">Notes and carried work</a></td>
+</tr>
 <tr class="even">
-<td><code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code></td>
-<td>work carried between runs</td>
+<td><code>owned by</code></td>
+<td>after a queue: the agent whose workflows take its items</td>
 <td><a href="ch12-03-notes.html">Notes and carried work</a></td>
 </tr>
 <tr class="odd">
+<td><code>helped by</code>, <code>at most N taken</code>, <code>evidence</code></td>
+<td>after a queue: who may add evidence and comments; how many items held at once; the type of the evidence</td>
+<td><a href="ch12-03-notes.html">Notes and carried work</a></td>
+</tr>
+<tr class="even">
+<td><code>priority</code>, <code>due</code>, <code>assign</code>, <code>stage</code>, <code>next</code>, <code>evidence</code>, <code>comment</code></td>
+<td>on <code>add</code>, <code>defer</code>, <code>close</code>, <code>mark</code>: what a work item says</td>
+<td><a href="ch12-03-notes.html">Notes and carried work</a></td>
+</tr>
+<tr class="odd">
+<td><code>mark</code>, <code>hand</code>, <code>refuse</code>, <code>figures()</code></td>
+<td>change a work item; give it to another queue with terms; say no to one handed; the work figures</td>
+<td><a href="ch12-03-notes.html">Notes and carried work</a></td>
+</tr>
+<tr class="even">
 <td><code>tenant</code>, <code>quota</code></td>
 <td>the client businesses one program serves</td>
 <td><a href="ch15-04-tenants.html">Tenants</a></td>
@@ -785,16 +835,21 @@
 <td><a href="ch14-01-tests.html">Tests</a></td>
 </tr>
 <tr class="even">
+<td><code>given queue … has</code></td>
+<td>items in a queue before a test's run</td>
+<td><a href="ch12-03-notes.html">Notes and carried work</a></td>
+</tr>
+<tr class="odd">
 <td><code>later</code></td>
 <td>time goes by in a test</td>
 <td><a href="ch14-01-tests.html">Tests</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>cancel</code></td>
 <td>the run is told to stop</td>
 <td><a href="ch14-01-tests.html">Tests</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>eval</code>, <code>cases</code>, <code>times</code>, <code>against</code></td>
 <td>measures how often real models get it right</td>
 <td><a href="ch14-02-evals.html">Evals</a></td>
@@ -814,7 +869,7 @@
 <tbody>
 <tr class="odd">
 <td><code>today</code></td>
-<td>the day the run began, <code>YYYY-MM-DD</code></td>
+<td>the day the run began, <code>YYYY-MM-DD</code>, in the program's <code>zone</code> (UTC if none)</td>
 <td>anywhere in a workflow (<a href="../std/time.html#the-day-the-run-began-today-and-started">Time and durations</a>)</td>
 </tr>
 <tr class="even">
@@ -851,6 +906,11 @@
 <td><code>tenant</code></td>
 <td>the profile of the client business the run is for</td>
 <td>in a program that declares tenants</td>
+</tr>
+<tr class="odd">
+<td><code>received</code></td>
+<td>the signals that began the run: <code>id</code>, <code>at</code>, <code>by</code>, <code>priority</code></td>
+<td>in a workflow that listens for a signal (<a href="ch11-02-waiting.html">Waiting</a>)</td>
 </tr>
 </tbody>
 </table></div>
@@ -1008,7 +1068,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `rules`, `forbid`, `disclose` | house rules attached to an agent: what must not hold, words added to every text | [Declaring an agent](ch05-01-declaring.md) |
 | `skill`, `skills` | a folder with a SKILL.md, and the skills an agent may load | [Declaring an agent](ch05-01-declaring.md) |
 | `quarantined` | an agent that reads untrusted text and answers only in the program's words | [Untrusted text and acting tools](ch08-02-untrusted.md) |
-| `reads` | what a task is given to read; a tool that only reads | [Tasks](ch06-01-tasks.md) |
+| `reads` | what a task is given to read; a tool that only reads; in a `tools` set, the tools that only read | [Tasks](ch06-01-tasks.md), [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
 | `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `explore`, `pick` | a task that explores, and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
@@ -1026,8 +1086,11 @@ anywhere else: a value may be called `note` or `limit`.
 | `tool` | a tool contract inside `tools` or `api` | [Declaring tools](ch08-01-declaring.md) |
 | `require` | a condition on a tool call's arguments | [Declaring tools](ch08-01-declaring.md) |
 | `fails` | in a tool contract: how a failure is classed | [Kinds of failure](ch10-02-kinds.md) |
-| `untrusted` | text written by someone outside the program | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `untrusted` | text written by someone outside the program; in a `tools` set, the tools that answer it | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `as` | in `use:` of a `tools` set: the program's name for a tool its server names otherwise | [Declaring tools](ch08-01-declaring.md) |
 | `acts` | a tool that changes something | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `once` | a tool that does a thing once: not again in a later attempt of the task; with `by <input>`, once for each value whichever run asks; in a `tools` set, the tools that do | [Declaring tools](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) |
+| `retries`, `idempotent` | `retries idempotent only` in a policy: a task that can be tried again is offered no tool that acts unless it is `once` | [Declaring tools](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) |
 | `spotlight` | marks the text from outside in what a model reads | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `pii`, `secret` | after a type: it holds personal data, a secret | [Protecting data](ch08-03-data.md) |
 | `mask`, `allow`, `deny` | in a policy: what a model or tool may have of the data | [Protecting data](ch08-03-data.md) |
@@ -1045,6 +1108,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `gate` | a condition every matching tool call must meet | [Approvals and gates](ch09-02-approvals.md) |
 | `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
 | `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
+| `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
+| `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
 | `keep`, `redact`, `after` | how long journals and notes are kept; what is scrubbed | [Approvals and gates](ch09-02-approvals.md) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [Autonomy rules](ch09-03-autonomy.md) |
 | `auto` | acts alone | [Autonomy rules](ch09-03-autonomy.md) |
@@ -1060,14 +1125,19 @@ anywhere else: a value may be called `note` or `limit`.
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
-| `gather`, `skip` | on a signal: wait and take several at once; pass some over | [Signals](ch11-01-signals.md) |
+| `zone` | at the top: the time zone of the run's day; in a `schedule`, the zone of its clock | [Time and durations](std/time.md#the-day-the-run-began-today-and-started) |
+| `gather`, `skip`, `urgent` | on a signal: wait and take several at once; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |
 | `metric`, `target` | a figure the team reads and moves | [Shared figures and team rules](ch11-04-figures.md) |
 | `workspace` | several programs that work as one organisation | [Workspaces and the organisation](ch13-02-workspaces.md) |
 | `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
 | `session` | the last turns of each conversation | [Memory and sessions](ch12-01-memory.md) |
 | `knowledge`, `knows` | text the program holds, found before a model is asked | [Knowledge](ch12-02-knowledge.md) |
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
-| `queue`, `add`, `defer`, `close`, `ready` | work carried between runs | [Notes and carried work](ch12-03-notes.md) |
+| `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
+| `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
+| `helped by`, `at most N taken`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
+| `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
+| `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals
@@ -1077,6 +1147,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `expect` | what a test checks at the end | [Tests](ch14-01-tests.md) |
 | `returns` | what a scripted task, tool or judge answers | [Tests](ch14-01-tests.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
+| `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
@@ -1088,7 +1159,7 @@ the places listed.
 
 | Name | Is | Where |
 |---|---|---|
-| `today` | the day the run began, `YYYY-MM-DD` | anywhere in a workflow ([Time and durations](std/time.md#the-day-the-run-began-today-and-started)) |
+| `today` | the day the run began, `YYYY-MM-DD`, in the program's `zone` (UTC if none) | anywhere in a workflow ([Time and durations](std/time.md#the-day-the-run-began-today-and-started)) |
 | `started` | the moment the run began | anywhere in a workflow |
 | `round` | the round of a `repeat`, from 1 | inside a `repeat` |
 | `result` | what the run handed back | in a test's `expect`, an eval |
@@ -1096,6 +1167,7 @@ the places listed.
 | `worked_out` | what a task's tools answered | in a task's checks |
 | `failure`, `source`, `failed_tool`, `failure_status`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
+| `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
 The functions of the language (`range`, `min`, `max`, `json_at`…) are not
 keywords either; they are listed in [Built-in functions](std/functions.md).

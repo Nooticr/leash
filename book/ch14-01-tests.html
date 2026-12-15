@@ -177,7 +177,7 @@ not checked until these are fixed: where each agent's failure goes, where text f
 <div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>FAIL  a question is answered
         ./main.leash: `answer ok with approve` was never asked for
 1 test(s), 1 failed</code></pre></div>
-<p>The run ended <code>done</code>, as expected, but a question is never asked for a question message: the <code>if</code> took no branch. A line that was never used means the test's author believed the run went somewhere it did not, so the test fails.</p>
+<p>The run ended <code>done</code>, as expected, but a question is never asked for a question message: the <code>if</code> took no branch. A line that was never used means the test's author believed the run went somewhere it did not, so the test fails. The same holds of a <code>task</code> line that never answered, because the task never ran or other lines always answered first (<code>the 1st `task answer` line never answered: task `answer` never ran</code>), and of a <code>tool</code> line the other lines for that tool always answered first. A <code>tool</code> line for a call that was never made is allowed: a test that shows a gate, a no or a limit keeps a call from being made may say what that call would have answered. So is a <code>task</code> line for a task the run reached but stopped before its model was asked, such as an item of a <code>parallel</code> loop that a sibling's failure cut short.</p>
 <p><strong>A question left open.</strong> A refund with no <code>answer</code> line:</p>
 <div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">test</span> <span class="t-s">"a refund"</span> {
   <span class="t-k">run</span> <span class="t-k">main</span>(order: <span class="t-s">"A-17"</span>, message: <span class="t-s">"Broken. Money back please."</span>) <span class="t-k">as</span> support
@@ -192,7 +192,7 @@ not checked until these are fixed: where each agent's failure goes, where text f
 1 test(s), 1 failed</code></pre></div>
 <p>With nobody to answer, the run parks at the question, as a real run would, and ends the test <code>waiting</code>. Each failure names what was expected, what happened, and where.</p>
 <h2 id="several-attempts-then-returns"><a class="anchor" href="#several-attempts-then-returns">Several attempts: <code>then returns</code></a></h2>
-<p>A task's <code>ensure</code> checks are the heart of a program, and a test should see them refuse something. <code>task t returns A then returns B</code> scripts two attempts: the first hands in <code>A</code>; if <code>A</code> is refused, the second attempt hands in <code>B</code>. With more <code>then returns</code>, each answers the next attempt, and the last answers every attempt after.</p>
+<p>A task's <code>ensure</code> checks are the heart of a program, and a test should see them refuse something. <code>task t returns A then returns B</code> scripts two attempts: the first hands in <code>A</code>; if <code>A</code> is refused, the second attempt hands in <code>B</code>. With more <code>then returns</code>, each answers the next attempt, and the last answers every attempt after. An attempt that waits on a person, for an approval of one of its calls, is one attempt before and after the answer: no <code>then</code> is spent on the wait (see <a href="ch09-02-approvals.html#a-person-says-yes-to-each-call-approve">Approvals</a>).</p>
 <p>The desk's <code>answer</code> task has two checks, and <code>leash test</code> told us above that they let a bad reply through: the order number alone, <code>"A-17"</code>, names the order and is under sixty words. Listing 14-3 adds the check that closes that hole, <code>ensure reply.words &gt;= 8</code>, and a test whose model hands in exactly that bad reply first. It also gives the owner's question a timeout, and adds four tests for the other ways a run can end.</p>
 <figure class="listing"><figcaption>Listing 14-3: the desk with a closed hole, a reminder, and five tests (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, support }
 
@@ -459,6 +459,7 @@ ok    the customer gives up before the owner answers  (12 events)
 }</code></pre></div>
 <ul>
 <li><code>given name = value</code> sets a value of the run's context (<code>use context</code>), one of the team's figures, or a note, as it stands when the run begins.</li>
+<li><code>given refund("A-17") = "refunded"</code> says that a tool done <code>once by</code> an input was done for that value before the run, with that answer: the run is given it and sends nothing (<code>expect event once.found</code>; <a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Done once</a>).</li>
 <li><code>signal s(value)</code> delivers a signal while the run waits for it (<a href="ch11-02-waiting.html">Waiting</a>).</li>
 <li><code>rule refunds set auto [as owner] [when cents &lt;= 10000]</code> plays the run with one of the <a href="ch09-03-autonomy.html">rules the owner can adjust</a> set as the owner would have set it.</li>
 <li><code>tenant acme</code> plays the run for a tenant, its profile read from <code>tenants/acme.json</code>; <code>tenant acme = Shop { ... }</code> writes the profile in the test (<a href="ch15-04-tenants.html">Tenants</a>).</li>
@@ -816,7 +817,14 @@ FAIL  a question is answered
 The run ended `done`, as expected, but a question is never asked for a
 question message: the `if` took no branch. A line that was never used means
 the test's author believed the run went somewhere it did not, so the test
-fails.
+fails. The same holds of a `task` line that never answered, because the task
+never ran or other lines always answered first (``the 1st `task answer` line
+never answered: task `answer` never ran``), and of a `tool` line the other
+lines for that tool always answered first. A `tool` line for a call that was
+never made is allowed: a test that shows a gate, a no or a limit keeps a call
+from being made may say what that call would have answered. So is a `task`
+line for a task the run reached but stopped before its model was asked, such
+as an item of a `parallel` loop that a sibling's failure cut short.
 
 **A question left open.** A refund with no `answer` line:
 
@@ -847,7 +855,10 @@ A task's `ensure` checks are the heart of a program, and a test should see
 them refuse something. `task t returns A then returns B` scripts two
 attempts: the first hands in `A`; if `A` is refused, the second attempt
 hands in `B`. With more `then returns`, each answers the next attempt, and
-the last answers every attempt after.
+the last answers every attempt after. An attempt that waits on a person,
+for an approval of one of its calls, is one attempt before and after the
+answer: no `then` is spent on the wait (see
+[Approvals](ch09-02-approvals.md#a-person-says-yes-to-each-call-approve)).
 
 The desk's `answer` task has two checks, and `leash test` told us above that
 they let a bad reply through: the order number alone, `"A-17"`, names the
@@ -1159,6 +1170,10 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given refund("A-17") = "refunded"` says that a tool done `once by` an
+  input was done for that value before the run, with that answer: the run
+  is given it and sends nothing (`expect event once.found`;
+  [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
 - `signal s(value)` delivers a signal while the run waits for it
   ([Waiting](ch11-02-waiting.md)).
 - `rule refunds set auto [as owner] [when cents <= 10000]` plays the run

@@ -284,6 +284,7 @@ engine on it.</li>
 <tr><td><code>disclose</code></td><td>words the engine puts at the end of every text of an agent</td><td><a href="#house-rules">House rules</a></td></tr>
 <tr><td><code>else</code></td><td>the other branch; the words of an <code>ensure</code> or a <code>require</code></td><td><a href="#if">if</a>, <a href="#ensure">ensure</a></td></tr>
 <tr><td><code>emit</code></td><td>say that a signal happened</td><td><a href="#emit">emit</a></td></tr>
+<tr><td><code>evidence</code></td><td>what proves a work item done; after a queue, its type</td><td><a href="#work-items-mark-hand-refuse">Work items</a></td></tr>
 <tr><td><code>ensure</code></td><td>a condition the result must meet</td><td><a href="#ensure">ensure</a></td></tr>
 <tr><td><code>enum</code></td><td>a type that is one of several shapes</td><td><a href="#enum">enum</a></td></tr>
 <tr><td><code>escalate to</code></td><td>hand a failed task to another agent</td><td><a href="#escalate-to">escalate to</a></td></tr>
@@ -300,6 +301,8 @@ engine on it.</li>
 <tr><td><code>gate</code></td><td>a condition every matching tool call must meet</td><td><a href="#gate">gate</a></td></tr>
 <tr><td><code>goal</code></td><td>what a task asks; what a team works towards</td><td><a href="#task-settings">Task settings</a>, <a href="#team">team</a></td></tr>
 <tr><td><code>handlers</code></td><td>the application's own hooks, reached by POST</td><td><a href="#handlers">handlers</a></td></tr>
+<tr><td><code>hand</code></td><td>give a work item to another queue, with terms to take and finish it</td><td><a href="#work-items-mark-hand-refuse">Work items</a></td></tr>
+<tr><td><code>helped by</code></td><td>after a queue: agents that add evidence and comments to its items</td><td><a href="#queue">queue</a></td></tr>
 <tr><td><code>deny</code></td><td>in a <code>policy for</code> an agent: tools it may not use; in a policy, data a model or a tool may not have</td><td><a href="#policy-for-one-agent">Policy for one agent</a>, <a href="#data-in-flight">Data in flight</a></td></tr>
 <tr><td><code>if</code></td><td>a branch, or a value</td><td><a href="#if">if</a>, <a href="#if-and-match-as-values">if and match as values</a></td></tr>
 <tr><td><code>impl</code></td><td>methods of a type</td><td><a href="#impl">impl</a></td></tr>
@@ -315,11 +318,12 @@ engine on it.</li>
 <tr><td><code>knows</code></td><td>a task setting: the knowledge it is given</td><td><a href="#task-settings">Task settings</a>, <a href="#knowledge">knowledge</a></td></tr>
 <tr><td><code>limit</code></td><td>in a policy: a ceiling on calls, turns, money, rounds</td><td><a href="#policy">policy</a></td></tr>
 <tr><td><code>match</code></td><td>choose by pattern, as a step or a value</td><td><a href="#match">match</a>, <a href="#if-and-match-as-values">if and match as values</a></td></tr>
+<tr><td><code>mark</code></td><td>change what a work item says (priority, due, stage, next, evidence…) without taking it</td><td><a href="#work-items-mark-hand-refuse">Work items</a></td></tr>
 <tr><td><code>memory</code></td><td>what the program remembers of each subject</td><td><a href="#memory">memory</a></td></tr>
 <tr><td><code>metric</code></td><td>a figure the team reads and moves</td><td><a href="#team">team</a></td></tr>
 <tr><td><code>moderation</code></td><td>where the engine's <code>moderate</code> tool asks</td><td><a href="#moderation-and-injection_scan">moderation and injection_scan</a></td></tr>
 <tr><td><code>note</code></td><td>write a value kept for the next run</td><td><a href="#note">note</a></td></tr>
-<tr><td><code>notes</code></td><td>declare the values a workflow keeps between runs</td><td><a href="#notes">notes</a></td></tr>
+<tr><td><code>notes</code></td><td>declare the values a workflow keeps between runs; at the top, under a name, notes every workflow shares</td><td><a href="#notes">notes</a></td></tr>
 <tr><td><code>notify</code></td><td>tell a role (an action of a hook or <code>on fail</code>)</td><td><a href="#hook-actions">Hook actions</a></td></tr>
 <tr><td><code>on fail</code></td><td>what happens when a task fails</td><td><a href="#on-fail">on fail</a></td></tr>
 <tr><td><code>on error</code>, <code>on finalize</code>, <code>on cancel</code></td><td>hooks at the end of a workflow</td><td><a href="#on-error-on-finalize-on-cancel">on error, on finalize, on cancel</a></td></tr>
@@ -336,12 +340,17 @@ engine on it.</li>
 <tr><td><code>policy</code></td><td>what holds for every run; <code>policy for &lt;agent&gt;</code> for one agent</td><td><a href="#policy">policy</a>, <a href="#policy-for-one-agent">Policy for one agent</a></td></tr>
 <tr><td><code>quarantined</code></td><td>an agent that reads untrusted text and can only answer in the program's words</td><td><a href="#quarantined">quarantined</a></td></tr>
 <tr><td><code>quorum</code></td><td>in an <code>approve</code>: this many different people must say yes</td><td><a href="#separation-of-duties">Separation of duties</a></td></tr>
+<tr><td><code>priority</code>, <code>due</code>, <code>assign</code>, <code>stage</code>, <code>next</code>, <code>comment</code></td><td>on <code>add</code>, <code>defer</code>, <code>close</code> or <code>mark</code>: what a work item says</td><td><a href="#work-items-mark-hand-refuse">Work items</a></td></tr>
 <tr><td><code>post</code></td><td>set or add to a team metric</td><td><a href="#post">post</a></td></tr>
 <tr><td><code>propose rule</code></td><td>a step: the run proposes a change to a rule; a person decides</td><td><a href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
 <tr><td><code>previous</code></td><td>what a name was in the round or item before</td><td><a href="#previous-and-round">previous and round</a></td></tr>
 <tr><td><code>private</code>, <code>public</code></td><td>who may reach a declaration of a module</td><td><a href="#modules-public-and-private">Modules, public and private</a></td></tr>
+<tr><td><code>owned by</code></td><td>after a queue: the agent whose workflows take and close its items</td><td><a href="#queue">queue</a></td></tr>
+<tr><td><code>at most N taken</code></td><td>after a queue: how many of its items may be held at once</td><td><a href="#queue">queue</a></td></tr>
 <tr><td><code>queue</code></td><td>work carried between runs</td><td><a href="#queue">queue</a></td></tr>
 <tr><td><code>quota</code></td><td>what one tenant may use of a server: runs per window, concurrent runs, weight, money</td><td><a href="#tenant">tenant</a></td></tr>
+<tr><td><code>refuse</code></td><td>the receiver of a handed item says no: it goes back, reopened</td><td><a href="#work-items-mark-hand-refuse">Work items</a></td></tr>
+<tr><td><code>received</code></td><td>in a workflow begun by signals: the id, moment and priority of each</td><td><a href="#on-signal">on signal</a></td></tr>
 <tr><td><code>remembers</code></td><td>a task setting: what it proposes to write to a memory</td><td><a href="#memory">memory</a></td></tr>
 <tr><td><code>teaches</code></td><td>in an <code>ask</code>: what the person says is kept as an example for a task</td><td><a href="#lessons">lessons</a></td></tr>
 <tr><td><code>repeat</code></td><td>a loop that ends on a condition</td><td><a href="#repeat">repeat</a></td></tr>
@@ -376,6 +385,7 @@ engine on it.</li>
 <tr><td><code>watch</code></td><td>look at a tool on a clock and emit what is new</td><td><a href="#watch">watch</a></td></tr>
 <tr><td><code>workflow</code></td><td>a container of steps with a typed result</td><td><a href="#workflow">workflow</a></td></tr>
 <tr><td><code>yield</code></td><td>the value a block hands out</td><td><a href="#return-and-yield">return and yield</a></td></tr>
+<tr><td><code>zone</code></td><td>at the top: the time zone of the run's day (<code>today</code>); in a schedule, the zone of its clock</td><td><a href="#zone">zone</a>, <a href="#schedule">schedule</a></td></tr>
 </tbody></table>
 </div>
 <h2 id="how-to-read-this-page"><a class="header" href="#how-to-read-this-page">How to read this page</a></h2>
@@ -456,7 +466,7 @@ with a capital by convention, and an <code>fn</code> must start with a small let
 <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code>
 <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
 <p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>,
-<code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>memory</code>, <code>remembers</code>,
+<code>queue</code>, <code>owned</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>status</code>, <code>anyway</code>, <code>urgent</code>, <code>memory</code>, <code>remembers</code>,
 <code>knowledge</code>, <code>knows</code>, <code>session</code>, <code>limit</code>, <code>then</code>,
 <code>returns</code>, <code>label</code>, <code>system</code>, <code>skill</code>, <code>skills</code>, <code>loaded</code> …) and are plain names anywhere else.</p>
 <p>Some names are given by the engine: <code>today</code> and <code>started</code> (the day and the
@@ -800,7 +810,7 @@ main {
 <tr><td><code>Type.from_csv(text)</code></td><td><code>List&lt;Type&gt;</code>: CSV rows as records, by column name</td></tr>
 <tr><td><code>Type.from_json(text)</code></td><td><code>Type</code>: a JSON text held to the type</td></tr>
 <tr><td><code>previous(name)</code></td><td>inside a loop: see <a href="#previous-and-round">previous and round</a></td></tr>
-<tr><td><code>today</code>, <code>started</code></td><td>the day (<code>YYYY-MM-DD</code>) and the moment the run began</td></tr>
+<tr><td><code>today</code>, <code>started</code></td><td>the day (<code>YYYY-MM-DD</code>, in the program's <a href="#zone">zone</a>) and the moment (UTC) the run began</td></tr>
 </tbody></table>
 </div>
 <p><strong>Meaning.</strong> A program's own <code>fn</code> of the same name comes first, except for
@@ -1799,9 +1809,12 @@ main(memo: Audio = "memo.wav") {
 <pre><code class="language-leash fragment">tools &lt;name&gt; {
   url: "&lt;address of an MCP server&gt;" | &lt;VARIABLE&gt;
   [key: &lt;VARIABLE&gt;]
-  [use: [&lt;tool&gt;, ...]]
+  [use: [&lt;tool&gt; | &lt;server name&gt; as &lt;tool&gt; | "&lt;server name&gt;" as &lt;tool&gt;, ...]]
+  [reads: [&lt;tool&gt;, ...]]
+  [untrusted: [&lt;tool&gt;, ...]]
+  [once: [&lt;tool&gt; [by &lt;input&gt;], ...]]
   [timeout: &lt;duration&gt;]
-  [tool &lt;contract&gt;]
+  [tool [&lt;server name&gt; as] &lt;contract&gt;]
 }
 </code></pre>
 <p><strong>Meaning.</strong> A set of tools on an MCP server. <code>use:</code> lets tools in by name;
@@ -1810,6 +1823,15 @@ offered only the tools its own <code>tools:</code> list names. <code>key:</code>
 variable that holds the server's token. A call that gets no answer in its <code>timeout</code> (60s if unset) is
 tried again, then fails. <code>leash tools lock</code> writes <code>tools.lock</code>, so that a
 tool that changed on its server stops the run before anything is played.</p>
+<p><code>"notion-fetch" as notion_fetch</code> lets in a tool its server names otherwise:
+the program, its policy, its tests and its journal say <code>notion_fetch</code>; the
+server is sent <code>notion-fetch</code>. A name in quotes needs its <code>as</code>. <code>reads:</code> and
+<code>untrusted:</code> are a short contract for the tools of the set that have none:
+the tools named in <code>reads:</code> only read and the others act; the tools named in
+<code>untrusted:</code> answer untrusted text (see <a href="#untrusted-acts-and-reads">untrusted, acts and
+reads</a>). The tools named in <code>once:</code> do a thing
+once, as <code>once</code> says in a contract, and <code>by &lt;input&gt;</code> once across runs for
+each value of that input (see <a href="#once">once</a>).</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">agent researcher { provider: local  model: hub::text::qwen_0_5b }
 
@@ -1885,7 +1907,7 @@ main(site: Text = "https://nord.example/about") {
   [key: &lt;VARIABLE&gt;]
   [header: "&lt;header name&gt;"]
   [timeout: &lt;duration&gt;]
-  tool &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; [once] &lt;get|post|put|patch|delete&gt; "&lt;path with {input}&gt;" "&lt;description&gt;"
+  tool &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; [once [by &lt;input&gt;]] &lt;get|post|put|patch|delete&gt; "&lt;path with {input}&gt;" "&lt;description&gt;"
   tool &lt;name&gt; {
     &lt;get|post|put|patch|delete&gt; "&lt;path&gt;"
     describe: "&lt;description&gt;"
@@ -1973,11 +1995,43 @@ main {
 }
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind">SPEC §7, Failure kinds</a></p>
+<h3 id="once"><a class="header" href="#once">once</a></h3>
+<pre><code class="language-leash fragment">tool &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; once [by &lt;input&gt;] ... "&lt;description&gt;"
+tools &lt;name&gt; { use: [...]  once: [&lt;tool&gt; [by &lt;input&gt;], ...] }
+policy { retries idempotent only }
+</code></pre>
+<p><strong>Meaning.</strong> A tool that does a thing. In one attempt of a task, the call it
+has just answered is not made again with the same arguments; in a later
+attempt (an <code>on fail</code> retry, a person's <code>retry</code>, an attempt played again
+after a crash), a call an earlier attempt made with the same arguments and
+was answered by is not sent again: the agent is given its answer
+(<code>once.found</code>). With <code>by &lt;input&gt;</code>, the value of that input names the thing
+done, and the call is made once for each value <strong>whichever run asks</strong>: what
+was done is kept on the board with the run, the key, the answer and a
+version (<code>once.claimed</code> as it is sent, <code>once.found</code> when it is given back),
+shown by <code>leash once &lt;program&gt;</code> and <code>GET /once</code>, forgotten by <code>leash once &lt;program&gt; clear &lt;tool&gt; [value]</code> and <code>DELETE /once/{tool}[/{value}]</code>. A call
+that failed is sent again under its first key. <code>leash check</code> warns of each
+task that can be tried again and is offered a tool that acts and is not
+<code>once</code>; <code>retries idempotent only</code> refuses it, and a tool nothing describes.</p>
+<p><strong>Example.</strong></p>
+<pre><code class="language-leash">use roles { owner }
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -&gt; Text once by order post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+workflow refund_order(order: Text, cents: Int) -&gt; Text {
+  call refund(order: order, cents: cents) -&gt; done: Text
+  return done
+}
+</code></pre>
 <h3 id="untrusted-acts-and-reads"><a class="header" href="#untrusted-acts-and-reads">untrusted, acts and reads</a></h3>
 <pre><code class="language-leash fragment">type &lt;Name&gt; { &lt;field&gt;: Text untrusted, ... }
 workflow &lt;name&gt;(&lt;input&gt;: Text untrusted) -&gt; &lt;type&gt; { ... }
 tool &lt;name&gt;(...) -&gt; Text untrusted "&lt;description&gt;"
 tool &lt;name&gt;(...) -&gt; Text acts "&lt;description&gt;"
+tools &lt;name&gt; { use: [...]  reads: [&lt;tool&gt;, ...]  untrusted: [&lt;tool&gt;, ...] }
 &lt;value&gt;.vouch("&lt;why it is safe&gt;")
 </code></pre>
 <p><strong>Meaning.</strong> Text that someone outside wrote (a mail, a page) is marked
@@ -1993,7 +2047,10 @@ values (an <code>if</code> or <code>match</code> branch, <code>.filter</code> of
 <code>.vouch("why")</code> says so in words. A policy <code>approve</code> for the tool also lets
 the value through, since a person sees each call. In a program that marks
 something untrusted, a tool with no contract is taken to act and to answer
-untrusted text.</p>
+untrusted text, unless its <code>tools</code> set has <code>reads:</code>: then it acts unless
+<code>reads:</code> names it, and answers untrusted text if <code>untrusted:</code> names it. The
+lists say what the tool does, not what it takes: its description and
+arguments are still the server's.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner }
 
@@ -3144,9 +3201,12 @@ main(count: Int = 12) {
 <h3 id="note"><a class="header" href="#note">note</a></h3>
 <pre><code class="language-leash fragment">note &lt;name&gt; = &lt;value&gt; [anyway]
 note &lt;name&gt; += &lt;value&gt;
+note &lt;set&gt;.&lt;name&gt; = &lt;value&gt; [anyway]
+note &lt;set&gt;.&lt;name&gt; += &lt;value&gt;
 </code></pre>
 <p><strong>Meaning.</strong> Writes a value the workflow keeps for its next run, declared in
-its <a href="#notes">notes</a> block. <code>=</code> writes only if no other run wrote the note
+its <a href="#notes">notes</a> block (or, with <code>&lt;set&gt;.</code>, in the shared notes of that
+name). <code>=</code> writes only if no other run wrote the note
 since this run read it; otherwise the step fails and writes nothing.
 <code>anyway</code> writes over whatever is there. <code>+=</code> adds to a number, or appends to
 a list, and never fails for that. Each write is one transaction, on record.</p>
@@ -3189,7 +3249,16 @@ close &lt;queue&gt; &lt;item&gt; blocked "&lt;why&gt;"
 <p>An item found again while open is the same item. A taken item is held by the
 run; one the run does not close is let go when the run ends. In the loop, the
 item has its fields plus <code>f.attempts</code> and <code>f.reason</code>. No step reads a queue
-except by taking what is ready.</p>
+except by taking what is ready, or by looking one item up by its key:</p>
+<pre><code class="language-leash fragment">let &lt;name&gt; = &lt;queue&gt;.status(&lt;key&gt;)
+</code></pre>
+<p><code>s.state</code> is a <code>CarriedState</code> (<code>"none"</code>, <code>"ready"</code>, <code>"deferred"</code>, <code>"taken"</code>,
+<code>"done"</code>, <code>"blocked"</code>), <code>s.by</code> the workflow whose run took, closed or last
+carried it, <code>s.owner</code> the queue's owner, <code>s.reason</code> and <code>s.attempts</code>; the
+look is a line <code>queue.looked</code> of the journal, read back when the run is
+played again. Of a queue <code>owned by</code> an agent, only the workflows that agent
+works in may take (<code>.ready</code>), close, or begin on ready work (<code>on ready</code>);
+any workflow may <code>add</code> and <code>defer</code>.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner, ops }
 
@@ -3220,6 +3289,63 @@ workflow desk(scan: List&lt;Fix&gt; = []) -&gt; Text {
     }
   }
   return "done"
+}
+</code></pre>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried">SPEC §8, What outlives a run</a></p>
+<h3 id="work-items-mark-hand-refuse"><a class="header" href="#work-items-mark-hand-refuse">Work items: mark, hand, refuse</a></h3>
+<pre><code class="language-leash fragment">add &lt;queue&gt; &lt;item&gt; ["&lt;reason&gt;"] [priority &lt;urgent|high|normal|low&gt;] [due &lt;date&gt; | due in &lt;duration&gt;]
+    [assign &lt;agent&gt;] [stage "&lt;text&gt;"] [next "&lt;text&gt;"] [evidence &lt;value&gt;] [comment "&lt;text&gt;"]
+close &lt;queue&gt; &lt;item&gt; done ["&lt;reason&gt;"] [evidence &lt;value&gt;] [...]
+mark &lt;queue&gt; &lt;item&gt; [priority ...] [due ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
+hand [&lt;queue&gt;] &lt;item&gt; to &lt;queue&gt; [within &lt;duration&gt;] [done within &lt;duration&gt;] [else notify &lt;role&gt; "&lt;message&gt;"]
+refuse &lt;queue&gt; &lt;item&gt; "&lt;why&gt;"
+let &lt;name&gt; = &lt;queue&gt;.figures()
+</code></pre>
+<p><strong>Meaning.</strong> What a work item says besides its value, and how it changes
+hands. The clauses go on the same line as the step, in any order.</p>
+<div class="table-wrapper"><table><thead><tr><th>Clause or step</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>priority high</code></td><td><code>q.ready</code> takes the urgent first, then the earliest due, then the oldest</td></tr>
+<tr><td><code>due in 2d</code>, <code>due "2026-12-20"</code></td><td>the date it is due; past it, the item is <code>overdue</code></td></tr>
+<tr><td><code>assign ops</code>, <code>stage "…"</code>, <code>next "…"</code></td><td>who has it, where it is, what is to be done next</td></tr>
+<tr><td><code>evidence "…"</code></td><td>what proves it; added to the item's list</td></tr>
+<tr><td><code>comment "…"</code></td><td>a line in the item's history</td></tr>
+<tr><td><code>mark q f …</code></td><td>changes them without taking the item; a helper may only add <code>evidence</code> and <code>comment</code></td></tr>
+<tr><td><code>hand q f to r within 1d done within 3d</code></td><td>closes <code>f</code> in <code>q</code> (stage <code>handed to r</code>), puts it in <code>r</code> with the terms; accepted when a workflow of <code>r</code> takes it. Not taken in time: once, <code>escalated</code>, made <code>urgent</code>, and the role of <code>else notify</code> named on it</td></tr>
+<tr><td><code>refuse r f "why"</code></td><td>the receiver says no: blocked in <code>r</code>, and open again where it came from, <code>reopened</code></td></tr>
+<tr><td><code>q.figures()</code></td><td>a <code>CarriedFigures</code>: <code>open</code>, <code>ready</code>, <code>taken</code>, <code>done</code>, <code>blocked</code>, <code>overdue</code>, <code>reopened</code>, <code>escalated</code>, <code>handed_in</code>, <code>take_minutes</code>, <code>close_minutes</code>, <code>accept_minutes</code></td></tr>
+</tbody></table>
+</div>
+<p>A taken item reads <code>f.priority</code>, <code>f.due</code>, <code>f.assignee</code>, <code>f.stage</code>, <code>f.next</code>,
+<code>f.evidence</code>, <code>f.reopened</code> and <code>f.overdue</code>; <code>q.status(key)</code> adds
+<code>responsible</code>, <code>handed_by</code>, <code>accepted</code>, <code>accept_by</code>, <code>done_by</code>, <code>escalated</code>
+and <code>refused</code>. Each is a line of the journal (<code>queue.marked</code>,
+<code>queue.handed</code>, <code>queue.refused</code>, <code>queue.counted</code>), read back when the run is
+played again. <code>leash carried &lt;program&gt; --figures</code> and <code>GET /carried/figures</code>
+give the figures per queue and per owner, and how long approvals waited.</p>
+<p><strong>Example.</strong></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent ops { provider: http  url: "http://agent.invalid" }
+agent pricer { provider: http  url: "http://agent.invalid" }
+
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store owned by ops at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List&lt;Fix&gt; = []) -&gt; Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "{w.open} open"
 }
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried">SPEC §8, What outlives a run</a></p>
@@ -3602,6 +3728,7 @@ main(name: Text = "Ana") {
   limit steps &lt;N | unlimited&gt;
   limit depth &lt;N | unlimited&gt;
   tools verified only
+  retries idempotent only
   keep journals &lt;duration&gt;
   migrate waiting runs &lt;auto | ask | never&gt; [for &lt;workflow&gt;, ...]
   keep notes &lt;duration&gt;
@@ -3628,6 +3755,7 @@ they say. A program has one policy; imported files add their lines to it.</p>
 <tr><td><code>limit money "2.00" USD</code></td><td>money per run; <code>per day</code> for every run together. Every agent needs a <code>price</code></td></tr>
 <tr><td><code>limit rounds</code>, <code>limit steps</code>, <code>limit depth</code></td><td>rounds of a <code>repeat until</code>, expressions per evaluation, <code>fn</code> calls open at once</td></tr>
 <tr><td><code>tools verified only</code></td><td>every tool needs a contract with <code>describe</code> and <code>output</code>, a test that calls it, and a lock entry for MCP tools</td></tr>
+<tr><td><code>retries idempotent only</code></td><td>a task that can be tried again (an <code>on fail</code>, the engine's own retries, a crash) is offered no tool that acts unless it is <code>once</code> (see <a href="#once">once</a>)</td></tr>
 <tr><td><code>keep journals 90d</code></td><td>a finished run's journal is deleted this long after its last line</td></tr>
 <tr><td><code>keep notes 180d</code>, <code>keep carried 30d</code></td><td>the same for notes and closed queue items</td></tr>
 <tr><td><code>migrate waiting runs auto</code></td><td>when a new version is deployed, every waiting run the compiler proves can go on in it is moved (<code>ask</code>: proposed to the owner, who approves with <code>leash versions migrate --approve yes</code>; <code>never</code>: left as it is, the default). <code>for a, b</code> limits the line to those workflows. Each move is a <code>run.migrated</code> line with its proof; the engine says the signal <code>version_deployed</code> (type <code>VersionDeployed</code>: <code>member</code>, <code>plan</code>, <code>previous</code>, <code>policy</code>, <code>moved</code>, <code>stayed</code>, <code>proposed</code>, <code>reasons</code>) once per deployment, to workflows that <code>on signal version_deployed</code></td></tr>
@@ -3918,7 +4046,7 @@ main(order: Text = "A-17") {
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#limits-over-time-and-by-key">SPEC §8, Limits over time and by key</a></p>
 <h3 id="separation-of-duties"><a class="header" href="#separation-of-duties">Separation of duties</a></h3>
 <pre><code class="language-leash fragment">policy {
-  approve tool_call &lt;pattern&gt; by &lt;role&gt; [, not starter] [, quorum &lt;N&gt; of [&lt;role&gt;, ...]] [timeout &lt;duration&gt;]
+  approve tool_call &lt;pattern&gt; by &lt;role&gt; [, not starter] [, quorum &lt;N&gt; of [&lt;role&gt;, ...]] [, else &lt;role&gt; after &lt;duration&gt;] [timeout &lt;duration&gt; [skip "&lt;why&gt;" | fail]]
   gate tool_call &lt;pattern&gt; { require business_hours("&lt;zone&gt;"[, "&lt;from&gt;", "&lt;to&gt;"]) }
 }
 </code></pre>
@@ -3926,6 +4054,8 @@ main(order: Text = "A-17") {
 <div class="table-wrapper"><table><thead><tr><th>Line</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>by finance, not starter</code></td><td>the person who started the run cannot say yes to its calls</td></tr>
 <tr><td><code>quorum 2 of [finance, owner]</code></td><td>two different people, each of one of those roles, must say yes; the engine asks one question for each</td></tr>
+<tr><td><code>else admin after 4h</code></td><td>a question nobody answered in 4 hours may be answered by <code>admin</code> too; the journal says so once (<code>ask.escalated</code>). An <code>ask</code> step takes it as well: <code>ask ... else admin after 4h</code></td></tr>
+<tr><td><code>timeout 24h skip "why"</code></td><td>unanswered in time, an agent's call is not made and the agent goes on (<code>approval.skipped</code>, with the reason); <code>fail</code> (the default) is a no. A <code>call</code> step cannot be skipped</td></tr>
 <tr><td><code>business_hours("Europe/Berlin")</code></td><td>true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. No holidays</td></tr>
 </tbody></table>
 </div>
@@ -4046,14 +4176,14 @@ test "the model reads a placeholder and the file gets the address" {
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#data-in-flight-mask-deny-allow">SPEC §8, Data in flight</a></p>
 <h2 id="teams-signals-and-work-over-time"><a class="header" href="#teams-signals-and-work-over-time">Teams, signals and work over time</a></h2>
 <h3 id="signal"><a class="header" href="#signal">signal</a></h3>
-<pre><code class="language-leash fragment">signal &lt;name&gt;: &lt;type&gt;
+<pre><code class="language-leash fragment">signal &lt;name&gt;: &lt;type&gt; [priority &lt;urgent|high|normal|low&gt;]
 </code></pre>
 <p><strong>Meaning.</strong> Something that can happen, and the type of what is known when it
 does. A signal is emitted by <a href="#emit">emit</a>, by
 <code>leash emit &lt;program&gt; &lt;signal&gt; --as &lt;role&gt; --value '{…}'</code>, or by <code>POST /signals</code>. It begins the workflows
 that listen (<a href="#on-signal">on signal</a>) and wakes runs that
 <a href="#wait-for-signal">wait for it</a>. A signal nobody listens to is still on
-record.</p>
+record. <code>priority urgent</code> is what the runs it begins read in <code>received</code>.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner }
 
@@ -4067,7 +4197,7 @@ workflow celebrate(spike: Spike) -&gt; Text {
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#a-team-several-workflows-one-goal">SPEC §8, A team</a></p>
 <h3 id="on-signal"><a class="header" href="#on-signal">on signal</a></h3>
-<pre><code class="language-leash fragment">on signal &lt;signal&gt; as &lt;role&gt; [gather &lt;duration&gt;] [at most &lt;N&gt; per hour] [skip &lt;name&gt; when &lt;condition&gt;]
+<pre><code class="language-leash fragment">on signal &lt;signal&gt; as &lt;role&gt; [gather &lt;duration&gt;] [at most &lt;N&gt; per hour] [skip &lt;name&gt; when &lt;condition&gt;] [urgent &lt;name&gt; when &lt;condition&gt;]
 </code></pre>
 <p><strong>Meaning.</strong> In a workflow: each time the signal is emitted, a run of this
 workflow begins, as that role, with the value as its first input (which must
@@ -4079,7 +4209,16 @@ nothing. No model, tool or person is asked.</li>
 run begins with the <strong>list</strong> (the first input is then <code>List&lt;Signal&gt;</code>).</li>
 <li><code>at most 6 per hour</code>: counts runs begun in the last hour; the rest waits
 for the next run. It needs <code>gather</code>.</li>
+<li><code>urgent e when …</code>: read for each signal not skipped; one it holds for
+begins a run of its own at once (a list of one), with no window, neither
+held back nor counted by <code>at most</code>, and on record as urgent. It needs
+<code>gather</code>.</li>
 </ul>
+<p>The run reads <code>received</code>, a <code>List&lt;Received&gt;</code>: for each signal that began
+it, its <code>id</code>, the moment it <code>at</code> arrived, who emitted it (<code>by</code>) and the
+<code>priority</code> its declaration gives (<code>signal site_down: Alert priority urgent</code>,
+else <code>normal</code>). A signal delivered again under the same id is the same
+event, with the moment it first came, and begins nothing twice.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner }
 
@@ -4087,7 +4226,7 @@ type Review { id: Text, stars: Int }
 signal review_received: Review
 
 workflow triage(batch: List&lt;Review&gt;) -&gt; Text {
-  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars &gt;= 4
+  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars &gt;= 4 urgent r when r.stars == 1
   let worst = batch.min_by(r =&gt; r.stars)
   return "{batch.len} reviews; the worst: {worst?.id ?? "none"}"
 }
@@ -4221,8 +4360,8 @@ schedule at "&lt;YYYY-MM-DDTHH:MM&gt;" [zone "&lt;zone&gt;"] as &lt;role&gt;
 </code></pre>
 <p><strong>Meaning.</strong> In a top-level workflow: <code>leash serve</code> begins a whole run on the
 clock, as the role named. <code>cron</code> takes the five usual fields. <code>every</code> counts
-from the round hour in UTC. <code>at</code> happens once. <code>zone</code> is an IANA time zone,
-UTC if unset. <code>with (…)</code> gives the run its inputs, written out; every other
+from the round hour in UTC. <code>at</code> happens once. <code>zone</code> is an IANA time zone:
+the program's <a href="#zone">zone</a> if unset, else UTC. <code>with (…)</code> gives the run its inputs, written out; every other
 input needs a default. While the last scheduled run has not ended, the next
 moment is skipped, unless <code>overlap allow</code>. <code>leash schedule &lt;program&gt;</code> shows
 the next moments.</p>
@@ -4238,6 +4377,32 @@ workflow digest(topic: Text = "the week") -&gt; Text {
 }
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#starting-on-its-own-schedule">SPEC §6, Starting on its own</a></p>
+<h3 id="zone"><a class="header" href="#zone">zone</a></h3>
+<pre><code class="language-leash fragment">zone "&lt;IANA zone&gt;"
+</code></pre>
+<p><strong>Meaning.</strong> At the top of a file, once per program: the time zone a run
+reads its day in. <code>today</code> is the day the run began there; <code>started</code> stays the
+moment in UTC. Without it, UTC. A <code>tenant</code> profile with a field <code>zone: Text</code>
+names each tenant's own, which wins over the program's (an empty one leaves
+the program's). A schedule with no <code>zone</code> counts its hours in this one. The
+zone is written on the run's first line and read from there whenever the run
+is played. In a test, the moment a <code>clock</code> line sets is read in it. A name
+that is not a zone of the IANA database, or a second <code>zone</code>, is refused.</p>
+<p><strong>Example.</strong></p>
+<pre><code class="language-leash">zone "Europe/Paris"
+
+workflow stamp() -&gt; Text {
+  return today
+}
+
+test "half past midnight in Paris is already the second" {
+  clock "2027-01-01T23:30:00Z"
+  run stamp()
+  expect result == "2027-01-02"
+  expect started == "2027-01-01T23:30:00Z"
+}
+</code></pre>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#whose-day-it-is-zone">SPEC §6, Whose day it is</a></p>
 <h3 id="watch"><a class="header" href="#watch">watch</a></h3>
 <pre><code class="language-leash fragment">watch &lt;name&gt;: &lt;type&gt; in &lt;tool&gt;(&lt;inputs&gt;) every &lt;duration&gt; as &lt;role&gt; by &lt;key&gt; [changed] [from now | from start] emit &lt;signal&gt;(&lt;value&gt;)
 </code></pre>
@@ -4272,13 +4437,26 @@ workflow thank(review: Review) -&gt; Text {
   ...
 }
 </code></pre>
+<pre><code class="language-leash fragment">notes &lt;set&gt; {
+  &lt;name&gt;: &lt;type&gt; [untrusted] = &lt;start value&gt;
+  ...
+}
+</code></pre>
 <p><strong>Meaning.</strong> In a workflow that begins runs (not one another workflow <code>run</code>s):
 values kept for its next run. Each note is read by its name like an input, as
 it stood when the run began, and written with <a href="#note">note</a>. A note is typed,
 and at most 64 KB as JSON. No workflow reads another's notes.
 <code>leash notes &lt;program&gt;</code> shows and edits them.</p>
+<p>At the top of a file, under a name, the notes are shared: every workflow
+that begins runs reads them as <code>&lt;set&gt;.&lt;name&gt;</code> (as they stood when its run
+began, on its first line under <code>shared</code>) and writes them with <code>note &lt;set&gt;.&lt;name&gt; = …</code>. Versions, conflicts, journal lines, untrusted text,
+retention and <code>leash notes &lt;program&gt; &lt;set&gt;</code> are as for a workflow's own.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner }
+
+notes desk {
+  last_weekly: Text = ""
+}
 
 workflow tally(found: Int = 3) -&gt; Text {
   schedule every 1h as owner
@@ -4288,18 +4466,30 @@ workflow tally(found: Int = 3) -&gt; Text {
   }
   note total += found
   note last = today
-  return "{total + found} so far"
+  return "{total + found} so far; the last weekly was {desk.last_weekly}"
+}
+
+workflow weekly() -&gt; Text {
+  schedule cron "0 8 * * 1" as owner
+  note desk.last_weekly = today
+  return "done"
 }
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried">SPEC §8, What outlives a run</a></p>
 <h3 id="queue"><a class="header" href="#queue">queue</a></h3>
-<pre><code class="language-leash fragment">queue &lt;name&gt;: &lt;record type&gt; by &lt;field&gt;
+<pre><code class="language-leash fragment">queue &lt;name&gt;: &lt;record type&gt; by &lt;field&gt; [owned by &lt;agent&gt;] [helped by &lt;agent&gt;, ...] [at most &lt;N&gt; taken] [evidence &lt;type&gt;]
 </code></pre>
 <p><strong>Meaning.</strong> At the top of a file: a durable queue of work carried between
 runs. Each item is a record of the type, named by the field after <code>by</code> (a
 text or a number): the same key is the same item, whichever run finds it.
 Items are put, taken and closed with the <a href="#queue-steps-add-defer-close">queue steps</a>.
-<code>leash carried &lt;program&gt;</code> shows them.</p>
+<code>owned by reviews</code>: only the workflows run by that agent take, close or begin
+on its items; any workflow hands work over with <code>add</code> and <code>defer</code>, and reads
+where an item stands with <code>q.status(key)</code>. <code>helped by care</code>: workflows of
+<code>care</code> may add evidence and a comment with <code>mark</code>. <code>at most 2 taken</code>: no more
+than two items held at once. <code>evidence Photo</code>: what <code>evidence</code> says on the
+items is a <code>Photo</code>, not a text. <code>leash carried &lt;program&gt;</code> shows them, and the
+owner; see <a href="#work-items-mark-hand-refuse">Work items</a>.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner }
 
@@ -4592,7 +4782,9 @@ program or from the tool, held to the declaration, then read back from the
 journal on replay). A tenant's state is a folder, <code>&lt;runs&gt;/tenants/&lt;id&gt;/</code>;
 <code>default</code> is the runs folder itself. <code>quota</code> says what one tenant may use of
 a server and its weight in the fair queue (<code>leash serve --max-runs N</code>). In a
-test, <code>tenant acme</code> (profile from <code>tenants/acme.json</code>) or <code>tenant acme = Shop { ... }</code> says which tenant the run is for. A windowed <code>limit</code> may say <code>per tenant</code> (it is always counted on the tenant's board).</p>
+test, <code>tenant acme</code> (profile from <code>tenants/acme.json</code>) or <code>tenant acme = Shop { ... }</code> says which tenant the run is for. A windowed <code>limit</code> may say <code>per tenant</code> (it is always counted on the tenant's board). A field <code>zone: Text</code>
+of the profile is the tenant's time zone: its runs read <code>today</code> there, in
+place of the program's <a href="#zone">zone</a>; one that is not a zone refuses the run.</p>
 <p><strong>Example.</strong></p>
 <pre><code class="language-leash">use roles { owner }
 
@@ -4690,6 +4882,8 @@ never asked for.</p>
 <div class="table-wrapper"><table><thead><tr><th>Line</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>run wf(a: v) [as role]</code></td><td>the run to play (required)</td></tr>
 <tr><td><code>given name = value</code></td><td>a context value, a team metric or a note, as the run begins</td></tr>
+<tr><td><code>given tool("value") = answer</code></td><td>a tool done <code>once by</code> an input was done for that value before the run, with that answer</td></tr>
+<tr><td><code>given queue q has [&lt;item&gt;, ...]</code></td><td>items in a queue before the run: the type's fields, and <code>state</code>, <code>priority</code>, <code>due</code>, <code>assignee</code>, <code>stage</code>, <code>next</code>, <code>evidence</code>, <code>reopened</code>, <code>handoff</code></td></tr>
 <tr><td><code>task t returns v</code></td><td>what the agent hands in for task <code>t</code></td></tr>
 <tr><td><code>task t returns v then returns w</code></td><td>by attempt: the first, the next, the last for every attempt after</td></tr>
 <tr><td><code>task t calls tool(a: v) returns v</code></td><td>the agent calls a tool, then hands in</td></tr>
@@ -4702,7 +4896,7 @@ never asked for.</p>
 <tr><td><code>trusted t [since N]</code></td><td>before the run: the sampled checks of task <code>t</code> have their record, and <code>N</code> runs have gone by without a judge</td></tr>
 <tr><td><code>answer q with approve | reject | retry | abort</code></td><td>what a person answers to <code>q</code>; lines go in order to the open questions named <code>q</code>, in the order of the plan (item 1 of a <code>parallel</code> loop first)</td></tr>
 <tr><td><code>answer q with provide &lt;value&gt;</code></td><td>a person provides the value</td></tr>
-<tr><td><code>later &lt;duration&gt;</code></td><td>time goes by: a timeout or a wait comes</td></tr>
+<tr><td><code>later &lt;duration&gt;</code></td><td>time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again</td></tr>
 <tr><td><code>signal s(&lt;value&gt;)</code></td><td>a signal arrives while the run waits</td></tr>
 <tr><td><code>cancel as role ["&lt;reason&gt;"]</code></td><td>the run is told to stop where it waits</td></tr>
 <tr><td><code>expect done | failed | waiting | cancelled | refused</code></td><td>how the run ended</td></tr>
@@ -5337,7 +5531,7 @@ no program, <code>leash run</code> uses the current directory.</p>
 <tr><td><code>leash emit &lt;program-or-workspace&gt; &lt;signal&gt; --as ROLE [--value JSON] [--id ID]</code></td><td>says from outside that something happened (to every member that hears it, for a workspace)</td></tr>
 <tr><td><code>leash tick &lt;program&gt; [--runs DIR]</code></td><td>begins the runs of gathered signals</td></tr>
 <tr><td><code>leash notes &lt;program&gt; [workflow] [set NAME JSON | clear [NAME]]</code></td><td>what workflows keep between runs</td></tr>
-<tr><td><code>leash carried &lt;program&gt; [queue [state]]</code></td><td>work carried to later runs; <code>add</code>, <code>release</code>, <code>ready</code>, <code>drop</code>, <code>close</code></td></tr>
+<tr><td><code>leash carried &lt;program&gt; [queue [state]] [--figures]</code></td><td>work carried to later runs; <code>add</code>, <code>release</code>, <code>ready</code>, <code>drop</code>, <code>close</code>; <code>--figures</code>: work figures</td></tr>
 <tr><td><code>leash doctor &lt;program&gt;</code></td><td>the keys and addresses this machine must hold, and the model servers</td></tr>
 <tr><td><code>leash models</code></td><td>the catalogue of models a program can name</td></tr>
 <tr><td><code>leash models lock|check &lt;program&gt;</code></td><td>writes <code>models.lock</code>; says whether a locked model changed</td></tr>

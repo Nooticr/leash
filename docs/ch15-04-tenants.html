@@ -288,6 +288,39 @@ ok    bolt keeps the default limit, and the owner is asked  (9 events)
 </code></pre>
 <p>The same 6000 cents goes through alone for Acme, whose limit is 8000, and
 asks Bolt's owner, whose limit is the default 5000.</p>
+<h3 id="the-tenants-day-zone"><a class="header" href="#the-tenants-day-zone">The tenant's day: <code>zone</code></a></h3>
+<p>A field <code>zone: Text</code> of the profile is the tenant's time zone. Its runs read
+<code>today</code>, the day the run began, there, in place of the program's own <code>zone</code>
+(see <a href="std/time.html#the-day-the-run-began-today-and-started">the day the run began</a>):</p>
+<pre><code class="language-leash">zone "Europe/Paris"
+
+tenant Shop {
+  name: Text
+  zone: Text = ""        // empty: the program's zone
+}
+
+workflow stamp() -&gt; Text {
+  return today
+}
+
+test "in Tokyo it is already the second" {
+  tenant tokyo = Shop { name: "Kissa", zone: "Asia/Tokyo" }
+  clock "2027-01-01T15:30:00Z"
+  run stamp()
+  expect result == "2027-01-02"
+}
+
+test "a shop that names no zone has the program's" {
+  tenant paris = Shop { name: "Atelier" }
+  clock "2027-01-01T15:30:00Z"
+  run stamp()
+  expect result == "2027-01-01"
+}
+</code></pre>
+<p>A profile whose <code>zone</code> is not a zone of the IANA database is refused like
+any profile that does not hold: the run is not begun (<code>tenant `acme`: field `zone`: `Europe/Pari` is not a time zone of the IANA database (did you mean `Europe/Paris`?)…</code>), and <code>leash check</code> says the same of its file. The zone
+is written on the run's first line with the profile, so changing it in the
+middle of a run does not change that run's day.</p>
 <h2 id="a-folder-for-each-tenant"><a class="header" href="#a-folder-for-each-tenant">A folder for each tenant</a></h2>
 <p><code>--tenant ID</code> says which client a run is for:</p>
 <pre><code class="language-bash">leash run . order=A-1 cents=6000 --as support --tenant acme --runs runs --journal a1.jsonl

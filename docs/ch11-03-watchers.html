@@ -196,7 +196,7 @@ not seen before;</li>
 holds or the time is up.</li>
 </ul>
 <h2 id="starting-on-the-clock-schedule"><a class="header" href="#starting-on-the-clock-schedule">Starting on the clock: <code>schedule</code></a></h2>
-<p><em>Listing 11-17: a workflow with four schedules (main.leash)</em></p>
+<p><em>Listing 11-18: a workflow with four schedules (main.leash)</em></p>
 <pre><code class="language-leash">use roles { owner }
 
 workflow digest(topic: Text = "the week") -&gt; Text {
@@ -219,8 +219,10 @@ day of week, with lists, ranges, steps and names (<code>mon</code>, <code>jan</c
 <li><strong><code>every</code></strong> is counted from the round hour in UTC, not from the moment the
 server started: <code>every 6h</code> is midnight, six, noon and six.</li>
 <li><strong><code>at</code></strong> happens once.</li>
-<li><strong><code>zone</code></strong> is an IANA time zone, UTC if unset. An hour the clocks skip does
-not happen; one they repeat happens once.</li>
+<li><strong><code>zone</code></strong> is an IANA time zone. Unset, it is the program's own <code>zone</code>
+(see <a href="std/time.html#the-day-the-run-began-today-and-started">the day the run began</a>),
+else UTC. An hour the clocks skip does not happen; one they repeat happens
+once.</li>
 <li><strong><code>as owner</code></strong>: a scheduled run is started by nobody, so it runs as the
 role named, which must be allowed to run the workflow.</li>
 <li><strong><code>with (topic: "yesterday")</code></strong> gives the run its inputs, written out. Every
@@ -255,7 +257,7 @@ run's id is made from the workflow and the moment, so a server started again
 begins a moment once.</p>
 <p>The compiler refuses a schedule that could not start the run, or that never
 comes:</p>
-<p><em>Listing 11-18: an input nobody gives (main.leash)</em></p>
+<p><em>Listing 11-19: an input nobody gives (main.leash)</em></p>
 <pre><code class="language-leash fails">use roles { owner }
 workflow digest(topic: Text) -&gt; Text {
   schedule every 6h as owner
@@ -264,7 +266,7 @@ workflow digest(topic: Text) -&gt; Text {
 </code></pre>
 <pre><code class="language-text">main.leash:3:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default
 </code></pre>
-<p><em>Listing 11-19: the thirty-first of February (main.leash)</em></p>
+<p><em>Listing 11-20: the thirty-first of February (main.leash)</em></p>
 <pre><code class="language-leash fails">use roles { owner }
 workflow digest(topic: Text = "x") -&gt; Text {
   schedule cron "0 9 31 2 *" as owner
@@ -278,7 +280,7 @@ workflow digest(topic: Text = "x") -&gt; Text {
 anything is new would cost money for nothing. A <code>watch</code> calls a tool on a
 clock, compares what it finds with what it has seen, and emits a signal for
 each new item. No model is asked.</p>
-<p><em>Listing 11-20: a watcher and its listener (main.leash)</em></p>
+<p><em>Listing 11-21: a watcher and its listener (main.leash)</em></p>
 <pre><code class="language-leash">use roles { owner }
 
 type Review { id: Text, stars: Int }
@@ -359,7 +361,7 @@ there is something worth answering, as
 <a href="https://github.com/nooticr/leash/tree/main/examples/reviews/"><code>examples/reviews</code></a>
 shows.</p>
 <p>The clock has bounds:</p>
-<p><em>Listing 11-21: a watcher too eager (main.leash)</em></p>
+<p><em>Listing 11-22: a watcher too eager (main.leash)</em></p>
 <pre><code class="language-leash fails">use roles { owner }
 type Review { id: Text, stars: Int }
 signal review_received: Review
@@ -374,7 +376,7 @@ watch r: Review in list_reviews() every 30s as owner by r.id emit review_receive
 <h2 id="following-one-thing-follow"><a class="header" href="#following-one-thing-follow">Following one thing: <code>follow</code></a></h2>
 <p>A <code>watch</code> looks at a list for the whole program. A <code>follow</code> looks at one
 thing, inside one run: the refund this run asked for, until it is paid.</p>
-<p><em>Listing 11-22: following a refund until it is paid (main.leash)</em></p>
+<p><em>Listing 11-23: following a refund until it is paid (main.leash)</em></p>
 <pre><code class="language-leash">use roles { owner }
 
 type Refund { id: Text, status: Text }
@@ -485,7 +487,7 @@ and the condition held (<code>follow.done until</code>). Had two days passed fir
 line would say <code>follow.done deadline</code>. <code>GET /follows</code> on a server lists each
 run's open follows.</p>
 <p>A <code>follow</code> that does not say how long it may last is refused:</p>
-<p><em>Listing 11-23: a follow with no end (main.leash)</em></p>
+<p><em>Listing 11-24: a follow with no end (main.leash)</em></p>
 <pre><code class="language-leash fails">use roles { owner }
 type Refund { id: Text, status: Text }
 api payments {

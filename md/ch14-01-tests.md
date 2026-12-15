@@ -261,7 +261,14 @@ FAIL  a question is answered
 The run ended `done`, as expected, but a question is never asked for a
 question message: the `if` took no branch. A line that was never used means
 the test's author believed the run went somewhere it did not, so the test
-fails.
+fails. The same holds of a `task` line that never answered, because the task
+never ran or other lines always answered first (``the 1st `task answer` line
+never answered: task `answer` never ran``), and of a `tool` line the other
+lines for that tool always answered first. A `tool` line for a call that was
+never made is allowed: a test that shows a gate, a no or a limit keeps a call
+from being made may say what that call would have answered. So is a `task`
+line for a task the run reached but stopped before its model was asked, such
+as an item of a `parallel` loop that a sibling's failure cut short.
 
 **A question left open.** A refund with no `answer` line:
 
@@ -292,7 +299,10 @@ A task's `ensure` checks are the heart of a program, and a test should see
 them refuse something. `task t returns A then returns B` scripts two
 attempts: the first hands in `A`; if `A` is refused, the second attempt
 hands in `B`. With more `then returns`, each answers the next attempt, and
-the last answers every attempt after.
+the last answers every attempt after. An attempt that waits on a person,
+for an approval of one of its calls, is one attempt before and after the
+answer: no `then` is spent on the wait (see
+[Approvals](ch09-02-approvals.md#a-person-says-yes-to-each-call-approve)).
 
 The desk's `answer` task has two checks, and `leash test` told us above that
 they let a bad reply through: the order number alone, `"A-17"`, names the
@@ -604,6 +614,10 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given refund("A-17") = "refunded"` says that a tool done `once by` an
+  input was done for that value before the run, with that answer: the run
+  is given it and sends nothing (`expect event once.found`;
+  [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
 - `signal s(value)` delivers a signal while the run waits for it
   ([Waiting](ch11-02-waiting.md)).
 - `rule refunds set auto [as owner] [when cents <= 10000]` plays the run

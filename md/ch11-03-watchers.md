@@ -15,7 +15,7 @@ and none of them calls a model by itself:
 
 ## Starting on the clock: `schedule`
 
-*Listing 11-17: a workflow with four schedules (main.leash)*
+*Listing 11-18: a workflow with four schedules (main.leash)*
 
 ```leash
 use roles { owner }
@@ -43,8 +43,10 @@ schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 - **`every`** is counted from the round hour in UTC, not from the moment the
   server started: `every 6h` is midnight, six, noon and six.
 - **`at`** happens once.
-- **`zone`** is an IANA time zone, UTC if unset. An hour the clocks skip does
-  not happen; one they repeat happens once.
+- **`zone`** is an IANA time zone. Unset, it is the program's own `zone`
+  (see [the day the run began](std/time.md#the-day-the-run-began-today-and-started)),
+  else UTC. An hour the clocks skip does not happen; one they repeat happens
+  once.
 - **`as owner`**: a scheduled run is started by nobody, so it runs as the
   role named, which must be allowed to run the workflow.
 - **`with (topic: "yesterday")`** gives the run its inputs, written out. Every
@@ -86,7 +88,7 @@ begins a moment once.
 The compiler refuses a schedule that could not start the run, or that never
 comes:
 
-*Listing 11-18: an input nobody gives (main.leash)*
+*Listing 11-19: an input nobody gives (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -100,7 +102,7 @@ workflow digest(topic: Text) -> Text {
 main.leash:3:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default
 ```
 
-*Listing 11-19: the thirty-first of February (main.leash)*
+*Listing 11-20: the thirty-first of February (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -121,7 +123,7 @@ anything is new would cost money for nothing. A `watch` calls a tool on a
 clock, compares what it finds with what it has seen, and emits a signal for
 each new item. No model is asked.
 
-*Listing 11-20: a watcher and its listener (main.leash)*
+*Listing 11-21: a watcher and its listener (main.leash)*
 
 ```leash
 use roles { owner }
@@ -220,7 +222,7 @@ shows.
 
 The clock has bounds:
 
-*Listing 11-21: a watcher too eager (main.leash)*
+*Listing 11-22: a watcher too eager (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -242,7 +244,7 @@ main.leash:8:35: `every` takes from 1m to 1d (`every 10m`)
 A `watch` looks at a list for the whole program. A `follow` looks at one
 thing, inside one run: the refund this run asked for, until it is paid.
 
-*Listing 11-22: following a refund until it is paid (main.leash)*
+*Listing 11-23: following a refund until it is paid (main.leash)*
 
 ```leash
 use roles { owner }
@@ -380,7 +382,7 @@ run's open follows.
 
 A `follow` that does not say how long it may last is refused:
 
-*Listing 11-23: a follow with no end (main.leash)*
+*Listing 11-24: a follow with no end (main.leash)*
 
 ```leash,fails
 use roles { owner }

@@ -151,7 +151,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `rules`, `forbid`, `disclose` | house rules attached to an agent: what must not hold, words added to every text | [Declaring an agent](ch05-01-declaring.md) |
 | `skill`, `skills` | a folder with a SKILL.md, and the skills an agent may load | [Declaring an agent](ch05-01-declaring.md) |
 | `quarantined` | an agent that reads untrusted text and answers only in the program's words | [Untrusted text and acting tools](ch08-02-untrusted.md) |
-| `reads` | what a task is given to read; a tool that only reads | [Tasks](ch06-01-tasks.md) |
+| `reads` | what a task is given to read; a tool that only reads; in a `tools` set, the tools that only read | [Tasks](ch06-01-tasks.md), [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
 | `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `explore`, `pick` | a task that explores, and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
@@ -169,8 +169,11 @@ anywhere else: a value may be called `note` or `limit`.
 | `tool` | a tool contract inside `tools` or `api` | [Declaring tools](ch08-01-declaring.md) |
 | `require` | a condition on a tool call's arguments | [Declaring tools](ch08-01-declaring.md) |
 | `fails` | in a tool contract: how a failure is classed | [Kinds of failure](ch10-02-kinds.md) |
-| `untrusted` | text written by someone outside the program | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `untrusted` | text written by someone outside the program; in a `tools` set, the tools that answer it | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `as` | in `use:` of a `tools` set: the program's name for a tool its server names otherwise | [Declaring tools](ch08-01-declaring.md) |
 | `acts` | a tool that changes something | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `once` | a tool that does a thing once: not again in a later attempt of the task; with `by <input>`, once for each value whichever run asks; in a `tools` set, the tools that do | [Declaring tools](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) |
+| `retries`, `idempotent` | `retries idempotent only` in a policy: a task that can be tried again is offered no tool that acts unless it is `once` | [Declaring tools](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) |
 | `spotlight` | marks the text from outside in what a model reads | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `pii`, `secret` | after a type: it holds personal data, a secret | [Protecting data](ch08-03-data.md) |
 | `mask`, `allow`, `deny` | in a policy: what a model or tool may have of the data | [Protecting data](ch08-03-data.md) |
@@ -188,6 +191,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `gate` | a condition every matching tool call must meet | [Approvals and gates](ch09-02-approvals.md) |
 | `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
 | `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
+| `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
+| `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
 | `keep`, `redact`, `after` | how long journals and notes are kept; what is scrubbed | [Approvals and gates](ch09-02-approvals.md) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [Autonomy rules](ch09-03-autonomy.md) |
 | `auto` | acts alone | [Autonomy rules](ch09-03-autonomy.md) |
@@ -203,14 +208,19 @@ anywhere else: a value may be called `note` or `limit`.
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
-| `gather`, `skip` | on a signal: wait and take several at once; pass some over | [Signals](ch11-01-signals.md) |
+| `zone` | at the top: the time zone of the run's day; in a `schedule`, the zone of its clock | [Time and durations](std/time.md#the-day-the-run-began-today-and-started) |
+| `gather`, `skip`, `urgent` | on a signal: wait and take several at once; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |
 | `metric`, `target` | a figure the team reads and moves | [Shared figures and team rules](ch11-04-figures.md) |
 | `workspace` | several programs that work as one organisation | [Workspaces and the organisation](ch13-02-workspaces.md) |
 | `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
 | `session` | the last turns of each conversation | [Memory and sessions](ch12-01-memory.md) |
 | `knowledge`, `knows` | text the program holds, found before a model is asked | [Knowledge](ch12-02-knowledge.md) |
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
-| `queue`, `add`, `defer`, `close`, `ready` | work carried between runs | [Notes and carried work](ch12-03-notes.md) |
+| `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
+| `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
+| `helped by`, `at most N taken`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
+| `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
+| `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals
@@ -220,6 +230,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `expect` | what a test checks at the end | [Tests](ch14-01-tests.md) |
 | `returns` | what a scripted task, tool or judge answers | [Tests](ch14-01-tests.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
+| `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
@@ -231,7 +242,7 @@ the places listed.
 
 | Name | Is | Where |
 |---|---|---|
-| `today` | the day the run began, `YYYY-MM-DD` | anywhere in a workflow ([Time and durations](std/time.md#the-day-the-run-began-today-and-started)) |
+| `today` | the day the run began, `YYYY-MM-DD`, in the program's `zone` (UTC if none) | anywhere in a workflow ([Time and durations](std/time.md#the-day-the-run-began-today-and-started)) |
 | `started` | the moment the run began | anywhere in a workflow |
 | `round` | the round of a `repeat`, from 1 | inside a `repeat` |
 | `result` | what the run handed back | in a test's `expect`, an eval |
@@ -239,6 +250,7 @@ the places listed.
 | `worked_out` | what a task's tools answered | in a task's checks |
 | `failure`, `source`, `failed_tool`, `failure_status`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
+| `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
 The functions of the language (`range`, `min`, `max`, `json_at`…) are not
 keywords either; they are listed in [Built-in functions](std/functions.md).

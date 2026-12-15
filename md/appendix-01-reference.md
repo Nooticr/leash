@@ -113,6 +113,7 @@ What to notice:
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
 | `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
 | `emit` | say that a signal happened | [emit](#emit) |
+| `evidence` | what proves a work item done; after a queue, its type | [Work items](#work-items-mark-hand-refuse) |
 | `ensure` | a condition the result must meet | [ensure](#ensure) |
 | `enum` | a type that is one of several shapes | [enum](#enum) |
 | `escalate to` | hand a failed task to another agent | [escalate to](#escalate-to) |
@@ -129,6 +130,8 @@ What to notice:
 | `gate` | a condition every matching tool call must meet | [gate](#gate) |
 | `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
 | `handlers` | the application's own hooks, reached by POST | [handlers](#handlers) |
+| `hand` | give a work item to another queue, with terms to take and finish it | [Work items](#work-items-mark-hand-refuse) |
+| `helped by` | after a queue: agents that add evidence and comments to its items | [queue](#queue) |
 | `deny` | in a `policy for` an agent: tools it may not use; in a policy, data a model or a tool may not have | [Policy for one agent](#policy-for-one-agent), [Data in flight](#data-in-flight) |
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
@@ -144,11 +147,12 @@ What to notice:
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
+| `mark` | change what a work item says (priority, due, stage, next, evidence…) without taking it | [Work items](#work-items-mark-hand-refuse) |
 | `memory` | what the program remembers of each subject | [memory](#memory) |
 | `metric` | a figure the team reads and moves | [team](#team) |
 | `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
-| `notes` | declare the values a workflow keeps between runs | [notes](#notes) |
+| `notes` | declare the values a workflow keeps between runs; at the top, under a name, notes every workflow shares | [notes](#notes) |
 | `notify` | tell a role (an action of a hook or `on fail`) | [Hook actions](#hook-actions) |
 | `on fail` | what happens when a task fails | [on fail](#on-fail) |
 | `on error`, `on finalize`, `on cancel` | hooks at the end of a workflow | [on error, on finalize, on cancel](#on-error-on-finalize-on-cancel) |
@@ -165,12 +169,17 @@ What to notice:
 | `policy` | what holds for every run; `policy for <agent>` for one agent | [policy](#policy), [Policy for one agent](#policy-for-one-agent) |
 | `quarantined` | an agent that reads untrusted text and can only answer in the program's words | [quarantined](#quarantined) |
 | `quorum` | in an `approve`: this many different people must say yes | [Separation of duties](#separation-of-duties) |
+| `priority`, `due`, `assign`, `stage`, `next`, `comment` | on `add`, `defer`, `close` or `mark`: what a work item says | [Work items](#work-items-mark-hand-refuse) |
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
+| `owned by` | after a queue: the agent whose workflows take and close its items | [queue](#queue) |
+| `at most N taken` | after a queue: how many of its items may be held at once | [queue](#queue) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
+| `refuse` | the receiver of a handed item says no: it goes back, reopened | [Work items](#work-items-mark-hand-refuse) |
+| `received` | in a workflow begun by signals: the id, moment and priority of each | [on signal](#on-signal) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
@@ -205,6 +214,7 @@ What to notice:
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
 | `workflow` | a container of steps with a typed result | [workflow](#workflow) |
 | `yield` | the value a block hands out | [return and yield](#return-and-yield) |
+| `zone` | at the top: the time zone of the run's day (`today`); in a schedule, the zone of its clock | [zone](#zone), [schedule](#schedule) |
 
 ## How to read this page
 
@@ -308,7 +318,7 @@ These words are the language's and are never names:
 `impl` `self` `Self` `result` `main` `not` `and`.
 
 Other words mean something in one place only (`to`, `note`, `notes`,
-`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `memory`, `remembers`,
+`queue`, `owned`, `add`, `defer`, `close`, `ready`, `status`, `anyway`, `urgent`, `memory`, `remembers`,
 `knowledge`, `knows`, `session`, `limit`, `then`,
 `returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
 
@@ -743,7 +753,7 @@ main {
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
 | `Type.from_json(text)` | `Type`: a JSON text held to the type |
 | `previous(name)` | inside a loop: see [previous and round](#previous-and-round) |
-| `today`, `started` | the day (`YYYY-MM-DD`) and the moment the run began |
+| `today`, `started` | the day (`YYYY-MM-DD`, in the program's [zone](#zone)) and the moment (UTC) the run began |
 
 **Meaning.** A program's own `fn` of the same name comes first, except for
 `range`, `min` and `max`, which cannot be taken.
@@ -1968,9 +1978,12 @@ main(memo: Audio = "memo.wav") {
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
   [key: <VARIABLE>]
-  [use: [<tool>, ...]]
+  [use: [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
+  [reads: [<tool>, ...]]
+  [untrusted: [<tool>, ...]]
+  [once: [<tool> [by <input>], ...]]
   [timeout: <duration>]
-  [tool <contract>]
+  [tool [<server name> as] <contract>]
 }
 ```
 
@@ -1980,6 +1993,16 @@ offered only the tools its own `tools:` list names. `key:` names the
 variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
 tried again, then fails. `leash tools lock` writes `tools.lock`, so that a
 tool that changed on its server stops the run before anything is played.
+
+`"notion-fetch" as notion_fetch` lets in a tool its server names otherwise:
+the program, its policy, its tests and its journal say `notion_fetch`; the
+server is sent `notion-fetch`. A name in quotes needs its `as`. `reads:` and
+`untrusted:` are a short contract for the tools of the set that have none:
+the tools named in `reads:` only read and the others act; the tools named in
+`untrusted:` answer untrusted text (see [untrusted, acts and
+reads](#untrusted-acts-and-reads)). The tools named in `once:` do a thing
+once, as `once` says in a contract, and `by <input>` once across runs for
+each value of that input (see [once](#once)).
 
 **Example.**
 
@@ -2070,7 +2093,7 @@ api <name> {
   [key: <VARIABLE>]
   [header: "<header name>"]
   [timeout: <duration>]
-  tool <name>(<input>: <type>, ...) -> <type> [once] <get|post|put|patch|delete> "<path with {input}>" "<description>"
+  tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
     describe: "<description>"
@@ -2180,6 +2203,45 @@ main {
 
 [SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
 
+### once
+
+```leash,fragment
+tool <name>(<input>: <type>, ...) -> <type> once [by <input>] ... "<description>"
+tools <name> { use: [...]  once: [<tool> [by <input>], ...] }
+policy { retries idempotent only }
+```
+
+**Meaning.** A tool that does a thing. In one attempt of a task, the call it
+has just answered is not made again with the same arguments; in a later
+attempt (an `on fail` retry, a person's `retry`, an attempt played again
+after a crash), a call an earlier attempt made with the same arguments and
+was answered by is not sent again: the agent is given its answer
+(`once.found`). With `by <input>`, the value of that input names the thing
+done, and the call is made once for each value **whichever run asks**: what
+was done is kept on the board with the run, the key, the answer and a
+version (`once.claimed` as it is sent, `once.found` when it is given back),
+shown by `leash once <program>` and `GET /once`, forgotten by `leash once
+<program> clear <tool> [value]` and `DELETE /once/{tool}[/{value}]`. A call
+that failed is sent again under its first key. `leash check` warns of each
+task that can be tried again and is offered a tool that acts and is not
+`once`; `retries idempotent only` refuses it, and a tool nothing describes.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -> Text once by order post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+workflow refund_order(order: Text, cents: Int) -> Text {
+  call refund(order: order, cents: cents) -> done: Text
+  return done
+}
+```
+
 ### untrusted, acts and reads
 
 ```leash,fragment
@@ -2187,6 +2249,7 @@ type <Name> { <field>: Text untrusted, ... }
 workflow <name>(<input>: Text untrusted) -> <type> { ... }
 tool <name>(...) -> Text untrusted "<description>"
 tool <name>(...) -> Text acts "<description>"
+tools <name> { use: [...]  reads: [<tool>, ...]  untrusted: [<tool>, ...] }
 <value>.vouch("<why it is safe>")
 ```
 
@@ -2203,7 +2266,10 @@ values (an `if` or `match` branch, `.filter` of the program's list), or when
 `.vouch("why")` says so in words. A policy `approve` for the tool also lets
 the value through, since a person sees each call. In a program that marks
 something untrusted, a tool with no contract is taken to act and to answer
-untrusted text.
+untrusted text, unless its `tools` set has `reads:`: then it acts unless
+`reads:` names it, and answers untrusted text if `untrusted:` names it. The
+lists say what the tool does, not what it takes: its description and
+arguments are still the server's.
 
 **Example.**
 
@@ -3650,10 +3716,13 @@ main(count: Int = 12) {
 ```leash,fragment
 note <name> = <value> [anyway]
 note <name> += <value>
+note <set>.<name> = <value> [anyway]
+note <set>.<name> += <value>
 ```
 
 **Meaning.** Writes a value the workflow keeps for its next run, declared in
-its [notes](#notes) block. `=` writes only if no other run wrote the note
+its [notes](#notes) block (or, with `<set>.`, in the shared notes of that
+name). `=` writes only if no other run wrote the note
 since this run read it; otherwise the step fails and writes nothing.
 `anyway` writes over whatever is there. `+=` adds to a number, or appends to
 a list, and never fails for that. Each write is one transaction, on record.
@@ -3705,7 +3774,19 @@ close <queue> <item> blocked "<why>"
 An item found again while open is the same item. A taken item is held by the
 run; one the run does not close is let go when the run ends. In the loop, the
 item has its fields plus `f.attempts` and `f.reason`. No step reads a queue
-except by taking what is ready.
+except by taking what is ready, or by looking one item up by its key:
+
+```leash,fragment
+let <name> = <queue>.status(<key>)
+```
+
+`s.state` is a `CarriedState` (`"none"`, `"ready"`, `"deferred"`, `"taken"`,
+`"done"`, `"blocked"`), `s.by` the workflow whose run took, closed or last
+carried it, `s.owner` the queue's owner, `s.reason` and `s.attempts`; the
+look is a line `queue.looked` of the journal, read back when the run is
+played again. Of a queue `owned by` an agent, only the workflows that agent
+works in may take (`.ready`), close, or begin on ready work (`on ready`);
+any workflow may `add` and `defer`.
 
 **Example.**
 
@@ -3739,6 +3820,72 @@ workflow desk(scan: List<Fix> = []) -> Text {
     }
   }
   return "done"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### Work items: mark, hand, refuse
+
+```leash,fragment
+add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration>]
+    [assign <agent>] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
+close <queue> <item> done ["<reason>"] [evidence <value>] [...]
+mark <queue> <item> [priority ...] [due ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
+hand [<queue>] <item> to <queue> [within <duration>] [done within <duration>] [else notify <role> "<message>"]
+refuse <queue> <item> "<why>"
+let <name> = <queue>.figures()
+```
+
+**Meaning.** What a work item says besides its value, and how it changes
+hands. The clauses go on the same line as the step, in any order.
+
+| Clause or step | What it does |
+|---|---|
+| `priority high` | `q.ready` takes the urgent first, then the earliest due, then the oldest |
+| `due in 2d`, `due "2026-12-20"` | the date it is due; past it, the item is `overdue` |
+| `assign ops`, `stage "…"`, `next "…"` | who has it, where it is, what is to be done next |
+| `evidence "…"` | what proves it; added to the item's list |
+| `comment "…"` | a line in the item's history |
+| `mark q f …` | changes them without taking the item; a helper may only add `evidence` and `comment` |
+| `hand q f to r within 1d done within 3d` | closes `f` in `q` (stage `handed to r`), puts it in `r` with the terms; accepted when a workflow of `r` takes it. Not taken in time: once, `escalated`, made `urgent`, and the role of `else notify` named on it |
+| `refuse r f "why"` | the receiver says no: blocked in `r`, and open again where it came from, `reopened` |
+| `q.figures()` | a `CarriedFigures`: `open`, `ready`, `taken`, `done`, `blocked`, `overdue`, `reopened`, `escalated`, `handed_in`, `take_minutes`, `close_minutes`, `accept_minutes` |
+
+A taken item reads `f.priority`, `f.due`, `f.assignee`, `f.stage`, `f.next`,
+`f.evidence`, `f.reopened` and `f.overdue`; `q.status(key)` adds
+`responsible`, `handed_by`, `accepted`, `accept_by`, `done_by`, `escalated`
+and `refused`. Each is a line of the journal (`queue.marked`,
+`queue.handed`, `queue.refused`, `queue.counted`), read back when the run is
+played again. `leash carried <program> --figures` and `GET /carried/figures`
+give the figures per queue and per owner, and how long approvals waited.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent ops { provider: http  url: "http://agent.invalid" }
+agent pricer { provider: http  url: "http://agent.invalid" }
+
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store owned by ops at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "{w.open} open"
 }
 ```
 
@@ -4230,6 +4377,7 @@ policy {
   limit steps <N | unlimited>
   limit depth <N | unlimited>
   tools verified only
+  retries idempotent only
   keep journals <duration>
   migrate waiting runs <auto | ask | never> [for <workflow>, ...]
   keep notes <duration>
@@ -4259,6 +4407,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `limit money "2.00" USD` | money per run; `per day` for every run together. Every agent needs a `price` |
 | `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, expressions per evaluation, `fn` calls open at once |
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
+| `retries idempotent only` | a task that can be tried again (an `on fail`, the engine's own retries, a crash) is offered no tool that acts unless it is `once` (see [once](#once)) |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
 | `migrate waiting runs auto` | when a new version is deployed, every waiting run the compiler proves can go on in it is moved (`ask`: proposed to the owner, who approves with `leash versions migrate --approve yes`; `never`: left as it is, the default). `for a, b` limits the line to those workflows. Each move is a `run.migrated` line with its proof; the engine says the signal `version_deployed` (type `VersionDeployed`: `member`, `plan`, `previous`, `policy`, `moved`, `stayed`, `proposed`, `reasons`) once per deployment, to workflows that `on signal version_deployed` |
@@ -4595,7 +4744,7 @@ main(order: Text = "A-17") {
 
 ```leash,fragment
 policy {
-  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [timeout <duration>]
+  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, else <role> after <duration>] [timeout <duration> [skip "<why>" | fail]]
   gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"]) }
 }
 ```
@@ -4606,6 +4755,8 @@ policy {
 |---|---|
 | `by finance, not starter` | the person who started the run cannot say yes to its calls |
 | `quorum 2 of [finance, owner]` | two different people, each of one of those roles, must say yes; the engine asks one question for each |
+| `else admin after 4h` | a question nobody answered in 4 hours may be answered by `admin` too; the journal says so once (`ask.escalated`). An `ask` step takes it as well: `ask ... else admin after 4h` |
+| `timeout 24h skip "why"` | unanswered in time, an agent's call is not made and the agent goes on (`approval.skipped`, with the reason); `fail` (the default) is a no. A `call` step cannot be skipped |
 | `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. No holidays |
 
 A person is named with `--who NAME` when a run is started
@@ -4744,7 +4895,7 @@ test "the model reads a placeholder and the file gets the address" {
 ### signal
 
 ```leash,fragment
-signal <name>: <type>
+signal <name>: <type> [priority <urgent|high|normal|low>]
 ```
 
 **Meaning.** Something that can happen, and the type of what is known when it
@@ -4752,7 +4903,7 @@ does. A signal is emitted by [emit](#emit), by
 `leash emit <program> <signal> --as <role> --value '{…}'`, or by `POST /signals`. It begins the workflows
 that listen ([on signal](#on-signal)) and wakes runs that
 [wait for it](#wait-for-signal). A signal nobody listens to is still on
-record.
+record. `priority urgent` is what the runs it begins read in `received`.
 
 **Example.**
 
@@ -4773,7 +4924,7 @@ workflow celebrate(spike: Spike) -> Text {
 ### on signal
 
 ```leash,fragment
-on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>]
+on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
 ```
 
 **Meaning.** In a workflow: each time the signal is emitted, a run of this
@@ -4786,6 +4937,16 @@ have the signal's type). The other inputs need defaults.
   run begins with the **list** (the first input is then `List<Signal>`).
 - `at most 6 per hour`: counts runs begun in the last hour; the rest waits
   for the next run. It needs `gather`.
+- `urgent e when …`: read for each signal not skipped; one it holds for
+  begins a run of its own at once (a list of one), with no window, neither
+  held back nor counted by `at most`, and on record as urgent. It needs
+  `gather`.
+
+The run reads `received`, a `List<Received>`: for each signal that began
+it, its `id`, the moment it `at` arrived, who emitted it (`by`) and the
+`priority` its declaration gives (`signal site_down: Alert priority urgent`,
+else `normal`). A signal delivered again under the same id is the same
+event, with the moment it first came, and begins nothing twice.
 
 **Example.**
 
@@ -4796,7 +4957,7 @@ type Review { id: Text, stars: Int }
 signal review_received: Review
 
 workflow triage(batch: List<Review>) -> Text {
-  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4
+  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4 urgent r when r.stars == 1
   let worst = batch.min_by(r => r.stars)
   return "{batch.len} reviews; the worst: {worst?.id ?? "none"}"
 }
@@ -4975,8 +5136,8 @@ schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 
 **Meaning.** In a top-level workflow: `leash serve` begins a whole run on the
 clock, as the role named. `cron` takes the five usual fields. `every` counts
-from the round hour in UTC. `at` happens once. `zone` is an IANA time zone,
-UTC if unset. `with (…)` gives the run its inputs, written out; every other
+from the round hour in UTC. `at` happens once. `zone` is an IANA time zone:
+the program's [zone](#zone) if unset, else UTC. `with (…)` gives the run its inputs, written out; every other
 input needs a default. While the last scheduled run has not ended, the next
 moment is skipped, unless `overlap allow`. `leash schedule <program>` shows
 the next moments.
@@ -4996,6 +5157,40 @@ workflow digest(topic: Text = "the week") -> Text {
 ```
 
 [SPEC §6, Starting on its own](https://github.com/nooticr/leash/blob/main/SPEC.md#starting-on-its-own-schedule)
+
+### zone
+
+```leash,fragment
+zone "<IANA zone>"
+```
+
+**Meaning.** At the top of a file, once per program: the time zone a run
+reads its day in. `today` is the day the run began there; `started` stays the
+moment in UTC. Without it, UTC. A `tenant` profile with a field `zone: Text`
+names each tenant's own, which wins over the program's (an empty one leaves
+the program's). A schedule with no `zone` counts its hours in this one. The
+zone is written on the run's first line and read from there whenever the run
+is played. In a test, the moment a `clock` line sets is read in it. A name
+that is not a zone of the IANA database, or a second `zone`, is refused.
+
+**Example.**
+
+```leash
+zone "Europe/Paris"
+
+workflow stamp() -> Text {
+  return today
+}
+
+test "half past midnight in Paris is already the second" {
+  clock "2027-01-01T23:30:00Z"
+  run stamp()
+  expect result == "2027-01-02"
+  expect started == "2027-01-01T23:30:00Z"
+}
+```
+
+[SPEC §6, Whose day it is](https://github.com/nooticr/leash/blob/main/SPEC.md#whose-day-it-is-zone)
 
 ### watch
 
@@ -5042,16 +5237,33 @@ notes {
 }
 ```
 
+```leash,fragment
+notes <set> {
+  <name>: <type> [untrusted] = <start value>
+  ...
+}
+```
+
 **Meaning.** In a workflow that begins runs (not one another workflow `run`s):
 values kept for its next run. Each note is read by its name like an input, as
 it stood when the run began, and written with [note](#note). A note is typed,
 and at most 64 KB as JSON. No workflow reads another's notes.
 `leash notes <program>` shows and edits them.
 
+At the top of a file, under a name, the notes are shared: every workflow
+that begins runs reads them as `<set>.<name>` (as they stood when its run
+began, on its first line under `shared`) and writes them with `note
+<set>.<name> = …`. Versions, conflicts, journal lines, untrusted text,
+retention and `leash notes <program> <set>` are as for a workflow's own.
+
 **Example.**
 
 ```leash
 use roles { owner }
+
+notes desk {
+  last_weekly: Text = ""
+}
 
 workflow tally(found: Int = 3) -> Text {
   schedule every 1h as owner
@@ -5061,7 +5273,13 @@ workflow tally(found: Int = 3) -> Text {
   }
   note total += found
   note last = today
-  return "{total + found} so far"
+  return "{total + found} so far; the last weekly was {desk.last_weekly}"
+}
+
+workflow weekly() -> Text {
+  schedule cron "0 8 * * 1" as owner
+  note desk.last_weekly = today
+  return "done"
 }
 ```
 
@@ -5070,14 +5288,20 @@ workflow tally(found: Int = 3) -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field>
+queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [evidence <type>]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
 runs. Each item is a record of the type, named by the field after `by` (a
 text or a number): the same key is the same item, whichever run finds it.
 Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-close).
-`leash carried <program>` shows them.
+`owned by reviews`: only the workflows run by that agent take, close or begin
+on its items; any workflow hands work over with `add` and `defer`, and reads
+where an item stands with `q.status(key)`. `helped by care`: workflows of
+`care` may add evidence and a comment with `mark`. `at most 2 taken`: no more
+than two items held at once. `evidence Photo`: what `evidence` says on the
+items is a `Photo`, not a text. `leash carried <program>` shows them, and the
+owner; see [Work items](#work-items-mark-hand-refuse).
 
 **Example.**
 
@@ -5428,7 +5652,9 @@ journal on replay). A tenant's state is a folder, `<runs>/tenants/<id>/`;
 a server and its weight in the fair queue (`leash serve --max-runs N`). In a
 test, `tenant acme` (profile from `tenants/acme.json`) or `tenant acme = Shop {
 ... }` says which tenant the run is for. A windowed `limit` may say `per
-tenant` (it is always counted on the tenant's board).
+tenant` (it is always counted on the tenant's board). A field `zone: Text`
+of the profile is the tenant's time zone: its runs read `today` there, in
+place of the program's [zone](#zone); one that is not a zone refuses the run.
 
 **Example.**
 
@@ -5553,6 +5779,8 @@ never asked for.
 |---|---|
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
+| `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
+| `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
@@ -5565,7 +5793,7 @@ never asked for.
 | `trusted t [since N]` | before the run: the sampled checks of task `t` have their record, and `N` runs have gone by without a judge |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
-| `later <duration>` | time goes by: a timeout or a wait comes |
+| `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `signal s(<value>)` | a signal arrives while the run waits |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |
@@ -6409,7 +6637,7 @@ no program, `leash run` uses the current directory.
 | `leash emit <program-or-workspace> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened (to every member that hears it, for a workspace) |
 | `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
 | `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
-| `leash carried <program> [queue [state]]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close` |
+| `leash carried <program> [queue [state]] [--figures]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close`; `--figures`: work figures |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers |
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |

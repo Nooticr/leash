@@ -552,6 +552,24 @@ main(name: Text = "Ana") {
 </code></pre>
 <pre><code class="language-text">main.leash:2:7: agent `writer` escalates to itself: name the agent that takes what it could not do
 </code></pre>
+<h2 id="what-a-retry-must-not-do-twice"><a class="header" href="#what-a-retry-must-not-do-twice">What a retry must not do twice</a></h2>
+<p>An attempt that is refused may already have done something: sent a reply,
+refunded an order, booked an entry. The next attempt is a new model turn
+with the same task, and asks for the same tools. A tool marked <code>once</code> is
+not sent again for a call an earlier attempt made and was answered by: the
+agent is told it was done, and what it answered
+(<a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Done once</a>).
+A tool that acts and is not <code>once</code> is sent again.</p>
+<p><code>leash check</code> says where that can happen: for each task that can be tried
+again (by its <code>on fail</code>, its agent's or a workflow's, by the engine's own
+two retries when none says otherwise, or by a run resumed after a crash)
+and is offered a tool that acts and is not <code>once</code>, it names the retry and
+the line to write:</p>
+<pre><code class="language-text">main.leash:12: warning: task `reply` can be tried again: the `on fail` of workflow `care` (line 8) tries it again (`retry 2`). It is offered `care.send_reply`, which acts and is not `once`: a second attempt can do again what the first did. To do it once, write `once: [send_reply]` in tools `care`; `once by &lt;input&gt;` keeps it done across runs too
+</code></pre>
+<p><code>retries idempotent only</code> in the policy turns each warning into an error,
+and refuses a tool nothing describes as well: under it, every tool a task
+that can be tried again is offered either only reads or is done once.</p>
 <h2 id="ending-a-workflow-on-purpose-fail"><a class="header" href="#ending-a-workflow-on-purpose-fail">Ending a workflow on purpose: <code>fail</code></a></h2>
 <p>Sometimes the program itself knows that the work cannot go on. The <code>fail</code>
 step stops the workflow there, failed, with a reason:</p>

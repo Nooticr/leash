@@ -318,7 +318,7 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <tr><td><code>rules</code>, <code>forbid</code>, <code>disclose</code></td><td>house rules attached to an agent: what must not hold, words added to every text</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
 <tr><td><code>skill</code>, <code>skills</code></td><td>a folder with a SKILL.md, and the skills an agent may load</td><td><a href="ch05-01-declaring.html">Declaring an agent</a></td></tr>
 <tr><td><code>quarantined</code></td><td>an agent that reads untrusted text and answers only in the program's words</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
-<tr><td><code>reads</code></td><td>what a task is given to read; a tool that only reads</td><td><a href="ch06-01-tasks.html">Tasks</a></td></tr>
+<tr><td><code>reads</code></td><td>what a task is given to read; a tool that only reads; in a <code>tools</code> set, the tools that only read</td><td><a href="ch06-01-tasks.html">Tasks</a>, <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
 <tr><td><code>answer</code></td><td>a task setting (<code>answer: [calc]</code>); in a test, a person's answer</td><td><a href="ch06-01-tasks.html">Tasks</a>, <a href="ch14-01-tests.html">Tests</a></td></tr>
 <tr><td><code>best</code></td><td><code>best of N</code>: candidates, and another agent picks one</td><td><a href="ch06-04-learning.html">Best of N, lessons and learning</a></td></tr>
 <tr><td><code>explore</code>, <code>pick</code></td><td>a task that explores, and the step that picks</td><td><a href="ch06-04-learning.html">Best of N, lessons and learning</a></td></tr>
@@ -335,8 +335,11 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <tr><td><code>tool</code></td><td>a tool contract inside <code>tools</code> or <code>api</code></td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
 <tr><td><code>require</code></td><td>a condition on a tool call's arguments</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
 <tr><td><code>fails</code></td><td>in a tool contract: how a failure is classed</td><td><a href="ch10-02-kinds.html">Kinds of failure</a></td></tr>
-<tr><td><code>untrusted</code></td><td>text written by someone outside the program</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>untrusted</code></td><td>text written by someone outside the program; in a <code>tools</code> set, the tools that answer it</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>as</code></td><td>in <code>use:</code> of a <code>tools</code> set: the program's name for a tool its server names otherwise</td><td><a href="ch08-01-declaring.html">Declaring tools</a></td></tr>
 <tr><td><code>acts</code></td><td>a tool that changes something</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
+<tr><td><code>once</code></td><td>a tool that does a thing once: not again in a later attempt of the task; with <code>by &lt;input&gt;</code>, once for each value whichever run asks; in a <code>tools</code> set, the tools that do</td><td><a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Declaring tools</a></td></tr>
+<tr><td><code>retries</code>, <code>idempotent</code></td><td><code>retries idempotent only</code> in a policy: a task that can be tried again is offered no tool that acts unless it is <code>once</code></td><td><a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Declaring tools</a></td></tr>
 <tr><td><code>spotlight</code></td><td>marks the text from outside in what a model reads</td><td><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a></td></tr>
 <tr><td><code>pii</code>, <code>secret</code></td><td>after a type: it holds personal data, a secret</td><td><a href="ch08-03-data.html">Protecting data</a></td></tr>
 <tr><td><code>mask</code>, <code>allow</code>, <code>deny</code></td><td>in a policy: what a model or tool may have of the data</td><td><a href="ch08-03-data.html">Protecting data</a></td></tr>
@@ -353,6 +356,8 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <tr><td><code>gate</code></td><td>a condition every matching tool call must meet</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
 <tr><td><code>limit</code>, <code>to</code>, <code>per</code>, <code>total</code></td><td>a ceiling on calls, money, tokens or rounds, by window or key</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
 <tr><td><code>starter</code></td><td><code>not starter</code>: the person who started the run may not approve</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>else … after</code></td><td><code>else admin after 4h</code>: a backup role for a question nobody answered</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
+<tr><td><code>skip</code>, <code>fail</code></td><td>after <code>timeout</code>: an unanswered call is let go with a reason, or is a no</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
 <tr><td><code>keep</code>, <code>redact</code>, <code>after</code></td><td>how long journals and notes are kept; what is scrubbed</td><td><a href="ch09-02-approvals.html">Approvals and gates</a></td></tr>
 <tr><td><code>autonomy</code></td><td><code>auto</code>, <code>notify</code> or <code>ask</code> before a task runs</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
 <tr><td><code>auto</code></td><td>acts alone</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
@@ -367,14 +372,19 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <tr><td><code>follow</code>, <code>every</code></td><td>calls a tool again and again until a condition holds</td><td><a href="ch11-02-waiting.html">Waiting</a></td></tr>
 <tr><td><code>watch</code>, <code>changed</code></td><td>looks at a tool on a clock and emits what is new</td><td><a href="ch11-03-watchers.html">Watchers and follow-ups</a></td></tr>
 <tr><td><code>schedule</code></td><td>begins a workflow on a clock</td><td><a href="ch11-03-watchers.html">Watchers and follow-ups</a></td></tr>
-<tr><td><code>gather</code>, <code>skip</code></td><td>on a signal: wait and take several at once; pass some over</td><td><a href="ch11-01-signals.html">Signals</a></td></tr>
+<tr><td><code>zone</code></td><td>at the top: the time zone of the run's day; in a <code>schedule</code>, the zone of its clock</td><td><a href="std/time.html#the-day-the-run-began-today-and-started">Time and durations</a></td></tr>
+<tr><td><code>gather</code>, <code>skip</code>, <code>urgent</code></td><td>on a signal: wait and take several at once; pass some over; begin at once for some</td><td><a href="ch11-02-waiting.html">Waiting</a></td></tr>
 <tr><td><code>metric</code>, <code>target</code></td><td>a figure the team reads and moves</td><td><a href="ch11-04-figures.html">Shared figures and team rules</a></td></tr>
 <tr><td><code>workspace</code></td><td>several programs that work as one organisation</td><td><a href="ch13-02-workspaces.html">Workspaces and the organisation</a></td></tr>
 <tr><td><code>memory</code>, <code>remembers</code></td><td>what the program remembers of each subject</td><td><a href="ch12-01-memory.html">Memory and sessions</a></td></tr>
 <tr><td><code>session</code></td><td>the last turns of each conversation</td><td><a href="ch12-01-memory.html">Memory and sessions</a></td></tr>
 <tr><td><code>knowledge</code>, <code>knows</code></td><td>text the program holds, found before a model is asked</td><td><a href="ch12-02-knowledge.html">Knowledge</a></td></tr>
 <tr><td><code>notes</code>, <code>note</code>, <code>anyway</code></td><td>values kept between runs, and a write over another run's</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
-<tr><td><code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code></td><td>work carried between runs</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>status</code></td><td>work carried between runs, and where an item stands</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>owned by</code></td><td>after a queue: the agent whose workflows take its items</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>helped by</code>, <code>at most N taken</code>, <code>evidence</code></td><td>after a queue: who may add evidence and comments; how many items held at once; the type of the evidence</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>priority</code>, <code>due</code>, <code>assign</code>, <code>stage</code>, <code>next</code>, <code>evidence</code>, <code>comment</code></td><td>on <code>add</code>, <code>defer</code>, <code>close</code>, <code>mark</code>: what a work item says</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
+<tr><td><code>mark</code>, <code>hand</code>, <code>refuse</code>, <code>figures()</code></td><td>change a work item; give it to another queue with terms; say no to one handed; the work figures</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
 <tr><td><code>tenant</code>, <code>quota</code></td><td>the client businesses one program serves</td><td><a href="ch15-04-tenants.html">Tenants</a></td></tr>
 </tbody></table>
 </div>
@@ -383,6 +393,7 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <tr><td><code>expect</code></td><td>what a test checks at the end</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
 <tr><td><code>returns</code></td><td>what a scripted task, tool or judge answers</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
 <tr><td><code>given</code></td><td>a context value, metric or note as the run begins</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
+<tr><td><code>given queue … has</code></td><td>items in a queue before a test's run</td><td><a href="ch12-03-notes.html">Notes and carried work</a></td></tr>
 <tr><td><code>later</code></td><td>time goes by in a test</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
 <tr><td><code>cancel</code></td><td>the run is told to stop</td><td><a href="ch14-01-tests.html">Tests</a></td></tr>
 <tr><td><code>eval</code>, <code>cases</code>, <code>times</code>, <code>against</code></td><td>measures how often real models get it right</td><td><a href="ch14-02-evals.html">Evals</a></td></tr>
@@ -392,7 +403,7 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <p>These are values, not keywords: they are there without being declared, in
 the places listed.</p>
 <div class="table-wrapper"><table><thead><tr><th>Name</th><th>Is</th><th>Where</th></tr></thead><tbody>
-<tr><td><code>today</code></td><td>the day the run began, <code>YYYY-MM-DD</code></td><td>anywhere in a workflow (<a href="std/time.html#the-day-the-run-began-today-and-started">Time and durations</a>)</td></tr>
+<tr><td><code>today</code></td><td>the day the run began, <code>YYYY-MM-DD</code>, in the program's <code>zone</code> (UTC if none)</td><td>anywhere in a workflow (<a href="std/time.html#the-day-the-run-began-today-and-started">Time and durations</a>)</td></tr>
 <tr><td><code>started</code></td><td>the moment the run began</td><td>anywhere in a workflow</td></tr>
 <tr><td><code>round</code></td><td>the round of a <code>repeat</code>, from 1</td><td>inside a <code>repeat</code></td></tr>
 <tr><td><code>result</code></td><td>what the run handed back</td><td>in a test's <code>expect</code>, an eval</td></tr>
@@ -400,6 +411,7 @@ the places listed.</p>
 <tr><td><code>worked_out</code></td><td>what a task's tools answered</td><td>in a task's checks</td></tr>
 <tr><td><code>failure</code>, <code>source</code>, <code>failed_tool</code>, <code>failure_status</code>, <code>failure_reason</code></td><td>what failed, and why</td><td>in an <code>on fail</code> message (<a href="ch10-02-kinds.html">Kinds of failure</a>)</td></tr>
 <tr><td><code>tenant</code></td><td>the profile of the client business the run is for</td><td>in a program that declares tenants</td></tr>
+<tr><td><code>received</code></td><td>the signals that began the run: <code>id</code>, <code>at</code>, <code>by</code>, <code>priority</code></td><td>in a workflow that listens for a signal (<a href="ch11-02-waiting.html">Waiting</a>)</td></tr>
 </tbody></table>
 </div>
 <p>The functions of the language (<code>range</code>, <code>min</code>, <code>max</code>, <code>json_at</code>…) are not

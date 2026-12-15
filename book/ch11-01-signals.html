@@ -147,7 +147,7 @@ celebrate began with it already: runs/sig-signup_spike-c33d37200517df83-celebrat
 <p>On a server (<code>leash serve</code>, see <a href="ch15-02-serving.html">Serving</a>), the same is <code>POST /signals</code> with the signal, its value and the role that says it. The answer lists what it began, which waiting runs it woke, and which listeners skipped it or gathered it (the next section explains those):</p>
 <div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>$ <span class="t-p">curl</span> -s -X POST http://127.0.0.1:7731/signals -H <span class="t-s">'Content-Type: application/json'</span> \
     -d <span class="t-s">'{"signal":"signup_spike","value":{"day":"Sunday","signups":250},"as":"owner"}'</span></code></pre></div>
-<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[]}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}</code></pre></div>
 <p>An <code>Idempotency-Key</code> header, or an <code>id</code> in the body, plays the part of <code>--id</code>.</p>
 <h2 id="what-the-compiler-refuses"><a class="anchor" href="#what-the-compiler-refuses">What the compiler refuses</a></h2>
 <p>Signals are checked at both ends, so a listener never receives what it cannot read.</p>
@@ -438,7 +438,7 @@ $ curl -s -X POST http://127.0.0.1:7731/signals -H 'Content-Type: application/js
 ```
 
 ```text
-{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[]}
+{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}
 ```
 
 An `Idempotency-Key` header, or an `id` in the body, plays the part of

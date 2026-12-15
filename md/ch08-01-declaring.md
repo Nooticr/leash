@@ -159,7 +159,7 @@ is. It has a one-line form, used above, and a block form that says the same
 with labels:
 
 ```leash,fragment
-tool <name>(<input>: <type>, ...) [-> <type>] [once] [acts | reads] [untrusted] [<request>] "<description>"
+tool <name>(<input>: <type>, ...) [-> <type>] [once [by <input>]] [acts | reads] [untrusted] [<request>] "<description>"
   [require <condition> else "<words>"]
   [fails <status or "words"> as <kind | ok>]
 
@@ -168,7 +168,7 @@ tool <name> {
   describe: "<description>"
   input  { <input>: <type>, ... }
   output: <type>
-  [once] [acts | reads] [untrusted]
+  [once [by <input>]] [acts | reads] [untrusted]
   [require <condition> else "<words>"]
 }
 ```
@@ -189,7 +189,9 @@ What a contract does:
   call that has already answered is not made again with the same
   arguments: the agent is given the answer it had. Without `once`, asking
   twice is two calls, right for reading a page twice and wrong for writing
-  an entry twice.
+  an entry twice. A later attempt of the task (a retry, an attempt played
+  again after a crash) does not send it again either, and `once by <input>`
+  does the thing once across runs: [Done once](#done-once-across-attempts-and-across-runs), below.
 - **`acts`**, **`reads`** and **`untrusted`** say what the tool does and
   what its answer is. A `post`, `put`, `patch` or `delete` of an `api`
   acts unless marked `reads` (a search sent by `post`). They matter for the
@@ -199,6 +201,60 @@ What a contract does:
 An answer type that may be none, `-> Order?`, reads a `404` from the service
 as `none` rather than as a failure. Listing 8-3 uses it to tell a customer
 that an order does not exist.
+
+## Done once, across attempts and across runs
+
+A task that refunds is tried again when its result is refused, and played
+again when the process that ran it died. A routine that runs every hour
+meets tomorrow the order it refunded today. `once` keeps each of them from
+doing the thing twice.
+
+- **Across the attempts of a task**, a `once` call that an earlier attempt
+  made with the same arguments, and that was answered, is not sent again.
+  The agent is told it was already done, in which attempt, and what it
+  answered; the journal says `once.found`. A call that failed, or whose
+  answer never came, may have done its work: it is sent again, under the
+  same key, so a service that honours `Idempotency-Key` can tell.
+- **Across runs**, `once by <input>` makes the value of that input name the
+  thing done. Whichever run asks, for whatever other arguments, the call is
+  made once for each value; the next run that asks is given the first
+  answer, and nobody is asked to approve a call that is not made.
+
+*Listing 8-3a: a refund done once for each order, whichever run asks (main.leash)*
+
+```leash
+use roles { owner }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once by order post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+workflow refund_order(order: Text, cents: Int) -> Text {
+  call refund(order: order, cents: cents) -> done: Text
+  return done
+}
+
+test "an order refunded yesterday is not refunded again" {
+  given refund("A-17") = "refunded 4500"
+  tool refund returns "refunded again"
+  run refund_order(order: "A-17", cents: 4500)
+  expect result == "refunded 4500"
+  expect event once.found
+}
+```
+
+What was done is kept on the board, one record a value, with the run that
+did it, the key it was sent under, its answer and a version. `leash once
+<program>` shows it; `leash once <program> clear refund A-17` forgets it,
+and the next run that asks refunds A-17 again. A tool of a server with no
+contract is said to be done once in its set: `once: [refund_order by order,
+send_reply]` (see [the short contract](ch08-02-untrusted.md)).
+
+`leash check` warns of each task that can be tried again and is offered a
+tool that acts and is not `once`, with the retry it comes from and the line
+to write. `retries idempotent only` in the policy makes it an error.
 
 ## Conditions on the arguments: `require`
 
@@ -473,6 +529,57 @@ main(company: Text = "Nord") {
   and must say `describe` and `input`; one without is refused:
   ``tool `fetch_page` has no `describe: "..."`: it is what the agent is told
   of it, in place of what the server says``.
+
+### A tool's own name: `as`
+
+A tool's name in the program is the whole program's, and a server may name
+its tools in a way the program cannot: Notion calls its tools `notion-fetch`
+and `notion-search`, and a hyphen is not part of a name; GitHub and GitLab
+both have a `create_branch`, and the program has room for one. `as` gives
+the tool a name of the program, inside `use:`:
+
+```leash
+agent dev { provider: local  model: hub::text::qwen_0_5b }
+
+tools notion {
+  url: NOTION_MCP_URL
+  key: NOTION_TOKEN
+  use: ["notion-fetch" as notion_fetch]
+}
+
+tools gitlab {
+  url: GITLAB_MCP_URL
+  key: GITLAB_TOKEN
+  use: [create_branch as gitlab_create_branch]
+}
+
+main(page: Text = "Release plan") {
+  agent: dev
+  branch: Text = task open {
+    goal:  "Read the page {page} and open the branch it asks for"
+    tools: [notion_fetch, gitlab_create_branch]
+    ensure branch.exists
+  }
+  return branch
+}
+```
+
+The server's name, in quotes or bare, is what is sent in the MCP call and
+looked for in the server's list of tools. Everywhere else the program's name
+is the one: the task's `tools:`, a `call`, the policy (`approve tool_call
+gitlab.gitlab_create_branch by owner`), a test (`tool gitlab_create_branch
+returns "..."`), the journal, and the name the agent is offered. A name in
+quotes without `as` is refused: ``give it a name of the program after `as`:
+"notion-fetch" as notion_fetch``. A contract takes it the same way: `tool
+"notion-fetch" as notion_fetch(id: Text) -> Text "Read one page."`.
+
+A `tools` set can also say, in two lists, which of its tools only read and
+which answer text someone outside wrote, without a contract for each:
+`reads:` and `untrusted:`. [Untrusted text and acting
+tools](ch08-02-untrusted.md#a-set-described-in-short-reads-and-untrusted)
+shows them.
+
+### The lock
 
 A server can change a tool's description or arguments without telling
 anyone. `leash tools lock <program>` writes `tools.lock` beside the program:

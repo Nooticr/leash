@@ -229,7 +229,8 @@ contract marked <code>acts</code> or <code>once</code>, and an <code>api</code> 
 <code>patch</code> or <code>delete</code>, act; <code>reads</code> says that such a request only reads. The
 engine's <code>write_file</code> acts. In a program that marks anything untrusted, a
 tool with no contract is taken to act and to answer untrusted text, since
-nothing says otherwise.</p>
+nothing says otherwise, unless its set says so in short (<code>reads:</code> and
+<code>untrusted:</code>, below).</p>
 <h2 id="what-the-compiler-refuses"><a class="header" href="#what-the-compiler-refuses">What the compiler refuses</a></h2>
 <p>The compiler follows untrusted text through <code>let</code>, <code>fn</code>, task results,
 loops and <code>run</code>. A model that reads untrusted text writes untrusted text,
@@ -471,11 +472,92 @@ main(mail: Mail) -&gt; Text {
   return sent
 }
 </code></pre>
-<pre><code class="language-text">main.leash:8:3: `call post_note` acts, and its input `text` is untrusted text: the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call web.post_note by &lt;role&gt;` in the `policy`). The program does not say what `web.post_note` does: give it a contract that says `reads` or `acts`
+<pre><code class="language-text">main.leash:8:3: `call post_note` acts, and its input `text` is untrusted text: the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call web.post_note by &lt;role&gt;` in the `policy`). The program does not say what `web.post_note` does: give it a contract that says `reads` or `acts`, or say which tools of its set only read in the set's `reads: [...]`
        8 |   call post_note(text: mail.body) -&gt; sent: Text
          |   ^^^^^^^^^^^^^^
 1 error(s): nothing was run
 </code></pre>
+<h3 id="a-set-described-in-short-reads-and-untrusted"><a class="header" href="#a-set-described-in-short-reads-and-untrusted">A set described in short: <code>reads</code> and <code>untrusted</code></a></h3>
+<p>A server with hundreds of tools is not given a contract for each, and the
+server already knows which of its tools only read. A <code>tools</code> set can say it
+in two lists, beside <code>use:</code>:</p>
+<pre><code class="language-leash">agent helper { provider: local  model: hub::text::qwen_0_5b }
+
+tools care {
+  url: CARE_MCP_URL
+  key: CARE_TOKEN
+  use:       [list_threads, read_thread, send_reply, recall]
+  reads:     [list_threads, read_thread, recall]     // only read
+  untrusted: [list_threads, read_thread]             // answer what customers wrote
+}
+
+main() {
+  agent: helper
+  summary: Text = task summarise {
+    goal:  "Summarise the open support threads"
+    tools: [list_threads, read_thread, recall]
+    ensure summary.exists
+  }
+  return summary
+}
+</code></pre>
+<p>A tool named in <code>reads:</code> only reads; <strong>every other tool of the set acts</strong>.
+That is the safe way round: a tool left out is held as one that acts. A tool
+named in <code>untrusted:</code> answers untrusted text; the others answer the
+program's. With <code>reads:</code> written (<code>reads: []</code> when every tool acts), the
+compiler no longer asks for a contract for the tools of the set: it reads
+the lists, and the rules above apply. The task above reads what customers
+wrote, through <code>read_thread</code>, and is offered only tools that read, so it is
+accepted. Offer it <code>send_reply</code> too and it is refused:</p>
+<pre><code class="language-leash fails">agent helper { provider: local  model: hub::text::qwen_0_5b }
+
+tools care {
+  url: CARE_MCP_URL
+  key: CARE_TOKEN
+  use:       [list_threads, read_thread, send_reply, recall]
+  reads:     [list_threads, read_thread, recall]
+  untrusted: [list_threads, read_thread]
+}
+
+main() {
+  agent: helper
+  summary: Text = task answer {
+    goal:  "Answer the open support threads"
+    tools: [list_threads, read_thread, send_reply]
+    ensure summary.exists
+  }
+  return summary
+}
+</code></pre>
+<pre><code class="language-text">main.leash:13:24: task `answer` reads untrusted text (the answer of `care.list_threads`, marked untrusted) and is offered `care.send_reply`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call care.send_reply by &lt;role&gt;` in the `policy`)
+      13 |   summary: Text = task answer {
+         |                        ^^^^^^
+1 error(s): nothing was run
+</code></pre>
+<p>As everywhere, <code>approve tool_call care.send_reply by &lt;role&gt;</code> in the policy
+lifts the refusal: a person sees each reply before it goes.</p>
+<p>Each name in the lists is one of the set's tools, by its name in the
+program (after <code>as</code>); a tool with a contract says <code>reads</code> or <code>untrusted</code> in
+its contract instead. <code>untrusted:</code> without <code>reads:</code> is refused, and so is
+<code>acts:</code>: what does not read, acts.</p>
+<p>A third list says which tools do a thing once, as <code>once</code> does in a contract
+(<a href="ch08-01-declaring.html#done-once-across-attempts-and-across-runs">Done once</a>):</p>
+<pre><code class="language-leash fragment">tools care {
+  url: CARE_MCP_URL
+  use: [read_thread, send_reply, refund_order]
+  reads:     [read_thread]
+  untrusted: [read_thread]
+  once:      [send_reply, refund_order by order]
+}
+</code></pre>
+<p>A tool in <code>once:</code> acts, and is not named in <code>reads:</code> too.</p>
+<p>This is weaker than a contract. The agent is still told what the server says
+of the tool, its description and its arguments; the arguments are not held
+to a type, nor the answer; there is no <code>require</code>, and the input after <code>by</code>
+is not checked against the tool's (a call that does not give it is not
+sent). The lists
+say only what the compiler needs to follow untrusted text. Give a contract
+to the tools that act on what an agent chooses.</p>
 <h2 id="an-agent-that-can-only-answer-quarantined"><a class="header" href="#an-agent-that-can-only-answer-quarantined">An agent that can only answer: <code>quarantined</code></a></h2>
 <p>The dual-model pattern can be declared on the agent itself. A
 <strong>quarantined</strong> agent reads untrusted text and can do nothing with it but

@@ -437,7 +437,7 @@ test "three reviews arrive, two are worth a run" {
 }
 </code></pre>
 <p>The full form of <code>on signal</code>:</p>
-<pre><code class="language-leash fragment">on signal &lt;signal&gt; as &lt;role&gt; [gather &lt;duration&gt;] [at most &lt;N&gt; per hour] [skip &lt;name&gt; when &lt;condition&gt;]
+<pre><code class="language-leash fragment">on signal &lt;signal&gt; as &lt;role&gt; [gather &lt;duration&gt;] [at most &lt;N&gt; per hour] [skip &lt;name&gt; when &lt;condition&gt;] [urgent &lt;name&gt; when &lt;condition&gt;]
 </code></pre>
 <ul>
 <li><strong><code>skip r when r.stars &gt;= 4</code></strong> is read first, for each signal, with the
@@ -508,13 +508,91 @@ workflow triage(review: Review) -&gt; Text {
 <pre><code class="language-text">main.leash:5:13: `triage` gathers `review_received`: its first input must be the list of them, a List&lt;Review&gt;
 </code></pre>
 <p><code>skip</code> alone needs nothing else: <code>on signal review_received as owner skip r when r.stars &gt;= 4</code> begins one run per review that is not skipped.</p>
+<h3 id="what-cannot-wait-urgent"><a class="header" href="#what-cannot-wait-urgent">What cannot wait: <code>urgent</code></a></h3>
+<p>Gathering is right for routine work, and wrong for a site that is down: that
+signal should not wait two minutes for others, nor for the hour's cap.
+<code>urgent e when …</code> says which signals begin their run at once, alone:</p>
+<p><em>Listing 11-17: a listener with an urgent path (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+type Event { kind: Text, about: Text }
+
+signal site_event: Event
+
+workflow watch_site(events: List&lt;Event&gt;) -&gt; Text {
+  on signal site_event as owner gather 2m at most 6 per hour urgent e when e.kind == "site.down"
+  say "{events.len} event(s): {events.map(e =&gt; e.kind).join(", ")}"
+  return "{events.len} event(s)"
+}
+
+test "the run is given what it gathered" {
+  run watch_site(events: [Event { kind: "site.slow", about: "/" }]) as owner
+  expect result == "1 event(s)"
+}
+</code></pre>
+<pre><code class="language-bash">$ leash emit . site_event --as owner --value '{"kind":"site.slow","about":"/cart"}' --runs runs
+watch_site: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
+$ leash emit . site_event --as owner --value '{"kind":"site.down","about":"/"}' --runs runs
+watch_site: urgent, its `urgent` holds for this signal: a run of its own begins at once
+began watch_site as owner: runs/urgent-watch_site-7021a1701187ea1e.jsonl
+$ leash tick . --runs runs
+watch_site: 1 signal(s) of site_event waiting for their window or for the hour's cap
+</code></pre>
+<ul>
+<li>The condition is read as <code>skip</code> is, after it, with the signal as <code>e</code> and
+nothing else: no model, tool or person is asked.</li>
+<li>A signal it holds for is a batch of its own, made at the first look after
+it arrives (<code>leash emit</code> looks at once, <code>leash serve</code> every five seconds),
+and its run is given a list of one. It is not held back by <code>at most</code>, and
+not counted by it: the routine runs keep their six an hour.</li>
+<li>On record: the batch file and the run's first line say <code>urgent</code>, with the
+condition, and the run's id begins with <code>urgent-</code>. <code>GET /follows</code> counts
+the urgent runs of the last hour.</li>
+<li>An urgent signal is never in a routine batch: those are made of what is
+left, so each signal is in one batch, whichever process looks first.</li>
+</ul>
+<p><code>urgent</code> needs <code>gather</code>: without it, every signal begins its run at once
+already.</p>
+<h3 id="what-began-the-run-received"><a class="header" href="#what-began-the-run-received">What began the run: <code>received</code></a></h3>
+<p>A workflow that listens for a signal reads <code>received</code>: one <code>Received</code> for
+each signal of its batch, in the same order, with the signal's <code>id</code>, the
+moment it arrived (<code>at</code>), who said it (<code>by</code>), its <code>priority</code> and whether it
+came <code>urgent</code>. The priority is the declaration's:</p>
+<p><em>Listing 11-18: each signal by its id (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+type Alert { kind: Text }
+
+signal alert: Alert priority high
+
+workflow on_alert(batch: List&lt;Alert&gt;) -&gt; Text {
+  on signal alert as owner gather 2m urgent a when a.kind == "down"
+  let r = received.first
+  return "{received.len}: {r?.id ?? ""} {r?.priority ?? ""} {r?.at ?? ""}"
+}
+
+test "each signal is read with its id" {
+  clock "2026-12-15T10:00:00Z"
+  run on_alert(batch: [Alert { kind: "slow" }, Alert { kind: "late" }]) as owner
+  expect result == "2: alert-test-1 high 2026-12-15T10:00:00Z"
+}
+</code></pre>
+<p>It is read from the run's first line, so a run played again reads the same.
+The same delivery twice, with the same id (a webhook that retried), is one
+event: kept once, its moment the first's, its run begun once:</p>
+<pre><code class="language-bash">$ leash emit . alert --as owner --value '{"kind":"down"}' --id evt-9 --runs runs
+$ leash emit . alert --as owner --value '{"kind":"down"}' --id evt-9 --runs runs
+signal alert (evt-9): already received at 2026-12-15 10:00:00Z: the same event, nothing is begun twice
+</code></pre>
 <h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
 <ul>
 <li><code>wait 3d</code> parks a run until a moment; up to an hour, the process sleeps.</li>
 <li><code>wait for signal … where … timeout … -&gt; name</code> parks it until its own signal
 comes, or the time runs out, and takes the signal exactly once.</li>
 <li><code>gather</code>, <code>at most</code> and <code>skip</code> let a listener turn many signals into few
-runs, with no model asked for those it skips.</li>
+runs, with no model asked for those it skips; <code>urgent</code> lets the few that
+cannot wait begin their run at once, alone; <code>received</code> says which
+signals began a run, by their ids.</li>
 </ul>
 <p>The next section, <a href="ch11-03-watchers.html">Watchers and follow-ups</a>, begins
 runs on the clock, and looks at the outside world without a model.</p>

@@ -166,7 +166,7 @@ data: {"ts":1797277808031,"plan":"96105fc3e128472561368cd581e6516e5e881427cc0e08
 <p><code>POST /signals</code> says that something happened. Every workflow that listens begins, and every run that waits for the signal wakes:</p>
 <div class="code"><div class="code-bar"><span class="lbl">shell</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-p">curl</span> -H <span class="t-s">"Authorization: Bearer s3cret"</span> -X POST localhost:7700/signals \
   -d <span class="t-s">'{"signal": "refund_asked", "value": {"order": "B-2", "cents": 1200}, "as": "shop"}'</span></code></pre></div>
-<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"signal":"refund_asked","id":"refund_asked-1a2761b3366-p7f21n0","duplicate":false,"begun":[{"workflow":"from_shop","id":"sig-refund_asked-7772fca8e3b4da37-from_shop"}],"woke":[],"skipped":[],"gathered":[]}</code></pre></div>
+<div class="code"><div class="code-bar"><span class="lbl">text</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>{"signal":"refund_asked","id":"refund_asked-1a2761b3366-p7f21n0","duplicate":false,"begun":[{"workflow":"from_shop","id":"sig-refund_asked-7772fca8e3b4da37-from_shop"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}</code></pre></div>
 <p>The value is held to the signal's type first. The answer says which runs it began (<code>begun</code>), which it woke (<code>woke</code>), and those it did not because of the listener's own conditions (<code>skipped</code>, <code>gathered</code>). A signal is taken once: sent again under the same id, it is a <code>duplicate</code> and begins nothing. <code>leash emit . refund_asked --as shop --value '{...}'</code> does the same from the command line.</p>
 <h2 id="stopping"><a class="anchor" href="#stopping">Stopping</a></h2>
 <p><code>POST /runs/{id}/cancel</code> with <code>{as, reason, spawned}</code>, or <code>DELETE /runs/{id}?as=role&amp;reason=...</code>, is <code>leash cancel</code>:</p>
@@ -586,7 +586,7 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/signals \
 ```
 
 ```text
-{"signal":"refund_asked","id":"refund_asked-1a2761b3366-p7f21n0","duplicate":false,"begun":[{"workflow":"from_shop","id":"sig-refund_asked-7772fca8e3b4da37-from_shop"}],"woke":[],"skipped":[],"gathered":[]}
+{"signal":"refund_asked","id":"refund_asked-1a2761b3366-p7f21n0","duplicate":false,"begun":[{"workflow":"from_shop","id":"sig-refund_asked-7772fca8e3b4da37-from_shop"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}
 ```
 
 The value is held to the signal's type first. The answer says which runs it

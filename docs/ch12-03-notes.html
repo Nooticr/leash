@@ -242,8 +242,9 @@ test "a later run reads what the last one left" {
 <p>Each note has a name, a type (any type) and a start value: what it holds
 before any run has written it. A note is read by its name, like an input:
 <code>{runs + 1}</code>, <code>seen.contains(store)</code>. Notes belong to their workflow: no
-workflow reads another's. What workflows share goes through a figure, a
-signal or a queue.</p>
+workflow reads another's. What workflows share is declared as <a href="#notes-several-workflows-keep">shared
+notes</a>, or goes through a figure,
+a signal or a queue.</p>
 <p>Notes belong to a workflow that <em>begins</em> runs: one started from the command
 line or a server, by a <code>schedule</code>, a signal, a <code>spawn</code>, or ready work. A
 workflow that another one <code>run</code>s is part of that run, and has no runs of its
@@ -502,7 +503,8 @@ when the run ends (done, failed or cancelled), ready again, with its attempts
 one more and the reason on its history. A run parked on a <code>wait</code> or a
 question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says <code>leash carried &lt;program&gt; fixes release ID</code>.</p>
-<p>No step reads a queue except by taking what is ready, so no run decides on a
+<p>No step reads a queue except by taking what is ready, or by looking one item
+up by its key (<a href="#where-an-item-stands-status">below</a>), so no run decides on a
 list another run is changing:</p>
 <p><em>Listing 12-15: counting a queue (main.leash)</em></p>
 <pre><code class="language-leash fails">use roles { owner }
@@ -537,14 +539,355 @@ workflow desk(day: Text) -&gt; Text {
 </code></pre>
 <h3 id="hands-on-the-queue"><a class="header" href="#hands-on-the-queue">Hands on the queue</a></h3>
 <div class="table-wrapper"><table><thead><tr><th></th><th>Command line</th><th>Server</th></tr></thead><tbody>
-<tr><td>queues, and what is in each state</td><td><code>leash carried &lt;program&gt;</code></td><td><code>GET /carried</code></td></tr>
-<tr><td>the items of a queue, with history</td><td><code>leash carried &lt;program&gt; &lt;queue&gt; [state]</code></td><td><code>GET /carried/{queue}[?state=]</code></td></tr>
+<tr><td>queues, what is in each state, and the owner</td><td><code>leash carried &lt;program&gt;</code></td><td><code>GET /carried</code></td></tr>
+<tr><td>the items of a queue, who handled each last, with history</td><td><code>leash carried &lt;program&gt; &lt;queue&gt; [state]</code></td><td><code>GET /carried/{queue}[?state=]</code></td></tr>
 <tr><td>hand work in from outside</td><td><code>… &lt;queue&gt; add JSON [until DATE]</code></td><td><code>POST /carried/{queue}</code></td></tr>
 <tr><td>let go, make ready, close, drop</td><td><code>… &lt;queue&gt; release|ready|drop ID</code>, <code>close ID done|blocked [why]</code></td><td><code>POST /carried/{queue}/{id}/release|ready|close</code>, <code>DELETE /carried/{queue}/{id}</code></td></tr>
 </tbody></table>
 </div>
 <p>In a test, <code>expect fixes.first.state == "done"</code> reads the queue as a list of
 its items, each with its fields and <code>id</code>, <code>state</code>, <code>attempts</code> and <code>reason</code>.</p>
+<h2 id="work-shared-by-several-workflows"><a class="header" href="#work-shared-by-several-workflows">Work shared by several workflows</a></h2>
+<p>A desk that does one thing a day keeps its past in its notes and its
+unfinished work in a queue. A business soon has more: several employees, each
+with several routines. Two needs come with them. One employee's work is
+better split into workflows that each do one thing, on their own schedule (the
+events of the day, a daily triage, a weekly review), and those still share
+one past. And work that several employees come across must have one owner,
+with a way for the others to see where it stands.</p>
+<h3 id="notes-several-workflows-keep"><a class="header" href="#notes-several-workflows-keep">Notes several workflows keep</a></h3>
+<p>Notes declared at the top of a file, under a name, belong to no one
+workflow. Every workflow that begins a run reads them by the name and the
+note, <code>care.week</code>, and writes them with <code>note care.week = 0</code>:</p>
+<p><em>Listing 12-17: three workflows of one care desk, and what they keep together (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+type Event { kind: Text, about: Text }
+
+// What the care desk keeps, for every workflow of it.
+notes care {
+  last_run: Text = ""
+  handled:  List&lt;Text&gt; = []
+  week:     Int = 0
+}
+
+// The events of the day: what came in is counted for the week.
+workflow on_events(events: List&lt;Event&gt; = []) -&gt; Text {
+  for e in events {
+    if !care.handled.contains(e.about) {
+      note care.handled += e.about
+    }
+  }
+  note care.week += events.len
+  return "{care.handled.len} handled in all"
+}
+
+// The daily triage.
+workflow triage() -&gt; Text {
+  schedule cron "0 9 * * *" zone "Europe/Paris" as owner
+  note care.last_run = today
+  return "{care.handled.len} thread(s) handled so far"
+}
+
+// The weekly review, on its own schedule, reads what the others kept.
+workflow weekly() -&gt; Text {
+  schedule cron "0 8 * * 1" zone "Europe/Paris" as owner
+  let week = care.week
+  note care.week = 0
+  return "{week} event(s) this week; the last triage was on {care.last_run}"
+}
+
+test "the weekly review reads the week and starts it again" {
+  given care.week = 12
+  given care.last_run = "2026-12-14"
+  run weekly() as owner
+  expect result == "12 event(s) this week; the last triage was on 2026-12-14"
+  expect care.week == 0
+}
+</code></pre>
+<p>The events come in, the triage runs, and on Monday the weekly review reads
+what both kept:</p>
+<pre><code class="language-bash">$ leash run . on_events events='[{"kind":"support.email","about":"t1"},{"kind":"support.email","about":"t2"}]' --journal runs/r1.jsonl
+$ leash run . triage --journal runs/r2.jsonl
+$ leash run . weekly --journal runs/r3.jsonl
+#1    1             weekly           run.started         weekly by owner  plan 1d220e7cb1af…
+#2    1             weekly           workflow.started    
+#3    1.1           note_care.week   note.written        care.week = 0 -&gt; now 0 (version 2)
+#4    1             weekly           workflow.done       
+#5    1             weekly           run.done            2 event(s) this week; the last triage was on 2026-12-15
+-- done
+"2 event(s) this week; the last triage was on 2026-12-15"
+$ leash notes . care --runs runs
+care  (shared: read by on_events, triage, weekly)
+  last_run         = 2026-12-15   (version 1, written 2026-12-15 10:33:47Z by 1a27943f895-2f5-0)
+  handled          = ["t1","t2"]   (version 2, written 2026-12-15 10:33:47Z by 1a27943f88a-2f4-0)
+  week             = 0   (version 2, written 2026-12-15 10:33:47Z by 1a27943f8a5-2f6-0)
+</code></pre>
+<p>Shared notes are notes in all else, held to the same rules:</p>
+<ul>
+<li>A run reads the sets its workflow uses as it begins, and they go on its
+first line, under <code>shared</code>, with the version of each note; a workflow that
+uses none reads none. A run played again reads them from there.</li>
+<li>Two runs that write the same note are told of each other, whichever
+workflows they are runs of: <code>note care.week = 0</code> fails, on record, if
+another run wrote <code>care.week</code> since this one read it; <code>+=</code> adds to what is
+there.</li>
+<li>Each write is a line <code>note.written</code>, untrusted text is refused unless the
+note says <code>untrusted</code>, and the <code>policy</code> keeps and redacts them as it does
+a workflow's own.</li>
+<li><code>leash notes &lt;program&gt; care</code>, <code>GET /notes/care</code> and <code>PUT /notes/care/{name}</code> show and edit them; <code>given care.week = 12</code> and <code>expect care.week == 0</code> in a test.</li>
+<li>A workflow that another <code>run</code>s may not use them, and the set's name is a
+name of the program: no workflow, queue, figure, signal, input or note may
+have it.</li>
+</ul>
+<h3 id="whose-work-it-is-owned-by"><a class="header" href="#whose-work-it-is-owned-by">Whose work it is: <code>owned by</code></a></h3>
+<p><code>owned by</code> gives a queue an owner: an agent, the employee whose workflows do
+that work. A workflow run by another agent may hand work over (<code>add</code>,
+<code>defer</code>), but not take it, close it, or begin when it is ready:</p>
+<p><em>Listing 12-18: one employee taking another's reviews (main.leash)</em></p>
+<pre><code class="language-leash fails">use roles { owner }
+
+agent reputation { provider: http  url: "http://agent.invalid" }
+agent community { provider: http  url: "http://agent.invalid" }
+
+type Review { id: Text, stars: Int }
+
+queue reviews: Review by id owned by reputation
+
+workflow sweep() -&gt; Text {
+  agent: community
+  for r in reviews.ready {
+    close reviews r done "answered"
+  }
+  return "swept"
+}
+</code></pre>
+<pre><code class="language-text">main.leash:12:12: `take reviews` takes the items of `reviews`, which `reputation` owns, and workflow `sweep` is run by community: hand the work over with `add` or `defer`, and let `reputation` take it, or read where it stands with `let s = reviews.status(key)`
+main.leash:13:5: `close reviews` closes the items of `reviews`, which `reputation` owns, and workflow `sweep` is run by community: hand the work over with `add` or `defer`, and let `reputation` take it, or read where it stands with `let s = reviews.status(key)`
+</code></pre>
+<p>The owner is an agent rather than a workflow because one employee's work is
+often several workflows, and any of them may take it. A person, on the
+command line or on the server, is not held to it.</p>
+<h3 id="where-an-item-stands-status"><a class="header" href="#where-an-item-stands-status">Where an item stands: <code>status</code></a></h3>
+<p><code>let s = reviews.status(key)</code> reads one item by its key, without taking it.
+<code>s</code> is a <code>Carried</code>: <code>s.state</code> is one of <code>"none"</code> (the queue does not have
+it), <code>"ready"</code>, <code>"deferred"</code>, <code>"taken"</code>, <code>"done"</code> and <code>"blocked"</code>; <code>s.by</code> is
+the workflow whose run took it, closed it or carried it last; <code>s.owner</code> is
+the queue's owner; <code>s.reason</code> and <code>s.attempts</code> are what a taken item says.
+Another employee can then leave what is someone else's, and hand over what
+is nobody's:</p>
+<p><em>Listing 12-19: handing over what nobody has (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent reputation { provider: http  url: "http://agent.invalid" }
+agent community { provider: http  url: "http://agent.invalid" }
+
+type Review { id: Text, stars: Int }
+
+// The reputation manager's work: its workflows take and close reviews.
+queue reviews: Review by id owned by reputation
+
+workflow triage() -&gt; Text {
+  agent: reputation
+  for r in reviews.ready {
+    close reviews r done "answered"
+  }
+  return "triaged"
+}
+
+// The community manager comes across reviews too. It hands them over, and
+// says where each stands.
+workflow sweep(found: List&lt;Review&gt; = []) -&gt; Text {
+  agent: community
+  for r in found {
+    let s = reviews.status(r.id)
+    if s.state == "none" {
+      add reviews r "found under a video"
+      say "{r.id}: handed to {s.owner}"
+    } else {
+      say "{r.id}: {s.state}, by {s.by}"
+    }
+  }
+  return "{found.len} seen"
+}
+
+test "a review nobody has is handed over" {
+  run sweep(found: [Review { id: "r1", stars: 2 }]) as owner
+  expect done
+  expect reviews.first.state == "ready"
+}
+</code></pre>
+<p>The community manager hands <code>r1</code> over, the reputation manager answers it,
+and the next sweep sees that, and hands over only <code>r2</code>:</p>
+<pre><code class="language-bash">$ leash run . sweep found='[{"id":"r1","stars":2}]' --journal runs/r1.jsonl
+$ leash run . triage --journal runs/r2.jsonl
+$ leash run . sweep found='[{"id":"r1","stars":2},{"id":"r2","stars":1}]' --journal runs/r3.jsonl
+#1    1             sweep            run.started         sweep by owner  plan d838c8192756…
+#2    1             sweep            workflow.started    
+#3    1             sweep            loop.expanded       2 x r
+#4    1.1[0]        look_reviews[0]  queue.looked        reviews r1: done (by triage)
+#5    1[0]          sweep            branch.taken        s.state == "none"  (else branch)
+#6    1.4[0]        say[0]           said                r1: done, by triage
+#7    1.1[1]        look_reviews[1]  queue.looked        reviews r2: none
+#8    1[1]          sweep            branch.taken        s.state == "none"  (then branch)
+#9    1.2[1]        add_reviews[1]   queue.put           reviews r2: ready
+#10   1.3[1]        say[1]           said                r2: handed to reputation
+#11   1             sweep            workflow.done       
+#12   1             sweep            run.done            2 seen
+-- done
+"2 seen"
+$ leash carried . --runs runs
+reviews          1 ready, 1 done   (owned by reputation)
+</code></pre>
+<p>Each look is a step, a line <code>queue.looked</code> with what it answered: a run
+played again reads that line and decides as it did. It is written with <code>let</code>
+and nothing else on the right, so that each look is one line on record.</p>
+<h3 id="work-items-priority-due-next-evidence"><a class="header" href="#work-items-priority-due-next-evidence">Work items: priority, due, next, evidence</a></h3>
+<p>An item is more than a value waiting. <code>add</code> and <code>defer</code> may say, on the same
+line, how urgent it is, when it is due, who has it, at what stage it is and
+what is to be done next; <code>close</code> may say what proves it is done:</p>
+<pre><code class="language-leash fragment">add fixes f "found" priority high due in 2d assign ops next "repair it"
+close fixes f done evidence "repaired {f.store}"
+mark fixes f stage "waiting for parts" next "call the supplier"
+</code></pre>
+<p><code>priority</code> is one of <code>urgent</code>, <code>high</code>, <code>normal</code> (the default) and <code>low</code>.
+<code>due</code> is a date (<code>due "2026-12-20"</code>), or a time from now (<code>due in 2d</code>).
+<code>mark</code> changes them later, without taking the item. <code>evidence</code> is a text, or,
+with <code>evidence Photo</code> on the queue (<code>queue fixes: Fix by store evidence Photo</code>), a value of that type, checked as any other. Each is on record: the
+history of the item says who set it, in which run.</p>
+<p>A workflow reads them on the item it took: <code>f.priority</code>, <code>f.due</code>,
+<code>f.assignee</code>, <code>f.stage</code>, <code>f.next</code>, <code>f.evidence</code>, <code>f.reopened</code>, <code>f.overdue</code>.
+<code>q.ready</code> gives the items in the order they are to be done: the urgent first,
+then the ones due first, then the oldest. An item past its date is
+<code>overdue</code> (<code>leash carried</code> writes <code>OVERDUE</code>); an item closed and then put
+again counts <code>reopened</code>.</p>
+<h3 id="handing-over-with-terms-hand"><a class="header" href="#handing-over-with-terms-hand">Handing over, with terms: <code>hand</code></a></h3>
+<p><code>hand</code> gives an item to another queue, and says by when it is to be taken and
+by when done:</p>
+<pre><code class="language-leash fragment">hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+</code></pre>
+<p>The item is closed in <code>fixes</code> (its stage is <code>handed to pricing</code>) and put in
+<code>pricing</code>, with the terms. It is accepted when a workflow of the receiver
+takes it, not before. If a day passes and nobody has, the board says so,
+once: the item is <code>escalated</code>, made <code>urgent</code>, and the role to tell is named
+on it. <code>leash serve</code>, <code>leash tick</code> and the next <code>take</code> look at the terms; a
+run that plays again reads what its take saw. The receiver may also say no:</p>
+<pre><code class="language-leash fragment">refuse pricing p "the outlet sets its own prices"
+</code></pre>
+<p>The item is <code>blocked</code> in <code>pricing</code>, and the one it came from is open again in
+<code>fixes</code>, <code>reopened</code>, with the reason as its stage. The sender reads where its
+work stands with <code>let s = pricing.status(f.store)</code>: <code>s.handed_by</code>,
+<code>s.accepted</code>, <code>s.accept_by</code>, <code>s.done_by</code>, <code>s.escalated</code>, <code>s.refused</code>.</p>
+<h3 id="several-hands-helped-by-and-at-most-n-taken"><a class="header" href="#several-hands-helped-by-and-at-most-n-taken">Several hands: <code>helped by</code>, and <code>at most N taken</code></a></h3>
+<p>An owner is one agent; others may help. <code>helped by care, sales</code> lets their
+workflows add evidence and a comment to an item with <code>mark</code>, and read where
+it stands, and hand items in with <code>add</code>; they may not take an item, close it,
+or change its priority, its date or who has it. <code>at most 2 taken</code> lets no
+more than two items of the queue be taken at once: a <code>take</code> over the limit
+takes what is left of it, and the rest stay ready.</p>
+<p><em>Listing 12-20: fixes with a priority, a date and a proof; a handoff with terms; a helper (main.leash)</em></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent ops { provider: http  url: "http://agent.invalid" }
+agent pricer { provider: http  url: "http://agent.invalid" }
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Fix { store: Text, problem: Text }
+
+queue fixes: Fix by store owned by ops helped by care at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List&lt;Fix&gt; = []) -&gt; Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found on the morning scan" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "open {w.open}, overdue {w.overdue}, reopened {w.reopened}"
+}
+
+workflow price() -&gt; Text {
+  agent: pricer
+  for p in pricing.ready {
+    if p.store == "outlet" {
+      refuse pricing p "the outlet sets its own prices"
+    } else {
+      close pricing p done evidence "price list sent to {p.store}"
+    }
+  }
+  return "priced"
+}
+
+workflow helper(f: Fix) -&gt; Text {
+  agent: care
+  mark fixes f comment "the customer called again" evidence "call log 12"
+  let s = fixes.status(f.store)
+  return "{s.state} {s.priority}, {s.responsible} has it"
+}
+
+test "urgent first, at most two taken, a price handed on" {
+  run desk() as owner
+  clock "2026-12-15T10:00:00Z"
+  given queue fixes has [
+    { store: "a", problem: "x" },
+    { store: "b", problem: "price", priority: "urgent" },
+    { store: "c", problem: "y", due: "2026-12-14" },
+  ]
+  expect done
+  expect fixes.filter(x =&gt; x.store == "a").first.state == "ready"
+  expect fixes.filter(x =&gt; x.store == "b").first.stage == "handed to pricing"
+  expect pricing.first.accepted == false
+}
+
+test "a handoff not taken in a day escalates, once" {
+  run desk(scan: [Fix { store: "z", problem: "price" }]) as owner
+  clock "2026-12-15T10:00:00Z"
+  later 2d
+  expect done
+  expect pricing.first.escalated == true
+  expect pricing.first.history == ["handed in", "escalated"]
+}
+
+test "a refusal goes back, reopened" {
+  run price() as owner
+  given queue fixes has [{ store: "outlet", problem: "price", state: "done" }]
+  given queue pricing has [{ store: "outlet", problem: "price", handoff: { from: "fixes", by: "desk" } }]
+  expect done
+  expect fixes.first.state == "ready"
+  expect fixes.first.reopened == 1
+}
+</code></pre>
+<p><code>given queue fixes has [...]</code> puts items in a queue before the run: the
+fields of the type, and those of the board (<code>state</code>, <code>priority</code>, <code>due</code>,
+<code>assignee</code>, <code>stage</code>, <code>next</code>, <code>evidence</code>, <code>reopened</code>, <code>handoff</code>). A <code>later</code>
+after the run moves the clock on and lets the board look at its terms again:
+that is how a test sees an escalation. <code>expect</code> reads the items with what the
+board keeps on them: <code>history</code> is the list of what happened to each, by name.</p>
+<p>A desk that found two fixes, and a helper that added a call to one:</p>
+<pre><code class="language-bash">$ leash run . desk scan='[{"store":"north","problem":"price"},{"store":"south","problem":"fridge"}]' --journal runs/r1.jsonl
+$ leash run . helper f='{"store":"north","problem":"price"}' --journal runs/r2.jsonl
+$ leash carried . pricing --runs runs
+owned by pricer: only the workflows it works in take or close these
+north            ready     normal  (pricer) attempts 0  by desk    last: handed by desk
+    handed by desk from fixes, to take by 2026-12-16 11:28:41Z, to finish by 2026-12-18 11:28:41Z
+    2026-12-15 11:28:41Z handed in 1a279763c7f-7a90-0: handed by desk
+</code></pre>
+<h3 id="work-figures-figures"><a class="header" href="#work-figures-figures">Work figures: <code>figures()</code></a></h3>
+<p>The history of the items says how the work goes. <code>let w = fixes.figures()</code>
+gives a <code>CarriedFigures</code>: how many items are <code>open</code>, <code>ready</code>, <code>taken</code>,
+<code>done</code>, <code>blocked</code>, <code>overdue</code>, <code>reopened</code>, <code>escalated</code> and <code>handed_in</code>, and
+the mean minutes from put to taken (<code>take_minutes</code>), to closed
+(<code>close_minutes</code>) and from handed to accepted (<code>accept_minutes</code>). It is a
+step: the run plays again with the figures it read. <code>leash carried &lt;program&gt; --figures</code> and <code>GET /carried/figures</code> give them per queue and per owner, and
+how long approvals waited (by agent and by role, how many went to a backup,
+how many were not answered in time), read from the journals.</p>
 <h2 id="how-long-it-is-all-kept"><a class="header" href="#how-long-it-is-all-kept">How long it is all kept</a></h2>
 <p>The <code>policy</code> says how long notes and closed items are kept, as it does for
 journals:</p>

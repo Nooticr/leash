@@ -33,7 +33,7 @@
 <li><strong><code>follow</code></strong> calls a tool inside a run, again and again, until a condition holds or the time is up.</li>
 </ul>
 <h2 id="starting-on-the-clock-schedule"><a class="anchor" href="#starting-on-the-clock-schedule">Starting on the clock: <code>schedule</code></a></h2>
-<figure class="listing"><figcaption>Listing 11-17: a workflow with four schedules (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-18: a workflow with four schedules (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 
 <span class="t-k">workflow</span> digest(topic: <span class="t-t">Text</span> = <span class="t-s">"the week"</span>) -&gt; <span class="t-t">Text</span> {
   <span class="t-k">schedule</span> <span class="t-k">cron</span> <span class="t-s">"0 9 * * 1-5"</span> <span class="t-k">zone</span> <span class="t-s">"Europe/Paris"</span> <span class="t-k">as</span> owner
@@ -50,7 +50,7 @@
 <li><strong><code>cron</code></strong> takes the five usual fields: minute, hour, day of month, month, day of week, with lists, ranges, steps and names (<code>mon</code>, <code>jan</code>). <code>"0 9 * * 1-5"</code> is nine o'clock on weekdays.</li>
 <li><strong><code>every</code></strong> is counted from the round hour in UTC, not from the moment the server started: <code>every 6h</code> is midnight, six, noon and six.</li>
 <li><strong><code>at</code></strong> happens once.</li>
-<li><strong><code>zone</code></strong> is an IANA time zone, UTC if unset. An hour the clocks skip does not happen; one they repeat happens once.</li>
+<li><strong><code>zone</code></strong> is an IANA time zone. Unset, it is the program's own <code>zone</code> (see <a href="../std/time.html#the-day-the-run-began-today-and-started">the day the run began</a>), else UTC. An hour the clocks skip does not happen; one they repeat happens once.</li>
 <li><strong><code>as owner</code></strong>: a scheduled run is started by nobody, so it runs as the role named, which must be allowed to run the workflow.</li>
 <li><strong><code>with (topic: "yesterday")</code></strong> gives the run its inputs, written out. Every other input needs a default. Two schedules may give different values.</li>
 <li><strong><code>overlap allow</code></strong>: by default, while the last run a schedule began has not ended (it may be waiting for a person), the next moment is skipped. This lets it begin anyway.</li>
@@ -75,13 +75,13 @@ digest   schedule every 1d as owner with (topic: "yesterday")
 These begin while `leash serve` is running on this program.</code></pre></div>
 <p>As the last line says, schedules fire while <code>leash serve</code> runs, from the moment it starts: what fell due while it was down is not made up for. The run's id is made from the workflow and the moment, so a server started again begins a moment once.</p>
 <p>The compiler refuses a schedule that could not start the run, or that never comes:</p>
-<figure class="listing"><figcaption>Listing 11-18: an input nobody gives (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-19: an input nobody gives (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 <span class="t-k">workflow</span> digest(topic: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
   <span class="t-k">schedule</span> <span class="t-k">every</span> <span class="t-n">6h</span> <span class="t-k">as</span> owner
   <span class="t-k">return</span> <span class="t-s">"A digest of {topic}"</span>
 }</code></pre></div></figure>
 <div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default</code></pre></div>
-<figure class="listing"><figcaption>Listing 11-19: the thirty-first of February (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-20: the thirty-first of February (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 <span class="t-k">workflow</span> digest(topic: <span class="t-t">Text</span> = <span class="t-s">"x"</span>) -&gt; <span class="t-t">Text</span> {
   <span class="t-k">schedule</span> <span class="t-k">cron</span> <span class="t-s">"0 9 31 2 *"</span> <span class="t-k">as</span> owner
   <span class="t-k">return</span> <span class="t-s">"A digest of {topic}"</span>
@@ -89,7 +89,7 @@ These begin while `leash serve` is running on this program.</code></pre></div>
 <div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:3:3: schedule: this cron never comes</code></pre></div>
 <h2 id="looking-without-a-model-watch"><a class="anchor" href="#looking-without-a-model-watch">Looking without a model: <code>watch</code></a></h2>
 <p>A shop wants to answer new reviews. Asking a model every ten minutes whether anything is new would cost money for nothing. A <code>watch</code> calls a tool on a clock, compares what it finds with what it has seen, and emits a signal for each new item. No model is asked.</p>
-<figure class="listing"><figcaption>Listing 11-20: a watcher and its listener (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-21: a watcher and its listener (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 
 <span class="t-k">type</span> <span class="t-t">Review</span> { id: <span class="t-t">Text</span>, stars: <span class="t-t">Int</span> }
 
@@ -150,7 +150,7 @@ These begin while `leash serve` is running on this program.</code></pre></div>
 <p>Only <code>r3</code> is emitted. The keys seen are kept in <code>runs/watch/</code>, beside the journals, and only ever added to. Before anything is emitted, what is to be told is written on the journal (<code>watch.looked</code>), so a look that dies half way tells each item once, and played again calls no tool. Under <code>leash serve</code>, the looks happen by themselves, every ten minutes.</p>
 <p>Joined with the <a href="ch11-02-waiting.html#signals-that-do-not-flood-gather-at-most-skip"><code>gather</code> and <code>skip</code></a> of the previous section, this is a review desk that asks a model only when there is something worth answering, as <a href="https://github.com/nooticr/leash/tree/main/examples/reviews/"><code>examples/reviews</code></a> shows.</p>
 <p>The clock has bounds:</p>
-<figure class="listing"><figcaption>Listing 11-21: a watcher too eager (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-22: a watcher too eager (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 <span class="t-k">type</span> <span class="t-t">Review</span> { id: <span class="t-t">Text</span>, stars: <span class="t-t">Int</span> }
 <span class="t-k">signal</span> review_received: <span class="t-t">Review</span>
 <span class="t-k">api</span> site {
@@ -161,7 +161,7 @@ These begin while `leash serve` is running on this program.</code></pre></div>
 <div class="code refusal"><div class="code-bar"><span class="lbl">compiler output</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>main.leash:8:35: `every` takes from 1m to 1d (`every 10m`)</code></pre></div>
 <h2 id="following-one-thing-follow"><a class="anchor" href="#following-one-thing-follow">Following one thing: <code>follow</code></a></h2>
 <p>A <code>watch</code> looks at a list for the whole program. A <code>follow</code> looks at one thing, inside one run: the refund this run asked for, until it is paid.</p>
-<figure class="listing"><figcaption>Listing 11-22: following a refund until it is paid (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-23: following a refund until it is paid (main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 
 <span class="t-k">type</span> <span class="t-t">Refund</span> { id: <span class="t-t">Text</span>, status: <span class="t-t">Text</span> }
 
@@ -245,7 +245,7 @@ woke the run waiting for it: runs/f.jsonl</code></pre></div>
 "refund of A-17 paid"</code></pre></div>
 <p>The signal did not carry the answer; it only brought the look forward. The run asked the tool again (line 11), as it would have at the six-hour mark, and the condition held (<code>follow.done until</code>). Had two days passed first, the line would say <code>follow.done deadline</code>. <code>GET /follows</code> on a server lists each run's open follows.</p>
 <p>A <code>follow</code> that does not say how long it may last is refused:</p>
-<figure class="listing"><figcaption>Listing 11-23: a follow with no end (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<figure class="listing"><figcaption>Listing 11-24: a follow with no end (main.leash)</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 <span class="t-k">type</span> <span class="t-t">Refund</span> { id: <span class="t-t">Text</span>, status: <span class="t-t">Text</span> }
 <span class="t-k">api</span> payments {
   url: <span class="t-s">"http://127.0.0.1:7822"</span>
@@ -280,7 +280,7 @@ and none of them calls a model by itself:
 
 ## Starting on the clock: `schedule`
 
-*Listing 11-17: a workflow with four schedules (main.leash)*
+*Listing 11-18: a workflow with four schedules (main.leash)*
 
 ```leash
 use roles { owner }
@@ -308,8 +308,10 @@ schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 - **`every`** is counted from the round hour in UTC, not from the moment the
   server started: `every 6h` is midnight, six, noon and six.
 - **`at`** happens once.
-- **`zone`** is an IANA time zone, UTC if unset. An hour the clocks skip does
-  not happen; one they repeat happens once.
+- **`zone`** is an IANA time zone. Unset, it is the program's own `zone`
+  (see [the day the run began](std/time.md#the-day-the-run-began-today-and-started)),
+  else UTC. An hour the clocks skip does not happen; one they repeat happens
+  once.
 - **`as owner`**: a scheduled run is started by nobody, so it runs as the
   role named, which must be allowed to run the workflow.
 - **`with (topic: "yesterday")`** gives the run its inputs, written out. Every
@@ -351,7 +353,7 @@ begins a moment once.
 The compiler refuses a schedule that could not start the run, or that never
 comes:
 
-*Listing 11-18: an input nobody gives (main.leash)*
+*Listing 11-19: an input nobody gives (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -365,7 +367,7 @@ workflow digest(topic: Text) -> Text {
 main.leash:3:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default
 ```
 
-*Listing 11-19: the thirty-first of February (main.leash)*
+*Listing 11-20: the thirty-first of February (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -386,7 +388,7 @@ anything is new would cost money for nothing. A `watch` calls a tool on a
 clock, compares what it finds with what it has seen, and emits a signal for
 each new item. No model is asked.
 
-*Listing 11-20: a watcher and its listener (main.leash)*
+*Listing 11-21: a watcher and its listener (main.leash)*
 
 ```leash
 use roles { owner }
@@ -485,7 +487,7 @@ shows.
 
 The clock has bounds:
 
-*Listing 11-21: a watcher too eager (main.leash)*
+*Listing 11-22: a watcher too eager (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -507,7 +509,7 @@ main.leash:8:35: `every` takes from 1m to 1d (`every 10m`)
 A `watch` looks at a list for the whole program. A `follow` looks at one
 thing, inside one run: the refund this run asked for, until it is paid.
 
-*Listing 11-22: following a refund until it is paid (main.leash)*
+*Listing 11-23: following a refund until it is paid (main.leash)*
 
 ```leash
 use roles { owner }
@@ -645,7 +647,7 @@ run's open follows.
 
 A `follow` that does not say how long it may last is refused:
 
-*Listing 11-23: a follow with no end (main.leash)*
+*Listing 11-24: a follow with no end (main.leash)*
 
 ```leash,fails
 use roles { owner }
