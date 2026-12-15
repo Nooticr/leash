@@ -96,8 +96,10 @@ main { say "x" }
 ```
 
 ```text
-main.leash:3: `.filter(...)` is the language's own: give the method another name
+main.leash:3:1: `.filter(...)` is the language's own: give the method another name
        3 | impl Ticket {
+         | ^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -215,8 +217,9 @@ main {
 ```
 
 ```text
-main.leash:13: `listed` needs a Summary, and a Bool is not one: there is no `impl Summary for Bool`
+main.leash:13:7: `listed` needs a Summary, and a Bool is not one: there is no `impl Summary for Bool`
       13 |   say listed([true, false])
+         |       ^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -295,8 +298,10 @@ main { say "x" }
 ```
 
 ```text
-main.leash:3: `Page` takes 1 type(s): write which, `Page<Text>`
+main.leash:3:13: `Page` takes 1 type(s): write which, `Page<Text>`
        3 | fn count(p: Page) -> Int = p.more
+         |             ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -462,8 +467,9 @@ main(x: Text = "a") { if brief(x) { say "ok" } }
 ```
 
 ```text
-main.leash:1: the rule `brief` is an Int: it must be true or false
+main.leash:1:6: the rule `brief` is an Int: it must be true or false
        1 | rule brief(t: Text) = t.words + 3
+         |      ^^^^^
 1 error(s): nothing was run
 ```
 

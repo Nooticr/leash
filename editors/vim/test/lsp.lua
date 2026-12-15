@@ -63,7 +63,7 @@ local ok, err = pcall(function()
         default_config = {
           cmd = { "leash", "lsp" },
           filetypes = { "leash" },
-          root_dir = require("lspconfig.util").root_pattern("main.leash", "leash.toml"),
+          root_dir = require("lspconfig.util").root_pattern("main.leash", "workspace.leash"),
           single_file_support = true,
         },
       }
@@ -104,6 +104,11 @@ local ok, err = pcall(function()
   local said = hover and hover[client.id] and hover[client.id].result
   check("hover on `welcome`", said and said.contents.value,
     "```leash\nworkflow welcome(name: Text, company: Text) -> Text\n```")
+  -- A name the workflow binds: its type, and what gives it.
+  hover = vim.lsp.buf_request_sync(buf, "textDocument/hover", at(31, "note"), 5000)
+  said = hover and hover[client.id] and hover[client.id].result
+  check("hover on `note`", said and said.contents.value,
+    "```leash\nnote: Text\n```\nthe result of task `draft`")
 
   -- --- go to definition (the command a key is mapped to) ---------------------
   cursor_at(35, "welcome")

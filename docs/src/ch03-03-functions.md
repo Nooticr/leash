@@ -96,8 +96,10 @@ main { return "{with_vat(100)}" }
 ```
 
 ```text
-main.leash:2: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... => { ... } }`)
+main.leash:2:3: `return` is a step, and an `fn` works a value out without one: steps go in a workflow (`name = if ... { ... yield ... }`, `match ... { ... => { ... } }`)
        2 |   return cents + cents / 5
+         |   ^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -125,8 +127,9 @@ main { return "{to_pay("three")}" }
 ```
 
 ```text
-main.leash:3: `quantity`, given to `to_pay`, is a Text, where an Int is expected
+main.leash:3:17: `quantity`, given to `to_pay`, is a Text, where an Int is expected
        3 | main { return "{to_pay("three")}" }
+         |                 ^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -144,8 +147,9 @@ main { return label(100) }
 ```
 
 ```text
-main.leash:1: what fn `label` gives is an Int, where a Text is expected
+main.leash:1:4: what fn `label` gives is an Int, where a Text is expected
        1 | fn label(cents: Int) -> Text = cents * 2
+         |    ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -168,8 +172,10 @@ main(company: Text = "Atelier Nord") {
 ```
 
 ```text
-main.leash:1: `company` is read before anything produces it
+main.leash:1:57: `company` is read before anything produces it
        1 | fn greeting(name: Text) -> Text = "Hello, {name}, from {company}"
+         |                                                         ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

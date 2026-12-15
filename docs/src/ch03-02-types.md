@@ -78,8 +78,10 @@ main {
 ```
 
 ```text
-main.leash:2: `12.50`: decimal numbers are not part of the language: use whole numbers
+main.leash:2:15: `12.50`: decimal numbers are not part of the language: use whole numbers
        2 |   let price = 12.50
+         |               ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -244,8 +246,9 @@ main(order: Text? = none) {
 ```
 
 ```text
-main.leash:2: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
+main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
        2 |   let code = order.upper
+         |                   ^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -304,8 +307,9 @@ main(order: Text = "A-17") {
 ```
 
 ```text
-main.leash:2: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+main.leash:2:20: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
        2 |   let code = order ?? "none"
+         |                    ^^
 1 error(s): nothing was run
 ```
 
@@ -394,8 +398,9 @@ main {
 ```
 
 ```text
-main.leash:5: Line has no field `price` (it has: item, quantity, unit_cents, note)
+main.leash:5:15: Line has no field `price` (it has: item, quantity, unit_cents, note)
        5 |   return line.price
+         |               ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -460,8 +465,9 @@ main(kind: Kind = "refund") {
 ```
 
 ```text
-main.leash:4: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
+main.leash:4:3: "refnud" is not a Kind: it is one of "refund", "question", "complaint"
        4 |   if kind == "refnud" { say "money back" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 

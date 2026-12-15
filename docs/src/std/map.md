@@ -12,7 +12,7 @@ main(prices: Map<Text, Int>) {
 ```
 
 ```text
-main.leash:1: type `Map` is not declared
+main.leash:1:14: type `Map` is not declared
 ```
 
 The reason is what a workflow's values are for. Every value a model hands

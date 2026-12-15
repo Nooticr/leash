@@ -6,7 +6,7 @@
 -- vim.lsp.config("leash", { cmd = { "/opt/leash/bin/leash", "lsp" } }).
 -- `leash` is found in g:leash_command, then on the PATH, then in
 -- $LEASH_HOME/bin or ~/.leash/bin. The root is the program's folder: the
--- nearest folder upward with a main.leash or a leash.toml.
+-- nearest folder upward with a main.leash or a workspace.leash.
 local leash = require("leash")
 
 return {

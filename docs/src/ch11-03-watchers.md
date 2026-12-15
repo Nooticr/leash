@@ -97,7 +97,7 @@ workflow digest(topic: Text) -> Text {
 ```
 
 ```text
-main.leash:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default
+main.leash:3:3: schedule: nobody is there to give `topic` when `digest` starts on its own: write `schedule ... with (topic: value)`, or give every input a default
 ```
 
 *Listing 11-19: the thirty-first of February (main.leash)*
@@ -111,7 +111,7 @@ workflow digest(topic: Text = "x") -> Text {
 ```
 
 ```text
-main.leash:3: schedule: this cron never comes
+main.leash:3:3: schedule: this cron never comes
 ```
 
 ## Looking without a model: `watch`
@@ -234,7 +234,7 @@ watch r: Review in list_reviews() every 30s as owner by r.id emit review_receive
 ```
 
 ```text
-main.leash:8: `every` takes from 1m to 1d (`every 10m`)
+main.leash:8:35: `every` takes from 1m to 1d (`every 10m`)
 ```
 
 ## Following one thing: `follow`
@@ -396,7 +396,7 @@ main(order: Text = "A-17") {
 ```
 
 ```text
-main.leash:8: a `follow` says how often, for how long and until what: `follow get_pr(id: id) -> pr: Pr every 30m for 2d until pr.checks == "green"`
+main.leash:8:3: a `follow` says how often, for how long and until what: `follow get_pr(id: id) -> pr: Pr every 30m for 2d until pr.checks == "green"`
 ```
 
 ## Summary

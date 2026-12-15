@@ -55,13 +55,14 @@ Then `:helptags ALL` and `:help leash`.
 | Colours | keywords, declarations and their names, types, `ENV_NAMES`, strings and `"""` texts with `{value}` coloured as code, escapes, `//` and `///` comments, numbers, amounts, durations (`30m`), operators |
 | Comments | `commentstring` `// %s`, `comments` for `//` and `///` (so `gcc` in Neovim 0.10+, vim-commentary, `o` continuing a comment) |
 | Indentation | as `leash fmt`: two spaces a bracket, `calls`/`returns`/`then` one step under the step they continue, `"""` texts left alone |
-| `:make` | `leash check` on the program (nearest folder with a `main.leash` or `leash.toml`, else the file) into the quickfix list; `let g:leash_make = 'analyze'` for `leash analyze` (every error, with its column, and warnings and hints) |
-| Commands | `:LeashFormat` (the buffer through `leash fmt`), `:LeashCheck`, `:LeashTest` (in a terminal) |
-| Options | `g:leash_command`, `g:leash_recommended_style` (0 keeps your indent settings), `g:leash_make`, `g:leash_no_compiler`, `g:leash_format_on_save` |
+| `:make` | `leash check` on the program (nearest folder with a `main.leash` or `workspace.leash`, else the file) into the quickfix list: every error, at its line and column; `let g:leash_make = 'analyze'` for `leash analyze` (the warnings and hints too) |
+| Commands | `:LeashFormat` (the buffer through `leash fmt -`), `:LeashCheck`, `:LeashTest` (in a terminal) |
+| Formatting | `formatprg` is `leash fmt -`: `gggqG` lays the buffer out |
+| Options | `g:leash_command`, `g:leash_recommended_style` (0 keeps your indent settings), `g:leash_make`, `g:leash_no_compiler`, `g:leash_format_on_save`, `g:leash_formatprg` (0 leaves `formatprg` alone) |
 
-`leash fmt` does not read standard input, so `formatprg` is not set:
-`:LeashFormat` goes through a temporary file, and keeps the cursor and the
-undo history. `=` re-indents as `leash fmt` would.
+`:LeashFormat` keeps the cursor and the undo history; `gq` with
+`formatprg` lays out what it is given as if it were a whole file, so give
+it the whole buffer. `=` re-indents as `leash fmt` would.
 
 ## The language server
 
@@ -103,7 +104,7 @@ if not configs.leash then
     default_config = {
       cmd = { "leash", "lsp" },
       filetypes = { "leash" },
-      root_dir = require("lspconfig.util").root_pattern("main.leash", "leash.toml"),
+      root_dir = require("lspconfig.util").root_pattern("main.leash", "workspace.leash"),
       single_file_support = true,
     },
   }
@@ -142,7 +143,7 @@ endif
       "command": "leash",
       "args": ["lsp"],
       "filetypes": ["leash"],
-      "rootPatterns": ["main.leash", "leash.toml"]
+      "rootPatterns": ["main.leash", "workspace.leash"]
     }
   }
 }
@@ -168,7 +169,7 @@ Tested with Vim 9.1, Neovim 0.9.5 and Neovim 0.11.5 on Linux:
 
 | Test | Vim 9.1 | Neovim 0.9.5 | Neovim 0.11.5 |
 |---|---|---|---|
-| filetype, options, colours at given places, indentation of three samples (re-indented from the margin, compared with `leash fmt`), typed indentation, `:make` (file, line, message; from a file in `tasks/`; with `analyze`: line and column; five errors at once), `:LeashFormat` | ✓ | ✓ | ✓ |
+| filetype, options, colours at given places, indentation of three samples (re-indented from the margin, compared with `leash fmt`), typed indentation, `:make` (file, line, column, message; from a file in `tasks/`; with `analyze`; six errors at once), `:LeashFormat`, `gq` through `formatprg` | ✓ | ✓ | ✓ |
 | installed with vim-plug (`'rtp': 'editors/vim'`) | ✓ | | |
 | installed with lazy.nvim (`rtp:append(plugin.dir .. "/editors/vim")`), then the server attaches | | ✓ | ✓ |
 | `require("leash").setup()`: diagnostic message and range, hover, go to definition, completion after `.`, the quick fix applied, rename, formatting, document symbols, a second file sharing the server | | ✓ | ✓ |

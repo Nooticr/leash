@@ -156,14 +156,18 @@ Let's see a refusal. Misspell the name in the `say` line, as `say greting`,
 and check again:
 
 ```text
-./main.leash:9: `greting` is read before anything produces it (did you mean `greeting`?)
+./main.leash:9:7: `greting` is read before anything produces it (did you mean `greeting`?)
        9 |   say greting
+         |       ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
-The compiler names the file and the line, shows the line, and says what is
-wrong in plain words, with the closest name it knows. Every refusal in Leash
-has that shape. Put the name back before going on.
+The compiler names the file, the line and the column, shows the line with
+the mistake marked, and says what is wrong in plain words, with the closest
+name it knows. It says every error it finds, not only the first; the line
+before the count names the checks that wait for these to be fixed. Every
+refusal in Leash has that shape. Put the name back before going on.
 
 ## Looking at the plan
 

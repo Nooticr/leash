@@ -45,7 +45,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: task `answer` has no agent: add `by: name`, or `agent: name` on a workflow above
+main.leash:5:3: task `answer` has no agent: add `by: name`, or `agent: name` on a workflow above
 ```
 
 `agent: a` on the workflow gives every task inside it to `a`; `by: b` on a
@@ -106,7 +106,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:1: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
+main.leash:1:64: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
 ```
 
 `leash doctor` lists what a program needs from the machine and what is
@@ -198,7 +198,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -215,7 +215,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:1: agent `writer`: `seed` is not taken by the Anthropic provider (the Messages API has no seed): leave it out, or give the agent a provider that takes it (`openai`, `local`)
+main.leash:1:7: agent `writer`: `seed` is not taken by the Anthropic provider (the Messages API has no seed): leave it out, or give the agent a provider that takes it (`openai`, `local`)
 ```
 
 and a `max_tokens` at or over `context` leaves nothing to read:
@@ -231,7 +231,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:1: agent `writer`: `max_tokens: 9000` leaves no room to read in a `context` of 4096 tokens
+main.leash:1:7: agent `writer`: `max_tokens: 9000` leaves no room to read in a `context` of 4096 tokens
 ```
 
 ## Agent inputs
@@ -316,7 +316,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:1: agent `writer`: `key` is written out: an input can give `system`, `model`, `url`, `thinking`, `max_tokens` and `max_turns`
+main.leash:1:7: agent `writer`: `key` is written out: an input can give `system`, `model`, `url`, `thinking`, `max_tokens` and `max_turns`
 ```
 
 An agent with an input that has no default cannot be named bare where nothing
@@ -510,7 +510,7 @@ main(mail: Text untrusted = "Please refund order A-1") {
 ```
 
 ```text
-main.leash:5: task `gist` of `main` may be performed by `reader`, which is `quarantined`, and its result `gist` is a Text: a Text can hold any text. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it
+main.leash:5:7: task `gist` of `main` may be performed by `reader`, which is `quarantined`, and its result `gist` is a Text: a Text can hold any text. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it
 ```
 
 Give the task a choice type, `type Wish = "refund" | "question" | "other"`,
@@ -593,7 +593,7 @@ The compiler follows every agent a task may be done by, and refuses a task
 offered a tool one of them may not use. Offer `send` to the draft task and:
 
 ```text
-main.leash:29: task `draft` of `main` is offered `mail.send`, and agent `care` may perform it: the policy for care allows only [crm.find, mail.draft]. Take `mail.send` out of the task's tools, give the task another agent (`by:`), or change the policy
+main.leash:29:21: task `draft` of `main` is offered `mail.send`, and agent `care` may perform it: the policy for care allows only [crm.find, mail.draft]. Take `mail.send` out of the task's tools, give the task another agent (`by:`), or change the policy
 ```
 
 A policy for an agent holds for every agent written `from` it. The full table

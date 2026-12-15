@@ -635,13 +635,6 @@ impl Names {
         self.report.sources.get(file).map_or("", |s| s.as_str())
     }
 
-    fn whole(&self) -> bool {
-        self.report.count(Severity::Error) == 0
-            && self.report.file.is_some()
-            && self.traces.len() == self.report.files.len()
-            && self.report.sources.len() == self.report.files.len()
-    }
-
     /// The declarations a token names, each with where its name stands:
     /// the last of a path, and the enum before a shape said with it.
     fn named(&self, file: usize, s: &Seen) -> Vec<(String, usize, usize)> {
@@ -2075,16 +2068,9 @@ impl Names {
 }
 
 /// The program a file belongs to: the nearest folder above it that holds a
-/// `main.leash`, or the file alone.
+/// `main.leash` or a `workspace.leash`, or the file alone.
 pub fn program_of(file: &Path) -> PathBuf {
-    let mut dir = file.parent();
-    while let Some(d) = dir {
-        if d.join("main.leash").is_file() {
-            return d.to_path_buf();
-        }
-        dir = d.parent();
-    }
-    file.to_path_buf()
+    crate::program_of(file)
 }
 
 /// From a line and an editor's column to a place in the text, in bytes.
@@ -2130,16 +2116,224 @@ pub fn references(file: &Path, line: usize, character: usize) -> Vec<Spot> {
     }
 }
 
+/// Why a name is not renamed while the program cannot be put together.
+const UNREADABLE: &str = "the program cannot be read as it is: fix its errors, then rename";
+
+/// A message with every word `from` written `to`.
+fn swap(message: &str, from: &str, to: &str) -> String {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some(at) = rest.find(from) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + from.len()..].chars().next();
+        out.push_str(&rest[..at]);
+        if before.is_some_and(part) || after.is_some_and(part) {
+            out.push_str(from);
+        } else {
+            out.push_str(to);
+        }
+        rest = &rest[at + from.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+impl Names {
+    /// Put together, every file read: what a rename needs, errors or not.
+    fn readable(&self) -> bool {
+        self.report.file.is_some()
+            && self.traces.len() == self.report.files.len()
+            && self.report.sources.len() == self.report.files.len()
+    }
+
+    /// Why the program's errors keep this name as it is, if they do. A
+    /// name the compiler finds by its path or in its item is found in a
+    /// program with errors as well, and is renamed where no file it is
+    /// written in has an error. A field or a method is found by the types
+    /// of the values it is read of, which an error leaves unknown: it waits
+    /// for a program with no error.
+    fn blocked(&self, sym: &Symbol, idx: usize) -> Option<String> {
+        let errors: Vec<&analyze::Diagnostic> = self
+            .report
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        if errors.is_empty() {
+            return None;
+        }
+        if matches!(sym, Symbol::Field(..) | Symbol::Method(..)) {
+            return Some(
+                "a field or a method is renamed once the program has no error: fix them first"
+                    .into(),
+            );
+        }
+        let mut files: Vec<usize> = self.places(sym).iter().map(|p| p.file).collect();
+        files.push(idx);
+        for f in files {
+            let name = self.report.files.get(f)?;
+            if let Some(d) = errors.iter().find(|d| &d.file == name) {
+                let shown = Path::new(name)
+                    .file_name()
+                    .map_or(name.clone(), |n| n.to_string_lossy().to_string());
+                return Some(format!(
+                    "{shown} has an error (line {}): fix it, then rename",
+                    d.line
+                ));
+            }
+        }
+        None
+    }
+}
+
+/// What the name an item binds at a place is, for an editor's hover: the
+/// name with its type, and what gives it (`the result of task `draft``).
+/// `None` for a name that is not one an item binds.
+pub fn describe(file: &Path, line: usize, character: usize) -> Option<String> {
+    let (names, idx, off) = at(file, line, character).ok()?;
+    let (sym, ..) = names.symbol(idx, off).ok()?;
+    let Symbol::Local {
+        file: home,
+        scope,
+        name,
+        of,
+        ..
+    } = &sym
+    else {
+        return None;
+    };
+    let places = names.places(&sym);
+    let decl = places.iter().find(|p| p.declares)?;
+    let src = names.src(decl.file);
+    let line_start = src[..decl.start].rfind('\n').map_or(0, |n| n + 1);
+    let line_end = src[decl.end..]
+        .find('\n')
+        .map_or(src.len(), |n| decl.end + n);
+    let before_it = src[line_start..decl.start].trim();
+    let after_it = src[decl.end..line_end].trim();
+    // Its type: as the compiler read it, or else as it is written.
+    let known = names
+        .local_types
+        .get(&(*home, scope.0, name.clone()))
+        .and_then(|all| {
+            let t = all.first()?;
+            all.iter()
+                .all(|o| type_name(o) == type_name(t))
+                .then(|| type_name(t))
+        });
+    let f = names.report.file.as_ref();
+    // An input: given by name by others (`of`), or written in the header
+    // of its item.
+    let first = &names.traces.get(decl.file)?.first()?.toks;
+    let header = first
+        .iter()
+        .position(|t| t.tok.start == decl.start)
+        .and_then(|i| names.at.get(decl.file)?.get(i))
+        .filter(|at| at.header)
+        .and_then(|at| names.owner(decl.file, at.scope));
+    let owner = of.clone().or(header);
+    let input = owner.as_deref().and_then(|owner| {
+        let f = f?;
+        let params = f
+            .workflows
+            .iter()
+            .find(|w| w.name == owner)
+            .map(|w| (if w.from_task { "task" } else { "workflow" }, &w.params))
+            .or_else(|| {
+                f.fns
+                    .iter()
+                    .find(|d| d.name == owner)
+                    .map(|d| ("fn", &d.params))
+            })
+            .or_else(|| {
+                f.rules
+                    .iter()
+                    .find(|d| d.name == owner)
+                    .map(|d| ("rule", &d.params))
+            })
+            .or_else(|| {
+                f.agents
+                    .iter()
+                    .find(|d| d.name == owner)
+                    .map(|d| ("agent", &d.params))
+            })?;
+        let p = params.1.iter().find(|p| &p.name == name)?;
+        Some((params.0, owner, type_name(&p.ty)))
+    });
+    let written = after_it.strip_prefix(':').map(|rest| {
+        let mut depth = 0i32;
+        let end = rest
+            .char_indices()
+            .find(|&(_, c)| {
+                match c {
+                    '<' | '(' | '[' => depth += 1,
+                    '>' | ')' | ']' if depth > 0 => depth -= 1,
+                    _ => {}
+                }
+                depth == 0 && matches!(c, '=' | '{' | ',' | ')')
+            })
+            .map_or(rest.len(), |(k, _)| k);
+        rest[..end].trim().to_string()
+    });
+    let ty = known
+        .or_else(|| input.as_ref().map(|i| i.2.clone()))
+        .or(written.filter(|w| !w.is_empty()));
+    // What gives it, read from the step that binds it.
+    let step = |text: &str| -> String {
+        let text = text.trim();
+        let mut w = text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'));
+        let first = w.next().unwrap_or("");
+        let second = w.find(|x| !x.is_empty()).unwrap_or("");
+        match first {
+            "task" => format!("the result of task `{second}`"),
+            "run" | "start" | "await" => format!("the result of `{first} {second}`"),
+            "call" => format!("what the tool `{second}` returns"),
+            "ask" => format!("the answer to `ask {second}`"),
+            "" => "a value this item gives a name to".to_string(),
+            _ => format!("the value of `{}`", text.trim_end_matches('{').trim()),
+        }
+    };
+    let word_before = before_it
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '>'))
+        .next()
+        .unwrap_or("");
+    let what = if let Some((kind, owner, _)) = &input {
+        format!("an input of {kind} `{}`", short(owner))
+    } else if word_before == "let" {
+        "a `let`".to_string()
+    } else if word_before == "for" {
+        "the item of a `for`".to_string()
+    } else if before_it.ends_with("->") {
+        step(before_it.trim_end_matches("->"))
+    } else if after_it.starts_with("=>") {
+        "what a `match` arm (or a `=>`) gives a name to".to_string()
+    } else if let Some((_, rest)) = after_it
+        .split_once('=')
+        .filter(|_| after_it.starts_with(':'))
+    {
+        step(rest)
+    } else {
+        "a value this item gives a name to".to_string()
+    };
+    let shown = match ty {
+        Some(t) => format!("{name}: {t}"),
+        None => name.clone(),
+    };
+    Some(format!("```leash\n{shown}\n```\n{what}"))
+}
+
 /// Whether the name at a place can be given another: where it stands, or
 /// why not.
 pub fn renamable(file: &Path, line: usize, character: usize) -> Result<Spot, String> {
     let (names, idx, off) = at(file, line, character)?;
-    if !names.whole() {
-        return Err(
-            "the program has errors: a name is changed once the program can be read whole".into(),
-        );
+    if !names.readable() {
+        return Err(UNREADABLE.into());
     }
-    let (_, start, end) = names.symbol(idx, off)?;
+    let (sym, start, end) = names.symbol(idx, off)?;
+    if let Some(why) = names.blocked(&sym, idx) {
+        return Err(why);
+    }
     Ok(names.spot(&Place {
         file: idx,
         start,
@@ -2155,12 +2349,13 @@ pub fn renamable(file: &Path, line: usize, character: usize) -> Result<Spot, Str
 /// read whole with them.
 pub fn rename(file: &Path, line: usize, character: usize, new: &str) -> Result<Vec<Edit>, String> {
     let (names, idx, off) = at(file, line, character)?;
-    if !names.whole() {
-        return Err(
-            "the program has errors: a name is changed once the program can be read whole".into(),
-        );
+    if !names.readable() {
+        return Err(UNREADABLE.into());
     }
     let (sym, ..) = names.symbol(idx, off)?;
+    if let Some(why) = names.blocked(&sym, idx) {
+        return Err(why);
+    }
     let places = names.places(&sym);
     let old = match &sym {
         Symbol::Decl(n) => short(n).to_string(),
@@ -2327,11 +2522,21 @@ pub fn rename(file: &Path, line: usize, character: usize, new: &str) -> Result<V
     for ((p, _), was) in changed.iter().zip(held) {
         crate::overlay(p, was);
     }
-    if let Some(d) = after
+    // The errors the program had are still there, the name in them
+    // changed: only one it did not have refuses the rename.
+    let had: Vec<(String, usize, String)> = names
+        .report
         .diagnostics
         .iter()
-        .find(|d| d.severity == Severity::Error)
-    {
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.file.clone(), d.line, d.message.clone()))
+        .collect();
+    if let Some(d) = after.diagnostics.iter().find(|d| {
+        d.severity == Severity::Error
+            && !had
+                .iter()
+                .any(|(f, l, m)| *f == d.file && *l == d.line && *m == swap(&d.message, new, &old))
+    }) {
         return Err(format!(
             "with `{new}` in the place of `{old}` the program would be refused ({}:{}: {}): nothing is changed",
             d.file, d.line, d.message

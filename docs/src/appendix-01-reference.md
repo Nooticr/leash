@@ -5869,7 +5869,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: task `draft` has no `ensure`: nothing says what "ready" means
+main.leash:5:8: task `draft` has no `ensure`: nothing says what "ready" means
        5 |   task draft -> note: Text {
 ```
 
@@ -5895,7 +5895,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: task `draft` rests on `judge` alone: add a check the runtime computes itself
+main.leash:5:8: task `draft` rests on `judge` alone: add a check the runtime computes itself
        5 |   task draft -> note: Text {
 ```
 
@@ -5915,7 +5915,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: task `answer` has no agent: add `by: name`, or `agent: name` on a workflow above
+main.leash:5:3: task `answer` has no agent: add `by: name`, or `agent: name` on a workflow above
        5 |   return task "A welcome note for {name}"
 ```
 
@@ -5954,7 +5954,7 @@ main(id: Text = "t1") {
 ```
 
 ```text
-main.leash:17: task `write` reads private data (the field `email` of `Ticket`, marked private) and untrusted text (the field `body` of `Ticket`, marked untrusted), and is offered `crm.search` (it reaches api.crm.example). Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call crm.search by <role>` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs
+main.leash:17:21: task `write` reads private data (the field `email` of `Ticket`, marked private) and untrusted text (the field `body` of `Ticket`, marked untrusted), and is offered `crm.search` (it reaches api.crm.example). Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call crm.search by <role>` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs
       17 |   said: Text = task write {
 ```
 
@@ -5980,7 +5980,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:7: `on fail` must `notify` or `ask` someone: no failure is silent
+main.leash:7:3: `on fail` must `notify` or `ask` someone: no failure is silent
        7 |   on fail { retry 2  abort }
 ```
 
@@ -6003,7 +6003,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:7: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
+main.leash:7:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
        7 |   on fail { notify owner "failed"  retry 2  abort }
 ```
 
@@ -6023,7 +6023,7 @@ main {
 ```
 
 ```text
-main.leash:4: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
+main.leash:4:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
        4 |   notify owner "Done"
 ```
 
@@ -6041,7 +6041,7 @@ main {
 ```
 
 ```text
-main.leash:5: Lead has no field `sight` (it has: name, size)
+main.leash:5:14: Lead has no field `sight` (it has: name, size)
        5 |   say "{lead.sight}"
 ```
 
@@ -6058,7 +6058,7 @@ main(names: List<Text> = ["a"]) {
 ```
 
 ```text
-main.leash:2: a List<Text> has no `.length` (did you mean `len`?)
+main.leash:2:14: a List<Text> has no `.length` (did you mean `len`?)
        2 |   say "{names.length}"
 ```
 
@@ -6074,7 +6074,7 @@ main(note: Text? = none) {
 ```
 
 ```text
-main.leash:2: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+main.leash:2:15: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
        2 |   let n = note.len
 ```
 
@@ -6091,7 +6091,7 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:4: "bugg" is not a Kind: it is one of "billing", "bug"
+main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug"
        4 |   if kind == "bugg" { say "bug" }
 ```
 
@@ -6112,7 +6112,7 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:4: this `match` on a Kind leaves out "question": give each an arm, or end with `_ => ...` for the rest
+main.leash:4:14: this `match` on a Kind leaves out "question": give each an arm, or end with `_ => ...` for the rest
        4 |   let cost = match kind {
 ```
 
@@ -6128,7 +6128,7 @@ main(n: Int = 3) {
 ```
 
 ```text
-main.leash:2: an `if` that gives a value has an `else`: there is a value either way
+main.leash:2:14: an `if` that gives a value has an `else`: there is a value either way
        2 |   let size = if n > 2 { "big" }
 ```
 
@@ -6146,7 +6146,7 @@ main {
 ```
 
 ```text
-main.leash:2: `2.50`: decimal numbers are not part of the language: use whole numbers
+main.leash:2:15: `2.50`: decimal numbers are not part of the language: use whole numbers
        2 |   let price = 2.50
 ```
 
@@ -6164,7 +6164,7 @@ main {
 ```
 
 ```text
-main.leash:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+main.leash:3:17: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
        3 |   while n < 3 { say "{n}" }
 ```
 
@@ -6183,7 +6183,7 @@ main {
 ```
 
 ```text
-main.leash:2: `total` is read before anything produces it (did you mean `today`?)
+main.leash:2:9: `total` is read before anything produces it (did you mean `today`?)
        2 |   say "{total}"
 ```
 
@@ -6202,7 +6202,7 @@ main {
 ```
 
 ```text
-main.leash:3: `x` is already defined in this workflow
+main.leash:3:7: `x` is already defined in this workflow
        3 |   let x = 2
 ```
 
@@ -6218,7 +6218,7 @@ main {
 ```
 
 ```text
-main.leash:2: `return` ends the workflow: the steps after it would never be played
+main.leash:2:3: `return` ends the workflow: the steps after it would never be played
        2 |   return "done"
 ```
 
@@ -6236,7 +6236,7 @@ main {
 ```
 
 ```text
-main.leash:4: `start helper(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
+main.leash:4:3: `start helper(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
        4 |   start helper("a") -> job
 ```
 
@@ -6251,7 +6251,7 @@ workflow greet(name: Text) {
 ```
 
 ```text
-main.leash:1: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -> Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns
+main.leash:1:10: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -> Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns
        1 | workflow greet(name: Text) {
 ```
 
@@ -6271,7 +6271,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:4: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+main.leash:4:3: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
        4 |   ask owner -> ok: Approval { label: "Send to {name}?" }
 ```
 
@@ -6288,7 +6288,7 @@ main { return "x" }
 ```
 
 ```text
-main.leash:1: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
+main.leash:1:55: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
        1 | agent writer { provider: anthropic  model: "a-model"  key: "sk-123" }
 ```
 
@@ -6312,7 +6312,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: tool `search` is not declared (`tools name { use: [search] }`)
+main.leash:6:46: tool `search` is not declared (`tools name { use: [search] }`)
        5 |   task draft -> note: Text {
 ```
 
@@ -6340,7 +6340,7 @@ main(mail: Mail = Mail { from: "a@b.c", body: "hi" }) {
 ```
 
 ```text
-main.leash:14: `call reply` acts, and its input `text` is untrusted text: the result `text` of task `text`, which read the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call shop.reply by <role>` in the `policy`)
+main.leash:14:3: `call reply` acts, and its input `text` is untrusted text: the result `text` of task `text`, which read the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call shop.reply by <role>` in the `policy`)
       14 |   call reply(to: mail.from, text: text) -> sent: Text
 ```
 
@@ -6357,7 +6357,7 @@ main { say "{Double(2)}" }
 ```
 
 ```text
-main.leash:1: fn `Double`: an `fn` begins with a small letter; a capital begins a type or the shape of an enum
+main.leash:1:4: fn `Double`: an `fn` begins with a small letter; a capital begins a type or the shape of an enum
        1 | fn Double(n: Int) -> Int = n * 2
 ```
 

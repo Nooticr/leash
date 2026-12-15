@@ -367,7 +367,7 @@ workflow ask(question: Text) -> Text {
 ```
 
 ```text
-main.leash:13: task `answer` reads untrusted text (knowledge `articles`, which comes from the tool `crm.search_articles`) and is offered `crm.tag_article`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call crm.tag_article by <role>` in the `policy`)
+main.leash:13:8: task `answer` reads untrusted text (knowledge `articles`, which comes from the tool `crm.search_articles`) and is offered `crm.tag_article`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call crm.tag_article by <role>` in the `policy`)
 ```
 
 And the tool of a source must only read:
@@ -388,7 +388,7 @@ main(x: Text = "a") { return x }
 ```
 
 ```text
-main.leash:9: knowledge `articles`: `crm.tag_article` acts: a tool the engine calls before a model is asked only reads (`get`, or `reads` on a `post`)
+main.leash:9:11: knowledge `articles`: `crm.tag_article` acts: a tool the engine calls before a model is asked only reads (`get`, or `reads` on a `post`)
 ```
 
 A task that names a source the program does not have is refused too

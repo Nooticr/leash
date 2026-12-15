@@ -285,7 +285,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:1: the catalogue has no `hub::text::qwen_9b`. `hub::text` has: qwen_0_5b, qwen_1_5b, qwen_3b, qwen3_0_6b, qwen3_1_7b, qwen3_4b, smollm_360m, smollm_1_7b, gemma_1b, gemma_4b, gemma4_e2b, gemma4_e4b, gemma4_12b, llama_1b, llama_3b, phi_mini, phi4_mini, phi4. Any other model of the hub is written out: `hub::text("owner/name", "file")`
+main.leash:1:40: the catalogue has no `hub::text::qwen_9b`. `hub::text` has: qwen_0_5b, qwen_1_5b, qwen_3b, qwen3_0_6b, qwen3_1_7b, qwen3_4b, smollm_360m, smollm_1_7b, gemma_1b, gemma_4b, gemma4_e2b, gemma4_e4b, gemma4_12b, llama_1b, llama_3b, phi_mini, phi4_mini, phi4. Any other model of the hub is written out: `hub::text("owner/name", "file")`
 ```
 
 ### Any other model, and naming one once
@@ -434,7 +434,7 @@ main(company: Text = "Nord") {
   program's to say, and are refused here:
 
 ```text
-main.leash:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`
+main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`
 ```
 
 [`examples/sdr`](https://github.com/nooticr/leash/tree/main/examples/sdr/) and

@@ -105,8 +105,10 @@ main(total_cents: Int = 3750) {
 ```
 
 ```text
-main.leash:2: an `if` that gives a value has an `else`: there is a value either way
+main.leash:2:18: an `if` that gives a value has an `else`: there is a value either way
        2 |   let shipping = if total_cents < 5000 { 500 }
+         |                  ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -122,8 +124,9 @@ main(total_cents: Int = 3750) {
 ```
 
 ```text
-main.leash:2: the two branches of the `if` give a Text and an Int: a value has one type
+main.leash:2:18: the two branches of the `if` give a Text and an Int: a value has one type
        2 |   let shipping = if total_cents >= 5000 { "free" } else { 500 }
+         |                  ^^
 1 error(s): nothing was run
 ```
 
@@ -185,8 +188,10 @@ main(total_cents: Int = 3750) {
 ```
 
 ```text
-main.leash:5: `shipping` is read before anything produces it
+main.leash:5:12: `shipping` is read before anything produces it
        5 |   return "{shipping}"
+         |            ^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -283,8 +288,9 @@ main(kind: Kind = "question") {
 ```
 
 ```text
-main.leash:4: this `match` on a Kind leaves out "complaint": give each an arm, or end with `_ => ...` for the rest
+main.leash:4:15: this `match` on a Kind leaves out "complaint": give each an arm, or end with `_ => ...` for the rest
        4 |   let hours = match kind {
+         |               ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -311,8 +317,9 @@ main(kind: Kind = "question") {
 ```
 
 ```text
-main.leash:7: this arm is never reached: an arm above it takes everything
+main.leash:7:5: this arm is never reached: an arm above it takes everything
        7 |     "complaint" => 1
+         |     ^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -480,10 +487,13 @@ main(names: List<Text> = ["ana", "louis", "mia"]) {
 ```
 
 ```text
-main.leash:3: this `if` yields a value: give it a name (`name = if ...`)
-       3 |     if name.len > 3 { yield name }
-main.leash:2: this `for` is assigned to a name but never yields
+main.leash:2:14: this `for` is assigned to a name but never yields
        2 |   let long = for name in names {
+         |              ^^^
+main.leash:3:5: this `if` yields a value: give it a name (`name = if ...`)
+       3 |     if name.len > 3 { yield name }
+         |     ^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 2 error(s): nothing was run
 ```
 
@@ -660,8 +670,10 @@ main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
 ```
 
 ```text
-main.leash:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
        3 |   while left > 0 {
+         |   ^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

@@ -89,11 +89,12 @@ file.
 :make ~
 The compiler `leash` (compiler/leash.vim) runs `leash check` on the program
 the file belongs to: the nearest folder upward that holds a `main.leash` or
-a `leash.toml`, or the file alone. Its errors go to the |quickfix| list.
-`leash check` gives the line of the declaration that holds the error (the
-task, the workflow); with |g:leash_make| set to `analyze`, `:make` runs
-`leash analyze`, which gives every error with its own line and column, and
-the warnings and hints.
+a `workspace.leash`, or the file alone. Its errors go to the |quickfix| list,
+each at its own line and column; with |g:leash_make| set to `analyze`,
+`:make` runs `leash analyze`, which gives the warnings and hints too.
+
+'formatprg' is `leash fmt -`, which lays out what it reads: `gggqG` lays
+out the buffer (a part of it is laid out as if it were a whole file).
 
 ==============================================================================
 4. COMMANDS                                                    *leash-commands*
@@ -134,6 +135,10 @@ g:leash_make		`check` (the default) or `analyze`: what |:make| runs.
                                                            *g:leash_no_compiler*
 g:leash_no_compiler	Set to 1 to keep the filetype plugin from setting
 			'makeprg' and 'errorformat'.
+
+                                                             *g:leash_formatprg*
+g:leash_formatprg	Set to 0 to keep the filetype plugin from setting
+			'formatprg' to `leash fmt -`.
 
                                                        *g:leash_format_on_save*
 g:leash_format_on_save	Set to 1 to run |:LeashFormat| before each write.
@@ -181,7 +186,7 @@ added: >
 	    default_config = {
 	      cmd = { "leash", "lsp" },
 	      filetypes = { "leash" },
-	      root_dir = require("lspconfig.util").root_pattern("main.leash", "leash.toml"),
+	      root_dir = require("lspconfig.util").root_pattern("main.leash", "workspace.leash"),
 	      single_file_support = true,
 	    },
 	  }
@@ -219,7 +224,7 @@ In coc-settings.json (|:CocConfig|): >
 	      "command": "leash",
 	      "args": ["lsp"],
 	      "filetypes": ["leash"],
-	      "rootPatterns": ["main.leash", "leash.toml"]
+	      "rootPatterns": ["main.leash", "workspace.leash"]
 	    }
 	  }
 	}
@@ -234,7 +239,7 @@ leash#command()		The `leash` command found as |leash-intro| says, or
                                                                 *leash#root()*
 leash#root([{file}])	The folder of the program {file} (default: the
 			current buffer) belongs to: the nearest folder upward
-			that holds a `main.leash` or a `leash.toml`, or else
+			that holds a `main.leash` or a `workspace.leash`, or else
 			the file's own folder.
 
                                                              *leash#program()*

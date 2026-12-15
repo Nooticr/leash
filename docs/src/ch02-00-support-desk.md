@@ -173,8 +173,10 @@ main(message: Text = "Where is my parcel?") {
 ```
 
 ```text
-main.leash:10: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
+main.leash:10:21: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
       10 |   kind: Kind = task sort {
+         |                     ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -400,8 +402,10 @@ main(message: Text = "Where is my parcel?") {
 ```
 
 ```text
-main.leash:18: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+main.leash:18:7: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
       18 |       label: "Refund {message}?"
+         |       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -476,8 +480,10 @@ main(message: Text = "Where is my parcel?") {
 ```
 
 ```text
-main.leash:10: `on fail` must `notify` or `ask` someone: no failure is silent
+main.leash:10:3: `on fail` must `notify` or `ask` someone: no failure is silent
       10 |   on fail {
+         |   ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

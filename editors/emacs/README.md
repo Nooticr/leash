@@ -56,9 +56,9 @@ The file has the headers MELPA asks for; it is not on MELPA yet.
 | Indentation | as `leash fmt`: `leash-indent-offset` (2) a bracket, closing brackets back, `calls`/`returns`/`then` one level under the step they continue, `"""` texts left alone; `}` re-indents as it is typed |
 | Comments | `M-;`, `comment-region`, `//` |
 | Imenu | Agents, Workflows, Tasks, Types, Functions, Tools, Tests |
-| `C-c C-c` | `leash-check`: `leash check` on the program (the nearest folder with a `main.leash` or `leash.toml`, else the file) in `compile`; `M-g n` goes to each error. `(setq leash-check-command "analyze")` runs `leash analyze`: every error with its line and column, and the warnings and hints |
+| `C-c C-c` | `leash-check`: `leash check` on the program (the nearest folder with a `main.leash` or `workspace.leash`, else the file) in `compile`: every error, at its line and column; `M-g n` goes to each. `(setq leash-check-command "analyze")` runs `leash analyze`, which gives the warnings and hints too |
 | `C-c C-t` | `leash-test`: `leash test` on the program, in `compile` |
-| `C-c C-f` | `leash-format-buffer`: the buffer through `leash fmt` (`leash-format-on-save` to do it on save) |
+| `C-c C-f` | `leash-format-buffer`: the buffer through `leash fmt -` (`leash-format-on-save` to do it on save) |
 | Projects | a Leash program outside version control is a project of its own for `project.el` (so Eglot need not ask where its root is) |
 
 `compile` reads both `leash check` (`path:LINE: message`) and `leash
@@ -123,9 +123,9 @@ With Emacs 29.3 on Linux, all pass:
 - three samples taken to the margin and indented again give back what
   `leash fmt` wrote; typed indentation;
 - Imenu lists the agent, the workflow, the task and the test;
-- `leash-check` in `compile`: the file, line and type of the error; five
-  errors at once; with `analyze`, the line and column; `next-error` goes
-  to the line;
+- `leash-check` in `compile`: the file, line, column and type of the
+  error; six errors at once; with `analyze`, the line and column;
+  `next-error` goes to the line;
 - `leash-format-buffer`;
 - Eglot connects to `leash lsp` and Flymake gets the diagnostic (message,
   line and column); go to definition (`xref-find-definitions`), completion

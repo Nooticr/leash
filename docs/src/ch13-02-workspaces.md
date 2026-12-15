@@ -168,32 +168,32 @@ A public signal that carries a type that is not public, which the others
 could not read:
 
 ```text
-studio/employees/writer/main.leash:6: member `writer`: public signal `draft_ready` is a Draft, and `Draft` is not public: the members that use the signal could not read what it carries. Write `public` before `Draft`
+studio/employees/writer/main.leash:6:15: member `writer`: public signal `draft_ready` is a Draft, and `Draft` is not public: the members that use the signal could not read what it carries. Write `public` before `Draft`
 ```
 
 A `use` of a name the other member does not make public, or does not have:
 
 ```text
-studio/employees/editor/main.leash:5: `use writer { Note }`: member `writer` declares no signal or type `Note` (it makes public: Draft, draft_ready)
+studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal or type `Note` (it makes public: Draft, draft_ready)
 ```
 
 A signal a member hears that no member says, and that `outside` does not
 list. Here the writer no longer emits `draft_ready`:
 
 ```text
-studio/employees/editor/main.leash:8: member `editor`: workflow `review` (on signal) hears `draft_ready`, and no member of workspace studio says it (it is declared by `writer`). A member must `emit draft_ready`, or studio/workspace.leash must list it in `outside: [draft_ready]` if it comes from outside (a webhook, `leash emit`)
+studio/employees/editor/main.leash:8:13: member `editor`: workflow `review` (on signal) hears `draft_ready`, and no member of workspace studio says it (it is declared by `writer`). A member must `emit draft_ready`, or studio/workspace.leash must list it in `outside: [draft_ready]` if it comes from outside (a webhook, `leash emit`)
 ```
 
 A member that declares a name itself and also takes another by it:
 
 ```text
-studio/employees/editor/main.leash:5: this program declares `draft_ready` itself, and `use writer` brings in another: rename one of them, or take the one `writer` declares and drop this program's own
+studio/employees/editor/main.leash:5:14: this program declares `draft_ready` itself, and `use writer` brings in another: rename one of them, or take the one `writer` declares and drop this program's own
 ```
 
 A member that is not there:
 
 ```text
-studio/workspace.leash:12: member `designer`: there is no program at "employees/designer" (no studio/employees/designer/main.leash)
+studio/workspace.leash:12:64: member `designer`: there is no program at "employees/designer" (no studio/employees/designer/main.leash)
 ```
 
 And **a ring of signals across members**. The editor asks for changes with a
@@ -238,7 +238,7 @@ workflow rewrite(draft: Draft) -> Text {
 ```
 
 ```text
-studio/employees/editor/main.leash:6: the signals between the members of workspace studio form a ring: `editor.review` says `changes_asked` (studio/employees/editor/main.leash:8), which begins `writer.rewrite`; `writer.rewrite` says `draft_ready` (studio/employees/writer/main.leash:15), which begins `editor.review`; and so on, without end. A signal that leads back to the workflow that said it would begin runs for ever
+studio/employees/editor/main.leash:8:8: the signals between the members of workspace studio form a ring: `editor.review` says `changes_asked` (studio/employees/editor/main.leash:8), which begins `writer.rewrite`; `writer.rewrite` says `draft_ready` (studio/employees/writer/main.leash:15), which begins `editor.review`; and so on, without end. A signal that leads back to the workflow that said it would begin runs for ever
 ```
 
 The message follows the ring from workflow to workflow. Inside one program,

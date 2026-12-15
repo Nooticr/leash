@@ -533,10 +533,13 @@ fn a_program_with_errors_says_where_a_name_is_and_keeps_it() {
     std::fs::write(dir.join("main.leash"), &broken).unwrap();
     let (path, line, character) = at(&dir, "report/parts.leash", "type Section", 0, 5);
     assert_eq!(references(&path, line, character).len(), 10);
+    // `Section` is written in main.leash, which has the error: it keeps its
+    // name, and the editor is told why in a few words.
     let why = renamable(&path, line, character).unwrap_err();
-    assert!(why.contains("the program has errors"), "{why}");
+    assert!(why.starts_with("main.leash has an error (line "), "{why}");
+    assert!(why.ends_with("): fix it, then rename"), "{why}");
     let why = rename(&path, line, character, "Chapter").unwrap_err();
-    assert!(why.contains("the program has errors"), "{why}");
+    assert!(why.starts_with("main.leash has an error"), "{why}");
 }
 
 /// A column is counted as an editor counts it, in the units of UTF-16:

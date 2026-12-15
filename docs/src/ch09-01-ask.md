@@ -30,8 +30,10 @@ main {
 ```
 
 ```text
-main.leash:4: role `manager` is not declared (`use roles { ... }`)
+main.leash:4:7: role `manager` is not declared (`use roles { ... }`)
        4 |   ask manager -> ok: Approval { label: "Go?" }
+         |       ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -112,8 +114,10 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:3: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+main.leash:3:3: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
        3 |   ask owner -> ok: Approval { label: "Send to {name}?" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -358,8 +362,10 @@ main {
 ```
 
 ```text
-main.leash:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
+main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
        3 |   notify owner "Done"
+         |   ^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -431,8 +437,10 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:3: `main` asks or notifies but no `access { decide: [...] }` says whom
+main.leash:3:1: `main` asks or notifies but no `access { decide: [...] }` says whom
        3 | main(name: Text = "Ana") {
+         | ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

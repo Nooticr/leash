@@ -718,3 +718,336 @@ workflow w(name: Text) -> Text {
     let edit = &actions[0]["edit"]["changes"][uri.as_str()][0];
     assert_eq!(edit["newText"], ".words");
 }
+
+// ------------------------------------------- what the editors found wanting
+
+/// The binary, with what it is given on its standard input: its exit, its
+/// standard output and its standard error.
+fn leash(args: &[&str], input: Option<&str>) -> (i32, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    if let Some(text) = input {
+        stdin.write_all(text.as_bytes()).unwrap();
+    }
+    drop(stdin);
+    let o = child.wait_with_output().unwrap();
+    (
+        o.status.code().unwrap(),
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    )
+}
+
+/// A mistake of the types in an `ensure`, and one of the rules lower down.
+const TWO_PASSES: &str = r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
+
+workflow w(name: Text) -> Text {
+  agent: a
+  note: Text = task draft {
+    goal: "a note for {name}"
+    ensure note.contains(name) else "names the person"
+    ensure note.wrds <= 40 else "at most forty words"
+  }
+  let z = missing + 1
+  return note
+}
+"#;
+
+/// `leash check` says each error where it is written, with its column and
+/// the line marked under it; and every pass that can still be made speaks,
+/// not only the first, with what could not be checked said.
+#[test]
+fn check_says_every_error_where_it_is_written() {
+    let p = program("check-place", TWO_PASSES);
+    let (code, out, err) = leash(&["check", &p], None);
+    assert_eq!(code, 1, "{out}{err}");
+    let main = format!("{p}/main.leash");
+    let want = format!(
+        "{main}:9:16: a Text has no `.wrds` (did you mean `words`?)\n       9 |     ensure note.wrds <= 40 else \"at most forty words\"\n         |                ^^^^^\n{main}:11:11: `missing` is read before anything produces it\n      11 |   let z = missing + 1\n         |           ^^^^^^^\nnot checked until these are fixed: where each agent's failure goes, where text from outside goes\n2 error(s): nothing was run\n"
+    );
+    assert_eq!(err, want);
+    // A command that runs the program says it the same way.
+    let (code, _, err) = leash(&["plan", &p], None);
+    assert_eq!(code, 1);
+    assert!(err.contains(&format!("{main}:9:16: ")), "{err}");
+}
+
+/// A file with no program around it is a program of its own: the files
+/// beside it are not read. A folder with no `main.leash` is not a program,
+/// and is told so. A file of a program is checked with its program.
+#[test]
+fn a_file_alone_is_a_program_and_a_folder_without_main_is_not() {
+    let dir = scratch("alone");
+    std::fs::write(dir.join("alone.leash"), CLEAN).unwrap();
+    std::fs::write(dir.join("broken.leash"), "use roles { owner }\nmain( {\n").unwrap();
+    let alone = dir.join("alone.leash").to_string_lossy().to_string();
+    let (code, out, err) = leash(&["check", &alone], None);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.starts_with("ok: 1 workflow(s)"), "{out}");
+    let report = analyze(&alone);
+    assert!(report.diagnostics.is_empty(), "{}", report.text());
+
+    let (code, _, err) = leash(&["check", &dir.to_string_lossy()], None);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("no main.leash here, so this folder is not a program: a program is a folder whose entry is its `main.leash`"),
+        "{err}"
+    );
+    assert!(!err.contains("No such file"), "{err}");
+
+    let prog = program("whole", CLEAN);
+    std::fs::create_dir_all(format!("{prog}/lib")).unwrap();
+    std::fs::write(
+        format!("{prog}/lib/twice.leash"),
+        "public fn twice(n: Int) -> Int = n * 2\n",
+    )
+    .unwrap();
+    let (code, out, err) = leash(&["check", &format!("{prog}/lib/twice.leash")], None);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.starts_with(&format!(
+            "checking the program in {prog}, which {prog}/lib/twice.leash is part of\nok: 1 workflow(s)"
+        )),
+        "{out}"
+    );
+    // The analyzer reads it with its program too.
+    let (_, out, _) = leash(
+        &[
+            "analyze",
+            &format!("{prog}/lib/twice.leash"),
+            "--json",
+            "yes",
+        ],
+        None,
+    );
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["files"][0], format!("{prog}/main.leash"), "{v}");
+}
+
+/// `leash fmt -` lays out its standard input on its standard output; `fmt`
+/// takes several paths.
+#[test]
+fn fmt_reads_standard_input_and_several_paths() {
+    let messy = "workflow main() -> Int {\nreturn 1\n}\n";
+    let laid = "workflow main() -> Int {\n  return 1\n}\n";
+    assert_eq!(
+        leash(&["fmt", "-"], Some(messy)),
+        (0, laid.to_string(), String::new())
+    );
+    assert_eq!(leash(&["fmt", "-", "--check", "yes"], Some(messy)).0, 1);
+    assert_eq!(leash(&["fmt", "--check", "-"], Some(laid)).0, 0);
+    let (code, out, err) = leash(&["fmt", "-"], Some("say \"open\n"));
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.starts_with("<stdin>: "), "{err}");
+
+    let dir = scratch("fmt-paths");
+    std::fs::write(dir.join("a.leash"), messy).unwrap();
+    std::fs::write(dir.join("b.leash"), laid).unwrap();
+    let (a, b) = (dir.join("a.leash"), dir.join("b.leash"));
+    let (code, out, _) = leash(
+        &[
+            "fmt",
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+            "--check",
+            "yes",
+        ],
+        None,
+    );
+    assert_eq!(code, 1);
+    assert!(out.ends_with("2 file(s), 1 to format\n"), "{out}");
+    let (code, _, _) = leash(&["fmt", &a.to_string_lossy(), &b.to_string_lossy()], None);
+    assert_eq!(code, 0);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), laid);
+}
+
+/// Every remark has a place: what the language declares itself (the type
+/// of `version_deployed`) is not said to be unused, with no line.
+#[test]
+fn every_remark_has_a_line() {
+    for entry in std::fs::read_dir("examples").unwrap() {
+        let dir = entry.unwrap().path();
+        let report = analyze(&dir.to_string_lossy());
+        for d in &report.diagnostics {
+            assert!(d.line > 0, "{}: {} has no line", d.file, d.message);
+        }
+    }
+    let p = program(
+        "unused-type",
+        &CLEAN.replace("rule short", "type Spare { x: Int }\nrule short"),
+    );
+    has(&said(&p), "warning unused 5:6 type `Spare` is never used");
+}
+
+/// An editor's session on a program of two files, one of which has an
+/// error.
+fn open(ed: &mut Editor, files: &[(&std::path::Path, &str)]) {
+    ed.ask("initialize", json!({"capabilities": {}}));
+    ed.say("initialized", json!({}));
+    for (path, text) in files {
+        ed.say(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": leash::lsp::uri_of(path), "text": text}}),
+        );
+        ed.told(files.len());
+    }
+}
+
+const HOVERED: &str = r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
+
+workflow w(name: Text) -> Text {
+  agent: a
+  note: Text = task draft {
+    goal: "a note for {name}"
+    ensure note.words <= 40 else "at most forty words"
+  }
+  let shout = note.upper
+  return shout
+}
+"#;
+
+/// Hover on a name an item binds says what it is and its type.
+#[test]
+fn hover_on_a_local_says_what_it_is() {
+    let dir = scratch("hover-local");
+    let main = dir.join("main.leash");
+    std::fs::write(&main, HOVERED).unwrap();
+    let mut ed = Editor::start();
+    open(&mut ed, &[(&main, HOVERED)]);
+    let uri = leash::lsp::uri_of(&main);
+    let mut hover = |line: u64, character: u64| {
+        let r = ed.ask(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}),
+        );
+        r["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(
+        hover(9, 15),
+        "```leash\nnote: Text\n```\nthe result of task `draft`"
+    );
+    assert_eq!(
+        hover(5, 3),
+        "```leash\nnote: Text\n```\nthe result of task `draft`"
+    );
+    assert_eq!(hover(10, 10), "```leash\nshout: Text\n```\na `let`");
+    assert_eq!(
+        hover(6, 25),
+        "```leash\nname: Text\n```\nan input of workflow `w`"
+    );
+    // A declaration is still said as it is declared.
+    assert_eq!(hover(3, 9), "```leash\nworkflow w(name: Text) -> Text\n```");
+}
+
+/// The edit that lays a file out ends at the file's last character, not
+/// past it.
+#[test]
+fn the_formatting_edit_ends_where_the_text_does() {
+    let dir = scratch("format-range");
+    let main = dir.join("main.leash");
+    for (text, end) in [
+        (
+            "workflow main() -> Int {\nreturn 1\n}\n",
+            json!({"line": 3, "character": 0}),
+        ),
+        (
+            "workflow main() -> Int {\nreturn 1\n}",
+            json!({"line": 2, "character": 1}),
+        ),
+        (
+            "workflow main() -> Text {\nreturn \"é😀\"\n  }",
+            json!({"line": 2, "character": 3}),
+        ),
+    ] {
+        std::fs::write(&main, text).unwrap();
+        let mut ed = Editor::start();
+        open(&mut ed, &[(&main, text)]);
+        let laid = ed.ask(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": leash::lsp::uri_of(&main)}}),
+        );
+        assert_eq!(laid["result"][0]["range"]["end"], end, "{text:?}");
+    }
+}
+
+/// A rename in a program with an error is made where no file it writes in
+/// has one; elsewhere it is refused, in a few words an editor can show.
+#[test]
+fn a_rename_is_made_where_the_errors_are_not() {
+    let dir = scratch("rename-errors");
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let main = r#"use roles { owner }
+
+main(topic: Text) -> Text {
+  access { decide: [owner] }
+  let title = topic.upper
+  return title
+}
+
+test "plays" {
+  run main(topic: "x") as owner
+  expect done
+}
+"#;
+    let other = "public fn broken() -> Int = missing + 1\n";
+    std::fs::write(dir.join("main.leash"), main).unwrap();
+    std::fs::write(dir.join("lib/other.leash"), other).unwrap();
+    let (m, o) = (dir.join("main.leash"), dir.join("lib/other.leash"));
+    let mut ed = Editor::start();
+    open(&mut ed, &[(&m, main), (&o, other)]);
+    let at = |path: &std::path::Path, line: u64, character: u64| json!({"textDocument": {"uri": leash::lsp::uri_of(path)}, "position": {"line": line, "character": character}});
+    let ready = ed.ask("textDocument/prepareRename", at(&m, 4, 7));
+    assert_eq!(ready["result"]["placeholder"], "title", "{ready}");
+    let mut asked = at(&m, 4, 7);
+    asked["newName"] = json!("heading");
+    let renamed = ed.ask("textDocument/rename", asked);
+    let edits = &renamed["result"]["changes"][leash::lsp::uri_of(&m)];
+    assert_eq!(edits.as_array().map(Vec::len), Some(2), "{renamed}");
+
+    let refused = ed.ask("textDocument/prepareRename", at(&o, 0, 12));
+    assert_eq!(refused["error"]["code"], -32803, "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "other.leash has an error (line 1): fix it, then rename"
+    );
+}
+
+/// The program of a file, as the editors find it: the nearest folder with
+/// a `main.leash`; a `workspace.leash` is the workspace of its folder.
+#[test]
+fn the_program_of_a_file_is_found_as_the_editors_find_it() {
+    let dir = scratch("roots");
+    std::fs::create_dir_all(dir.join("care/tasks")).unwrap();
+    std::fs::write(
+        dir.join("workspace.leash"),
+        "workspace w { members: [\"care\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("care/main.leash"), CLEAN).unwrap();
+    std::fs::write(dir.join("care/tasks/t.leash"), "").unwrap();
+    std::fs::write(dir.join("loose.leash"), "").unwrap();
+    assert_eq!(leash::program_of(&dir.join("workspace.leash")), dir);
+    assert_eq!(
+        leash::program_of(&dir.join("care/tasks/t.leash")),
+        dir.join("care")
+    );
+    assert_eq!(
+        leash::program_of(&dir.join("care/main.leash")),
+        dir.join("care")
+    );
+    assert_eq!(
+        leash::program_of(&dir.join("loose.leash")),
+        dir.join("loose.leash")
+    );
+}

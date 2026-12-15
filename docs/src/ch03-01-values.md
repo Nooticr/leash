@@ -80,8 +80,10 @@ main {
 ```
 
 ```text
-main.leash:5: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `total_cents`
+main.leash:5:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `total_cents`
        5 |   total_cents = total_cents + 500
+         |   ^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -103,8 +105,10 @@ main {
 ```
 
 ```text
-main.leash:5: `total_cents` is already defined in this workflow
+main.leash:5:7: `total_cents` is already defined in this workflow
        5 |   let total_cents = total_cents + 500
+         |       ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -171,8 +175,10 @@ main {
 ```
 
 ```text
-main.leash:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; other values are named inside a workflow
+main.leash:1:1: at the top of a file, `let` names a model: `let shipping_cents = await hub::text::qwen_0_5b`, or `hub::text("owner/name", "q4_k_m")` for any model of the hub; other values are named inside a workflow
        1 | let shipping_cents = 500
+         | ^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -197,8 +203,9 @@ main {
 ```
 
 ```text
-main.leash:2: `quantity` is said to be an Int, and is given a Text
+main.leash:2:7: `quantity` is said to be an Int, and is given a Text
        2 |   let quantity: Int = "three"
+         |       ^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -413,8 +420,9 @@ main(count: Int = 1, answer: Text = "1") {
 ```
 
 ```text
-main.leash:2: `==` compares an Int with a Text: they are never equal
+main.leash:2:20: `==` compares an Int with a Text: they are never equal
        2 |   let same = count == answer
+         |                    ^^
 1 error(s): nothing was run
 ```
 

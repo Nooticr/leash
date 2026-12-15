@@ -23,13 +23,13 @@ function! leash#command() abort
 endfunction
 
 " The folder of the program a file belongs to: the nearest folder upward
-" that holds a main.leash or a leash.toml, or else the file's own folder.
+" that holds a main.leash or a workspace.leash, or else the file's own folder.
 function! leash#root(...) abort
   let file = fnamemodify(a:0 ? a:1 : expand('%'), ':p')
   let dir = fnamemodify(file, ':h')
   let here = dir
   while 1
-    if filereadable(dir . '/main.leash') || filereadable(dir . '/leash.toml')
+    if filereadable(dir . '/main.leash') || filereadable(dir . '/workspace.leash')
       return dir
     endif
     let up = fnamemodify(dir, ':h')
@@ -42,7 +42,7 @@ endfunction
 
 " What `leash check` and `leash test` are given for a file: the folder of
 " its program, or the file alone when no folder above it holds a
-" main.leash or a leash.toml.
+" main.leash or a workspace.leash.
 function! leash#program(...) abort
   let file = fnamemodify(a:0 ? a:1 : expand('%'), ':p')
   let dir = file
@@ -52,7 +52,7 @@ function! leash#program(...) abort
       return file
     endif
     let dir = up
-    if filereadable(dir . '/main.leash') || filereadable(dir . '/leash.toml')
+    if filereadable(dir . '/main.leash') || filereadable(dir . '/workspace.leash')
       return dir
     endif
   endwhile
@@ -73,26 +73,19 @@ function! s:NoCommand() abort
   echohl None
 endfunction
 
-" Lays the buffer out as `leash fmt` does. `leash fmt` works on files, so
-" the buffer goes through a file of its own; the cursor and the undo
-" history stay. A buffer that cannot be read is left as it is.
+" Lays the buffer out as `leash fmt` does: the buffer goes through
+" `leash fmt -`, and the cursor and the undo history stay. A buffer that
+" cannot be read is left as it is, with the reason.
 function! leash#format() abort
   let cmd = leash#command()
   if empty(cmd)
     call s:NoCommand()
     return
   endif
-  let dir = tempname()
-  call mkdir(dir, 'p')
-  let tmp = dir . '/buffer.leash'
-  call writefile(getline(1, '$'), tmp)
-  let out = system(shellescape(cmd) . ' fmt ' . shellescape(tmp))
-  let failed = v:shell_error
-  let laid = readfile(tmp)
-  call delete(dir, 'rf')
-  if failed
+  let laid = systemlist(shellescape(cmd) . ' fmt -', getline(1, '$'))
+  if v:shell_error
     echohl ErrorMsg
-    echomsg 'leash fmt: ' . substitute(substitute(out, '\n\+$', '', ''), '\n', ' ', 'g')
+    echomsg 'leash fmt: ' . join(laid, ' ')
     echohl None
     return
   endif
@@ -106,6 +99,14 @@ function! leash#format() abort
   endif
   call setline(1, laid)
   call winrestview(view)
+endfunction
+
+" What 'formatprg' is set to: `leash fmt -`, which lays out what it is
+" given on its standard input. Give it the whole buffer (`gggqG`): a part
+" of a program is laid out as if it stood at the top of a file.
+function! leash#formatprg() abort
+  let cmd = leash#command()
+  return empty(cmd) ? '' : shellescape(cmd) . ' fmt -'
 endfunction
 
 " `:LeashTest`, `:LeashCheck`: a leash command on the program of the
@@ -128,16 +129,13 @@ function! leash#run(word, ...) abort
 endfunction
 
 " For ALE: `let g:ale_fixers = {'leash': ['leash#ale_fix']}` lays the
-" buffer out with `leash fmt`, on a copy ALE makes.
+" buffer out with `leash fmt -`, which ALE gives the buffer on its input.
 function! leash#ale_fix(buffer) abort
   let cmd = leash#command()
   if empty(cmd)
     return 0
   endif
-  return {
-        \ 'command': ale#Escape(cmd) . ' fmt %t',
-        \ 'read_temporary_file': 1,
-        \ }
+  return {'command': ale#Escape(cmd) . ' fmt -'}
 endfunction
 
 let &cpo = s:cpo_save

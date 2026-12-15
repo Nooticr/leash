@@ -254,7 +254,7 @@ main(day: Text = "Monday") {
 ```
 
 ```text
-main.leash:5: what `emit signup_spike` sends is a Text, where a Spike is expected
+main.leash:5:3: what `emit signup_spike` sends is a Text, where a Spike is expected
 ```
 
 A listener whose first input is not the signal:
@@ -272,7 +272,7 @@ workflow celebrate(day: Text) -> Text {
 ```
 
 ```text
-main.leash:5: `celebrate` listens to `signup_spike`: its first input must be the signal, a Spike
+main.leash:5:13: `celebrate` listens to `signup_spike`: its first input must be the signal, a Spike
 ```
 
 A listener with another input that nobody gives:
@@ -290,7 +290,7 @@ workflow celebrate(spike: Spike, tone: Text) -> Text {
 ```
 
 ```text
-main.leash:5: `celebrate` is begun by a signal: nobody is there to give `tone`, give it a default
+main.leash:5:3: `celebrate` is begun by a signal: nobody is there to give `tone`, give it a default
 ```
 
 A role that may not run the workflow:
@@ -309,7 +309,7 @@ workflow celebrate(spike: Spike) -> Text {
 ```
 
 ```text
-main.leash:5: `on signal signup_spike`: `marketing` may not run `celebrate` (see its `access`)
+main.leash:5:3: `on signal signup_spike`: `marketing` may not run `celebrate` (see its `access`)
 ```
 
 And, most important, **a ring of signals**: a workflow that, through its
@@ -336,7 +336,7 @@ workflow share(spike: Spike) -> Text {
 ```
 
 ```text
-main.leash:5: workflow `celebrate` runs itself, directly or through a spawn or a signal: it would never end
+main.leash:5:10: workflow `celebrate` runs itself, directly or through a spawn or a signal: it would never end
 ```
 
 `on signal` is also refused in a nested workflow (one that another `run`s),

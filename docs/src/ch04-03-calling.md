@@ -141,8 +141,8 @@ workflow <name>(<input>: <type> = <value>, ...) -> <output>: <type> {
   done.
 
 The names inside are the nested workflow's own. `main` cannot read `due` or
-`body`; trying to is refused with ``main.leash:13: `due` is read before
-anything produces it (did you mean `sum`?)``. A nested workflow may also
+`body`; trying to is refused: `` `due` is read before anything produces it
+(did you mean `sum`?)``. A nested workflow may also
 carry settings and hooks of its own, an `agent:`, an `on fail`, an `after
 workflow { notify ... }`, and may narrow its parent's `access` and
 `autonomy`, never widen them. Moved to the top of the file, it is a workflow
@@ -242,7 +242,7 @@ main(company: Text = "Nord") {
 ```
 
 ```text
-main.leash:6: `start enrich(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
+main.leash:6:3: `start enrich(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
 ```
 
 With several jobs, what is started last is awaited first.
@@ -311,7 +311,7 @@ main {
 ```
 
 ```text
-main.leash:1: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
+main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
 ```
 
 A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md).
@@ -385,7 +385,7 @@ fails and whoever started it is told). In a program with more than one
 agent, the compiler checks where the task is run that someone does it:
 
 ```text
-main.leash:20: `run thanks`: the task has no agent: add `by: name` to it, or `agent: name` here
+main.leash:20:3: `run thanks`: the task has no agent: add `by: name` to it, or `agent: name` here
 ```
 
 The program ends with a **test**, which plays `main` with no model: the

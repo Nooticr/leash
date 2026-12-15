@@ -4,7 +4,7 @@
 " URL:         https://github.com/Nooticr/leash/tree/main/editors/vim
 "
 " `:make` checks the program the current file belongs to: the nearest
-" folder upward that holds a main.leash or a leash.toml. With
+" folder upward that holds a main.leash or a workspace.leash. With
 " `let g:leash_make = 'analyze'` it runs `leash analyze` instead, which
 " reports every error at once, with its column, and the warnings and hints.
 
@@ -26,9 +26,10 @@ execute 'CompilerSet makeprg=' . escape(substitute(leash#makeprg(), ' check ', '
 " leash analyze:
 "   error[types]: a Text has no `.wrds` (did you mean `words`?)
 "     --> path/main.leash:24:16
-" leash check:
-"   path/main.leash:21: a Text has no `.wrds` (did you mean `words`?)
-"         21 |   note: Text = task draft {
+" leash check (`path:line: message` too, as earlier versions say it):
+"   path/main.leash:24:16: a Text has no `.wrds` (did you mean `words`?)
+"         24 |     ensure note.wrds >= 8 else "two sentences, not a name"
+"            |                ^^^^^
 "   1 error(s): nothing was run
 CompilerSet errorformat=
       \%Eerror[%.%#]:\ %m,
@@ -36,6 +37,7 @@ CompilerSet errorformat=
       \%Ihint[%.%#]:\ %m,
       \%Z%\\s%#-->\ %f:%l:%c,
       \%Z%\\s%#-->\ %f,
+      \%f:%l:%c:\ %m,
       \%f:%l:\ %m,
       \%-G%.%#
 

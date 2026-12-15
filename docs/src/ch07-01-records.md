@@ -67,8 +67,9 @@ main {
 ```
 
 ```text
-main.leash:4: this Ticket is missing: urgent
+main.leash:4:3: this Ticket is missing: urgent
        4 |   let t = Ticket { id: "T-1", subject: "Charged twice" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -88,8 +89,9 @@ main {
 ```
 
 ```text
-main.leash:5: Ticket has no field `urgnt` (it has: id, subject, urgent)
+main.leash:5:31: Ticket has no field `urgnt` (it has: id, subject, urgent)
        5 |   say "{t.id}: {t.subject} {t.urgnt}"
+         |                               ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -157,8 +159,9 @@ main {
 ```
 
 ```text
-main.leash:5: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+main.leash:5:19: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
        5 |   say "{t.customer.len}"
+         |                   ^^^^
 1 error(s): nothing was run
 ```
 
@@ -219,8 +222,9 @@ main {
 ```
 
 ```text
-main.leash:5: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
+main.leash:5:19: the left of `??` is a Text, which is never none: `??` has nothing to stand in for
        5 |   say "{t.subject ?? "none"}"
+         |                   ^^
 1 error(s): nothing was run
 ```
 
@@ -409,8 +413,9 @@ main {
 ```
 
 ```text
-main.leash:2: `let (a, b, c)` takes 3 parts, and a (Text, Int) has 2
+main.leash:2:3: `let (a, b, c)` takes 3 parts, and a (Text, Int) has 2
        2 |   let (a, b, c) = ("Nord", 40)
+         |   ^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -461,8 +466,10 @@ main { say "x" }
 ```
 
 ```text
-main.leash:1: type `Node` contains itself with no way to end: every value of it would hold another. To hold itself, let `next` be none (`?`) or a list
+main.leash:1:6: type `Node` contains itself with no way to end: every value of it would hold another. To hold itself, let `next` be none (`?`) or a list
        1 | type Node { name: Text, next: Node }
+         |      ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

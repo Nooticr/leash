@@ -141,7 +141,8 @@ let qf = filter(getqflist(), 'v:val.valid')
 call s:Check(':make: entries', len(qf), 1)
 if len(qf) == 1
   call s:Check(':make: file', fnamemodify(bufname(qf[0].bufnr), ':p'), fnamemodify(s:error, ':p'))
-  call s:Check(':make: line (leash check names the task)', qf[0].lnum, 21)
+  call s:Check(':make: line', qf[0].lnum, 24)
+  call s:Check(':make: column', qf[0].col, 16)
   call s:Check(':make: message', qf[0].text, 'a Text has no `.wrds` (did you mean `words`?)')
 endif
 
@@ -182,8 +183,14 @@ unlet! b:current_compiler current_compiler
 compiler leash
 silent make!
 let qf = filter(getqflist(), 'v:val.valid')
-call s:Check(':make: entries for sample.leash', len(qf), 5)
-call s:Check(':make: lines for sample.leash', map(copy(qf), 'v:val.lnum'), [2, 10, 10, 15, 18])
+call s:Check(':make: entries for sample.leash', len(qf), 6)
+call s:Check(':make: lines for sample.leash', map(copy(qf), 'v:val.lnum'), [2, 10, 10, 15, 18, 19])
+call s:Check(':make: columns for sample.leash', map(copy(qf), 'v:val.col'), [7, 3, 3, 3, 20, 20])
+
+" `path:LINE: message`, as earlier versions of `leash check` say it.
+cexpr ['/tmp/x/main.leash:21: a Text has no `.wrds`']
+let qf = filter(getqflist(), 'v:val.valid')
+call s:Check('errorformat without a column: line', len(qf) == 1 ? qf[0].lnum : 0, 21)
 
 " --- :LeashFormat ------------------------------------------------------------
 execute 'edit! ' . fnameescape(s:dir . '/indent/welcome.leash')
@@ -192,6 +199,21 @@ let want = getline(1, '$')
 call append(0, ['', ''])
 LeashFormat
 call s:Check(':LeashFormat', getline(1, '$'), want)
+
+" --- gq, through 'formatprg' ---------------------------------------------------
+call s:True('formatprg is leash fmt -', &l:formatprg =~# 'leash''\? fmt -$')
+%s/^\s\+//e
+silent normal! gggqG
+call s:Check('gggqG', getline(1, '$'), want)
+
+" A buffer that cannot be read is left as it is.
+let broken = ['workflow main() -> Text {', 'say "open']
+enew!
+setfiletype leash
+call setline(1, broken)
+silent! LeashFormat
+call s:Check(':LeashFormat on a broken buffer', getline(1, '$'), broken)
+bwipeout!
 
 " --- the result ---------------------------------------------------------------
 let s:lines = ['passed: ' . s:passed, 'failed: ' . len(s:failed)] + map(copy(s:failed), '"  FAIL " . v:val')

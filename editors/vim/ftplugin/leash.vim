@@ -32,6 +32,12 @@ if !get(g:, 'leash_no_compiler', 0)
   let b:undo_ftplugin .= ' | setlocal makeprg< errorformat<'
 endif
 
+" `gq` lays the text out with `leash fmt -` (`gggqG` for the buffer).
+if get(g:, 'leash_formatprg', 1) && !empty(leash#formatprg())
+  let &l:formatprg = leash#formatprg()
+  let b:undo_ftplugin .= ' | setlocal formatprg<'
+endif
+
 command! -buffer -bar LeashFormat call leash#format()
 command! -buffer -bar LeashCheck  call leash#run('check')
 command! -buffer -bar -nargs=* LeashTest call leash#run('test', <q-args>)

@@ -57,8 +57,9 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:4: "bugg" is not a Kind: it is one of "billing", "bug", "question"
+main.leash:4:3: "bugg" is not a Kind: it is one of "billing", "bug", "question"
        4 |   if kind == "bugg" { say "x" }
+         |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -83,8 +84,9 @@ main(category: Text = "bug") {
 ```
 
 ```text
-main.leash:6: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything
+main.leash:6:9: `kind`, given to `hours`, is a text, where a Kind is expected: a Kind is one of "billing", "bug", "question", and a text could be anything
        6 |   say "{hours(category)}"
+         |         ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -154,8 +156,10 @@ so. Without it the compiler refuses the task, and its message says why
 `unchecked: ok` fits here:
 
 ```text
-main.leash:7: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
+main.leash:7:21: task `sort` has no `ensure`: nothing says what "ready" means (its result is choices alone: `unchecked: ok` takes it as it comes)
        7 |   kind: Kind = task sort {
+         |                     ^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -269,8 +273,9 @@ main {
 ```
 
 ```text
-main.leash:9: a Verdict is one of several shapes (Answer, Refund, Escalate): `match` it to read `amount`
+main.leash:9:11: a Verdict is one of several shapes (Answer, Refund, Escalate): `match` it to read `amount`
        9 |   say "{v.amount}"
+         |           ^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -294,8 +299,9 @@ main {
 ```
 
 ```text
-main.leash:7: `Verdict` is an enum: a value of it is one of its shapes (Answer, Refund), written `Answer(...)`
+main.leash:7:11: `Verdict` is an enum: a value of it is one of its shapes (Answer, Refund), written `Answer(...)`
        7 |   let v = Verdict { amount: 3 }
+         |           ^^^^^^^
 1 error(s): nothing was run
 ```
 

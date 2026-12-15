@@ -85,8 +85,9 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:4: this `match` on a Kind leaves out "question": give each an arm, or end with `_ => ...` for the rest
+main.leash:4:15: this `match` on a Kind leaves out "question": give each an arm, or end with `_ => ...` for the rest
        4 |   let hours = match kind {
+         |               ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -147,8 +148,9 @@ main { say "{size(3)}" }
 ```
 
 ```text
-main.leash:2: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ => ...` for the rest
+main.leash:2:3: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ => ...` for the rest
        2 |   match waiting {
+         |   ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -230,8 +232,9 @@ main { say "{line(Answer("hi"))}" }
 ```
 
 ```text
-main.leash:8: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ => ...` for the rest
+main.leash:8:3: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ => ...` for the rest
        8 |   match v {
+         |   ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -261,8 +264,9 @@ main { say "{line(Answer("hi"))}" }
 ```
 
 ```text
-main.leash:11: this arm is never reached: what it takes is taken by an arm above it
+main.leash:11:5: this arm is never reached: what it takes is taken by an arm above it
       11 |     Refund(amount, order: none) => "refund, no order"
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -299,8 +303,9 @@ main { say "{pair(true, false)}" }
 ```
 
 ```text
-main.leash:2: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ => ...` for the rest
+main.leash:2:3: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ => ...` for the rest
        2 |   match (a, b) {
+         |   ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -466,8 +471,10 @@ main(kind: Kind = "bug") {
 ```
 
 ```text
-main.leash:10: the last arm of a `match` has no `if`: it takes what the others left
+main.leash:10:7: the last arm of a `match` has no `if`: it takes what the others left
       10 |     _ if true => { yield "other" }
+         |       ^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

@@ -173,7 +173,7 @@ main(count: Text = "12") {
 ```
 
 ```text
-main.leash:8: what is posted to `signups` is a Text, where an Int is expected
+main.leash:8:8: what is posted to `signups` is a Text, where an Int is expected
 ```
 
 *Listing 11-26: a target that is not a condition (main.leash)*
@@ -192,7 +192,7 @@ main(count: Int = 12) {
 ```
 
 ```text
-main.leash:5: `target signups + 500` is an Int: it must be true or false
+main.leash:5:3: `target signups + 500` is an Int: it must be true or false
 ```
 
 ## Where the team stands: `leash team`

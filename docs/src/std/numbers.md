@@ -20,7 +20,7 @@ main {
 ```
 
 ```text
-main.leash:2: `18.50`: decimal numbers are not part of the language: use whole numbers
+main.leash:2:15: `18.50`: decimal numbers are not part of the language: use whole numbers
 ```
 
 The fix is to say what unit the number counts. An amount in euros becomes a

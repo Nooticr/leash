@@ -187,7 +187,7 @@ main {
 ```
 
 ```text
-main.leash:1: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -> Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns
+main.leash:1:10: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -> Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns
 ```
 
 A result of the wrong type:
@@ -206,7 +206,7 @@ main {
 ```
 
 ```text
-main.leash:2: what `count` returns is a Text, where an Int is expected
+main.leash:2:3: what `count` returns is a Text, where an Int is expected
 ```
 
 A step that can never run:
@@ -221,7 +221,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:2: `return` ends the workflow: the steps after it would never be played
+main.leash:2:3: `return` ends the workflow: the steps after it would never be played
 ```
 
 A name read before any step gives it a value:
@@ -237,11 +237,11 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:2: `greeting` is read before anything produces it
+main.leash:2:7: `greeting` is read before anything produces it
 ```
 
 A name is also given once per workflow: a second `let greeting` is refused
-with ``main.leash:3: `greeting` is already defined in this workflow``. Inside
+with ``main.leash:3:7: `greeting` is already defined in this workflow``. Inside
 a loop, each item gives its names again; that is not a second definition.
 
 ## `main`

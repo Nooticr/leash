@@ -58,9 +58,8 @@ Nil: `leash' on the PATH, then $LEASH_HOME/bin, then ~/.leash/bin."
 
 (defcustom leash-check-command "check"
   "What \\[leash-check] runs: \"check\" or \"analyze\".
-`leash check' gives the line of the declaration that holds an error;
-`leash analyze' gives every error with its own line and column, and the
-warnings and hints."
+`leash check' gives every error with its line and column; `leash
+analyze' gives the warnings and hints too."
   :type '(choice (const "check") (const "analyze")))
 
 (defcustom leash-format-on-save nil
@@ -96,25 +95,25 @@ warnings and hints."
 
 (defun leash-root (&optional file)
   "The folder of the program FILE belongs to.
-The nearest folder upward that holds a main.leash or a leash.toml, or
+The nearest folder upward that holds a main.leash or a workspace.leash, or
 else FILE's own folder.  FILE defaults to the current buffer's file."
   (let* ((file (or file buffer-file-name default-directory))
          (start (file-name-directory (expand-file-name file))))
     (or (locate-dominating-file
          start (lambda (dir)
                  (or (file-exists-p (expand-file-name "main.leash" dir))
-                     (file-exists-p (expand-file-name "leash.toml" dir)))))
+                     (file-exists-p (expand-file-name "workspace.leash" dir)))))
         start)))
 
 (defun leash-program (&optional file)
   "What `leash check' is given for FILE: the folder of its program.
-The file alone when no folder above it holds a main.leash or a leash.toml."
+The file alone when no folder above it holds a main.leash or a workspace.leash."
   (let* ((file (expand-file-name (or file buffer-file-name)))
          (found (locate-dominating-file
                  (file-name-directory file)
                  (lambda (dir)
                    (or (file-exists-p (expand-file-name "main.leash" dir))
-                       (file-exists-p (expand-file-name "leash.toml" dir)))))))
+                       (file-exists-p (expand-file-name "workspace.leash" dir)))))))
     (if found (directory-file-name (expand-file-name found)) file)))
 
 (defun leash-project-find (dir)
@@ -124,7 +123,7 @@ that is not in a repository (Eglot then needs not ask for one)."
   (let ((root (locate-dominating-file
                dir (lambda (d)
                      (or (file-exists-p (expand-file-name "main.leash" d))
-                         (file-exists-p (expand-file-name "leash.toml" d)))))))
+                         (file-exists-p (expand-file-name "workspace.leash" d)))))))
     (and root (cons 'transient (expand-file-name root)))))
 
 ;;;; Syntax
@@ -377,30 +376,25 @@ goes from one error to the next."
 
 (defun leash-format-buffer ()
   "Lay the buffer out as `leash fmt' does.
-`leash fmt' works on files: the buffer goes through a file of its own.  A
-buffer that cannot be read is left as it is, with the reason."
+The buffer goes through `leash fmt -'.  A buffer that cannot be read is
+left as it is, with the reason."
   (interactive)
-  (let* ((command (leash--command))
-         (dir (make-temp-file "leash-fmt" t))
-         (file (expand-file-name "buffer.leash" dir))
-         (out (generate-new-buffer " *leash fmt*")))
+  (let ((command (leash--command))
+        (out (generate-new-buffer " *leash fmt*"))
+        (err (make-temp-file "leash-fmt")))
     (unwind-protect
         (let ((coding-system-for-write 'utf-8-unix)
               (coding-system-for-read 'utf-8-unix))
-          (write-region nil nil file nil 'silent)
-          (if (zerop (call-process command nil out nil "fmt" file))
-              (let ((laid (generate-new-buffer " *leash laid*")))
-                (unwind-protect
-                    (progn
-                      (with-current-buffer laid
-                        (insert-file-contents file))
-                      (unless (zerop (compare-buffer-substrings nil nil nil laid nil nil))
-                        (replace-buffer-contents laid)))
-                  (kill-buffer laid)))
+          (if (zerop (call-process-region (point-min) (point-max) command
+                                          nil (list out err) nil "fmt" "-"))
+              (unless (zerop (compare-buffer-substrings nil nil nil out nil nil))
+                (replace-buffer-contents out))
             (message "leash fmt: %s"
-                     (string-trim (with-current-buffer out (buffer-string))))))
+                     (string-trim (with-temp-buffer
+                                    (insert-file-contents err)
+                                    (buffer-string))))))
       (kill-buffer out)
-      (delete-directory dir t))))
+      (delete-file err))))
 
 (defun leash--format-before-save ()
   "Format the buffer before it is saved, if `leash-format-on-save' is non-nil."
@@ -416,11 +410,11 @@ buffer that cannot be read is left as it is, with the reason."
     (leash-analyze
      "^\\(?:error\\|\\(warning\\)\\|\\(hint\\)\\)\\[[^]\n]*\\]: [^\n]*\n *--> \\([^\n]+?\\):\\([0-9]+\\):\\([0-9]+\\)$"
      3 4 5 (1 . 2))
-    ;; leash check:
-    ;;   /path/main.leash:21: a Text has no `.wrds' (did you mean `words'?)
+    ;; leash check (`path:LINE: message' too, as earlier versions say it):
+    ;;   /path/main.leash:24:16: a Text has no `.wrds' (did you mean `words'?)
     (leash-check
-     "^\\([^ \t\n:][^\n:]*\\.leash\\):\\([0-9]+\\): "
-     1 2 nil 2))
+     "^\\([^ \t\n:][^\n:]*\\.leash\\):\\([0-9]+\\):\\(?:\\([0-9]+\\):\\)? "
+     1 2 3 2))
   "How `compile' reads what `leash check' and `leash analyze' say.")
 
 (dolist (entry leash-compilation-error-regexp-alist-alist)

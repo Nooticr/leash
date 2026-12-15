@@ -101,17 +101,9 @@ pub fn uri_of(path: &Path) -> String {
     out
 }
 
-/// The program a file belongs to: the nearest folder above it that holds a
-/// `main.leash`, or the file alone.
+/// The program a file belongs to, as the command line finds it.
 fn program_of(file: &Path) -> PathBuf {
-    let mut dir = file.parent();
-    while let Some(d) = dir {
-        if d.join("main.leash").is_file() {
-            return d.to_path_buf();
-        }
-        dir = d.parent();
-    }
-    file.to_path_buf()
+    crate::program_of(file)
 }
 
 /// A column counted in characters, as an editor counts it: in the units
@@ -435,6 +427,15 @@ impl Server {
                 let Some(word) = word_at(&text, line, character) else {
                     return Ok(Value::Null);
                 };
+                // A name an item binds (an input, a `let`, a task's
+                // result) before a declaration of the same name.
+                if method == "textDocument/hover" {
+                    if let Some(shown) = crate::names::describe(&path, line, character) {
+                        return Ok(json!({
+                            "contents": {"kind": "markdown", "value": shown},
+                        }));
+                    }
+                }
                 let report = self.report(&path);
                 let Some(file) = &report.file else {
                     return Ok(Value::Null);
@@ -633,9 +634,16 @@ impl Server {
                 };
                 match crate::format::format(&text) {
                     Ok(laid) if laid != text => Ok(json!([{
+                        // The whole text, to its very last character.
                         "range": {
                             "start": {"line": 0, "character": 0},
-                            "end": {"line": text.lines().count() + 1, "character": 0},
+                            "end": {
+                                "line": text.matches('\n').count(),
+                                "character": text
+                                    .rsplit('\n')
+                                    .next()
+                                    .map_or(0, |l| l.encode_utf16().count()),
+                            },
                         },
                         "newText": laid,
                     }])),

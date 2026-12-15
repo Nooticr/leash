@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **`leash check` says every error, where it is written**: `path:line:column:
+  message`, with the line under it and the place marked. On a program it
+  refuses, every pass that can still be made is made (not only the first
+  that objects), and the passes an error kept from being made are named.
+  Every command that reads a program says a refusal so.
+- **A single file is a program of its own**: `leash check file.leash` reads
+  that file and what it imports, not the files beside it; given a file of a
+  program, `leash check` checks the program it is part of. A folder with no
+  `main.leash` is told that it is not a program.
+- **`leash fmt -`** lays out its standard input on its standard output (for
+  an editor's `formatprg`); `leash fmt` takes several paths.
+- **The language server**: hover on a name an item binds (an input, a
+  `let`, a task's result) says its type and what gives it; a rename is made
+  in a program with errors where no file it writes in has one; the
+  formatting edit ends at the last character of the file; a type the
+  language declares itself is no longer said to be unused.
+- **Vim, Neovim and Emacs**: the program's folder is the nearest with a
+  `main.leash` or a `workspace.leash`; `:make` and `compile` read the
+  column; Vim's `formatprg` is `leash fmt -`, and the buffer is formatted
+  through standard input.
+
 ## 2.0.0 (2026-12-15)
 
 Leash 2.0.0 makes the language stricter in places where it used to accept a

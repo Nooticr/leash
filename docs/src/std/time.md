@@ -86,7 +86,7 @@ main(a: Text = "2027-03-30", b: Text = "2027-04-05") {
 ```
 
 ```text
-main.leash:2: the left of `<` is a Text, where an Int is expected
+main.leash:2:17: the left of `<` is a Text, where an Int is expected
 ```
 
 ### Dates that are not dates
@@ -156,7 +156,7 @@ main {
 ```
 
 ```text
-main.leash:2: expected a value, found 5m
+main.leash:2:3: expected a value, found 5m
 ```
 
 It is written where a step or a setting waits or keeps something:

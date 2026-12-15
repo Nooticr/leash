@@ -79,7 +79,7 @@ main(count: Int = 3) {
 ```
 
 ```text
-main.leash:2: the left of `&&` is an Int: it must be true or false
+main.leash:2:12: the left of `&&` is an Int: it must be true or false
 ```
 
 The fix is to say what of the number is meant: `count > 0 && true`.

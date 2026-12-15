@@ -96,7 +96,7 @@ main(thread: Text = "t-17") {
 ```
 
 ```text
-main.leash:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`
+main.leash:3:3: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`
 ```
 
 ## Waiting for a signal
@@ -265,7 +265,7 @@ main(thread: Text = "t-17") {
 ```
 
 ```text
-main.leash:5: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal customer_replied timeout 3d -> reply`
+main.leash:5:3: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal customer_replied timeout 3d -> reply`
 ```
 
 A condition that is not true or false:
@@ -283,7 +283,7 @@ main(thread: Text = "t-17") {
 ```
 
 ```text
-main.leash:5: `where reply.thread` is a Text: it must be true or false
+main.leash:5:36: `where reply.thread` is a Text: it must be true or false
 ```
 
 And a result read as if it were always there, when the time may have run
@@ -302,7 +302,7 @@ main(thread: Text = "t-17") {
 ```
 
 ```text
-main.leash:6: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it
+main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it
 ```
 
 ## Signals that do not flood: `gather`, `at most`, `skip`
@@ -412,7 +412,7 @@ workflow triage(review: Review) -> Text {
 ```
 
 ```text
-main.leash:5: `on signal review_received ... at most N per hour`: what comes over the cap is gathered into the next run, so it needs `gather` (`gather 2m at most 6 per hour`)
+main.leash:5:3: `on signal review_received ... at most N per hour`: what comes over the cap is gathered into the next run, so it needs `gather` (`gather 2m at most 6 per hour`)
 ```
 
 And a workflow that gathers takes the list:
@@ -430,7 +430,7 @@ workflow triage(review: Review) -> Text {
 ```
 
 ```text
-main.leash:5: `triage` gathers `review_received`: its first input must be the list of them, a List<Review>
+main.leash:5:13: `triage` gathers `review_received`: its first input must be the list of them, a List<Review>
 ```
 
 `skip` alone needs nothing else: `on signal review_received as owner skip r

@@ -472,10 +472,19 @@ pub(crate) fn merge_with(
                 "{path}: this is a workspace, not a program: `leash check`, `leash test`, `leash org` and `leash serve` take it, and each of its members is a program of its own"
             )]);
         }
+        if !main.exists() {
+            return Err(vec![format!(
+                "{path}: no main.leash here, so this folder is not a program: a program is a folder whose entry is its `main.leash` (every `.leash` below it is part of it), or a single `.leash` file; a workspace is a folder with a `{}`",
+                workspace::FILE
+            )]);
+        }
         main
     } else {
         PathBuf::from(path)
     };
+    // A file that is not a `main.leash` is a program of its own: it and
+    // what it imports, not the files beside it.
+    let alone = entry.file_name().is_some_and(|n| n != "main.leash");
     // From the entry's full path: `main.leash` alone has the empty path
     // for its folder, which names no folder at all.
     let root = entry
@@ -506,7 +515,7 @@ pub(crate) fn merge_with(
     let mut walked = false;
     loop {
         let Some((p, from)) = queue.pop() else {
-            if walked {
+            if walked || alone {
                 break;
             }
             walked = true;
@@ -2303,6 +2312,35 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "cancelled": cancelled, "cancelling": cancelling,
         "unchecked": unchecked,
     }))
+}
+
+/// The program a file belongs to: the nearest folder above it that holds a
+/// `main.leash`, or the file alone, which is then a program of its own. A
+/// `workspace.leash` is the workspace of its folder. (A folder of the
+/// workspace that is no member's holds no program: a file there is read
+/// alone.)
+pub fn program_of(file: &Path) -> PathBuf {
+    if file.file_name().is_some_and(|n| n == workspace::FILE) {
+        if let Some(d) = file.parent() {
+            return if d.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                d.to_path_buf()
+            };
+        }
+    }
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if d.join("main.leash").is_file() {
+            return if d.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                d.to_path_buf()
+            };
+        }
+        dir = d.parent();
+    }
+    file.to_path_buf()
 }
 
 /// An error with the line it points at shown under it.

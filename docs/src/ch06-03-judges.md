@@ -51,7 +51,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:4: task `thanks` rests on `judge` alone: add a check the runtime computes itself
+main.leash:4:21: task `thanks` rests on `judge` alone: add a check the runtime computes itself
 ```
 
 The computed check is the floor: a length, a name the text must contain, a
@@ -264,7 +264,7 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:10: `quorum 3` of 2 judge(s): the quorum cannot be more than the judges
+main.leash:10:28: `quorum 3` of 2 judge(s): the quorum cannot be more than the judges
 ```
 
 ## A cascade
@@ -384,7 +384,7 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:10: `cascade` and `quorum` together: a cascade asks the next judge only when the one before said no or was unsure, and the last asked decides; a quorum counts yes votes. Keep one
+main.leash:10:37: `cascade` and `quorum` together: a cascade asks the next judge only when the one before said no or was unsure, and the last asked decides; a quorum counts yes votes. Keep one
 ```
 
 ## Sampling
@@ -433,7 +433,7 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:10: `sample` is for a judge that is named: `ensure judge by expert "..." sample 10%`, found `sample`
+main.leash:10:39: `sample` is for a judge that is named: `ensure judge by expert "..." sample 10%`, found `sample`
 ```
 
 It composes with `cascade`, `quorum` and `with`, and does not lift the rule
@@ -472,7 +472,7 @@ main(product: Text = "a mug", frame: Image = "f.png") {
 ```
 
 ```text
-main.leash:10: judge `writer` is shown media (`with [frame]`) and its provider (`local`) cannot be sent pictures: only `anthropic` and `openai` agents can
+main.leash:10:21: judge `writer` is shown media (`with [frame]`) and its provider (`local`) cannot be sent pictures: only `anthropic` and `openai` agents can
 ```
 
 A picture cannot be masked, so a judge whose policy masks or denies some kind
@@ -605,7 +605,7 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:4: rubric `voice` has only `should` criteria: a rubric holds at least one `must`, or it could not refuse anything
+main.leash:4:8: rubric `voice` has only `should` criteria: a rubric holds at least one `must`, or it could not refuse anything
 ```
 
 `public rubric` shares one with the other members of a workspace, and house

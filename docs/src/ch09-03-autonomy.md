@@ -146,8 +146,10 @@ main { say "x" }
 ```
 
 ```text
-main.leash:7: policy: rule `refunds`: it has no `otherwise` arm: say what holds for every other call (`never otherwise`, `ask owner otherwise`)
+main.leash:7:8: policy: rule `refunds`: it has no `otherwise` arm: say what holds for every other call (`never otherwise`, `ask owner otherwise`)
        7 |   rule refunds for shop.refund {
+         |        ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -178,8 +180,10 @@ main { say "x" }
 ```
 
 ```text
-main.leash:11: policy: rule `refunds`: `owner may change it up to auto`: it has no `when`, and the rule says `never` to some calls: give it a condition that keeps to the calls the code does not forbid
+main.leash:11:5: policy: rule `refunds`: `owner may change it up to auto`: it has no `when`, and the rule says `never` to some calls: give it a condition that keeps to the calls the code does not forbid
       11 |     owner may change it up to auto
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

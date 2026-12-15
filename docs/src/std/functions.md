@@ -27,7 +27,7 @@ main {
 ```
 
 ```text
-main.leash:1: `range` is a function of the language: choose another name
+main.leash:1:4: `range` is a function of the language: choose another name
 ```
 
 The values a function takes are given in order, without names. Giving the

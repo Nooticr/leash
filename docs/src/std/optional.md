@@ -63,7 +63,7 @@ main {
 ```
 
 ```text
-main.leash:5: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+main.leash:5:18: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
 ```
 
 Comparing a value that may be `none` with a value is refused too, because
@@ -77,7 +77,7 @@ main(note: Text? = none) {
 ```
 
 ```text
-main.leash:2: `==` compares a Text?, which may be none: ask `== none`, or say what stands for none with `??`, before comparing it with a value
+main.leash:2:19: `==` compares a Text?, which may be none: ask `== none`, or say what stands for none with `??`, before comparing it with a value
 ```
 
 The other way round, `??`, `?.` and `== none` are refused on a value that is
@@ -93,7 +93,7 @@ main(count: Int = 3) {
 ```
 
 ```text
-main.leash:2: the left of `??` is an Int, which is never none: `??` has nothing to stand in for
+main.leash:2:17: the left of `??` is an Int, which is never none: `??` has nothing to stand in for
 ```
 
 There are four ways to use an optional value: give a fallback, read through

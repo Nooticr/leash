@@ -50,7 +50,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, other)
+main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth, quota, validation, capability, unavailable, output, other)
 ```
 
 ## The form
@@ -251,7 +251,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)
+main.leash:5:21: `wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)
 ```
 
 And for `output`, the failure is the model's own answer: waiting would not
@@ -271,7 +271,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `on fail output`: the model's own result is not held back: no `wait`, no `backoff`
+main.leash:5:3: `on fail output`: the model's own result is not held back: no `wait`, no `backoff`
 ```
 
 `escalate to` is the plain block's, since it decides who takes over the task,
@@ -291,7 +291,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `on fail quota`: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own
+main.leash:5:3: `on fail quota`: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own
 ```
 
 ## Which section plays

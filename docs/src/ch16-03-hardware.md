@@ -126,7 +126,7 @@ workflow main(m: Text) -> Text {
 ```
 
 ```text
-main.leash:1: the catalogue has no `hub::text::qwen9`. `hub::text` has: qwen_0_5b, qwen_1_5b, qwen_3b, qwen3_0_6b, qwen3_1_7b, qwen3_4b, smollm_360m, smollm_1_7b, gemma_1b, gemma_4b, gemma4_e2b, gemma4_e4b, gemma4_12b, llama_1b, llama_3b, phi_mini, phi4_mini, phi4. Any other model of the hub is written out: `hub::text("owner/name", "file")`
+main.leash:1:38: the catalogue has no `hub::text::qwen9`. `hub::text` has: qwen_0_5b, qwen_1_5b, qwen_3b, qwen3_0_6b, qwen3_1_7b, qwen3_4b, smollm_360m, smollm_1_7b, gemma_1b, gemma_4b, gemma4_e2b, gemma4_e4b, gemma4_12b, llama_1b, llama_3b, phi_mini, phi4_mini, phi4. Any other model of the hub is written out: `hub::text("owner/name", "file")`
 ```
 
 A model is fetched once into `~/.cache/leash/models` (or

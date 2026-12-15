@@ -142,8 +142,10 @@ below it, and by nobody else, unless it says `public`. Take the word away:
 
 ```bash
 $ leash check .
-./main.leash:8: `tasks::classify::classify` is private to `tasks::classify`: write `public` before its declaration to use it from the program's top
+./main.leash:8:14: `tasks::classify::classify` is private to `tasks::classify`: write `public` before its declaration to use it from the program's top
        8 |   run tasks::classify(ticket.body) -> kind
+         |              ^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -281,8 +283,10 @@ sentence:
 
 ```bash
 $ leash check .
-./main.leash:4: `prompts/reply.md` is given `tone` and never reads it: write `{tone}` where it belongs in the file, or take the input away
+./main.leash:4:9: `prompts/reply.md` is given `tone` and never reads it: write `{tone}` where it belongs in the file, or take the input away
        4 | import "prompts/reply.md" as reply_goal(customer: Text, kind: Text, body: Text, tone: Text)
+         |         ^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -291,8 +295,10 @@ only `customer` and `kind`, but the file reads `{body}`:
 
 ```bash
 $ leash check .
-./main.leash:4: `body` is read before anything produces it
+./main.leash:4:9: `prompts/reply.md` reads `{body}`, and is given only `customer`, `kind`: a text with places for values sees what it is given and nothing else; add `body: Type` to `as reply_goal(...)` and give it where the text is used, or write `\{body\}` for the braces themselves
        4 | import "prompts/reply.md" as reply_goal(customer: Text, kind: Text)
+         |         ^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -301,8 +307,10 @@ everything it reads:
 
 ```bash
 $ leash check .
-./main.leash:3: import "../secrets.md" is outside the program's directory
+./main.leash:3:1: import "../secrets.md" is outside the program's directory
        3 | import "../secrets.md" as care_voice
+         | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

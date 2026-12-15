@@ -174,7 +174,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `notify owner`: its message reads `nam`, and nothing by that name exists here (did you mean `name`?): a hook of `main` reads its inputs and what its steps produce
+main.leash:5:21: `notify owner`: its message reads `nam`, and nothing by that name exists here (did you mean `name`?): a hook of `main` reads its inputs and what its steps produce
 ```
 
 A name that exists but has no value yet at the moment of the failure (the
@@ -197,7 +197,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `on fail` must `notify` or `ask` someone: no failure is silent
+main.leash:5:3: `on fail` must `notify` or `ask` someone: no failure is silent
 ```
 
 This is the rule the chapter opened with. A plain `on fail` must contain a
@@ -222,7 +222,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
+main.leash:5:3: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
 ```
 
 ## Asking a person
@@ -400,7 +400,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: `escalate to senior`: no agent of that name (there is: writer)
+main.leash:5:21: `escalate to senior`: no agent of that name (there is: writer)
 ```
 
 Two things never go up. A person's no to a call, and a gate that is shut,
@@ -472,7 +472,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:2: agent `writer` escalates to itself: name the agent that takes what it could not do
+main.leash:2:7: agent `writer` escalates to itself: name the agent that takes what it could not do
 ```
 
 ## Ending a workflow on purpose: `fail`

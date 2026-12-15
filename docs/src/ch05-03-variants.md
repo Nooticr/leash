@@ -82,7 +82,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:2: agent `b` starts from `a`, which starts from `b` again: a -> b -> a
+main.leash:2:7: agent `b` starts from `a`, which starts from `b` again: a -> b -> a
 ```
 
 *Listing 5-24: an input taken twice*
@@ -98,7 +98,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:2: agent `brief` takes the input `shop` again: it already has it from `writer`
+main.leash:2:7: agent `brief` takes the input `shop` again: it already has it from `writer`
 ```
 
 `from` is also what makes model comparisons short. An eval played on seven
@@ -249,8 +249,8 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:4: agent `small` escalates in a ring (small -> big -> small): the task would never reach a person
-main.leash:6: agent `big` escalates in a ring (big -> small -> big): the task would never reach a person
+main.leash:4:3: agent `small` escalates in a ring (small -> big -> small): the task would never reach a person
+main.leash:6:3: agent `big` escalates in a ring (big -> small -> big): the task would never reach a person
 ```
 
 `escalate to senior(shop, "high")` gives the agent its inputs there, read from
@@ -372,7 +372,7 @@ main(note: Text = "Welcome aboard.") {
 ```
 
 ```text
-main.leash:18: task `check` of `review` rests on the `on fail` of its agent (`checker`): neither it nor a workflow around it has one. That agent may be `junior`, named here, which has no `on fail`: give `junior` one, or the task, or `review`
+main.leash:18:7: task `check` of `review` rests on the `on fail` of its agent (`checker`): neither it nor a workflow around it has one. That agent may be `junior`, named here, which has no `on fail`: give `junior` one, or the task, or `review`
 ```
 
 The value is followed wherever a value goes: a `let`, a list, a record field,

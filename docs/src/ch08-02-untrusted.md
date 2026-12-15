@@ -97,8 +97,9 @@ main(mail: Mail) -> Text {
 ```
 
 ```text
-main.leash:19: `call reply` acts, and its input `text` is untrusted text: the result `answer` of task `draft`, which read the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call shop.reply by <role>` in the `policy`)
+main.leash:19:3: `call reply` acts, and its input `text` is untrusted text: the result `answer` of task `draft`, which read the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call shop.reply by <role>` in the `policy`)
       19 |   call reply(to: mail.from, text: answer) -> sent: Text
+         |   ^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -138,8 +139,9 @@ main(mail: Mail) -> Text {
 ```
 
 ```text
-main.leash:15: task `settle` reads untrusted text (the field `body` of `Mail`, marked untrusted) and is offered `shop.refund`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call shop.refund by <role>` in the `policy`)
+main.leash:15:21: task `settle` reads untrusted text (the field `body` of `Mail`, marked untrusted) and is offered `shop.refund`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call shop.refund by <role>` in the `policy`)
       15 |   said: Text = task settle {
+         |                     ^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -351,8 +353,9 @@ main(mail: Mail) -> Text {
 ```
 
 ```text
-main.leash:8: `call post_note` acts, and its input `text` is untrusted text: the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call web.post_note by <role>` in the `policy`). The program does not say what `web.post_note` does: give it a contract that says `reads` or `acts`
+main.leash:8:3: `call post_note` acts, and its input `text` is untrusted text: the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call web.post_note by <role>` in the `policy`). The program does not say what `web.post_note` does: give it a contract that says `reads` or `acts`
        8 |   call post_note(text: mail.body) -> sent: Text
+         |   ^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -393,8 +396,9 @@ main(mail: Mail) -> Text {
 ```
 
 ```text
-main.leash:5: task `read` of `main` may be performed by `reader`, which is `quarantined`, and its result `summary` is a Text: a Text can hold any text. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it
+main.leash:5:24: task `read` of `main` may be performed by `reader`, which is `quarantined`, and its result `summary` is a Text: a Text can hold any text. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it
        5 |   summary: Text = task read {
+         |                        ^^^^
 1 error(s): nothing was run
 ```
 

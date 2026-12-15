@@ -209,10 +209,13 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:6: task `hook` has no `ensure`: nothing says what "ready" means
+main.leash:6:3: task `hook` has no `ensure`: nothing says what "ready" means
        6 |   hook: Text = task hook {
-main.leash:8: task `hook` has `best of 3` and no check the runtime computes itself: a picker is a judge, and a task cannot rest on judges alone
+         |   ^^^^
+main.leash:8:5: task `hook` has `best of 3` and no check the runtime computes itself: a picker is a judge, and a task cannot rest on judges alone
        8 |     best of 3 by expert "the strongest first line for a short video about {product}"
+         |     ^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 2 error(s): nothing was run
 ```
 
@@ -237,8 +240,10 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:8: `best of 9`: a task makes 2 to 8 candidates (`best of 3 by expert "..."`)
+main.leash:8:5: `best of 9`: a task makes 2 to 8 candidates (`best of 3 by expert "..."`)
        8 |     best of 9 by expert "the strongest first line for a short video about {product}"
+         |     ^^^^^^^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -466,10 +471,13 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:9: task `describe` learns from refusals and has no `ensure` to refuse anything
-       9 |     learns: copy_lessons last 3
-main.leash:7: task `describe` has no `ensure`: nothing says what "ready" means
+main.leash:7:21: task `describe` has no `ensure`: nothing says what "ready" means
        7 |   copy: Text = task describe {
+         |                     ^^^^^^^^
+main.leash:9:5: task `describe` learns from refusals and has no `ensure` to refuse anything
+       9 |     learns: copy_lessons last 3
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 2 error(s): nothing was run
 ```
 
@@ -496,8 +504,10 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:13: `teaches: describe`: task `describe` does not learn (`learns: some_lessons`), so there is nowhere to keep what is said
+main.leash:13:72: `teaches: describe`: task `describe` does not learn (`learns: some_lessons`), so there is nowhere to keep what is said
       13 |   ask owner -> ok: Approval { label: "Publish this copy?"  show: copy  teaches: describe }
+         |                                                                        ^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

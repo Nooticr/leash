@@ -272,7 +272,7 @@ workflow handle(ticket: Ticket) -> Text {
 ```
 
 ```text
-main.leash:12: `remembers: customer` writes untrusted text into `last_words`: the field `text` of `Ticket`, marked untrusted. A memory is read by a later run as the program's own: mark `last_words` `untrusted` in `Profile`, narrow the text to a choice type, or say why it is safe with `.vouch("...")`
+main.leash:12:5: `remembers: customer` writes untrusted text into `last_words`: the field `text` of `Ticket`, marked untrusted. A memory is read by a later run as the program's own: mark `last_words` `untrusted` in `Profile`, narrow the text to a choice type, or say why it is safe with `.vouch("...")`
 ```
 
 A write without a read, which could not be held to a version:
@@ -298,7 +298,7 @@ workflow handle(ticket: Ticket) -> Text {
 ```
 
 ```text
-main.leash:11: task `reply` writes `customer` without reading it: a write is held to the version the task read, so add `customer(ticket.customer_id)` to its `reads`
+main.leash:11:16: task `reply` writes `customer` without reading it: a write is held to the version the task read, so add `customer(ticket.customer_id)` to its `reads`
 ```
 
 A field the record does not have:
@@ -325,7 +325,7 @@ workflow handle(ticket: Ticket) -> Text {
 ```
 
 ```text
-main.leash:12: `remembers: customer`: `Profile` has no field `mood`
+main.leash:12:5: `remembers: customer`: `Profile` has no field `mood`
 ```
 
 And a key field the record does not have:
@@ -340,7 +340,7 @@ main(x: Text = "a") { return x }
 ```
 
 ```text
-main.leash:3: memory `customer` names its subjects by `customer_id`, and `Profile` has no such field
+main.leash:3:8: memory `customer` names its subjects by `customer_id`, and `Profile` has no such field
 ```
 
 A task that is open (`explore`) may not `remembers`: remember what the picked

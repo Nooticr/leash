@@ -84,7 +84,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:2: a Text has no `.length` (did you mean `len`?)
+main.leash:2:13: a Text has no `.length` (did you mean `len`?)
 ```
 
 ## How to read a signature

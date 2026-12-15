@@ -16,7 +16,7 @@ call writefile([
       \ '      "command": "leash",',
       \ '      "args": ["lsp"],',
       \ '      "filetypes": ["leash"],',
-      \ '      "rootPatterns": ["main.leash", "leash.toml"]',
+      \ '      "rootPatterns": ["main.leash", "workspace.leash"]',
       \ '    }',
       \ '  }',
       \ '}'], s:home . '/coc-settings.json')

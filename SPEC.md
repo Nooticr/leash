@@ -111,6 +111,15 @@ under that directory is part of it, imported or not; a folder that has a
 `main.leash` of its own is another program and is not read, nor are hidden
 folders, `target` or `node_modules`.
 
+A single `.leash` file that is not a `main.leash` is a program too: that
+file and what it imports, not the files beside it. A folder with neither a
+`main.leash` nor a `workspace.leash` is no program, and a command given one
+says so. `leash check` given a file of a program (`leash check
+tasks/draft.leash`) checks the program it is part of, the nearest folder
+above it with a `main.leash`, since that is where its names are declared;
+a file with no such folder above it is checked alone. `leash analyze` and
+the language server find the program of a file the same way.
+
 **Modules.** A file at the top of the directory shares the program's top
 namespace. A file in a folder is a module named by its path:
 `workflows/email.leash` is `workflows::email`, `tools/search/web.leash` is
@@ -7322,11 +7331,11 @@ that holds the certificate.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check` | what the compiler refuses, with the line and the closest name |
+| `leash check` | what the compiler refuses, every error at its line and column, with the closest name |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
-| `leash fmt [--check yes]` | one layout for every program; only moves the start of lines |
+| `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |
 | `leash doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
 | `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `leash models` | the catalogue: the models a program can name, by what they do |
@@ -7379,11 +7388,32 @@ agent. A workflow written without its `->` is told how to write the type.
 
 ### The analyzer
 
-`leash check` is the compiler's word: it stops at the first of its passes
-that has something to say, since each works on a program the one before
-accepted. `leash analyze` is for whoever is writing: it makes every pass it
-still can, says all of it at once, and on a program the compiler accepts it
-goes on to what is legal and probably not meant.
+`leash check` is the compiler's word. Its passes each work on a program the
+one before accepted; on a program it refuses, every pass that can still be
+made is made, so that it says every error at once, each where it is
+written, as `path:line:column: message` with the line under it:
+
+```
+main.leash:9:16: a Text has no `.wrds` (did you mean `words`?)
+       9 |     ensure note.wrds <= 40 else "at most forty words"
+         |                ^^^^^
+main.leash:11:11: `missing` is read before anything produces it
+      11 |   let z = missing + 1
+         |           ^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+2 error(s): nothing was run
+```
+
+A pass that cannot be made on what an earlier one refused (where an
+agent's failure goes is followed only among names that all resolve) is
+named on the line before the count. An error a later pass finds on a line
+an earlier one refused is most often the same mistake seen again, and waits
+for that one to be fixed. Every command that reads a program says its
+refusal so.
+
+`leash analyze` is for whoever is writing: the same errors, each with a
+code, and on a program the compiler accepts it goes on to what is legal and
+probably not meant.
 
 ```
 error[types]: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
@@ -7450,12 +7480,12 @@ and before it is saved.
 | The editor asks | It is answered |
 |---|---|
 | (a file is opened, changed, saved, closed) | the remarks on every file of the program it belongs to |
-| hover | what the name declares: `fn price(kind: Kind, count: Int = …) -> Int` |
+| hover | what the name declares: `fn price(kind: Kind, count: Int = …) -> Int`; for a name an item binds, its type and what gives it: `note: Text`, the result of task `draft` (an input, a `let`, the item of a `for`) |
 | go to definition | where, in whichever file of the program: a declaration, or where an input, a `let`, a method or a field is given its name |
 | find references | every place the name is written, in every file of the program |
 | rename | the changes that write another name in all those places, or why the name keeps the one it has |
 | document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
-| formatting | the file as `leash fmt` lays it out |
+| formatting | the file as `leash fmt` lays it out: one edit, from its first character to its last |
 | completion | what fits the place: what the value before a `.` has, the words that begin a line there, the names in reach |
 | code actions | for a remark that proposes a name (`did you mean `words`?`), a quick fix that writes it, keeping what stands before it (`.`, `a::`) |
 
@@ -7465,8 +7495,10 @@ statement opens does (an `ensure` in the body of a `task`), the remark
 moves to the place in the block where the name is written.
 
 The program a file belongs to is the nearest folder above it with a
-`main.leash`, or the file alone. The whole text is sent at each change and
-the whole program is read again: programs are small.
+`main.leash`, or the file alone; a `workspace.leash` is read as its
+workspace. The editors' plugins (`editors/`) find the same folder. The
+whole text is sent at each change and the whole program is read again:
+programs are small.
 
 **A name is found the way the compiler finds it**, not by its letters. The
 pass that gives every name of a module its full path says which
@@ -7510,11 +7542,18 @@ looked at, under their new name; a tool's own name is the one its server
 gives it, and stays.
 
 **A rename is tried before it is given.** The program is read again with
-the new name written in, and what the compiler would refuse is not offered:
+the new name written in, and what the compiler would refuse (an error the
+program did not have) is not offered:
 the editor is told why, with the compiler's own words, and nothing changes.
 A rename is also refused, with the reason, when:
 
-- the program has errors (a name is changed once the program reads whole);
+- the program has errors where the rename would write, or cannot be read
+  at all. A name the compiler finds by its path or in its item (a
+  declaration, an input, a `let`) is renamed in a program with errors
+  elsewhere, and the rename is refused only if it adds one; a field or a
+  method, found by the types of the values it is read of, waits for a
+  program with no error. The editor is told in a few words: `other.leash
+  has an error (line 1): fix it, then rename`;
 - the new name is a word of the language, begins with a capital where the
   old one did not (or the reverse), or is already said where the old one is
   written: one would be taken for the other;

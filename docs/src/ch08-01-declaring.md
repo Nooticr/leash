@@ -142,8 +142,10 @@ main {
 ```
 
 ```text
-main.leash:7: `call refund` needs `cents`
+main.leash:7:3: `call refund` needs `cents`
        7 |   call refund(order: "A-17") -> receipt: Text
+         |   ^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -275,8 +277,9 @@ main {
 ```
 
 ```text
-main.leash:9: `call refund` can never be made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
+main.leash:9:3: `call refund` can never be made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
        9 |   call refund(order: "A-17", cents: 90000) -> receipt: Text
+         |   ^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 

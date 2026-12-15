@@ -71,8 +71,9 @@ main(id: Text = "c1") -> Text {
 ```
 
 ```text
-main.leash:16: task `write` reads private data (the field `email` of `Customer`, marked private) and untrusted text (the field `memo` of `Customer`, marked untrusted), and is offered `crm.search` (it reaches api.crm.example). Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call crm.search by <role>` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs
+main.leash:16:21: task `write` reads private data (the field `email` of `Customer`, marked private) and untrusted text (the field `memo` of `Customer`, marked untrusted), and is offered `crm.search` (it reaches api.crm.example). Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call crm.search by <role>` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs
       16 |   said: Text = task write {
+         |                     ^^^^^
 1 error(s): nothing was run
 ```
 
@@ -283,8 +284,9 @@ main(id: Text = "c1") -> Text {
 ```
 
 ```text
-main.leash:20: `call add_audience` is given email in its input `email` (the field `email` of `Customer`, marked private), which the policy does not let it have (`deny ... to tool`): leave it out, or mask it where a model reads it and say `allow` for the tools that need it
+main.leash:20:3: `call add_audience` is given email in its input `email` (the field `email` of `Customer`, marked private), which the policy does not let it have (`deny ... to tool`): leave it out, or mask it where a model reads it and say `allow` for the tools that need it
       20 |   call add_audience(email: c.email) -> r: Text
+         |   ^^^^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
 
@@ -355,8 +357,10 @@ main(page: Url = "https://help.shop.example/returns") -> Text {
 ```
 
 ```text
-main.leash:10: tools tracker is at https://tracking.example.net: `tracking.example.net` is not in `egress allow [*.shop.example]` (line 16). Name the host in the policy's `egress allow`, or change the address
-      10 | api tracker {
+main.leash:11:17: tools tracker is at https://tracking.example.net: `tracking.example.net` is not in `egress allow [*.shop.example]` (line 16). Name the host in the policy's `egress allow`, or change the address
+      11 |   url: "https://tracking.example.net"
+         |                 ^^^^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

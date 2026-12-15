@@ -93,7 +93,7 @@ main() {
 ```
 
 ```text
-main.leash:8: `run step`: it keeps notes, which belong to the runs it begins itself: begin it with `spawn`, a schedule or a signal
+main.leash:8:3: `run step`: it keeps notes, which belong to the runs it begins itself: begin it with `spawn`, a schedule or a signal
 ```
 
 ### Writing a note
@@ -121,7 +121,7 @@ workflow desk() -> Text {
 ```
 
 ```text
-main.leash:4: what is written to note `runs` is a Text, where an Int is expected
+main.leash:4:8: what is written to note `runs` is a Text, where an Int is expected
 ```
 
 ### Two runs
@@ -413,7 +413,7 @@ main() {
 ```
 
 ```text
-main.leash:5: `fixes` is read before anything produces it
+main.leash:5:12: `fixes` is read before anything produces it
 ```
 
 ### Work that begins a run: `on ready`
@@ -442,7 +442,7 @@ workflow desk(day: Text) -> Text {
 ```
 
 ```text
-main.leash:5: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default
+main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default
 ```
 
 ### Hands on the queue

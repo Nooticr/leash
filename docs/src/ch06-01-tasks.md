@@ -177,7 +177,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:4: task `thanks` has no `ensure`: nothing says what "ready" means
+main.leash:4:21: task `thanks` has no `ensure`: nothing says what "ready" means
 ```
 
 The one exception is `sort` in Listing 6-2. Its result is a choice and holds
@@ -212,7 +212,7 @@ main(mail: Text = "Order A-17, 36 euros") {
 ```
 
 ```text
-main.leash:6: Order has no field `total` (it has: id, cents)
+main.leash:8:18: Order has no field `total` (it has: id, cents)
 ```
 
 And a word that is none of a choice type's words is refused where it is
@@ -232,7 +232,7 @@ main(m: Text = "Refund please") {
 ```
 
 ```text
-main.leash:7: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
+main.leash:7:3: "refnud" is not a Kind: it is one of "refund", "delivery", "other"
 ```
 
 ## Task settings

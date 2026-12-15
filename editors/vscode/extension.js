@@ -127,12 +127,12 @@ function showStatus(text, tooltip, command) {
 }
 
 // The folder of the program the file belongs to: the nearest folder upward
-// that holds a main.leash or a leash.toml, or else the file's own folder.
+// that holds a main.leash or a workspace.leash, or else the file's own folder.
 function programOf(file) {
   const roots = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
   let dir = path.dirname(file);
   for (;;) {
-    if (fs.existsSync(path.join(dir, "main.leash")) || fs.existsSync(path.join(dir, "leash.toml")))
+    if (fs.existsSync(path.join(dir, "main.leash")) || fs.existsSync(path.join(dir, "workspace.leash")))
       return dir;
     const up = path.dirname(dir);
     if (up === dir || roots.includes(dir)) return path.dirname(file);

@@ -208,7 +208,8 @@ const USAGE: &str = "leash: a workflow language for agents
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
-  leash fmt    <file-or-dir> [--check yes]   one layout for every program
+  leash fmt    <file-or-dir>... [--check yes]   one layout for every program; `leash fmt -`
+                                         lays out standard input on standard output
   leash --version                        the version, and the commit and date it was built from
 
 Keys and addresses kept in variables come from the environment, from a `.env`
@@ -373,6 +374,29 @@ fn real_main() -> i32 {
     // as for `leash run`.
     if pos.len() == 1 && matches!(pos[0].as_str(), "check" | "test") {
         pos.push(".".to_string());
+    }
+    // `leash check tasks/draft.leash`: a file of a program is read with the
+    // program it is part of, where its names are declared; a file with no
+    // program around it is a program of its own.
+    // `leash analyze` the same, without a word: its report names the files.
+    if pos.len() == 2 && matches!(pos[0].as_str(), "check" | "analyze") {
+        let file = std::path::Path::new(&pos[1]);
+        let entry = file
+            .file_name()
+            .is_some_and(|n| n == "main.leash" || n == leash::workspace::FILE);
+        if file.is_file() && !entry {
+            let root = leash::program_of(file);
+            if root != file {
+                let root = root.to_string_lossy().to_string();
+                if pos[0] == "check" {
+                    println!(
+                        "checking the program in {root}, which {} is part of",
+                        pos[1]
+                    );
+                }
+                pos[1] = root;
+            }
+        }
     }
     // `leash knowledge lock <program>`, as `leash models lock <program>` and
     // `leash tools lock <program>` are written, is `leash knowledge
@@ -631,7 +655,20 @@ fn real_main() -> i32 {
             )
         }),
         Some("tick") if pos.len() == 2 => cmd_tick(&pos[1], &flags),
-        Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
+        Some("fmt") if pos.len() >= 2 || flags.get("check").is_some_and(|v| v == "-") => {
+            // `--check` takes `yes`; any other word after it is a path, as
+            // in `leash fmt --check -`.
+            let mut paths: Vec<String> = pos[1..].to_vec();
+            let check = match flags.get("check").map(String::as_str) {
+                None | Some("no" | "false") => false,
+                Some("yes" | "true") => true,
+                Some(path) => {
+                    paths.insert(0, path.to_string());
+                    true
+                }
+            };
+            cmd_fmt(&paths, check)
+        }
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
         Some("lsp") if pos.len() == 1 => leash::lsp::serve().map(|_| 0),
         _ => {
@@ -696,13 +733,7 @@ fn cmd_analyze(path: &str, flags: &HashMap<String, String>) -> i32 {
 }
 
 fn load_workspace(path: &str) -> Result<leash::workspace::Workspace, String> {
-    leash::workspace::load(path).map_err(|errs| {
-        format!(
-            "{}\n{} error(s): nothing was run",
-            errs.join("\n"),
-            errs.len()
-        )
-    })
+    leash::workspace::load(path).map_err(|errs| refused(path, &errs))
 }
 
 /// The transport the command line names, if any: `--transport`, or the
@@ -832,14 +863,14 @@ fn cmd_test_workspace(path: &str, holes: Option<&str>) -> Result<i32, String> {
 }
 
 fn load(path: &str) -> Result<Program, String> {
-    Program::load(path).map_err(|errs| {
-        let shown: Vec<String> = errs.iter().map(|e| leash::with_source(e)).collect();
-        format!(
-            "{}\n{} error(s): nothing was run",
-            shown.join("\n"),
-            errs.len()
-        )
-    })
+    Program::load(path).map_err(|errs| refused(path, &errs))
+}
+
+/// A program the compiler refuses, as it is said: every error the passes
+/// that can still be made find, each at its line and column with the line
+/// shown under it, then what was not checked because of them.
+fn refused(path: &str, errs: &[String]) -> String {
+    leash::analyze::refusal(path, errs).refusal_text()
 }
 
 /// The models of the hub a program names: each repository with each file
@@ -1066,8 +1097,7 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
     match args {
         [c] if c == "lock" => {
             let program = Program::load_locking(path).map_err(|errs| {
-                let shown: Vec<String> = errs.iter().map(|e| leash::with_source(e)).collect();
-                format!("{}\n{} error(s): nothing was locked", shown.join("\n"), errs.len())
+                refused(path, &errs).replace("nothing was run", "nothing was locked")
             })?;
             if !program.file.knowledge.iter().any(|k| k.lock) {
                 println!("no knowledge source says `lock`: nothing to pin");
@@ -1128,14 +1158,8 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
 /// Writes `tools.lock`. A person runs this after reading what each tool's
 /// server says of it: the lock is their yes.
 fn cmd_tools_lock(program: &str) -> Result<i32, String> {
-    let program = Program::load_locking(program).map_err(|errs| {
-        let shown: Vec<String> = errs.iter().map(|e| leash::with_source(e)).collect();
-        format!(
-            "{}\n{} error(s): nothing was locked",
-            shown.join("\n"),
-            errs.len()
-        )
-    })?;
+    let program = Program::load_locking(program)
+        .map_err(|errs| refused(program, &errs).replace("nothing was run", "nothing was locked"))?;
     let seen = leash::tools_lock::lock(&program)?;
     if seen.is_empty() {
         println!("no tool of an MCP server to lock (an api's tools are the program's own words)");
@@ -2421,22 +2445,45 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
     Ok(0)
 }
 
-fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
+fn cmd_fmt(paths: &[String], check: bool) -> Result<i32, String> {
+    // `leash fmt -`: the text on standard input, laid out on standard
+    // output, for an editor (`formatprg`). With `--check`, nothing is
+    // printed and the exit says whether it would change.
+    if paths.iter().any(|p| p == "-") {
+        if paths.len() > 1 {
+            return Err("leash fmt: `-` reads standard input, and is given alone".into());
+        }
+        let mut src = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut src)
+            .map_err(|e| format!("<stdin>: {e}"))?;
+        let out = leash::format::format(&src).map_err(|e| format!("<stdin>: {e}"))?;
+        if check {
+            return Ok(i32::from(out != src));
+        }
+        print!("{out}");
+        return Ok(0);
+    }
     let mut files = vec![];
-    let mut stack = vec![std::path::PathBuf::from(path)];
-    while let Some(p) = stack.pop() {
-        if p.is_dir() {
-            for e in std::fs::read_dir(&p)
-                .map_err(|e| format!("{}: {e}", p.display()))?
-                .flatten()
-            {
-                stack.push(e.path());
+    for path in paths {
+        let mut stack = vec![std::path::PathBuf::from(path)];
+        if !stack[0].exists() {
+            return Err(format!("{path}: No such file or directory"));
+        }
+        while let Some(p) = stack.pop() {
+            if p.is_dir() {
+                for e in std::fs::read_dir(&p)
+                    .map_err(|e| format!("{}: {e}", p.display()))?
+                    .flatten()
+                {
+                    stack.push(e.path());
+                }
+            } else if p.extension().is_some_and(|x| x == "leash") {
+                files.push(p);
             }
-        } else if p.extension().is_some_and(|x| x == "leash") {
-            files.push(p);
         }
     }
     files.sort();
+    files.dedup();
     // Every file is formatted before any is written: one that cannot be
     // done leaves the others as they were.
     let mut todo = vec![];

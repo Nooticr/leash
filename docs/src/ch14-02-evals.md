@@ -339,8 +339,10 @@ eval "which model sorts" {
 ```
 
 ```text
-main.leash:25: eval "which model sorts": `brain` is given by `against`; take it out of `run`
-      25 | eval "which model sorts" {
+main.leash:26:11: eval "which model sorts": `brain` is given by `against`; take it out of `run`
+      26 |   against brain: [big, small]
+         |           ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

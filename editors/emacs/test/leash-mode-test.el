@@ -196,17 +196,30 @@
   (let ((errors (leash-test-compile "error/main.leash")))
     (should (equal (length errors) 1))
     (should (equal (expand-file-name (nth 0 (car errors))) (leash-test-file "error/main.leash")))
-    ;; `leash check' names the line of the task that holds the error.
-    (should (equal (nth 1 (car errors)) 21))
+    ;; `leash check' names the place of the error itself.
+    (should (equal (nth 1 (car errors)) 24))
+    (should (equal (nth 2 (car errors)) 16))
     (should (equal (nth 3 (car errors)) 2))))
 
 (ert-deftest leash-mode-compile-several ()
-  ;; Five errors; `compilation-next-error' steps over the second of the
-  ;; two on line 10, which has the same place.
+  ;; Six errors, of two passes; `compilation-next-error' steps over the
+  ;; second of the two on line 10, which has the same place.
   (let ((errors (leash-test-compile "syntax/sample.leash")))
-    (should (equal (mapcar #'cadr errors) '(2 10 15 18)))
+    (should (equal (mapcar #'cadr errors) '(2 10 15 18 19)))
+    (should (equal (mapcar #'caddr errors) '(7 3 3 20 20)))
     (with-current-buffer "*leash-test-compilation*"
-      (should (equal (how-many "^.*sample\\.leash:[0-9]+: " (point-min) (point-max)) 5)))))
+      (should (equal (how-many "^.*sample\\.leash:[0-9]+:[0-9]+: " (point-min) (point-max)) 6)))))
+
+(ert-deftest leash-mode-compile-line-only ()
+  ;; `path:LINE: message', as earlier versions of `leash check' say it.
+  (with-temp-buffer
+    (insert "/tmp/x/main.leash:21: a Text has no `.wrds'\n")
+    (compilation-mode)
+    (compilation--ensure-parse (point-max))
+    (goto-char (point-min))
+    (let* ((msg (compilation-next-error 0))
+           (loc (compilation--message->loc msg)))
+      (should (equal (compilation--loc->line loc) 21)))))
 
 (ert-deftest leash-mode-compile-analyze ()
   (let* ((leash-check-command "analyze")
@@ -228,7 +241,8 @@
              (window (and visited (get-buffer-window visited))))
         (should window)
         (with-selected-window window
-          (should (equal (line-number-at-pos) 21)))
+          (should (equal (line-number-at-pos) 24))
+          (should (equal (current-column) 15)))
         (kill-buffer visited)))))
 
 ;;;; leash fmt
@@ -241,6 +255,15 @@
       (insert "\n\n")
       (leash-format-buffer)
       (should (equal (buffer-string) want)))))
+
+(ert-deftest leash-mode-format-broken-buffer ()
+  ;; A buffer `leash fmt -' cannot read is left as it is.
+  (with-temp-buffer
+    (leash-mode)
+    (insert "workflow main() -> Text {\nsay \"open\n")
+    (let ((before (buffer-string)))
+      (leash-format-buffer)
+      (should (equal (buffer-string) before)))))
 
 ;;;; Eglot
 

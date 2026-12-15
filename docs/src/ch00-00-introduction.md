@@ -205,8 +205,10 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5: task `draft` has no `ensure`: nothing says what "ready" means
+main.leash:5:8: task `draft` has no `ensure`: nothing says what "ready" means
        5 |   task draft -> note: Text {
+         |        ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 

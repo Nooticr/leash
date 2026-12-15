@@ -76,6 +76,9 @@ pub struct Report {
     /// The program put together, when its files could all be read: what
     /// an editor looks declarations up in. It may have been refused.
     pub file: Option<ast::File>,
+    /// The passes that could not be made, because of an error an earlier
+    /// one found: what the program may still hold that nobody looked for.
+    pub not_made: Vec<&'static str>,
 }
 
 impl Report {
@@ -218,7 +221,19 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
 }
 
 /// The columns of the first name the message quotes that the line holds.
+/// A message about a member of a workspace says which first (`member
+/// `editor`: ...`): what it is about comes after, when the line holds it.
 fn quoted(text: &str, message: &str) -> Option<(usize, usize)> {
+    let about = message
+        .strip_prefix("member `")
+        .and_then(|m| m.split_once("`: "))
+        .map(|(_, rest)| rest);
+    about
+        .and_then(|rest| quoted_in(text, rest))
+        .or_else(|| quoted_in(text, message))
+}
+
+fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut quoted = message.split('`').skip(1).step_by(2);
     let found = quoted.find_map(|q| {
@@ -261,6 +276,24 @@ fn located(err: &str) -> (String, usize, String) {
     }
 }
 
+/// The passes `not_made` names.
+const RULES: &str = "the rules of the language";
+const TYPES: &str = "the types";
+const FLOW: &str = "where each agent's failure goes";
+const UNTRUSTED: &str = "where text from outside goes";
+
+/// An error that names no file of the program is about the path asked
+/// for: `desk: no main.leash here` is said of `desk`, once.
+fn unprefixed(path: &str, file: String, message: String) -> (String, String) {
+    if !file.is_empty() {
+        return (file, message);
+    }
+    match message.strip_prefix(&format!("{path}: ")) {
+        Some(m) => (path.to_string(), m.to_string()),
+        None => (path.to_string(), message),
+    }
+}
+
 /// A pass of the compiler, made even on a program an earlier pass refused:
 /// it may then meet what it never expects, and that is not the program's
 /// fault.
@@ -287,7 +320,121 @@ pub fn analyze(path: &str) -> Report {
             message: "the analyzer stopped on this program without a reason to give: `leash check` has the compiler's own word".into(),
         }],
         file: None,
+        not_made: vec![],
     })
+}
+
+/// What `leash check` says of a program the compiler refuses. The compiler
+/// stops at the first pass that finds something; the analyzer makes every
+/// pass it still can. Its errors are said, each where it is written, with
+/// the compiler's own (`compiler`, as the loader words them) among them
+/// whatever the analyzer made of the program.
+pub fn refusal(path: &str, compiler: &[String]) -> Report {
+    let mut report = analyze(path);
+    report.diagnostics.retain(|d| d.severity == Severity::Error);
+    if !compiler.is_empty() {
+        report.diagnostics.retain(|d| d.code != "internal");
+    }
+    let same = |a: &str, b: &str| {
+        let canon = |p: &str| std::path::Path::new(p).canonicalize().ok();
+        a == b || (canon(a).is_some() && canon(a) == canon(b))
+    };
+    for e in compiler {
+        let (file, line, message) = located(e);
+        let (file, message) = unprefixed(path, file, message);
+        let said = report
+            .diagnostics
+            .iter()
+            .any(|d| d.message == message && (d.line == 0 || line == 0 || same(&d.file, &file)));
+        if said {
+            continue;
+        }
+        let all = match report.files.iter().position(|f| same(f, &file)) {
+            Some(i) => report.sources.get(i).cloned().unwrap_or_default(),
+            None => crate::read_source(std::path::Path::new(&file)).unwrap_or_default(),
+        };
+        let (line, column, end_column) = place(&all, line, &message);
+        report.diagnostics.push(Diagnostic {
+            file,
+            line,
+            column,
+            end_column,
+            severity: Severity::Error,
+            code: "load",
+            message,
+        });
+    }
+    // An error a later pass finds on a line an earlier pass already
+    // refused is most often that refusal again, seen from further on (a
+    // call of an `fn` that is not there has no type): it waits.
+    let pass_of = |code: &str| match code {
+        "types" => 1,
+        "flow" | "untrusted" => 2,
+        _ => 0,
+    };
+    let earlier: Vec<(String, usize, u8)> = report
+        .diagnostics
+        .iter()
+        .map(|d| (d.file.clone(), d.line, pass_of(d.code)))
+        .collect();
+    report.diagnostics.retain(|d| {
+        let mine = pass_of(d.code);
+        d.line == 0
+            || !earlier
+                .iter()
+                .any(|(f, l, p)| *f == d.file && *l == d.line && *p < mine)
+    });
+    let order: Vec<String> = report.files.clone();
+    let rank = |f: &str| order.iter().position(|o| o == f).unwrap_or(usize::MAX);
+    report
+        .diagnostics
+        .sort_by_key(|d| (rank(&d.file), d.file.clone(), d.line, d.column));
+    report
+}
+
+impl Report {
+    /// The errors as `leash check` prints them: `path:line:column: message`,
+    /// the line under it with the place marked, what could not be checked
+    /// because of them, and the count.
+    pub fn refusal_text(&self) -> String {
+        let mut out = String::new();
+        for d in &self.diagnostics {
+            if d.line == 0 {
+                out.push_str(&format!("{}: {}\n", d.file, d.message));
+                continue;
+            }
+            out.push_str(&format!(
+                "{}:{}:{}: {}\n",
+                d.file, d.line, d.column, d.message
+            ));
+            if let Some(text) = self
+                .line_of(&d.file, d.line)
+                .filter(|t| !t.trim().is_empty())
+            {
+                let shown: String = text
+                    .chars()
+                    .map(|c| if c == '\t' { ' ' } else { c })
+                    .collect();
+                out.push_str(&format!("{:>8} | {}\n", d.line, shown.trim_end()));
+                out.push_str(&format!(
+                    "         | {}{}\n",
+                    " ".repeat(d.column.saturating_sub(1)),
+                    "^".repeat(d.end_column.saturating_sub(d.column).max(1))
+                ));
+            }
+        }
+        if !self.not_made.is_empty() && self.diagnostics.iter().any(|d| d.line > 0) {
+            out.push_str(&format!(
+                "not checked until these are fixed: {}\n",
+                self.not_made.join(", ")
+            ));
+        }
+        out.push_str(&format!(
+            "{} error(s): nothing was run",
+            self.diagnostics.len()
+        ));
+        out
+    }
 }
 
 /// A workspace: each member as a program, and then what the members say of
@@ -300,6 +447,7 @@ fn read_workspace(path: &str) -> Report {
         sources: vec![],
         diagnostics: vec![],
         file: None,
+        not_made: vec![],
     };
     let remark = |report: &mut Report, e: &str| {
         let (file, line, message) = located(e);
@@ -355,6 +503,11 @@ fn read_workspace(path: &str) -> Report {
             }
         }
         report.diagnostics.extend(sub.diagnostics);
+        for n in sub.not_made {
+            if !report.not_made.contains(&n) {
+                report.not_made.push(n);
+            }
+        }
     }
     if clean {
         if let Err(errs) = workspace::load(path) {
@@ -378,6 +531,7 @@ fn read(path: &str) -> Report {
         sources: vec![],
         diagnostics: vec![],
         file: None,
+        not_made: vec![],
     };
     let merged = match crate::merge(path, false) {
         Ok(m) => m,
@@ -389,11 +543,7 @@ fn read(path: &str) -> Report {
             };
             for e in errs {
                 let (file, line, message) = located(&e);
-                let file = if file.is_empty() {
-                    path.to_string()
-                } else {
-                    file
-                };
+                let (file, message) = unprefixed(path, file, message);
                 let all = crate::read_source(std::path::Path::new(&file)).unwrap_or_default();
                 let (line, column, end_column) = place(&all, line, &message);
                 if !report.files.contains(&file) {
@@ -409,6 +559,7 @@ fn read(path: &str) -> Report {
                     message,
                 });
             }
+            report.not_made = vec![RULES, TYPES, FLOW, UNTRUSTED];
             return report;
         }
     };
@@ -425,7 +576,9 @@ fn read(path: &str) -> Report {
     // What a value is given to is settled first: past a refusal there,
     // nothing else can be read.
     let mut found: Vec<(&'static str, String)> = vec![];
-    let mut linked = crate::generic::prepare(&mut file);
+    // The type of a turn of each session, before anything reads a type.
+    let mut linked = crate::memory::derive_types(&mut file);
+    linked.extend(crate::generic::prepare(&mut file));
     if linked.is_empty() {
         linked = crate::link::link(&mut file);
     }
@@ -457,9 +610,12 @@ fn read(path: &str) -> Report {
                 Some(errs) => found.extend(errs.into_iter().map(|e| ("untrusted", e))),
                 None => broke = true,
             }
+        } else {
+            report.not_made = vec![FLOW, UNTRUSTED];
         }
     } else {
         found.extend(linked.into_iter().map(|e| ("rules", e)));
+        report.not_made = vec![RULES, TYPES, FLOW, UNTRUSTED];
     }
     if broke && found.is_empty() {
         found.push((
@@ -916,6 +1072,13 @@ fn lints(f: &ast::File, report: &mut Report) {
         ));
     }
     for (line, name, message) in declared {
+        // What the language declares itself (the type of a signal it
+        // says, the item of a queue) is not the program's to use: it has
+        // no line, or no name written where it would be declared.
+        let (idx, row) = at(line);
+        if row == 0 || name.contains('.') {
+            continue;
+        }
         // An enum is used through its shapes as much as by its name.
         let shapes = f
             .type_decl(name)
@@ -927,7 +1090,16 @@ fn lints(f: &ast::File, report: &mut Report) {
             })
             .unwrap_or(0);
         if everywhere(name) <= 1 && shapes == 0 && !last(name).starts_with('_') {
-            out.push((line, None, Severity::Warning, "unused", message));
+            // The name where it is declared, when the line holds it.
+            let cols = srcs.get(idx).and_then(Option::as_ref).and_then(|s| {
+                s.toks
+                    .iter()
+                    .find(|t| {
+                        t.line == row && matches!(&t.tok, Tok::Ident(n) if last(n) == last(name))
+                    })
+                    .map(|t| s.columns(t))
+            });
+            out.push((line, cols, Severity::Warning, "unused", message));
         }
     }
 

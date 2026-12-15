@@ -322,8 +322,10 @@ main { say "x" }
 ```
 
 ```text
-main.leash:6: policy: `crm.*` matches no declared tool (write `set.tool` or `set.*`)
+main.leash:6:25: policy: `crm.*` matches no declared tool (write `set.tool` or `set.*`)
        6 | policy { gate tool_call crm.* { require true } }
+         |                         ^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
@@ -452,8 +454,9 @@ task offered a tool one of them is denied. With `agent: care` in place of
 `agent: billing`, Listing 9-12 is refused:
 
 ```text
-main.leash:31: task `settle` of `main` is offered `shop.refund`, and agent `care` may perform it: the policy for care allows only [shop.find_order, shop.reply]. Take `shop.refund` out of the task's tools, give the task another agent (`by:`), or change the policy
+main.leash:31:21: task `settle` of `main` is offered `shop.refund`, and agent `care` may perform it: the policy for care allows only [shop.find_order, shop.reply]. Take `shop.refund` out of the task's tools, give the task another agent (`by:`), or change the policy
       31 |   said: Text = task settle {
+         |                     ^^^^^^
 1 error(s): nothing was run
 ```
 

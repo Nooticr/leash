@@ -7,7 +7,7 @@
 -- turns it on with vim.lsp.enable; on 0.9 and 0.10 it starts it with
 -- vim.lsp.start when a Leash buffer opens. Either way every Leash file of
 -- one program shares one server, rooted at the program's folder: the
--- nearest folder upward with a main.leash or a leash.toml.
+-- nearest folder upward with a main.leash or a workspace.leash.
 local M = {}
 
 local uv = vim.uv or vim.loop
@@ -66,14 +66,14 @@ function M.cmd()
 end
 
 --- The folder of the program a file belongs to: the nearest folder upward
---- that holds a main.leash or a leash.toml, or else the file's own folder.
+--- that holds a main.leash or a workspace.leash, or else the file's own folder.
 function M.root(fname)
   if fname == nil or fname == "" then
     return uv.cwd()
   end
   fname = vim.fn.fnamemodify(fname, ":p")
   local dir = vim.fn.fnamemodify(fname, ":h")
-  local found = vim.fs.find({ "main.leash", "leash.toml" }, { upward = true, path = dir })[1]
+  local found = vim.fs.find({ "main.leash", "workspace.leash" }, { upward = true, path = dir })[1]
   if found then
     return vim.fs.dirname(found)
   end

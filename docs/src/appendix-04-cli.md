@@ -210,7 +210,8 @@ leash: a workflow language for agents
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
-  leash fmt    <file-or-dir> [--check yes]   one layout for every program
+  leash fmt    <file-or-dir>... [--check yes]   one layout for every program; `leash fmt -`
+                                         lays out standard input on standard output
   leash --version                        the version, and the commit and date it was built from
 
 Keys and addresses kept in variables come from the environment, from a `.env`
@@ -233,7 +234,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | Command | What it does |
 |---|---|
 | `leash new <name>` | a program to start from |
-| `leash check [program]` | what the compiler refuses, with the reason (with no program, the one in this directory) |
+| `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of) |
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `leash plan <program>` | the plan, its addresses and its fingerprint |
@@ -263,7 +264,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash versions <program> [--runs DIR]` | the versions runs are on, how many runs each has; `leash versions prune` removes those no run needs |
 | `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: how many waiting runs would move to this version and, for each that would not, the compiler's reason; `--check yes` exits `1` if any would stay on an earlier version (for CI); writes nothing |
 | `leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes] [--run ID] [--as WHO]` | moves the waiting runs the compiler proves can go on in this version, as the policy's `migrate waiting runs auto\|ask\|never` says; `--approve yes` is the owner approving all that can move (`--run ID`: one), whatever the policy says; each move is a `run.migrated` line with its proof |
-| `leash fmt <program>` | one layout for every program |
+| `leash fmt <file-or-dir>...` | one layout for every program; `leash fmt -` reads standard input and writes the layout to standard output, for an editor |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
@@ -283,10 +284,11 @@ refused or one of its tests fails.
 
 ### The analyzer
 
-*SPEC [§13](https://github.com/nooticr/leash/blob/main/SPEC.md#13-the-tools-around-the-language).* `leash check` is the compiler's verdict and stops
-at its first pass that objects. `leash analyze` is for writing: every error
-the passes can still find, each with a code, the line and the characters it
-is about; then, on a program that compiles, what is probably a slip.
+*SPEC [§13](https://github.com/nooticr/leash/blob/main/SPEC.md#13-the-tools-around-the-language).* `leash check` is the compiler's verdict: every error
+the passes can still find, each at its line and column, and the passes an
+error kept from being made. `leash analyze` is for writing: the same
+errors, each with a code and the characters it is about; then, on a program
+that compiles, what is probably a slip.
 
 ```
 warning[unused]: `extra`, an input of fn `twice`, is never read
@@ -309,7 +311,9 @@ build on them.
 **In the editor.** `leash lsp` is the analyzer as a language server: the
 remarks appear as the text is typed, with a quick fix when the message
 proposes a name (`did you mean `words`?`), hover, go to definition, find
-references, rename, an outline, formatting and completion. A name is found
+references, rename, an outline, formatting and completion. Hover on a
+name an item binds says its type and what gives it (`note: Text`, the
+result of task `draft`). A name is found
 the way the compiler finds it, so renaming the field `title` leaves the
 `let` and the word of the same letters alone, and follows the field into
 the other files, the `{...}` of a prompt and the values a test hands in. A

@@ -529,7 +529,10 @@ fn a_command_line_no_command_takes_says_what_to_type_instead() {
     // `leash check` alone is the program of this directory, as `leash run`.
     let (code, said) = leash(&dir, &["check"]);
     assert_eq!(code, 1);
-    assert!(said.contains("./main.leash: No such file"), "{said}");
+    assert!(
+        said.contains(".: no main.leash here, so this folder is not a program"),
+        "{said}"
+    );
     let (_, said) = leash(&dir, &["check", "a", "b"]);
     assert!(
         said.contains("leash check: not the arguments it takes")
