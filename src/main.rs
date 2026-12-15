@@ -2263,6 +2263,11 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             continue;
         }
         let at = match (&e.url, &e.url_var) {
+            _ if e.command.is_some() => format!(
+                "started here: {} {}",
+                e.command.as_deref().unwrap_or(""),
+                e.args.join(" ")
+            ),
             (Some(u), _) => u.clone(),
             (None, Some(v)) => format!("${v}"),
             (None, None) => "(no url: usable in tests only)".to_string(),

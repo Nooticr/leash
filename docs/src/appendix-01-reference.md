@@ -2592,6 +2592,39 @@ main {
 
 [SPEC §3, The machine the engine runs on](https://github.com/nooticr/leash/blob/main/SPEC.md#the-machine-the-engine-runs-on)
 
+### An MCP server started on this machine
+
+```leash,fragment
+tools <name> { command: "<program>"  [args: ["<arg>", ...]]  [env: [<VARIABLE>, ...]]  [root: "<folder>"]  use: [<tool>, ...]  [timeout: <duration>] }
+```
+
+**Meaning.** The engine starts the program (found on the `PATH`, never a
+path, never through a shell) at the first call of a run, in `root`, and
+speaks MCP to it over its standard input and output. One process serves the
+whole run and is stopped at its end. It gets `PATH`, `HOME`, `LANG`, `TERM`,
+`TMPDIR` and the variables named in `env`, nothing else. Its tools are those
+of any MCP server: `use`, contracts, `reads`, `untrusted`, `once` and
+`tools.lock`. Pin the package's version in `args`. A set has a `url` or a
+`command`, not both.
+
+**Example.**
+
+```leash
+tools git {
+  command: "uvx"
+  args: ["mcp-server-git==2025.9.25", "--repository", "."]
+  use: [git_status]
+  timeout: 30s
+}
+
+main {
+  call git_status(repo_path: ".") -> status: Text
+  return status
+}
+```
+
+[SPEC §3, Tools and the application's code](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)
+
 ### handlers
 
 ```leash,fragment

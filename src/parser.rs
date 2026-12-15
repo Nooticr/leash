@@ -3127,6 +3127,33 @@ impl<'s> Parser<'s> {
                     let what = format!("`{}`", e.name);
                     (e.url, e.url_var) = self.address(&what)?;
                 }
+                // An MCP server that is a program of this machine.
+                "command" if !handlers => {
+                    served = true;
+                    let c = self.string()?;
+                    if !crate::mcp_stdio::bare(&c) {
+                        return Err(format!(
+                            "line {key_line}: `command` is the name of a program on the PATH (`npx`, `uvx`, `my-server`), not a path or a command line: its arguments go in `args: [...]`"
+                        ));
+                    }
+                    e.command = Some(c);
+                }
+                "args" if !handlers => {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let a = self.string()?;
+                        e.args.push(a);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                }
+                "env" if !handlers => {
+                    for v in self.ident_list()? {
+                        if !e.env.contains(&v) {
+                            e.env.push(v);
+                        }
+                    }
+                }
                 // Programs of this machine: each one a tool.
                 "allow" => {
                     e.cli = true;
@@ -3240,7 +3267,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `command`, `args`, `env`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -3253,6 +3280,24 @@ impl<'s> Parser<'s> {
         if e.cli && served {
             return Err(format!(
                 "line {}: `tools {}` lists programs with `allow`: a set of programs has no `url`, `use` or `tool` of its own",
+                e.line, e.name
+            ));
+        }
+        if e.command.is_some() && (e.url.is_some() || e.url_var.is_some()) {
+            return Err(format!(
+                "line {}: `tools {}` has both `url` and `command`: its server is reached at an address, or started on this machine, not both",
+                e.line, e.name
+            ));
+        }
+        if e.command.is_none() && (!e.args.is_empty() || !e.env.is_empty()) {
+            return Err(format!(
+                "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine",
+                e.line, e.name
+            ));
+        }
+        if e.command.is_some() && e.key.is_some() {
+            return Err(format!(
+                "line {}: `tools {}` is started on this machine: it gets its key from a variable named in `env: [...]`, not `key:`",
                 e.line, e.name
             ));
         }

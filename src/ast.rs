@@ -2913,6 +2913,14 @@ pub struct Endpoint {
     /// one contract for each, built from its inputs and its result. `remote`
     /// holds, for each, the tool's name and the workflow's full path.
     pub workflows: bool,
+    /// `command: "uvx"`: an MCP server that is a program of this machine,
+    /// started by the engine and spoken to over its standard input and
+    /// output, with these `args`, in `root`.
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    /// `env: [GITHUB_TOKEN]`: the variables of the machine it is given, past
+    /// the few every program needs. It sees no other.
+    pub env: Vec<String>,
     pub line: usize,
 }
 

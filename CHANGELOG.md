@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **MCP servers started on this machine.** `tools git { command: "uvx" args: ["mcp-server-git==…"] env: [NAME] use: [...] }`
+  starts a packaged MCP server (`npx`, `uvx`, a `cargo install`ed binary) at the first call of a run and
+  speaks to it over its standard input and output. One process serves the whole run; it gets only the basic
+  variables and those named in `env`; its tools are locked, described and gated like those of any server.
+
 ### Language
 
 - **A task that looks**: an `Image`, or a list of them, named in a task's

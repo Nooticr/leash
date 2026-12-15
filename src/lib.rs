@@ -43,6 +43,7 @@ pub mod link;
 pub mod live;
 pub mod lsp;
 pub mod machine;
+pub mod mcp_stdio;
 pub mod math;
 pub mod media;
 pub mod sampling;

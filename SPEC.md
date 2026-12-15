@@ -1822,6 +1822,40 @@ a failure. This keeps mistakes
 inside the directory; it is not a sandbox: a program listed does what its
 options let it do. List `bash` and an agent can do anything the engine can.
 
+**An MCP server started on this machine**, a package run by its tool
+(`npx`, `uvx`, a binary installed with `cargo install`):
+
+```
+tools git {
+  command: "uvx"
+  args: ["mcp-server-git==2025.9.25", "--repository", "."]
+  env: [GIT_AUTHOR_NAME]          // variables of the machine it is given
+  root: "."
+  use: [git_status, git_diff]
+  timeout: 30s
+}
+```
+
+`command` names a program found on the `PATH`, never a path or a command
+line; its arguments go in `args`. The engine starts it, directly and never
+through a shell, at the first call of a run, in `root` (as for `allow`), and
+speaks MCP to it over its standard input and output, one message a line; the
+same process answers every later call of the run and its branches, and is
+stopped, with what it started, when the run ends. It is given `PATH`,
+`HOME`, `LANG`, `TERM`, `TMPDIR` and the variables named in `env`, and no
+other: a key it needs is one of those (`key:` is for a server reached at an
+address). When it fails or stops, the call fails with the last lines it wrote
+to its error output. A set has a `url` or a `command`, not both; `args` and
+`env` go only with `command`.
+
+Its tools are the tools of any MCP server: named in `use`, held to a
+contract, described by `reads`, `untrusted` and `once`, locked in
+`tools.lock`. Pin the version of the package in `args`
+(`mcp-server-git==2025.9.25`, `@scope/server@1.4.0`): a server fetched anew
+at every run is a server that can change under the lock, and the lock then
+stops the run. What it reaches is its own business: the engine's network
+rules (`egress`) fence the engine, not a program it starts.
+
 ### Models by name
 
 A model is named, not spelled. The engine carries a small catalogue of open

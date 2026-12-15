@@ -29,6 +29,9 @@ pub struct LiveHost {
     /// For each model server, how far it goes in holding a reply to a
     /// shape: found out once, by asking, and shared by every fork.
     shapes: std::sync::Arc<std::sync::Mutex<HashMap<String, u8>>>,
+    /// The MCP servers started on this machine (`command:`), by set: one
+    /// for the run and its forks.
+    stdio: crate::mcp_stdio::Servers,
     /// For each endpoint a `remote` agent hands its tasks to, the card it
     /// answered: read once, and shared by every fork.
     cards: std::sync::Arc<std::sync::Mutex<HashMap<String, Value>>>,
@@ -252,6 +255,7 @@ impl LiveHost {
             file: file.clone(),
             servers: Default::default(),
             shapes: Default::default(),
+            stdio: Default::default(),
             cards: Default::default(),
             stream: None,
             quick: false,
@@ -1869,6 +1873,44 @@ impl LiveHost {
         self.specs.insert(set.to_string(), specs);
     }
 
+    /// One call to a server started on this machine; started at the first.
+    fn rpc_stdio(&mut self, set: &str, command: &str, method: &str, params: Value) -> Result<Value, String> {
+        let ep = self.tools.get(set).ok_or_else(|| format!("no tool set `{set}`"))?.clone();
+        let limit = call_limit(&ep);
+        let server = {
+            let mut all = self.stdio.lock().map_err(|_| "a tool server failed".to_string())?;
+            let dead = all
+                .get(set)
+                .is_some_and(|s| s.lock().map(|mut s| !s.alive()).unwrap_or(true));
+            if dead {
+                all.remove(set);
+            }
+            if let Some(s) = all.get(set) {
+                s.clone()
+            } else {
+                let base = self.file.root.clone().unwrap_or_default();
+                let root = ep.root.as_deref().unwrap_or(".");
+                if crate::machine::arguments_in(&json!({ "args": [root] }), Some(&base)).is_err() {
+                    return Err(format!(
+                        "`tools {set}`: its `root` goes through a link; give a folder of the program's directory"
+                    ));
+                }
+                let s = std::sync::Arc::new(std::sync::Mutex::new(crate::mcp_stdio::Server::start(
+                    set,
+                    command,
+                    &ep.args,
+                    &ep.env,
+                    &base.join(root),
+                    limit.max(Duration::from_secs(60)),
+                )?));
+                all.insert(set.to_string(), s.clone());
+                s
+            }
+        };
+        let mut s = server.lock().map_err(|_| "a tool server failed".to_string())?;
+        s.request(method, params, limit)
+    }
+
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
@@ -1884,6 +1926,9 @@ impl LiveHost {
             .tools
             .get(set)
             .ok_or_else(|| format!("no tool set `{set}`"))?;
+        if let Some(command) = ep.command.clone() {
+            return self.rpc_stdio(set, &command, method, params);
+        }
         let url = ep
             .url
             .clone()
