@@ -1,6 +1,33 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2026-12-15)
+
+Leash in every editor: the analyzer, `leash lsp`, now runs in VS Code, Vim,
+Neovim, Emacs, Helix and Zed, each tested in the real editor, and the
+mistakes those tests found in the analyzer and the commands are fixed. See
+[Setting up an editor](https://nooticr.github.io/leash/book/ch01-04-editors.html).
+
+### Editors
+
+- **VS Code and its relatives:** the extension *Leashlang*
+  (`nooticr.leashlang`, on the Marketplace and Open VSX), with snippets,
+  commands to check a program and run its tests, and a status bar item. It
+  finds `leash` in `~/.leash/bin` or offers to install it.
+- **Vim and Neovim:** the plugin `editors/vim` (colours, indentation as
+  `leash fmt` lays it out, `:make`, `gq`, `:help leash`), and the analyzer in
+  Neovim through `require("leash").setup()` or `vim.lsp.enable("leash")`; in
+  Vim through ALE, vim-lsp or coc.nvim.
+- **Emacs:** `leash-mode` (colours, indentation, Imenu, `compile`), and the
+  analyzer through Eglot or lsp-mode.
+- **Helix and Zed:** a tree-sitter grammar, `editors/tree-sitter-leash`, that
+  reads every program of the repository and every listing of the book, and a
+  Zed extension, `editors/zed`.
+- **Quick fixes:** a remark that says `did you mean ...` comes with the fix.
+- **Remarks where the mistake is written:** a mistake in an `ensure` is shown
+  on that `ensure`, under the name at fault, not on the line that opens the
+  task.
+
+### Commands and the analyzer
 
 - **`leash check` says every error, where it is written**: `path:line:column:
   message`, with the line under it and the place marked. On a program it
@@ -122,16 +149,6 @@ See [Breaking changes](#breaking-changes) below.
 - `x.len` and `x.len()` are both accepted for every built-in that takes
   nothing; `-5.abs` is 5; `\t` is accepted; clearer error messages.
 - The installer adds Leash to `PATH` by default.
-
-### Editors
-
-- **The VS Code extension** (`nooticr.leashlang`, on the Marketplace and Open
-  VSX): snippets, commands to check a program and run its tests, a status
-  bar item, and it finds `leash` in `~/.leash/bin` or offers to install it.
-- **Quick fixes:** a remark that says `did you mean ...` comes with the fix.
-- **Remarks where the mistake is written:** a mistake in an `ensure` is shown
-  on that `ensure`, under the name at fault, not on the line that opens the
-  task.
 
 ### Documentation
 
