@@ -175,26 +175,9 @@ The same list, with every flag explained, is
 
 ### An editor
 
-**Visual Studio Code.** Install the extension *Leashlang* (publisher
-`nooticr`): search for "Leashlang" in the Extensions view, or run
-
-```bash
-code --install-extension nooticr.leashlang
-```
-
-VSCodium, Cursor and the other editors built on VS Code find the same
-extension on Open VSX. It colours `.leash` files and starts the analyzer,
-`leash lsp`, which puts what the compiler says under the characters it is
-about as you type, with a quick fix when the message proposes one, hover, go
-to definition, find references, rename, the outline, formatting and
-completion. It finds `leash` on the `PATH` or in `~/.leash/bin`, where the
-installer puts it, and offers to install it when it is not there.
-
-**Other editors.** Any editor that speaks the Language Server Protocol can
-start `leash lsp`, and any editor that reads TextMate grammars can load
-`editors/vscode/syntaxes/leash.tmLanguage.json`. The extension's
-[README](https://github.com/Nooticr/leash/tree/main/editors/vscode) has the
-lines for Neovim and Helix.
+The analyzer runs in VS Code (the *Leashlang* extension), Vim, Neovim,
+Emacs, Helix, Zed and any editor that speaks the Language Server Protocol:
+[Setting up an editor](ch01-04-editors.md) says how.
 
 ## What a real run needs
 

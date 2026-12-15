@@ -11,7 +11,7 @@ repository = "https://github.com/Nooticr/leash"
 # (`git rev-parse HEAD`) when the extension is published.
 [grammars.leash]
 repository = "https://github.com/Nooticr/leash"
-rev = "REPLACE_WITH_RELEASE_COMMIT"
+rev = "0bd8929de3cdcf213a3adc2c4ea1d8fa3a8c73a6"
 path = "editors/tree-sitter-leash"
 
 [language_servers.leash]

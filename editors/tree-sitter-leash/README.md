@@ -156,13 +156,13 @@ args = ["lsp"]
 
 [[grammar]]
 name = "leash"
-source = { git = "https://github.com/Nooticr/leash", subpath = "editors/tree-sitter-leash", rev = "REPLACE_WITH_RELEASE_COMMIT" }
+source = { git = "https://github.com/Nooticr/leash", subpath = "editors/tree-sitter-leash", rev = "0bd8929de3cdcf213a3adc2c4ea1d8fa3a8c73a6" }
 ```
 
-`rev` must be a full commit of this repository (Helix fetches that commit
-and builds the grammar from it). It is a placeholder here: fill it in with
-the commit of the release (`git rev-parse HEAD` at the tag), and move it
-when the grammar changes.
+`rev` is a full commit of this repository: Helix fetches it and builds the
+grammar from it. It is the last commit that changed the grammar; when the
+grammar changes, the README moves to the new one
+(`git log -1 --format=%H -- editors/tree-sitter-leash`).
 
 Then build the grammar and copy the queries, which Helix does not fetch:
 

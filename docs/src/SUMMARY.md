@@ -9,6 +9,7 @@
   - [Installation](ch01-01-installation.md)
   - [Hello, world!](ch01-02-hello-world.md)
   - [Hello, agent!](ch01-03-hello-agent.md)
+  - [Setting up an editor](ch01-04-editors.md)
 - [Tutorial: a support desk](ch02-00-support-desk.md)
 
 ## The language

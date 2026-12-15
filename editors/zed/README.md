@@ -20,10 +20,9 @@ Install `leash` so that it is on the PATH, then in Zed run
 `src/lib.rs` itself (it needs Rust installed with `rustup`) and fetches the
 grammar from GitHub.
 
-`extension.toml` names the grammar by a commit of this repository:
-`rev = "REPLACE_WITH_RELEASE_COMMIT"` is a placeholder. Before installing or
-publishing, set it to a full commit that contains `editors/tree-sitter-leash`
-(`git rev-parse HEAD` at the release tag).
+`extension.toml` names the grammar by a commit of this repository, the
+last one that changed `editors/tree-sitter-leash`. When the grammar changes,
+move `rev` to the new commit (`git log -1 --format=%H -- editors/tree-sitter-leash`).
 
 ## Edit it
 
