@@ -611,6 +611,72 @@ fn what_gathers_and_what_is_capped_must_be_written_so_that_it_can_work() {
     );
 }
 
+// ---------------------------------------------------------------- urgent
+
+const URGENT: &str = r#"
+workflow triage(batch: List<Review>) -> Int {
+  on signal review_received as owner gather 2m at most 1 per hour skip r when r.stars >= 4 urgent r when r.stars == 1
+  access { run: [owner] }
+  return batch.len
+}
+"#;
+
+#[test]
+fn an_urgent_signal_begins_its_run_at_once_alone_and_is_not_held_back_by_the_cap() {
+    let p = accepted(&format!("{HEAD}{URGENT}"));
+    let d = dir("urgent");
+    let inbox = FileInbox(d.join("signals"));
+    let t0 = leash::inbox::now_ms() - 10_000_000;
+    let log = Arc::new(Mutex::new(vec![]));
+    let begin = beginner(&d, log.clone(), false);
+    // Routine work fills the hour's one run.
+    inbox.put(&review("a", 3, t0)).unwrap();
+    assert_eq!(leash::events::tick(&p, &d, t0 + 120_000, &begin).unwrap().len(), 1);
+    // A two-star review waits for the next hour; a one-star one does not
+    // wait at all: the first look after it begins its run, with it alone.
+    inbox.put(&review("b", 2, t0 + 200_000)).unwrap();
+    inbox.put(&review("c", 1, t0 + 201_000)).unwrap();
+    inbox.put(&review("d", 5, t0 + 202_000)).unwrap();
+    let began = leash::events::tick(&p, &d, t0 + 202_500, &begin).unwrap();
+    assert_eq!(began.len(), 1, "{began:?}");
+    let run = log.lock().unwrap().last().unwrap().clone();
+    assert!(run.id.starts_with("urgent-"), "{}", run.id);
+    let ids: Vec<&str> = run.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["c"]);
+    assert_eq!(run.origin["from"], "urgent");
+    // On record: the batch says it was urgent, and why.
+    let batch: Value = serde_json::from_str(
+        &std::fs::read_to_string(d.join("signals").join("batches").join(format!("{}.json", run.id))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(batch["urgent"], true);
+    assert_eq!(batch["origin"]["urgent"], "r.stars == 1");
+    // Looked at again, nothing begins twice; the urgent run is not counted by
+    // `at most`, and the routine review still waits for the next hour.
+    assert!(leash::events::tick(&p, &d, t0 + 400_000, &begin).unwrap().is_empty());
+    let held = leash::events::held(&p, &d, t0 + 400_000);
+    assert_eq!(held[0]["waiting"], 1);
+    assert_eq!(held[0]["runs_last_hour"], 1);
+    assert_eq!(held[0]["urgent_last_hour"], 1);
+    assert_eq!(leash::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin).unwrap().len(), 1);
+    let last = log.lock().unwrap().last().unwrap().clone();
+    let ids: Vec<&str> = last.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["b"]);
+    assert_eq!(log.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn urgent_needs_gather_and_names_only_the_signal() {
+    refused(
+        &format!("{HEAD}workflow t(r: List<Review>) -> Int {{ on signal review_received as owner urgent r when r.stars == 1\n return 1 }}"),
+        "without `gather`",
+    );
+    refused(
+        &format!("{HEAD}workflow t(r: List<Review>) -> Int {{ on signal review_received as owner gather 2m urgent x when q.stars == 1\n return 1 }}"),
+        "`q`",
+    );
+}
+
 // ----------------------------------------------------------------- watch
 
 const WATCH: &str = r#"

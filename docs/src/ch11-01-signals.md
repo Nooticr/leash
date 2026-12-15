@@ -228,7 +228,7 @@ $ curl -s -X POST http://127.0.0.1:7731/signals -H 'Content-Type: application/js
 ```
 
 ```text
-{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[]}
+{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}
 ```
 
 An `Idempotency-Key` header, or an `id` in the body, plays the part of

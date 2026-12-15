@@ -204,14 +204,15 @@ anywhere else: a value may be called `note` or `limit`.
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
-| `gather`, `skip` | on a signal: wait and take several at once; pass some over | [Signals](ch11-01-signals.md) |
+| `gather`, `skip`, `urgent` | on a signal: wait and take several at once; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |
 | `metric`, `target` | a figure the team reads and moves | [Shared figures and team rules](ch11-04-figures.md) |
 | `workspace` | several programs that work as one organisation | [Workspaces and the organisation](ch13-02-workspaces.md) |
 | `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
 | `session` | the last turns of each conversation | [Memory and sessions](ch12-01-memory.md) |
 | `knowledge`, `knows` | text the program holds, found before a model is asked | [Knowledge](ch12-02-knowledge.md) |
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
-| `queue`, `add`, `defer`, `close`, `ready` | work carried between runs | [Notes and carried work](ch12-03-notes.md) |
+| `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
+| `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals

@@ -487,6 +487,20 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             t.actions(acts, &scopes, *line);
         }
     }
+    // What each shared note is before it is written.
+    for set in &f.shared_notes {
+        let scope: HashMap<String, Ty> = f
+            .texts
+            .iter()
+            .map(|x| (x.name.clone(), Some(Type::Text)))
+            .collect();
+        let scopes: Scopes = vec![scope];
+        for n in &set.notes {
+            t.member(&n.default, &Some(n.ty.clone()), n.line);
+            let got = t.expr(&n.default, &scopes, &mut vec![], n.line);
+            t.fits(&got, &n.ty, n.line, &format!("what note `{}.{}` is before it is written", set.name, n.name));
+        }
+    }
     for w in &f.workflows {
         ITEM.with(|i| i.set(if recording() { w.line } else { 0 }));
         let mut globals: HashMap<String, Ty> =
@@ -504,6 +518,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }));
         for n in &w.body.notes {
             globals.insert(n.name.clone(), Some(n.ty.clone()));
+        }
+        for set in &f.shared_notes {
+            globals.insert(set.name.clone(), Some(Type::Named(set.type_name())));
         }
         let mut scopes: Scopes = vec![globals, HashMap::new()];
         for n in &w.body.notes {
@@ -4482,12 +4499,9 @@ impl<'a> Typer<'a> {
                     let text = Some(Type::Text);
                     match &k.op {
                         KeepOp::Note {
-                            name, value, add, ..
+                            set, name, value, add, ..
                         } => {
-                            let decl = self
-                                .f
-                                .workflow(wf)
-                                .and_then(|w| w.body.notes.iter().find(|n| &n.name == name));
+                            let decl = self.f.note_decl(wf, set.as_deref(), name);
                             if let Some(d) = decl {
                                 self.member(value, &Some(d.ty.clone()), k.line);
                                 let got = self.expr(value, scopes, &mut vec![], k.line);
@@ -4560,6 +4574,23 @@ impl<'a> Typer<'a> {
                         KeepOp::Propose { because, .. } => {
                             let got = self.expr(because, scopes, &mut vec![], k.line);
                             self.fits(&got, &Type::Text, k.line, "what a proposal says");
+                        }
+                        KeepOp::Look { queue, key, bind: name } => {
+                            if let Some(q) = self.f.queue(queue) {
+                                let by = match &q.ty {
+                                    Type::Named(base) => self
+                                        .f
+                                        .type_decl(base)
+                                        .and_then(|t| t.fields.iter().find(|(n, _)| n == &q.by))
+                                        .map(|(_, t)| t.clone()),
+                                    _ => None,
+                                };
+                                let got = self.expr(key, scopes, &mut vec![], k.line);
+                                if let Some(want) = by {
+                                    self.fits(&got, &want, k.line, &format!("the key `{}.status` is given (its `{}`)", queue, q.by));
+                                }
+                            }
+                            bind(scopes, name, Some(Type::Named(crate::ast::ITEM_STATUS.into())), None);
                         }
                         KeepOp::Take { queue, bind: name, .. } => {
                             if let Some(q) = self.f.queue(queue) {

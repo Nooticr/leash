@@ -1380,7 +1380,36 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 let by = self.ident()?;
-                f.queues.push(QueueDecl { name, ty, by, line });
+                // `owned by reviews`: the agent whose workflows take its items.
+                let owner = if self.is_kw("owned") {
+                    self.bump();
+                    if !self.eat_kw("by") {
+                        return Err(format!(
+                            "line {line}: a queue names the agent that owns it: `queue {name}: Item by id owned by reviews`"
+                        ));
+                    }
+                    Some(self.ident()?)
+                } else {
+                    None
+                };
+                f.queues.push(QueueDecl {
+                    name,
+                    ty,
+                    by,
+                    owner,
+                    line,
+                });
+            } else if self.is_kw("notes")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                // `notes care { last_run: Text = "" }`: notes every workflow
+                // may read and write, under a name.
+                let line = self.line();
+                self.bump();
+                let name = self.ident()?;
+                let notes = self.note_fields()?;
+                f.shared_notes.push(SharedNotes { name, notes, line });
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let line = self.line();
                 self.bump();
@@ -3048,7 +3077,12 @@ impl<'s> Parser<'s> {
                     t.who = Some(self.person()?);
                 }
             } else if self.eat_kw("given") {
-                let n = self.ident()?;
+                let mut n = self.ident()?;
+                // `given care.last_run = "..."`: a shared note.
+                if self.is_sym(".") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    n = format!("{n}.{}", self.ident()?);
+                }
                 if self.eat_sym("(") {
                     // `given customer("42") = Profile { ... }`: what a memory
                     // or a session held of one subject before the run.
@@ -5551,9 +5585,9 @@ impl<'s> Parser<'s> {
                     let signal = self.ident()?;
                     self.expect_kw("as")?;
                     let role = self.ident()?;
-                    let (mut gather, mut cap, mut skip) = (None, None, None);
+                    let (mut gather, mut cap, mut skip, mut urgent) = (None, None, None, None);
                     // `gather 2m`, `at most 6 per hour`, `skip r when ...`,
-                    // in any order, each once.
+                    // `urgent r when ...`, in any order, each once.
                     loop {
                         if self.is_kw("gather") && gather.is_none() {
                             self.bump();
@@ -5589,6 +5623,15 @@ impl<'s> Parser<'s> {
                             self.expect_kw("when")?;
                             let (e, src) = self.expr_src()?;
                             skip = Some((name, e, src));
+                        } else if self.is_kw("urgent")
+                            && urgent.is_none()
+                            && matches!(self.peek_n(1), Tok::Ident(_))
+                        {
+                            self.bump();
+                            let name = self.ident()?;
+                            self.expect_kw("when")?;
+                            let (e, src) = self.expr_src()?;
+                            urgent = Some((name, e, src));
                         } else {
                             break;
                         }
@@ -5599,6 +5642,7 @@ impl<'s> Parser<'s> {
                         gather,
                         cap,
                         skip,
+                        urgent,
                         line,
                     });
                 } else {
@@ -6561,6 +6605,30 @@ impl<'s> Parser<'s> {
                     def: self.fingerprint(start),
                 }));
             }
+            // `let s = reviews.status(key)`: the state of an item, on record.
+            if ty.is_none()
+                && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
+                && matches!(self.peek_n(1), Tok::Sym("."))
+                && matches!(self.peek_n(2), Tok::Ident(m) if m == "status")
+                && matches!(self.peek_n(3), Tok::Sym("("))
+            {
+                let queue = self.ident()?;
+                self.bump();
+                self.bump();
+                self.bump();
+                let key = self.expr()?;
+                self.expect_sym(")")?;
+                return Ok(Step::Keep(Keep {
+                    op: KeepOp::Look {
+                        queue,
+                        key,
+                        bind: name,
+                    },
+                    line,
+                    num: next_num(n),
+                    def: self.fingerprint(start),
+                }));
+            }
             Ok(Step::Let(name, self.expr()?, line, ty))
         } else if self.is_kw("say")
             && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
@@ -6821,11 +6889,20 @@ impl<'s> Parser<'s> {
             }))
         } else if self.is_kw("note")
             && matches!(self.peek_n(1), Tok::Ident(_))
-            && matches!(self.peek_n(2), Tok::Sym("=" | "+="))
+            && (matches!(self.peek_n(2), Tok::Sym("=" | "+="))
+                || (matches!(self.peek_n(2), Tok::Sym("."))
+                    && matches!(self.peek_n(3), Tok::Ident(_))
+                    && matches!(self.peek_n(4), Tok::Sym("=" | "+="))))
         {
             let start = self.pos;
             self.bump();
-            let name = self.ident()?;
+            let first = self.ident()?;
+            // `note care.last_run = today`: a note of the shared notes `care`.
+            let (set, name) = if self.eat_sym(".") {
+                (Some(first), self.ident()?)
+            } else {
+                (None, first)
+            };
             let add = self.eat_sym("+=");
             if !add {
                 self.expect_sym("=")?;
@@ -6834,6 +6911,7 @@ impl<'s> Parser<'s> {
             let anyway = self.eat_kw("anyway");
             Ok(Step::Keep(Keep {
                 op: KeepOp::Note {
+                    set,
                     name,
                     add,
                     anyway,
@@ -7419,6 +7497,11 @@ impl<'s> Parser<'s> {
     /// `notes { last_run: Text = "", themes: [Text] = [] }`
     fn notes_block(&mut self) -> PResult<Vec<NoteDecl>> {
         self.bump();
+        self.note_fields()
+    }
+
+    /// `{ last_run: Text = "", ... }`: the notes of a `notes` block.
+    fn note_fields(&mut self) -> PResult<Vec<NoteDecl>> {
         self.expect_sym("{")?;
         let mut out = vec![];
         while !self.is_sym("}") {

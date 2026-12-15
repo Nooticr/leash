@@ -439,6 +439,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             || f.metric(n).is_some()
             || f.texts.iter().any(|t| &t.name == n)
             || f.context.iter().any(|c| c == n)
+            || f.shared(n).is_some()
             || matches!(*n, "today" | "started" | "result")
             || f.workflows.iter().any(|w| {
                 w.params.iter().any(|p| &p.name == n) || w.body.notes.iter().any(|x| &x.name == n)

@@ -162,6 +162,9 @@ pub(crate) fn locate(err: &str, files: &[String]) -> String {
 /// Everything the compiler refuses a whole program for, each pass on a
 /// program the one before found nothing to say about.
 pub fn verify(file: &mut ast::File) -> Vec<String> {
+    // What carried work and shared notes read as, and which workflow reads
+    // which shared notes.
+    keep::item_types(file);
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
     // Types that take types, and the methods of each type, are in place
@@ -835,6 +838,7 @@ pub(crate) fn merge_with(
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
         merged.queues.extend(f.queues);
+        merged.shared_notes.extend(f.shared_notes);
         for (mine, theirs, what) in [
             (merged.tenant.is_some(), f.tenant.is_some(), "`tenant` profile"),
             (merged.quota.is_some(), f.quota.is_some(), "`quota`"),
@@ -2777,6 +2781,9 @@ pub struct Received {
     /// The workflows that gather: the signal waits in the inbox for their
     /// window, and `events::tick` begins the run.
     pub gathered: Vec<String>,
+    /// Of those, the ones whose `urgent` holds for this signal: it is a batch
+    /// of its own, begun at the next look, with no window to wait for.
+    pub urgent: Vec<String>,
     /// The journals of runs that wait for this signal and have not taken it:
     /// each is to be played now.
     pub waiting: Vec<PathBuf>,
@@ -2827,7 +2834,7 @@ pub fn receive_signal_at(
             .collect()
     };
     let hash = events::hash_of(&serde_json::json!(id));
-    let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
+    let (mut begun, mut skipped, mut gathered, mut urgent) = (vec![], vec![], vec![], vec![]);
     for (w, listen) in program.file.listeners(signal) {
         if let Some((bound, cond, src)) = &listen.skip {
             if events::skips(&program.file, bound, cond, src, value)? {
@@ -2836,6 +2843,11 @@ pub fn receive_signal_at(
             }
         }
         if listen.gather.is_some() {
+            if let Some((bound, cond, src)) = &listen.urgent {
+                if events::urgent(&program.file, bound, cond, src, value)? {
+                    urgent.push(w.name.clone());
+                }
+            }
             gathered.push(w.name.clone());
             continue;
         }
@@ -2854,6 +2866,7 @@ pub fn receive_signal_at(
         begun,
         skipped,
         gathered,
+        urgent,
     })
 }
 

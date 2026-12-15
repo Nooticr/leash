@@ -3951,9 +3951,24 @@ workflow triage(batch: List<Review>) -> Text {
   before its run begins, and the run's id is made from it. A process that dies
   between the two leaves a batch that the next look begins; no signal is in two
   batches. A signal waits at most a day to be gathered.
+- **`urgent e when …`**: what cannot wait for the window. Read for each
+  signal that is not skipped, as `skip` is (the signal as `e`, the program's
+  own values, no model, tool or person), a signal it holds for is a batch of
+  its own, made at the first look after it arrives: its run begins at once,
+  alone (given a list of one), named by the signal (`urgent-<workflow>-…`),
+  and `at most` neither holds it back nor counts it. The batch file says
+  `"urgent": true` and the condition, and so does the run's first line
+  (`origin`). An urgent signal is never in a routine batch, which is made of
+  what is left, so a signal is in one batch whichever process looks first.
+  `urgent` needs `gather`: without it every signal begins its run at once.
+
+  ```
+  on signal employee_event as owner gather 2m at most 6 per hour urgent e when e.kind == "site.down"
+  ```
 - **Who looks**: `leash serve` every five seconds, `leash tick <program>`
   when asked, and `leash emit` after it kept the signal. `GET /follows` lists
-  what each gathering workflow holds.
+  what each gathering workflow holds (and, with `urgent`, the urgent runs of
+  the last hour).
 
 ### Watchers that cost no model: `watch`
 
@@ -5269,6 +5284,35 @@ kept is held to it again when it is read.
   value). A value that still fits is read as it is. A note the program no
   longer declares stays on the board, listed as such, until it is cleared or
   the retention rules take it.
+- *Shared by several workflows.* Notes declared at the top of a file, under
+  a name, belong to no one workflow: every workflow that begins a run may
+  read them, by the name and the note (`care.last_run`), and write them
+  (`note care.last_run = today`, `note care.handled += id`). So a routine
+  can be split into workflows that each do one thing on their own schedule
+  (the events of the day, a daily triage, a weekly review) and still keep
+  one past.
+
+  ```
+  notes care {
+    last_run: Text = ""                    // the day of the last triage
+    handled:  List<Text> untrusted = []    // the threads already answered
+    week:     Int = 0                      // this week's figure
+  }
+  ```
+
+  They are notes like a workflow's own in all else: typed, versioned (two
+  runs that write the same one are told of each other), each write a line
+  `note.written` (with `"note": "care.last_run"` and `"shared": "care"`),
+  held to the same rules for untrusted text, kept and redacted by the same
+  `policy`, and shown and edited by the same commands and routes, under the
+  set's name (`leash notes <program> care`, `GET /notes/care`). A run reads
+  the sets its workflow uses (it names them, in its steps or in the workflows
+  nested in them) as it begins, and they go on its first line, under
+  `shared`, with the version of each note; a workflow that uses none reads
+  none. A workflow another `run`s may not use them, as it may not keep notes
+  of its own. The set's name is one name of the program: no workflow, queue,
+  figure, signal, memory, input or note may have it. In a test, `given
+  care.last_run = "2026-12-13"` and `expect care.week == 0`.
 - *Untrusted text.* What was written by someone outside does not become the
   program's own by waiting a day. A note written a value that untrusted text
   reached is refused by the compiler unless the note is declared `Text
@@ -5327,6 +5371,29 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *Untrusted text* is held as for notes: untrusted text carried into a field
   of an item that is not declared `untrusted` is refused by the compiler, and
   a field that is, is untrusted when taken.
+- *Whose work it is.* `queue reviews: Review by id owned by reputation`
+  gives the queue an owner: an agent, the employee whose workflows do that
+  work. A workflow that takes its items (`for r in reviews.ready`), closes
+  them or begins on them (`on ready reviews`) and is not run by that agent
+  (its `agent:` or `agents:` does not name it) is refused by the compiler;
+  any workflow may still hand work over with `add` and `defer`. The owner is
+  an agent and not a workflow because an employee's work is often several
+  workflows (one on events, one daily, one weekly), all of which may take it,
+  and because what decides who may handle a customer's review is who handles
+  it, whichever routine it runs in. A person on the command line or the
+  server is not held to it.
+- *Where an item stands.* `let s = reviews.status(r.id)` reads one item by
+  its key, without taking it: `s.state` is a `CarriedState` (`"none"` for an
+  item the queue does not have, `"ready"`, `"deferred"`, `"taken"`, `"done"`
+  or `"blocked"`), `s.by` the workflow whose run took, closed or last carried
+  it (`a person` for a person, `""` for none), `s.owner` the queue's owner
+  (`""` if it has none), `s.reason` and `s.attempts` as on a taken item. The
+  answer is the type `Carried`, which the language declares where a program
+  carries work. It is a step (`let` and nothing else on its right), a line
+  `queue.looked` of the journal with what it answered, and a run played again
+  reads that line, never the queue: so another employee can see an item is
+  someone else's and leave it, or hand it over when it is nobody's, and a
+  replay decides as the run did.
 
 **Same-day continuation.** `on ready fixes as ops` in a workflow (every input
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
@@ -5349,8 +5416,8 @@ board is `--runs DIR`'s `board.json`.
 | notes of every workflow, or one | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
 | write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
-| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
-| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
+| the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
 
@@ -5370,10 +5437,13 @@ and is never dropped or scrubbed by `redact`. Because a run reads its notes
 from its own journal, the journal's `keep journals` and `redact` hold what a
 run saw of them, and what a note held is not recoverable from a finished run
 once the journal is old. The first line holds only the notes of the
-workflow, and `redact` scrubs it like the rest of the journal.
+workflow and the shared notes it uses, and `redact` scrubs it like the rest
+of the journal.
 
-**In a test.** `given last_run = "2026-12-13"` sets a note as an earlier run
-left it; an `expect` reads each note as the run left it, and each queue as a
+**In a test.** `given last_run = "2026-12-13"` (or `given care.last_run =
+…` for a shared note) sets a note as an earlier run left it; an `expect`
+reads each note as the run left it, each set of shared notes as a record of
+its notes, and each queue as a
 list of its items (their fields, with `id`, `state`, `attempts`, `reason`):
 `expect fixes.first.state == "done"`. A test plays one run, on a board of its
 own; a second run of the same workflow is tested by a Rust test over
@@ -5381,9 +5451,10 @@ own; a second run of the same workflow is tested by a Rust test over
 moves the clock a run reads, for a deferral of days.
 
 What cannot be done, on purpose: no step reads a queue except by taking what
-is ready, so that no run decides on a list another run is changing; no
-workflow reads another's notes (what they share goes through a figure, a
-signal or a queue); and an item cannot be taken without being counted.
+is ready, or by looking up one item by its key, so that no run decides on a
+list another run is changing; no workflow reads another's own notes (what
+they share is declared as shared notes, or goes through a figure, a signal
+or a queue); and an item cannot be taken without being counted.
 
 ### What is remembered of each subject: `memory`
 

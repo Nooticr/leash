@@ -338,7 +338,7 @@ test "three reviews arrive, two are worth a run" {
 The full form of `on signal`:
 
 ```leash,fragment
-on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>]
+on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
 ```
 
 - **`skip r when r.stars >= 4`** is read first, for each signal, with the
@@ -436,13 +436,66 @@ main.leash:5:13: `triage` gathers `review_received`: its first input must be the
 `skip` alone needs nothing else: `on signal review_received as owner skip r
 when r.stars >= 4` begins one run per review that is not skipped.
 
+### What cannot wait: `urgent`
+
+Gathering is right for routine work, and wrong for a site that is down: that
+signal should not wait two minutes for others, nor for the hour's cap.
+`urgent e when …` says which signals begin their run at once, alone:
+
+*Listing 11-17: a listener with an urgent path (main.leash)*
+
+```leash
+use roles { owner }
+
+type Event { kind: Text, about: Text }
+
+signal site_event: Event
+
+workflow watch_site(events: List<Event>) -> Text {
+  on signal site_event as owner gather 2m at most 6 per hour urgent e when e.kind == "site.down"
+  say "{events.len} event(s): {events.map(e => e.kind).join(", ")}"
+  return "{events.len} event(s)"
+}
+
+test "the run is given what it gathered" {
+  run watch_site(events: [Event { kind: "site.slow", about: "/" }]) as owner
+  expect result == "1 event(s)"
+}
+```
+
+```bash
+$ leash emit . site_event --as owner --value '{"kind":"site.slow","about":"/cart"}' --runs runs
+watch_site: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends
+$ leash emit . site_event --as owner --value '{"kind":"site.down","about":"/"}' --runs runs
+watch_site: urgent, its `urgent` holds for this signal: a run of its own begins at once
+began watch_site as owner: runs/urgent-watch_site-7021a1701187ea1e.jsonl
+$ leash tick . --runs runs
+watch_site: 1 signal(s) of site_event waiting for their window or for the hour's cap
+```
+
+- The condition is read as `skip` is, after it, with the signal as `e` and
+  nothing else: no model, tool or person is asked.
+- A signal it holds for is a batch of its own, made at the first look after
+  it arrives (`leash emit` looks at once, `leash serve` every five seconds),
+  and its run is given a list of one. It is not held back by `at most`, and
+  not counted by it: the routine runs keep their six an hour.
+- On record: the batch file and the run's first line say `urgent`, with the
+  condition, and the run's id begins with `urgent-`. `GET /follows` counts
+  the urgent runs of the last hour.
+- An urgent signal is never in a routine batch: those are made of what is
+  left, so each signal is in one batch, whichever process looks first.
+
+`urgent` needs `gather`: without it, every signal begins its run at once
+already.
+
 ## Summary
 
 - `wait 3d` parks a run until a moment; up to an hour, the process sleeps.
 - `wait for signal … where … timeout … -> name` parks it until its own signal
   comes, or the time runs out, and takes the signal exactly once.
 - `gather`, `at most` and `skip` let a listener turn many signals into few
-  runs, with no model asked for those it skips.
+  runs, with no model asked for those it skips; `urgent` lets the few that
+  cannot wait begin their run at once, alone.
 
 The next section, [Watchers and follow-ups](ch11-03-watchers.md), begins
 runs on the clock, and looks at the outside world without a model.

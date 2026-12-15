@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 74] = [
+pub const EVENT_KINDS: [&str; 75] = [
     "memory.read",
     "memory.written",
     "knowledge.retrieved",
@@ -111,6 +111,7 @@ pub const EVENT_KINDS: [&str; 74] = [
     "note.written",
     "queue.put",
     "queue.taken",
+    "queue.looked",
     "queue.closed",
     "branch.taken",
     "repeat.round",
@@ -220,6 +221,11 @@ pub fn check(f: &File) -> Vec<String> {
     for (line, m) in crate::keep::check(f) {
         c.err(line, m);
     }
+    for set in &f.shared_notes {
+        for n in &set.notes {
+            c.ty(&n.ty, n.line);
+        }
+    }
     for (line, m) in crate::memory::check(f) {
         c.err(line, m);
     }
@@ -290,6 +296,8 @@ pub fn check(f: &File) -> Vec<String> {
             // The profile of the client business the run is for.
             .chain(f.tenant.iter().map(|_| "tenant".to_string()))
             .chain(w.body.notes.iter().map(|n| n.name.clone()))
+            // The shared notes, each read by its name (`care.last_run`).
+            .chain(f.shared_notes.iter().map(|s| s.name.clone()))
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
         let mut params = HashSet::new();
@@ -1253,6 +1261,15 @@ impl<'a> Checker<'a> {
                 if let Some((bound, cond, _)) = &l.skip {
                     self.names(cond, &vec![HashSet::from([bound.clone()])], &mut vec![], l.line);
                 }
+                if let Some((bound, cond, _)) = &l.urgent {
+                    if l.gather.is_none() {
+                        self.err(
+                            l.line,
+                            format!("`on signal {} ... urgent`: without `gather` every signal begins its run at once already; `urgent` says which do not wait for the window (`gather 2m urgent e when ...`)", l.signal),
+                        );
+                    }
+                    self.names(cond, &vec![HashSet::from([bound.clone()])], &mut vec![], l.line);
+                }
                 if let Some(p) = w.params.iter().skip(1).find(|p| p.default.is_none()) {
                     self.err(
                         l.line,
@@ -2033,7 +2050,7 @@ impl<'a> Checker<'a> {
                     out.insert(c.out_name.clone());
                 }
                 Step::Keep(k) => {
-                    if let crate::ast::KeepOp::Take { bind, .. } = &k.op {
+                    if let crate::ast::KeepOp::Take { bind, .. } | crate::ast::KeepOp::Look { bind, .. } = &k.op {
                         out.insert(bind.clone());
                     }
                 }
@@ -2642,6 +2659,9 @@ impl<'a> Checker<'a> {
                     TestStep::Given(n, _)
                         if !self.f.context.contains(n)
                             && self.f.metric(n).is_none()
+                            && !n.split_once('.').is_some_and(|(set, name)| {
+                                self.f.note_decl("", Some(set), name).is_some()
+                            })
                             && !self
                                 .f
                                 .workflow(&t.workflow)
@@ -2768,6 +2788,7 @@ impl<'a> Checker<'a> {
                                 // What the workflow kept, and the work carried.
                                 known.extend(self.f.workflow(&t.workflow).into_iter().flat_map(|w| w.body.notes.iter().map(|n| n.name.clone())));
                                 known.extend(self.f.queues.iter().map(|q| q.name.clone()));
+                                known.extend(self.f.shared_notes.iter().map(|s| s.name.clone()));
                                 // What is remembered, as each subject's value.
                                 known.extend(self.f.memories.iter().map(|m| m.name.clone()));
                                 known.extend(self.f.sessions.iter().map(|m| m.name.clone()));
@@ -3555,6 +3576,10 @@ impl<'a> Checker<'a> {
                             }
                         }
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
+                        KeepOp::Look { key, bind, .. } => {
+                            self.names(key, scopes, &mut vec![], k.line);
+                            self.bind(scopes, bind, k.line);
+                        }
                         KeepOp::Propose {
                             rule,
                             level,

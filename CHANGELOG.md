@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Several workflows, several employees
+
+- **Notes shared by several workflows:** `notes care { last_run: Text = ""
+  ... }` at the top of a file, read by any workflow that begins a run as
+  `care.last_run` and written with `note care.last_run = today`. A routine
+  can be split into workflows on their own schedules that keep one past.
+  Versions and conflicts, `note.written` lines, the rules for untrusted text,
+  retention, `leash notes <program> care` and `/notes/care` are as for a
+  workflow's own; a run reads the sets it uses as it begins, on its first
+  line under `shared`. In a test, `given care.week = 3`, `expect care.week ==
+  0`.
+- **Urgent signals in a gathering workflow:** `on signal ... gather 2m at
+  most 6 per hour urgent e when e.kind == "site.down"`. A signal the
+  condition holds for is a batch of its own, begun at the first look, with no
+  window and neither held back nor counted by `at most`; the batch and the
+  run say `urgent`, and it is never in a routine batch.
+- **A queue's owner:** `queue reviews: Review by id owned by reputation`.
+  Only the workflows that agent works in take (`.ready`), close or begin on
+  (`on ready`) its items; any workflow hands work over with `add` and
+  `defer`. `leash carried`, `GET /carried` and `leash org` (text, JSON and
+  Mermaid) show the owner, and each item says which workflow handled it last
+  (`by`). `leash org` also lists the shared notes, who reads them, and each
+  urgent path.
+- **Where an item stands, without taking it:** `let s =
+  reviews.status(r.id)` answers a `Carried`: `s.state` (`"none"`,
+  `"ready"`, `"deferred"`, `"taken"`, `"done"`, `"blocked"`), `s.by`,
+  `s.owner`, `s.reason`, `s.attempts`. Each look is a line `queue.looked`,
+  read back when the run is played again.
+- `examples/shared-work`: two employees, one owned queue, a routine in three
+  workflows over one set of shared notes, and an urgent path.
+
 ### Commands
 
 - **A file's path names its one workflow outside the program too:** `leash run

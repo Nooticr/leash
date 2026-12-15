@@ -675,6 +675,7 @@ impl Step {
                     out.extend(reason.iter_mut());
                 }
                 KeepOp::Propose { because, .. } => out.push(because),
+                KeepOp::Look { key, .. } => out.push(key),
                 KeepOp::Take { .. } => {}
             },
             Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
@@ -892,6 +893,9 @@ pub struct Body {
     /// `notes { last_run: Text = "" }`: what the workflow keeps from one run
     /// to the next.
     pub notes: Vec<NoteDecl>,
+    /// The notes declared at the top of the file (`notes care { ... }`) that
+    /// this workflow reads or writes: worked out once the program is read.
+    pub shared: Vec<String>,
     /// `on ready fixes as ops`: a run begins when work carried in that queue
     /// is ready.
     pub ready_listens: Vec<ReadyListen>,
@@ -962,6 +966,10 @@ pub struct Listen {
     /// before any model is asked: the name the signal has there, the
     /// condition, and its text.
     pub skip: Option<(String, Expr, String)>,
+    /// `urgent e when e.kind == "site.down"`: a signal it holds for begins
+    /// a run at once, alone, without waiting for the window, and is not
+    /// counted by `at most`. As `skip`: the name, the condition, its text.
+    pub urgent: Option<(String, Expr, String)>,
     pub line: usize,
 }
 
@@ -1123,6 +1131,23 @@ pub struct NoteDecl {
     pub line: usize,
 }
 
+/// `notes care { last_run: Text = "" }`, at the top of a file: notes kept
+/// under a name, which every workflow that begins a run may read
+/// (`care.last_run`) and write (`note care.last_run = today`).
+#[derive(Debug, Clone)]
+pub struct SharedNotes {
+    pub name: String,
+    pub notes: Vec<NoteDecl>,
+    pub line: usize,
+}
+
+impl SharedNotes {
+    /// The type of the value its name reads as: a record of its notes.
+    pub fn type_name(&self) -> String {
+        format!("{}.notes", self.name)
+    }
+}
+
 /// `queue fixes: Fix by store`: work that outlives a run. Each item is a
 /// `Fix`; `store` names it, so that the same work is one item, not two.
 #[derive(Debug, Clone)]
@@ -1130,6 +1155,9 @@ pub struct QueueDecl {
     pub name: String,
     pub ty: Type,
     pub by: String,
+    /// `owned by reviews`: only the workflows this agent works in take or
+    /// close its items; any workflow may hand work over (`add`, `defer`).
+    pub owner: Option<String>,
     pub line: usize,
 }
 
@@ -1140,6 +1168,12 @@ impl QueueDecl {
         format!("{}.item", self.name)
     }
 }
+
+/// What `q.status(key)` answers: the type, and the choice of its state.
+pub const ITEM_STATUS: &str = "Carried";
+pub const ITEM_STATE: &str = "CarriedState";
+/// The states an item can be in, `none` for an item the queue never had.
+pub const ITEM_STATES: [&str; 6] = ["none", "ready", "deferred", "taken", "done", "blocked"];
 
 /// `on ready fixes as ops`, in a workflow.
 #[derive(Debug, Clone)]
@@ -1165,8 +1199,10 @@ pub enum Until {
 /// What a step does with what is kept.
 #[derive(Debug, Clone)]
 pub enum KeepOp {
-    /// `note last_run = today`, `note themes += "x"`.
+    /// `note last_run = today`, `note themes += "x"`; `note care.last_run =
+    /// today` writes a note of the shared notes `care` (`set`).
     Note {
+        set: Option<String>,
         name: String,
         add: bool,
         /// `anyway`: the write does not mind that another run wrote first.
@@ -1193,6 +1229,9 @@ pub enum KeepOp {
         bind: String,
         limit: Option<i64>,
     },
+    /// `let s = reviews.status(key)`: what state the item of that key is
+    /// in, and which workflow holds or closed it, without taking it.
+    Look { queue: String, key: Expr, bind: String },
     /// `propose rule refunds auto when cents <= 5000 because "..."`: the
     /// run asks the roles that may change the rule; only a yes sets it.
     Propose {
@@ -1221,12 +1260,14 @@ impl Keep {
             KeepOp::Put { .. } => "queue.put",
             KeepOp::Close { .. } => "queue.closed",
             KeepOp::Take { .. } => "queue.taken",
+            KeepOp::Look { .. } => "queue.looked",
             KeepOp::Propose { .. } => "rule.proposed",
         }
     }
     /// What the step is called in a plan and in the journal's addresses.
     pub fn label(&self) -> String {
         match &self.op {
+            KeepOp::Note { set: Some(set), name, .. } => format!("note {set}.{name}"),
             KeepOp::Note { name, .. } => format!("note {name}"),
             KeepOp::Put { queue, until, .. } => match until {
                 Some(_) => format!("defer {queue}"),
@@ -1234,6 +1275,7 @@ impl Keep {
             },
             KeepOp::Close { queue, .. } => format!("close {queue}"),
             KeepOp::Take { queue, .. } => format!("take {queue}"),
+            KeepOp::Look { queue, .. } => format!("look {queue}"),
             KeepOp::Propose { rule, .. } => format!("propose {rule}"),
         }
     }
@@ -1244,6 +1286,7 @@ impl Keep {
             KeepOp::Put { .. } => "carries an item, ready now",
             KeepOp::Close { .. } => "closes an item, done or blocked",
             KeepOp::Take { .. } => "takes the items that are ready",
+            KeepOp::Look { .. } => "reads the state of an item, without taking it",
             KeepOp::Propose { .. } => "proposes a change to a rule; a person decides",
         }
     }
@@ -2922,6 +2965,8 @@ pub struct File {
     pub signals: Vec<SignalDecl>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
+    /// `notes care { ... }`: notes kept under a name, for every workflow.
+    pub shared_notes: Vec<SharedNotes>,
     /// `tenant Shop { name: Text  refund_limit_cents: Int = 5000 }`: what the
     /// program must know of each client business it serves.
     pub tenant: Option<TenantDecl>,
@@ -3011,7 +3056,20 @@ impl File {
         !self.queues.is_empty()
             || !self.memories.is_empty()
             || !self.sessions.is_empty()
+            || !self.shared_notes.is_empty()
             || self.workflows.iter().any(|w| !w.body.notes.is_empty())
+    }
+    /// The shared notes of that name.
+    pub fn shared(&self, name: &str) -> Option<&SharedNotes> {
+        self.shared_notes.iter().find(|s| s.name == name)
+    }
+    /// The declaration of a note a step of workflow `wf` writes: one of its
+    /// own, or, with `set`, one of the shared notes of that name.
+    pub fn note_decl(&self, wf: &str, set: Option<&str>, name: &str) -> Option<&NoteDecl> {
+        match set {
+            Some(s) => self.shared(s)?.notes.iter().find(|n| n.name == name),
+            None => self.workflow(wf)?.body.notes.iter().find(|n| n.name == name),
+        }
     }
     pub fn signal(&self, name: &str) -> Option<&SignalDecl> {
         self.signals.iter().find(|s| s.name == name)

@@ -69,8 +69,9 @@ notes {
 Each note has a name, a type (any type) and a start value: what it holds
 before any run has written it. A note is read by its name, like an input:
 `{runs + 1}`, `seen.contains(store)`. Notes belong to their workflow: no
-workflow reads another's. What workflows share goes through a figure, a
-signal or a queue.
+workflow reads another's. What workflows share is declared as [shared
+notes](#notes-several-workflows-keep), or goes through a figure,
+a signal or a queue.
 
 Notes belong to a workflow that *begins* runs: one started from the command
 line or a server, by a `schedule`, a signal, a `spawn`, or ready work. A
@@ -398,7 +399,8 @@ question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says `leash carried <program> fixes
 release ID`.
 
-No step reads a queue except by taking what is ready, so no run decides on a
+No step reads a queue except by taking what is ready, or by looking one item
+up by its key ([below](#where-an-item-stands-status)), so no run decides on a
 list another run is changing:
 
 *Listing 12-15: counting a queue (main.leash)*
@@ -449,13 +451,237 @@ main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, 
 
 | | Command line | Server |
 |---|---|---|
-| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
-| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
+| the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
 its items, each with its fields and `id`, `state`, `attempts` and `reason`.
+
+## Work shared by several workflows
+
+A desk that does one thing a day keeps its past in its notes and its
+unfinished work in a queue. A business soon has more: several employees, each
+with several routines. Two needs come with them. One employee's work is
+better split into workflows that each do one thing, on their own schedule (the
+events of the day, a daily triage, a weekly review), and those still share
+one past. And work that several employees come across must have one owner,
+with a way for the others to see where it stands.
+
+### Notes several workflows keep
+
+Notes declared at the top of a file, under a name, belong to no one
+workflow. Every workflow that begins a run reads them by the name and the
+note, `care.week`, and writes them with `note care.week = 0`:
+
+*Listing 12-17: three workflows of one care desk, and what they keep together (main.leash)*
+
+```leash
+use roles { owner }
+
+type Event { kind: Text, about: Text }
+
+// What the care desk keeps, for every workflow of it.
+notes care {
+  last_run: Text = ""
+  handled:  List<Text> = []
+  week:     Int = 0
+}
+
+// The events of the day: what came in is counted for the week.
+workflow on_events(events: List<Event> = []) -> Text {
+  for e in events {
+    if !care.handled.contains(e.about) {
+      note care.handled += e.about
+    }
+  }
+  note care.week += events.len
+  return "{care.handled.len} handled in all"
+}
+
+// The daily triage.
+workflow triage() -> Text {
+  schedule cron "0 9 * * *" zone "Europe/Paris" as owner
+  note care.last_run = today
+  return "{care.handled.len} thread(s) handled so far"
+}
+
+// The weekly review, on its own schedule, reads what the others kept.
+workflow weekly() -> Text {
+  schedule cron "0 8 * * 1" zone "Europe/Paris" as owner
+  let week = care.week
+  note care.week = 0
+  return "{week} event(s) this week; the last triage was on {care.last_run}"
+}
+
+test "the weekly review reads the week and starts it again" {
+  given care.week = 12
+  given care.last_run = "2026-12-14"
+  run weekly() as owner
+  expect result == "12 event(s) this week; the last triage was on 2026-12-14"
+  expect care.week == 0
+}
+```
+
+The events come in, the triage runs, and on Monday the weekly review reads
+what both kept:
+
+```bash
+$ leash run . on_events events='[{"kind":"support.email","about":"t1"},{"kind":"support.email","about":"t2"}]' --journal runs/r1.jsonl
+$ leash run . triage --journal runs/r2.jsonl
+$ leash run . weekly --journal runs/r3.jsonl
+#1    1             weekly           run.started         weekly by owner  plan 1d220e7cb1af…
+#2    1             weekly           workflow.started    
+#3    1.1           note_care.week   note.written        care.week = 0 -> now 0 (version 2)
+#4    1             weekly           workflow.done       
+#5    1             weekly           run.done            2 event(s) this week; the last triage was on 2026-12-15
+-- done
+"2 event(s) this week; the last triage was on 2026-12-15"
+$ leash notes . care --runs runs
+care  (shared: read by on_events, triage, weekly)
+  last_run         = 2026-12-15   (version 1, written 2026-12-15 10:33:47Z by 1a27943f895-2f5-0)
+  handled          = ["t1","t2"]   (version 2, written 2026-12-15 10:33:47Z by 1a27943f88a-2f4-0)
+  week             = 0   (version 2, written 2026-12-15 10:33:47Z by 1a27943f8a5-2f6-0)
+```
+
+Shared notes are notes in all else, held to the same rules:
+
+- A run reads the sets its workflow uses as it begins, and they go on its
+  first line, under `shared`, with the version of each note; a workflow that
+  uses none reads none. A run played again reads them from there.
+- Two runs that write the same note are told of each other, whichever
+  workflows they are runs of: `note care.week = 0` fails, on record, if
+  another run wrote `care.week` since this one read it; `+=` adds to what is
+  there.
+- Each write is a line `note.written`, untrusted text is refused unless the
+  note says `untrusted`, and the `policy` keeps and redacts them as it does
+  a workflow's own.
+- `leash notes <program> care`, `GET /notes/care` and `PUT
+  /notes/care/{name}` show and edit them; `given care.week = 12` and `expect
+  care.week == 0` in a test.
+- A workflow that another `run`s may not use them, and the set's name is a
+  name of the program: no workflow, queue, figure, signal, input or note may
+  have it.
+
+### Whose work it is: `owned by`
+
+`owned by` gives a queue an owner: an agent, the employee whose workflows do
+that work. A workflow run by another agent may hand work over (`add`,
+`defer`), but not take it, close it, or begin when it is ready:
+
+*Listing 12-18: one employee taking another's reviews (main.leash)*
+
+```leash,fails
+use roles { owner }
+
+agent reputation { provider: http  url: "http://agent.invalid" }
+agent community { provider: http  url: "http://agent.invalid" }
+
+type Review { id: Text, stars: Int }
+
+queue reviews: Review by id owned by reputation
+
+workflow sweep() -> Text {
+  agent: community
+  for r in reviews.ready {
+    close reviews r done "answered"
+  }
+  return "swept"
+}
+```
+
+```text
+main.leash:12:12: `take reviews` takes the items of `reviews`, which `reputation` owns, and workflow `sweep` is run by community: hand the work over with `add` or `defer`, and let `reputation` take it, or read where it stands with `let s = reviews.status(key)`
+main.leash:13:5: `close reviews` closes the items of `reviews`, which `reputation` owns, and workflow `sweep` is run by community: hand the work over with `add` or `defer`, and let `reputation` take it, or read where it stands with `let s = reviews.status(key)`
+```
+
+The owner is an agent rather than a workflow because one employee's work is
+often several workflows, and any of them may take it. A person, on the
+command line or on the server, is not held to it.
+
+### Where an item stands: `status`
+
+`let s = reviews.status(key)` reads one item by its key, without taking it.
+`s` is a `Carried`: `s.state` is one of `"none"` (the queue does not have
+it), `"ready"`, `"deferred"`, `"taken"`, `"done"` and `"blocked"`; `s.by` is
+the workflow whose run took it, closed it or carried it last; `s.owner` is
+the queue's owner; `s.reason` and `s.attempts` are what a taken item says.
+Another employee can then leave what is someone else's, and hand over what
+is nobody's:
+
+*Listing 12-19: handing over what nobody has (main.leash)*
+
+```leash
+use roles { owner }
+
+agent reputation { provider: http  url: "http://agent.invalid" }
+agent community { provider: http  url: "http://agent.invalid" }
+
+type Review { id: Text, stars: Int }
+
+// The reputation manager's work: its workflows take and close reviews.
+queue reviews: Review by id owned by reputation
+
+workflow triage() -> Text {
+  agent: reputation
+  for r in reviews.ready {
+    close reviews r done "answered"
+  }
+  return "triaged"
+}
+
+// The community manager comes across reviews too. It hands them over, and
+// says where each stands.
+workflow sweep(found: List<Review> = []) -> Text {
+  agent: community
+  for r in found {
+    let s = reviews.status(r.id)
+    if s.state == "none" {
+      add reviews r "found under a video"
+      say "{r.id}: handed to {s.owner}"
+    } else {
+      say "{r.id}: {s.state}, by {s.by}"
+    }
+  }
+  return "{found.len} seen"
+}
+
+test "a review nobody has is handed over" {
+  run sweep(found: [Review { id: "r1", stars: 2 }]) as owner
+  expect done
+  expect reviews.first.state == "ready"
+}
+```
+
+The community manager hands `r1` over, the reputation manager answers it,
+and the next sweep sees that, and hands over only `r2`:
+
+```bash
+$ leash run . sweep found='[{"id":"r1","stars":2}]' --journal runs/r1.jsonl
+$ leash run . triage --journal runs/r2.jsonl
+$ leash run . sweep found='[{"id":"r1","stars":2},{"id":"r2","stars":1}]' --journal runs/r3.jsonl
+#1    1             sweep            run.started         sweep by owner  plan d838c8192756…
+#2    1             sweep            workflow.started    
+#3    1             sweep            loop.expanded       2 x r
+#4    1.1[0]        look_reviews[0]  queue.looked        reviews r1: done (by triage)
+#5    1[0]          sweep            branch.taken        s.state == "none"  (else branch)
+#6    1.4[0]        say[0]           said                r1: done, by triage
+#7    1.1[1]        look_reviews[1]  queue.looked        reviews r2: none
+#8    1[1]          sweep            branch.taken        s.state == "none"  (then branch)
+#9    1.2[1]        add_reviews[1]   queue.put           reviews r2: ready
+#10   1.3[1]        say[1]           said                r2: handed to reputation
+#11   1             sweep            workflow.done       
+#12   1             sweep            run.done            2 seen
+-- done
+"2 seen"
+$ leash carried . --runs runs
+reviews          1 ready, 1 done   (owned by reputation)
+```
+
+Each look is a step, a line `queue.looked` with what it answered: a run
+played again reads that line and decides as it did. It is written with `let`
+and nothing else on the right, so that each look is one line on record.
 
 ## How long it is all kept
 

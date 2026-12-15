@@ -148,7 +148,7 @@ What to notice:
 | `metric` | a figure the team reads and moves | [team](#team) |
 | `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
-| `notes` | declare the values a workflow keeps between runs | [notes](#notes) |
+| `notes` | declare the values a workflow keeps between runs; at the top, under a name, notes every workflow shares | [notes](#notes) |
 | `notify` | tell a role (an action of a hook or `on fail`) | [Hook actions](#hook-actions) |
 | `on fail` | what happens when a task fails | [on fail](#on-fail) |
 | `on error`, `on finalize`, `on cancel` | hooks at the end of a workflow | [on error, on finalize, on cancel](#on-error-on-finalize-on-cancel) |
@@ -169,6 +169,7 @@ What to notice:
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
+| `owned by` | after a queue: the agent whose workflows take and close its items | [queue](#queue) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
@@ -308,7 +309,7 @@ These words are the language's and are never names:
 `impl` `self` `Self` `result` `main` `not` `and`.
 
 Other words mean something in one place only (`to`, `note`, `notes`,
-`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `memory`, `remembers`,
+`queue`, `owned`, `add`, `defer`, `close`, `ready`, `status`, `anyway`, `urgent`, `memory`, `remembers`,
 `knowledge`, `knows`, `session`, `limit`, `then`,
 `returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
 
@@ -3664,10 +3665,13 @@ main(count: Int = 12) {
 ```leash,fragment
 note <name> = <value> [anyway]
 note <name> += <value>
+note <set>.<name> = <value> [anyway]
+note <set>.<name> += <value>
 ```
 
 **Meaning.** Writes a value the workflow keeps for its next run, declared in
-its [notes](#notes) block. `=` writes only if no other run wrote the note
+its [notes](#notes) block (or, with `<set>.`, in the shared notes of that
+name). `=` writes only if no other run wrote the note
 since this run read it; otherwise the step fails and writes nothing.
 `anyway` writes over whatever is there. `+=` adds to a number, or appends to
 a list, and never fails for that. Each write is one transaction, on record.
@@ -3719,7 +3723,19 @@ close <queue> <item> blocked "<why>"
 An item found again while open is the same item. A taken item is held by the
 run; one the run does not close is let go when the run ends. In the loop, the
 item has its fields plus `f.attempts` and `f.reason`. No step reads a queue
-except by taking what is ready.
+except by taking what is ready, or by looking one item up by its key:
+
+```leash,fragment
+let <name> = <queue>.status(<key>)
+```
+
+`s.state` is a `CarriedState` (`"none"`, `"ready"`, `"deferred"`, `"taken"`,
+`"done"`, `"blocked"`), `s.by` the workflow whose run took, closed or last
+carried it, `s.owner` the queue's owner, `s.reason` and `s.attempts`; the
+look is a line `queue.looked` of the journal, read back when the run is
+played again. Of a queue `owned by` an agent, only the workflows that agent
+works in may take (`.ready`), close, or begin on ready work (`on ready`);
+any workflow may `add` and `defer`.
 
 **Example.**
 
@@ -4787,7 +4803,7 @@ workflow celebrate(spike: Spike) -> Text {
 ### on signal
 
 ```leash,fragment
-on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>]
+on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
 ```
 
 **Meaning.** In a workflow: each time the signal is emitted, a run of this
@@ -4800,6 +4816,10 @@ have the signal's type). The other inputs need defaults.
   run begins with the **list** (the first input is then `List<Signal>`).
 - `at most 6 per hour`: counts runs begun in the last hour; the rest waits
   for the next run. It needs `gather`.
+- `urgent e when …`: read for each signal not skipped; one it holds for
+  begins a run of its own at once (a list of one), with no window, neither
+  held back nor counted by `at most`, and on record as urgent. It needs
+  `gather`.
 
 **Example.**
 
@@ -4810,7 +4830,7 @@ type Review { id: Text, stars: Int }
 signal review_received: Review
 
 workflow triage(batch: List<Review>) -> Text {
-  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4
+  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4 urgent r when r.stars == 1
   let worst = batch.min_by(r => r.stars)
   return "{batch.len} reviews; the worst: {worst?.id ?? "none"}"
 }
@@ -5056,16 +5076,33 @@ notes {
 }
 ```
 
+```leash,fragment
+notes <set> {
+  <name>: <type> [untrusted] = <start value>
+  ...
+}
+```
+
 **Meaning.** In a workflow that begins runs (not one another workflow `run`s):
 values kept for its next run. Each note is read by its name like an input, as
 it stood when the run began, and written with [note](#note). A note is typed,
 and at most 64 KB as JSON. No workflow reads another's notes.
 `leash notes <program>` shows and edits them.
 
+At the top of a file, under a name, the notes are shared: every workflow
+that begins runs reads them as `<set>.<name>` (as they stood when its run
+began, on its first line under `shared`) and writes them with `note
+<set>.<name> = …`. Versions, conflicts, journal lines, untrusted text,
+retention and `leash notes <program> <set>` are as for a workflow's own.
+
 **Example.**
 
 ```leash
 use roles { owner }
+
+notes desk {
+  last_weekly: Text = ""
+}
 
 workflow tally(found: Int = 3) -> Text {
   schedule every 1h as owner
@@ -5075,7 +5112,13 @@ workflow tally(found: Int = 3) -> Text {
   }
   note total += found
   note last = today
-  return "{total + found} so far"
+  return "{total + found} so far; the last weekly was {desk.last_weekly}"
+}
+
+workflow weekly() -> Text {
+  schedule cron "0 8 * * 1" as owner
+  note desk.last_weekly = today
+  return "done"
 }
 ```
 
@@ -5084,14 +5127,17 @@ workflow tally(found: Int = 3) -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field>
+queue <name>: <record type> by <field> [owned by <agent>]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
 runs. Each item is a record of the type, named by the field after `by` (a
 text or a number): the same key is the same item, whichever run finds it.
 Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-close).
-`leash carried <program>` shows them.
+`owned by reviews`: only the workflows run by that agent take, close or begin
+on its items; any workflow hands work over with `add` and `defer`, and reads
+where an item stands with `q.status(key)`. `leash carried <program>` shows
+them, and the owner.
 
 **Example.**
 

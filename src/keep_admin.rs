@@ -15,13 +15,20 @@ fn now() -> u64 {
 /// version 0 it starts as) and what is kept that no program declares.
 pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value, String> {
     let mut out = serde_json::Map::new();
-    for w in &file.workflows {
-        if only.is_some_and(|o| o != w.name) {
+    // Each workflow's own notes, then the shared ones, each set under its
+    // name: the board keeps both the same way.
+    let holders = file
+        .workflows
+        .iter()
+        .map(|w| (&w.name, &w.body.notes))
+        .chain(file.shared_notes.iter().map(|s| (&s.name, &s.notes)));
+    for (holder, decls) in holders {
+        if only.is_some_and(|o| o != holder) {
             continue;
         }
-        let held = kept(board, "", &Op::Notes { workflow: w.name.clone() }, now())?;
+        let held = kept(board, "", &Op::Notes { workflow: holder.clone() }, now())?;
         let mut list = serde_json::Map::new();
-        for n in &w.body.notes {
+        for n in decls {
             let h = held.get(&n.name);
             list.insert(
                 n.name.clone(),
@@ -46,12 +53,12 @@ pub fn notes(file: &File, board: &dyn Board, only: Option<&str>) -> Result<Value
             }
         }
         if !list.is_empty() {
-            out.insert(w.name.clone(), Value::Object(list));
+            out.insert(holder.clone(), Value::Object(list));
         }
     }
     if let Some(o) = only {
-        if file.workflow(o).is_none() {
-            return Err(format!("no workflow `{o}`"));
+        if file.workflow(o).is_none() && file.shared(o).is_none() {
+            return Err(format!("no workflow and no shared notes `{o}`"));
         }
     }
     Ok(Value::Object(out))
@@ -64,12 +71,12 @@ pub fn note_set(
     name: &str,
     value: &Value,
 ) -> Result<Value, String> {
-    let w = file
-        .workflow(workflow)
-        .ok_or_else(|| format!("no workflow `{workflow}`"))?;
-    let n = w
-        .body
-        .notes
+    let decls = match (file.workflow(workflow), file.shared(workflow)) {
+        (Some(w), _) => &w.body.notes,
+        (None, Some(s)) => &s.notes,
+        (None, None) => return Err(format!("no workflow and no shared notes `{workflow}`")),
+    };
+    let n = decls
         .iter()
         .find(|n| n.name == name)
         .ok_or_else(|| format!("`{workflow}` keeps no note `{name}`"))?;
@@ -101,7 +108,7 @@ pub fn note_clear(board: &dyn Board, workflow: &str, name: Option<&str>) -> Resu
 
 fn item_json(i: &Value) -> Value {
     json!({"id": i["id"], "state": i["state"], "value": i["value"], "attempts": i["attempts"],
-        "reason": i["reason"], "until": until_text(&i["until"]), "taken_by": i["taken_by"],
+        "reason": i["reason"], "until": until_text(&i["until"]), "taken_by": i["taken_by"], "by": i["by"],
         "created": i["created"].as_u64().map(show), "updated": i["updated"].as_u64().map(show),
         "history": i["history"]})
 }
@@ -135,6 +142,10 @@ pub fn counts(file: &File, board: &dyn Board) -> Result<Value, String> {
                 .filter(|i| i["state"] == s)
                 .count();
             c.insert(s.into(), json!(n));
+        }
+        // The agent whose workflows take its items, when one owns it.
+        if let Some(o) = &q.owner {
+            c.insert("owner".into(), json!(o));
         }
         out.insert(q.name.clone(), Value::Object(c));
     }
@@ -222,6 +233,7 @@ pub fn add(
             until,
             reason: reason.into(),
             run: "a person".into(),
+            by: "a person".into(),
         },
         now(),
     )
@@ -296,9 +308,27 @@ pub fn route(
 
 // ---- the command line ----
 
-fn print_notes(n: &Value) {
+fn print_notes(file: &File, n: &Value) {
     for (wf, list) in n.as_object().into_iter().flatten() {
-        println!("{wf}");
+        match file.shared(wf) {
+            Some(_) => {
+                let users: Vec<&str> = file
+                    .workflows
+                    .iter()
+                    .filter(|w| w.body.shared.contains(wf))
+                    .map(|w| w.name.as_str())
+                    .collect();
+                println!(
+                    "{wf}  (shared: {})",
+                    if users.is_empty() {
+                        "no workflow reads them".to_string()
+                    } else {
+                        format!("read by {}", users.join(", "))
+                    }
+                );
+            }
+            None => println!("{wf}"),
+        }
         for (name, h) in list.as_object().into_iter().flatten() {
             let value = crate::expr::short(&h["value"], 100);
             if h["kept"] == true {
@@ -323,8 +353,8 @@ fn print_notes(n: &Value) {
 /// `leash notes <program> [workflow] [set NAME JSON | clear [NAME]]`
 pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, String> {
     match args {
-        [] => print_notes(&notes(file, board, None)?),
-        [wf] => print_notes(&notes(file, board, Some(wf))?),
+        [] => print_notes(file, &notes(file, board, None)?),
+        [wf] => print_notes(file, &notes(file, board, Some(wf))?),
         [wf, set, name, value] if set == "set" => {
             let v: Value = serde_json::from_str(value)
                 .or_else(|_| Ok::<Value, String>(Value::String(value.clone())))?;
@@ -356,20 +386,34 @@ pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Resul
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .filter(|(_, n)| n.as_u64() != Some(0))
+                    .filter(|(_, n)| n.as_u64().is_some_and(|n| n != 0))
                     .map(|(s, n)| format!("{n} {s}"))
                     .collect();
-                println!("{q:<16} {}", if line.is_empty() { "empty".into() } else { line.join(", ") });
+                println!(
+                    "{q:<16} {}{}",
+                    if line.is_empty() { "empty".into() } else { line.join(", ") },
+                    match c["owner"].as_str() {
+                        Some(o) => format!("   (owned by {o})"),
+                        None => String::new(),
+                    }
+                );
             }
         }
         [q] | [q, _] if args.len() == 1 || !matches!(args[1].as_str(), "add" | "release" | "ready" | "drop" | "close") => {
             let state = args.get(1).map(String::as_str);
+            if let Some(o) = file.queue(q).and_then(|d| d.owner.as_ref()) {
+                println!("owned by {o}: only the workflows it works in take or close these");
+            }
             for i in items(file, board, q, state)?.as_array().into_iter().flatten() {
                 println!(
-                    "{:<16} {:<9} attempts {}  {}{}",
+                    "{:<16} {:<9} attempts {}  {}{}{}",
                     i["id"].as_str().unwrap_or(""),
                     i["state"].as_str().unwrap_or(""),
                     i["attempts"],
+                    match i["by"].as_str() {
+                        Some(b) if !b.is_empty() => format!("by {b}  "),
+                        _ => String::new(),
+                    },
                     i["until"].as_str().unwrap_or(""),
                     match i["reason"].as_str() {
                         Some(r) if !r.is_empty() => format!("  last: {r}"),

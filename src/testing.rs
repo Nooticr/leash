@@ -481,6 +481,21 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
             }
         }
     }
+    // Each shared set, as a record of its notes as the run left them (what
+    // was never written reads as its start).
+    for set in &file.shared_notes {
+        let kept = crate::board::kept(board, "", &Op::Notes { workflow: set.name.clone() }, 0)
+            .unwrap_or_default();
+        let mut rec = Map::new();
+        for n in &set.notes {
+            let v = match kept.get(&n.name) {
+                Some(h) => h["value"].clone(),
+                None => eval_in(file, &n.default, &Value::Null).unwrap_or(Value::Null),
+            };
+            rec.insert(n.name.clone(), v);
+        }
+        scope.insert(set.name.clone(), Value::Object(rec));
+    }
     for q in &file.queues {
         let items = crate::board::kept(board, "", &Op::Items { queue: q.name.clone() }, 0)
             .unwrap_or_default();
@@ -638,8 +653,26 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     let _ = board.post(&format!("given:{name}"), name, false, &v, &metric.start);
                 }
                 (Ok(v), None) => {
-                    // A note of the workflow, as an earlier run left it.
-                    if let Some(n) = wf.body.notes.iter().find(|n| &n.name == name) {
+                    // A shared note (`given care.last_run = ...`), as an
+                    // earlier run of any workflow left it.
+                    let shared = name
+                        .split_once('.')
+                        .and_then(|(set, note)| Some((set, file.note_decl("", Some(set), note)?, note)));
+                    if let Some((set, n, note)) = shared {
+                        if let Err(m) = crate::expr::conform(&v, &n.ty, file) {
+                            fail(&mut report, format!("given `{name}`: {m}"));
+                        }
+                        let _ = crate::board::kept(
+                            &*board,
+                            "",
+                            &crate::keep::Op::NoteSet {
+                                workflow: set.to_string(),
+                                name: note.to_string(),
+                                value: v,
+                            },
+                            0,
+                        );
+                    } else if let Some(n) = wf.body.notes.iter().find(|n| &n.name == name) {
                         if let Err(m) = crate::expr::conform(&v, &n.ty, file) {
                             fail(&mut report, format!("given `{name}`: {m}"));
                         }

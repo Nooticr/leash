@@ -1229,9 +1229,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // writes is told if another wrote first.
         let mut notes = serde_json::Map::new();
         if self.fresh && !wf.body.notes.is_empty() {
-            match self.read_notes(wf) {
+            match self.read_notes(&wf.name, &wf.body.notes, "") {
                 Ok(n) => notes = n,
                 Err(m) => return Outcome::Failed(m),
+            }
+        }
+        // The shared notes it reads or writes, the same way, each under its
+        // name.
+        let mut shared = serde_json::Map::new();
+        if self.fresh {
+            for name in &wf.body.shared {
+                let Some(set) = self.file.shared(name) else { continue };
+                match self.read_notes(&set.name, &set.notes, &format!("{}.", set.name)) {
+                    Ok(n) => {
+                        shared.insert(set.name.clone(), Value::Object(n));
+                    }
+                    Err(m) => return Outcome::Failed(m),
+                }
             }
         }
         self.emit(
@@ -1242,6 +1256,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             {
                 let mut data = json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
                     "id": new_run_id(), "board": figures, "notes": notes, "origin": self.origin});
+                if !shared.is_empty() {
+                    data["shared"] = Value::Object(shared);
+                }
                 // Whose run it is, and what the program knows of them: said
                 // here, once, and read back from here whenever it is played.
                 data["tenant"] = json!(if self.tenant.is_empty() { crate::tenant::DEFAULT } else { &self.tenant });
@@ -1264,6 +1281,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for (name, n) in kept {
                 self.globals.insert(name.clone(), n["value"].clone());
                 seen.insert(name, n["version"].as_u64().unwrap_or(0));
+            }
+        }
+        // Each shared set reads as a record of its notes (`care.last_run`);
+        // its versions are kept by the note's full name.
+        if let Some(kept) = self.journal.with(|j| {
+            j.events
+                .first()
+                .and_then(|e| e["data"]["shared"].as_object().cloned())
+        }) {
+            let mut seen = self.note_versions.lock().unwrap();
+            for (set, notes) in kept {
+                let mut record = serde_json::Map::new();
+                for (name, n) in notes.as_object().into_iter().flatten() {
+                    record.insert(name.clone(), n["value"].clone());
+                    seen.insert(format!("{set}.{name}"), n["version"].as_u64().unwrap_or(0));
+                }
+                self.globals.insert(set, Value::Object(record));
             }
         }
         if let Some(kept) = self.journal.with(|j| {
@@ -1607,33 +1641,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// note says it is before it is written. A kept value that no longer
     /// fits stops the run before it does anything: the program changed, and
     /// someone decides what becomes of the old value.
-    fn read_notes(&mut self, wf: &Workflow) -> Result<serde_json::Map<String, Value>, String> {
+    fn read_notes(
+        &mut self,
+        holder: &str,
+        decls: &[crate::ast::NoteDecl],
+        prefix: &str,
+    ) -> Result<serde_json::Map<String, Value>, String> {
         let board = self.board.clone().expect("set when the run began");
         let held = crate::board::kept(
             &*board,
             "",
             &crate::keep::Op::Notes {
-                workflow: wf.name.clone(),
+                workflow: holder.to_string(),
             },
             self.clock(),
         )
-        .map_err(|m| format!("the notes of `{}`: {m}", wf.name))?;
+        .map_err(|m| format!("the notes of `{holder}`: {m}"))?;
         let mut out = serde_json::Map::new();
-        for n in &wf.body.notes {
+        for n in decls {
             let n_held = held.get(&n.name).filter(|h| !h["value"].is_null() || h.is_object());
             let (value, version) = match n_held {
                 Some(h) => {
                     let v = h["value"].clone();
                     if let Err(why) = conform(&v, &n.ty, self.file) {
                         return Err(format!(
-                            "note `{}` of `{}` holds {}, which is not a {} as the program now declares it ({why}): `leash notes <program> {} set {} '<value>'` writes one that is, `leash notes <program> {} clear {}` lets the note start again",
+                            "note `{prefix}{}` of `{holder}` holds {}, which is not a {} as the program now declares it ({why}): `leash notes <program> {holder} set {} '<value>'` writes one that is, `leash notes <program> {holder} clear {}` lets the note start again",
                             n.name,
-                            wf.name,
                             crate::expr::short(&v, 80),
                             crate::expr::type_name(&n.ty),
-                            wf.name,
                             n.name,
-                            wf.name,
                             n.name
                         ));
                     }
@@ -1642,9 +1678,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => {
                     let v = self
                         .eval(&n.default)
-                        .map_err(|m| format!("note `{}`: its start: {m}", n.name))?;
+                        .map_err(|m| format!("note `{prefix}{}`: its start: {m}", n.name))?;
                     conform(&v, &n.ty, self.file)
-                        .map_err(|m| format!("note `{}`: its start is not a {}: {m}", n.name, crate::expr::type_name(&n.ty)))?;
+                        .map_err(|m| format!("note `{prefix}{}`: its start is not a {}: {m}", n.name, crate::expr::type_name(&n.ty)))?;
                     (v, 0)
                 }
             };
@@ -1664,12 +1700,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // written to the store again.
         if let Some(ev) = self.journal.recorded(&a, event, 0) {
             match &k.op {
-                KeepOp::Note { name, .. } => {
-                    self.globals.insert(name.clone(), ev["data"]["now"].clone());
-                    self.note_versions
-                        .lock()
-                        .unwrap()
-                        .insert(name.clone(), ev["data"]["version"].as_u64().unwrap_or(0));
+                KeepOp::Note { set, name, .. } => {
+                    self.noted(set.as_deref(), name, ev["data"]["now"].clone(), ev["data"]["version"].as_u64().unwrap_or(0));
+                }
+                KeepOp::Look { bind, .. } => {
+                    self.bind(bind, ev["data"]["status"].clone());
                 }
                 KeepOp::Take { bind, .. } => {
                     let items: Vec<Value> = ev["data"]["items"]
@@ -1691,6 +1726,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let fail = |m: String| Stop::Failed(format!("`{}`: {m}", k.label()));
         match &k.op {
             KeepOp::Note {
+                set,
                 name,
                 add,
                 anyway,
@@ -1698,9 +1734,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } => {
                 let decl = self
                     .file
-                    .workflow(&self.kept_wf)
-                    .and_then(|w| w.body.notes.iter().find(|n| &n.name == name))
+                    .note_decl(&self.kept_wf, set.as_deref(), name)
                     .expect("checked at compile time");
+                let full = match set {
+                    Some(s) => format!("{s}.{name}"),
+                    None => name.clone(),
+                };
                 let v = self.ev(value)?;
                 let held = match (&decl.ty, add, &v) {
                     (crate::ast::Type::List(inner), true, one) if !one.is_array() => (**inner).clone(),
@@ -1717,13 +1756,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.note_versions
                             .lock()
                             .unwrap()
-                            .get(name)
+                            .get(&full)
                             .copied()
                             .unwrap_or(0),
                     )
                 };
                 let op = Op::Write {
-                    workflow: self.kept_wf.clone(),
+                    workflow: set.clone().unwrap_or_else(|| self.kept_wf.clone()),
                     name: name.clone(),
                     value: v.clone(),
                     add: *add,
@@ -1739,13 +1778,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     &p,
                     event,
                     0,
-                    json!({"note": name, "add": add, "value": v, "now": res["value"], "version": res["version"], "def": k.def}),
+                    {
+                        let mut d = json!({"note": full, "add": add, "value": v, "now": res["value"], "version": res["version"], "def": k.def});
+                        if let Some(s) = set {
+                            d["shared"] = json!(s);
+                        }
+                        d
+                    },
                 );
-                self.globals.insert(name.clone(), res["value"].clone());
-                self.note_versions
-                    .lock()
-                    .unwrap()
-                    .insert(name.clone(), res["version"].as_u64().unwrap_or(0));
+                self.noted(set.as_deref(), name, res["value"].clone(), res["version"].as_u64().unwrap_or(0));
+            }
+            KeepOp::Look { queue, key, bind } => {
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let kv = self.ev(key)?;
+                let id = crate::keep::identity(&json!({ q.by.clone(): kv }), &q.by).map_err(&fail)?;
+                let res = crate::board::kept(
+                    &*board,
+                    "",
+                    &Op::Status {
+                        queue: queue.clone(),
+                        id: id.clone(),
+                    },
+                    self.clock(),
+                )
+                .map_err(&fail)?;
+                let mut status = res;
+                status["owner"] = json!(q.owner.clone().unwrap_or_default());
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "id": id, "status": status, "def": k.def}),
+                );
+                self.bind(bind, status);
             }
             KeepOp::Put {
                 queue,
@@ -1789,6 +1855,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     until: until_v.clone(),
                     reason: why.clone(),
                     run: self.run_id.clone(),
+                    by: self.kept_wf.clone(),
                 };
                 let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
                 self.emit(
@@ -1815,6 +1882,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     done: *done,
                     reason: why.clone(),
                     run: self.run_id.clone(),
+                    by: self.kept_wf.clone(),
                 };
                 let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
                 self.emit(
@@ -1939,6 +2007,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     ids: ready,
                     limit: limit.map(|l| l.max(0) as usize),
                     run: self.run_id.clone(),
+                    by: self.kept_wf.clone(),
                 };
                 let taken = crate::board::kept(&*board, &key, &op, now).map_err(|m| fail(m))?;
                 self.emit(
@@ -1978,6 +2047,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
         conform(&value, &q.ty, self.file)?;
         let id = crate::keep::identity(&value, &q.by)?;
         Ok((id, value))
+    }
+
+    /// What a note holds now that the run wrote it (or read back what it
+    /// wrote): a note of its own by its name, a shared one in its set's
+    /// record; and the version this run last saw.
+    fn noted(&mut self, set: Option<&str>, name: &str, value: Value, version: u64) {
+        let full = match set {
+            Some(s) => {
+                let rec = self
+                    .globals
+                    .entry(s.to_string())
+                    .or_insert_with(|| json!({}));
+                if !rec.is_object() {
+                    *rec = json!({});
+                }
+                rec[name] = value;
+                format!("{s}.{name}")
+            }
+            None => {
+                self.globals.insert(name.to_string(), value);
+                name.to_string()
+            }
+        };
+        self.note_versions.lock().unwrap().insert(full, version);
     }
 
     fn reason_of(&mut self, e: Option<&Expr>) -> R<String> {

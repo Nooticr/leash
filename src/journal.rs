@@ -1334,6 +1334,16 @@ pub fn fmt_event(ev: &Value) -> String {
             d["items"].as_array().map(|i| i.len()).unwrap_or(0),
             d["waiting"]
         ),
+        "queue.looked" => format!(
+            "{} {}: {}{}",
+            s(&d["queue"]),
+            s(&d["id"]),
+            s(&d["status"]["state"]),
+            match d["status"]["by"].as_str() {
+                Some(b) if !b.is_empty() => format!(" (by {b})"),
+                _ => String::new(),
+            }
+        ),
         "queue.closed" => format!(
             "{} {}: {}{}",
             s(&d["queue"]),

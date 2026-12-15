@@ -1850,7 +1850,7 @@ fn post_signal(
                 if received.duplicate { 200 } else { 201 },
                 json!({"signal": signal, "id": received.signal.id,
                         "duplicate": received.duplicate, "begun": begun, "woke": woke,
-                        "skipped": received.skipped, "gathered": received.gathered}),
+                        "skipped": received.skipped, "gathered": received.gathered, "urgent": received.urgent}),
             )
         }
     }

@@ -488,6 +488,7 @@ fn two_runs_never_take_the_same_item() {
                 until: Value::Null,
                 reason: String::new(),
                 run: "x".into(),
+                by: "desk".into(),
             },
             0,
         )
@@ -503,6 +504,7 @@ fn two_runs_never_take_the_same_item() {
                 ids: ids.clone(),
                 limit,
                 run: run.into(),
+                by: "desk".into(),
             },
             1,
         )

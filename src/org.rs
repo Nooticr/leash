@@ -43,6 +43,8 @@ fn member_json(m: &Member) -> Value {
                     "role": a.role, "label": a.label,
                 })).collect::<Vec<_>>(),
                 "exposes": w.body.exposes.iter().map(|e| json!({"path": e.path, "as": e.role})).collect::<Vec<_>>(),
+                "shares": w.body.shared,
+                "urgent": w.body.listens.iter().filter_map(|l| l.urgent.as_ref().map(|(_, _, src)| json!({"signal": l.signal, "when": src}))).collect::<Vec<_>>(),
                 "runs": m.facts.runs.get(&w.name).cloned().unwrap_or_default(),
             })
         })
@@ -91,6 +93,16 @@ fn member_json(m: &Member) -> Value {
         },
         "uses": f.uses.iter().map(|u| json!({"member": u.member, "names": u.names})).collect::<Vec<_>>(),
         "tests": f.tests.len(),
+        // Work carried between runs, and whose it is.
+        "queues": f.queues.iter().map(|q| json!({
+            "name": q.name, "type": crate::expr::type_name(&q.ty), "by": q.by, "owner": q.owner,
+        })).collect::<Vec<_>>(),
+        // Notes several workflows keep, and which read them.
+        "shared_notes": f.shared_notes.iter().map(|n| json!({
+            "name": n.name,
+            "notes": n.notes.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
+            "read_by": f.workflows.iter().filter(|w| w.body.shared.contains(&n.name)).map(|w| w.name.clone()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -200,6 +212,29 @@ pub fn text(ws: &Workspace) -> String {
                 u["member"].as_str().unwrap_or("")
             ));
         }
+        for q in m["queues"].as_array().into_iter().flatten() {
+            out.push_str(&format!(
+                "  queue:     {} ({} by {}){}\n",
+                q["name"].as_str().unwrap_or(""),
+                q["type"].as_str().unwrap_or(""),
+                q["by"].as_str().unwrap_or(""),
+                q["owner"]
+                    .as_str()
+                    .map(|o| format!(", owned by {o}"))
+                    .unwrap_or_default()
+            ));
+        }
+        for n in m["shared_notes"].as_array().into_iter().flatten() {
+            out.push_str(&format!(
+                "  notes:     {} ({}), shared by {}\n",
+                n["name"].as_str().unwrap_or(""),
+                names(&n["notes"]).join(", "),
+                match names(&n["read_by"]) {
+                    r if r.is_empty() => "no workflow".to_string(),
+                    r => r.join(", "),
+                }
+            ));
+        }
         for w in m["workflows"].as_array().into_iter().flatten() {
             out.push_str(&format!("  workflow {}", w["name"].as_str().unwrap_or("")));
             if let Some(l) = w["label"].as_str() {
@@ -222,6 +257,13 @@ pub fn text(ws: &Workspace) -> String {
                         .as_str()
                         .map(|r| format!(" as {r}"))
                         .unwrap_or_default()
+                ));
+            }
+            for u in w["urgent"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "    urgent:   {} when {}\n",
+                    u["signal"].as_str().unwrap_or(""),
+                    u["when"].as_str().unwrap_or("")
                 ));
             }
             let mut says = names(&w["says"]);
@@ -364,6 +406,15 @@ pub fn mermaid(ws: &Workspace) -> String {
                 text.push_str(&format!("<br/>asks {}", label(a["role"].as_str().unwrap_or(""))));
             }
             out.push_str(&format!("    {}[\"{text}\"]\n", id(name, wn)));
+        }
+        // Work carried, with its owner.
+        for q in m["queues"].as_array().into_iter().flatten() {
+            let qn = q["name"].as_str().unwrap_or("");
+            let mut text = format!("queue {}", label(qn));
+            if let Some(o) = q["owner"].as_str() {
+                text.push_str(&format!("<br/>owned by {}", label(o)));
+            }
+            out.push_str(&format!("    {}[(\"{text}\")]\n", id(name, &format!("queue_{qn}"))));
         }
         out.push_str("  end\n");
     }

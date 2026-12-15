@@ -272,7 +272,7 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/signals \
 ```
 
 ```text
-{"signal":"refund_asked","id":"refund_asked-1a2761b3366-p7f21n0","duplicate":false,"begun":[{"workflow":"from_shop","id":"sig-refund_asked-7772fca8e3b4da37-from_shop"}],"woke":[],"skipped":[],"gathered":[]}
+{"signal":"refund_asked","id":"refund_asked-1a2761b3366-p7f21n0","duplicate":false,"begun":[{"workflow":"from_shop","id":"sig-refund_asked-7772fca8e3b4da37-from_shop"}],"woke":[],"skipped":[],"gathered":[],"urgent":[]}
 ```
 
 The value is held to the signal's type first. The answer says which runs it

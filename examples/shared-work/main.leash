@@ -1,0 +1,136 @@
+// Several employees, one business: what they share, who owns what, and what
+// cannot wait.
+//
+// Two AI employees work on the same reviews. The reputation manager owns
+// them: only its workflows take a review and close it. The community
+// manager comes across reviews too (under a video, in a comment); it hands
+// them over, and reads where each stands before it says anything, so that
+// no review is answered twice and none is left because each thought the
+// other had it.
+//
+// The reputation manager's routine is three workflows, not one: one for
+// the events of the day, one daily triage, one weekly review on its own
+// schedule. What they keep between runs (the last run, the reviews already
+// handled, the week's figures) is one set of notes, `rep`, that each reads
+// and writes.
+//
+// Events are gathered two minutes and begin at most six runs an hour; a
+// review with one star begins its run at once, alone.
+//
+//   leash check examples/shared-work
+//   leash test  examples/shared-work
+//   leash notes   examples/shared-work rep --runs runs   # what the three share
+//   leash carried examples/shared-work --runs runs       # the reviews, and their owner
+
+agent reputation {
+  provider:   openai
+  url:        "http://127.0.0.1:11434/v1"
+  model:      "qwen2.5:0.5b"
+  tool_calls: json
+  max_turns:  4
+}
+
+agent community from reputation {}
+
+use roles { owner }
+
+type Review { id: Text, stars: Int, text: Text untrusted }
+
+signal review_received: Review
+
+// Work carried between runs, and whose it is: the reputation manager's
+// workflows take and close; anyone may hand a review over.
+queue reviews: Review by id owned by reputation
+
+// What the reputation manager's three workflows keep, together.
+notes rep {
+  last_run:  Text = ""             // the day of the last daily triage
+  handled:   List<Text> untrusted = []   // the reviews answered (their ids, as the platforms wrote them)
+  week_low:  Int = 0               // reviews of one or two stars this week
+}
+
+// The events of the day: each review is handed to the queue. One star does
+// not wait for the window.
+workflow on_review(batch: List<Review>) -> Text {
+  agent: reputation
+  on signal review_received as owner gather 2m at most 6 per hour urgent r when r.stars <= 1
+  for r in batch {
+    add reviews r "received"
+  }
+  note rep.week_low += batch.filter(r => r.stars <= 2).len
+  return "{batch.len} review(s) handed in"
+}
+
+// The daily triage: what is ready, answered once.
+workflow triage() -> Text {
+  agent: reputation
+  schedule cron "0 9 * * *" zone "Europe/Paris" as owner
+  on ready reviews as owner
+  for r in reviews.ready limit 20 {
+    if rep.handled.contains(r.id) {
+      close reviews r done "answered before"
+    } else {
+      task answer -> reply: Text {
+        goal: "Draft a short, kind answer to a review of {r.stars} star(s)."
+        ensure reply.len <= 350
+      }
+      note rep.handled += r.id
+      close reviews r done "drafted: {reply}"
+    }
+  }
+  note rep.last_run = today
+  return "triaged; the last run was {rep.last_run}"
+}
+
+// The weekly review, on its own schedule: it reads what the others kept.
+workflow weekly() -> Text {
+  agent: reputation
+  schedule cron "0 8 * * 1" zone "Europe/Paris" as owner
+  let low = rep.week_low
+  note rep.week_low = 0
+  return "{low} low review(s) this week; {rep.handled.len} answered in all"
+}
+
+// The community manager comes across a review under a video: it is not its
+// to answer. It hands it over, and says where it stands.
+workflow community_sweep(found: List<Review> = []) -> Text {
+  agent: community
+  schedule cron "0 10 * * *" zone "Europe/Paris" as owner
+  for r in found {
+    let s = reviews.status(r.id)
+    if s.state == "none" {
+      add reviews r "found under a video"
+      say "{r.id}: handed to {s.owner}"
+    } else {
+      say "{r.id}: already {s.state} by {s.by}"
+    }
+  }
+  return "{found.len} review(s) seen"
+}
+
+test "the triage answers a review once, and keeps it for the weekly review" {
+  run triage() as owner
+  given rep.handled = ["r1"]
+  given rep.week_low = 2
+  task answer returns "Thank you, we are on it."
+  expect done
+  expect rep.handled == ["r1"]
+  expect rep.last_run != ""
+  expect rep.week_low == 2
+}
+
+test "the weekly review reads the week's figure and starts it again" {
+  run weekly() as owner
+  given rep.week_low = 3
+  given rep.handled = ["r1", "r2"]
+  expect done
+  expect result == "3 low review(s) this week; 2 answered in all"
+  expect rep.week_low == 0
+}
+
+test "the community manager hands a review over, and does not take it" {
+  run community_sweep(found: [Review { id: "r9", stars: 2, text: "late" }]) as owner
+  expect done
+  expect reviews.len == 1
+  expect reviews.first.state == "ready"
+}

@@ -12,7 +12,7 @@ This section takes the two workflows of [Signals](ch11-01-signals.md),
 
 ## The `team` block
 
-*Listing 11-24: a team with a goal, two figures and two targets (main.leash)*
+*Listing 11-25: a team with a goal, two figures and two targets (main.leash)*
 
 ```leash
 use roles { owner, marketing }
@@ -157,7 +157,7 @@ keep that sound:
 What the compiler checks is what you would expect: a post of the wrong type,
 a figure that does not exist, a target that is not a condition.
 
-*Listing 11-25: posting a text to a number (main.leash)*
+*Listing 11-26: posting a text to a number (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -176,7 +176,7 @@ main(count: Text = "12") {
 main.leash:8:8: what is posted to `signups` is a Text, where an Int is expected
 ```
 
-*Listing 11-26: a target that is not a condition (main.leash)*
+*Listing 11-27: a target that is not a condition (main.leash)*
 
 ```leash,fails
 use roles { owner }
@@ -229,7 +229,7 @@ already stands over every run of every workflow: it is the team's rule book
 as much as each workflow's. A gate in it may read the figures. Here, no post
 goes out on the public accounts while an incident is open:
 
-*Listing 11-27: a policy gate on a figure (main.leash)*
+*Listing 11-28: a policy gate on a figure (main.leash)*
 
 ```leash
 use roles { owner, marketing }

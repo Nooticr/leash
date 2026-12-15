@@ -1939,7 +1939,11 @@ fn emit_into(
         println!("{w}: skipped, its `skip` holds for this signal");
     }
     for w in &got.gathered {
-        println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
+        if got.urgent.contains(w) {
+            println!("{w}: urgent, its `urgent` holds for this signal: a run of its own begins at once");
+        } else {
+            println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
+        }
     }
     if got.begun.is_empty() && got.waiting.is_empty() && got.gathered.is_empty() && !got.duplicate
     {

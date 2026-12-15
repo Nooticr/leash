@@ -48,7 +48,117 @@ pub fn item_types(file: &mut File) {
         }
         made.push(item_of(q, t));
     }
+    // What `q.status(key)` answers, where the program carries work.
+    if !file.queues.is_empty() && file.type_decl(crate::ast::ITEM_STATUS).is_none() {
+        made.extend(status_types());
+    }
+    // What the name of shared notes reads as: a record of its notes.
+    for s in &file.shared_notes {
+        made.push(TypeDecl {
+            name: s.type_name(),
+            params: vec![],
+            origin: None,
+            fields: s.notes.iter().map(|n| (n.name.clone(), n.ty.clone())).collect(),
+            docs: vec![],
+            choices: vec![],
+            untrusted: s.notes.iter().filter(|n| n.untrusted).map(|n| n.name.clone()).collect(),
+            labels: vec![],
+            variants: vec![],
+            line: s.line,
+        });
+    }
+    // Read once whichever way the program came: a type already made is not
+    // made again.
+    made.retain(|t| file.type_decl(&t.name).is_none());
     file.types.extend(made);
+    shared_uses(file);
+}
+
+/// `Carried { state: CarriedState, by: Text, reason: Text, attempts: Int }`
+/// and `CarriedState = "none" | "ready" | ...`.
+fn status_types() -> Vec<TypeDecl> {
+    use crate::ast::Type;
+    let blank = |name: &str| TypeDecl {
+        name: name.into(),
+        params: vec![],
+        origin: None,
+        fields: vec![],
+        docs: vec![],
+        choices: vec![],
+        untrusted: vec![],
+        labels: vec![],
+        variants: vec![],
+        line: 0,
+    };
+    let mut state = blank(crate::ast::ITEM_STATE);
+    state.choices = crate::ast::ITEM_STATES.iter().map(|s| s.to_string()).collect();
+    let mut status = blank(crate::ast::ITEM_STATUS);
+    status.fields = vec![
+        ("state".into(), Type::Named(crate::ast::ITEM_STATE.into())),
+        ("by".into(), Type::Text),
+        ("owner".into(), Type::Text),
+        ("reason".into(), Type::Text),
+        ("attempts".into(), Type::Int),
+    ];
+    vec![state, status]
+}
+
+/// Which shared notes each workflow reads or writes: the sets whose name it
+/// reads as a value, or whose notes it writes, in its own steps and in the
+/// workflows nested in them. A run reads those as it begins.
+fn shared_uses(file: &mut File) {
+    use crate::ast::{Expr, KeepOp, Step};
+    let names: Vec<String> = file.shared_notes.iter().map(|s| s.name.clone()).collect();
+    if names.is_empty() {
+        return;
+    }
+    fn expr(e: &Expr, names: &[String], out: &mut Vec<String>) {
+        if let Expr::Var(v) = e {
+            if names.contains(v) && !out.contains(v) {
+                out.push(v.clone());
+            }
+        }
+        for (inner, bound) in e.inner() {
+            if let Expr::Var(v) = inner {
+                if bound.contains(v) {
+                    continue;
+                }
+            }
+            expr(inner, names, out);
+        }
+    }
+    fn steps(list: &mut [Step], names: &[String], out: &mut Vec<String>) {
+        for s in list {
+            if let Step::Keep(k) = s {
+                if let KeepOp::Note { set: Some(set), .. } = &k.op {
+                    if !out.contains(set) {
+                        out.push(set.clone());
+                    }
+                }
+            }
+            for e in s.exprs_mut() {
+                expr(e, names, out);
+            }
+            if let Step::Workflow(inner) = s {
+                for e in inner.body.exprs_mut() {
+                    expr(e, names, out);
+                }
+                steps(&mut inner.body.steps, names, out);
+            }
+            for b in s.blocks_mut() {
+                steps(b, names, out);
+            }
+        }
+    }
+    for w in &mut file.workflows {
+        let mut out = vec![];
+        for e in w.body.exprs_mut() {
+            expr(e, &names, &mut out);
+        }
+        steps(&mut w.body.steps, &names, &mut out);
+        out.sort();
+        w.body.shared = out;
+    }
 }
 
 fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
@@ -142,6 +252,9 @@ pub enum Op {
         until: Value,
         reason: String,
         run: String,
+        /// The workflow of the run, or `a person`: who the item was last
+        /// handled by, which `q.status(key)` tells.
+        by: String,
     },
     /// What a run takes: these items, if they are still as the run saw
     /// them (`(id, until)`), the first `limit` of them.
@@ -150,6 +263,7 @@ pub enum Op {
         ids: Vec<(String, Value)>,
         limit: Option<usize>,
         run: String,
+        by: String,
     },
     Close {
         queue: String,
@@ -157,7 +271,11 @@ pub enum Op {
         done: bool,
         reason: String,
         run: String,
+        by: String,
     },
+    /// What state the item of that id is in, without taking it: `{state,
+    /// by, reason, attempts}`, `none` for an item the queue does not hold.
+    Status { queue: String, id: String },
     /// A run is over: what it still holds is let go.
     Release { run: String, why: String },
     /// What a person does with a note or an item (`leash notes`, `leash
@@ -196,7 +314,7 @@ impl Op {
     fn changes(&self) -> bool {
         match self {
             Op::Memory(m) => m.changes(),
-            Op::Notes { .. } | Op::Items { .. } => false,
+            Op::Notes { .. } | Op::Items { .. } | Op::Status { .. } => false,
             _ => true,
         }
     }
@@ -345,6 +463,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             until,
             reason,
             run,
+            by,
         } => {
             let state = if until.is_null() { "ready" } else { "deferred" };
             let event = if until.is_null() { "added" } else { "deferred" };
@@ -365,6 +484,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     it["state"] = json!(state);
                     it["until"] = until.clone();
                     it["taken_by"] = Value::Null;
+                    it["by"] = json!(by);
                     let what = if reopens {
                         it["attempts"] = json!(0);
                         "reopened"
@@ -379,7 +499,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     let seq = next_seq(m, queue);
                     let mut it = json!({
                         "id": id, "seq": seq, "value": value, "state": state, "until": until,
-                        "attempts": 0, "reason": "", "taken_by": null, "created": now,
+                        "attempts": 0, "reason": "", "taken_by": null, "by": by, "created": now,
                         "updated": now, "history": []
                     });
                     log(&mut it, now, run, event, reason);
@@ -393,6 +513,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             ids,
             limit,
             run,
+            by,
         } => {
             let mut out = vec![];
             for (id, until) in ids {
@@ -408,18 +529,25 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 }
                 it["state"] = json!("taken");
                 it["taken_by"] = json!(run);
+                it["by"] = json!(by);
                 it["attempts"] = json!(it["attempts"].as_u64().unwrap_or(0) + 1);
                 log(it, now, run, "taken", "");
                 out.push(json!({"id": id, "value": view(it), "attempts": it["attempts"], "reason": it["reason"]}));
             }
             Ok(Value::Array(out))
         }
+        Op::Status { queue, id } => Ok(match items(m, queue).get(id) {
+            None => json!({"state": "none", "by": "", "reason": "", "attempts": 0}),
+            Some(it) => json!({"state": it["state"], "by": it["by"].as_str().unwrap_or(""),
+                "reason": it["reason"].as_str().unwrap_or(""), "attempts": it["attempts"].as_u64().unwrap_or(0)}),
+        }),
         Op::Close {
             queue,
             id,
             done,
             reason,
             run,
+            by,
         } => {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}` to close"));
@@ -434,6 +562,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let to = if *done { "done" } else { "blocked" };
             it["state"] = json!(to);
             it["taken_by"] = Value::Null;
+            it["by"] = json!(by);
             it["until"] = Value::Null;
             log(it, now, run, to, reason);
             Ok(json!({"id": id, "state": to}))
@@ -518,6 +647,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let to = if *done { "done" } else { "blocked" };
             it["state"] = json!(to);
             it["taken_by"] = Value::Null;
+            it["by"] = json!("a person");
             it["until"] = Value::Null;
             log(it, now, "a person", to, reason);
             Ok(json!({"id": id, "state": to}))
@@ -697,10 +827,77 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             )),
         }
     }
-    fn walk(f: &File, w: &str, notes: &[String], steps: &[Step], out: &mut Vec<(usize, String)>) {
+    fn walk(
+        f: &File,
+        w: &str,
+        agents: &[String],
+        notes: &[String],
+        steps: &[Step],
+        out: &mut Vec<(usize, String)>,
+    ) {
         for s in steps {
+            // Taking and closing the items of a queue that has an owner is
+            // for the workflows its agent works in; handing work over is
+            // for anyone.
+            if let Step::Keep(k) = s {
+                let (queue, what) = match &k.op {
+                    KeepOp::Take { queue, .. } => (Some(queue), "takes"),
+                    KeepOp::Close { queue, .. } => (Some(queue), "closes"),
+                    _ => (None, ""),
+                };
+                if let Some(owner) = queue.and_then(|q| f.queue(q)).and_then(|q| q.owner.as_ref()) {
+                    if !agents.contains(owner) && f.agent(owner).is_some() {
+                        out.push((
+                            k.line,
+                            format!(
+                                "`{}` {what} the items of `{}`, which `{owner}` owns, and workflow `{w}` is {}: hand the work over with `add` or `defer`, and let `{owner}` take it, or read where it stands with `let s = {}.status(key)`",
+                                k.label(),
+                                queue.unwrap(),
+                                if agents.is_empty() {
+                                    "run by no agent".to_string()
+                                } else {
+                                    format!("run by {}", agents.join(", "))
+                                },
+                                queue.unwrap()
+                            ),
+                        ));
+                    }
+                }
+            }
             match s {
                 Step::Keep(k) => match &k.op {
+                    KeepOp::Note {
+                        set: Some(set),
+                        name,
+                        add,
+                        ..
+                    } => match f.shared(set) {
+                        None => out.push((
+                            k.line,
+                            format!(
+                                "`note {set}.{name}`: no shared notes `{set}` (they are declared at the top of a file: `notes {set} {{ {name}: Text = \"\" }}`){}",
+                                crate::check::near(set, f.shared_notes.iter().map(|s| s.name.as_str()))
+                            ),
+                        )),
+                        Some(sh) => match sh.notes.iter().find(|n| &n.name == name) {
+                            None => out.push((
+                                k.line,
+                                format!(
+                                    "`note {set}.{name}`: `{set}` keeps no such note (it declares {})",
+                                    sh.notes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(", ")
+                                ),
+                            )),
+                            Some(d) if *add && !matches!(d.ty, Type::Int | Type::List(_)) => out.push((
+                                k.line,
+                                format!("`note {set}.{name} += ...`: only a number or a list can be added to"),
+                            )),
+                            _ => {}
+                        },
+                    },
+                    KeepOp::Look { queue, .. } if f.queue(queue).is_none() => out.push((
+                        k.line,
+                        format!("`{queue}.status(...)`: no queue of that name"),
+                    )),
                     KeepOp::Note { name, add, .. } => {
                         if !notes.contains(name) {
                             out.push((
@@ -767,7 +964,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                             "notes belong to a workflow of the file that a run begins, not to one nested in another".into(),
                         ));
                     }
-                    walk(f, w, notes, &inner.body.steps, out);
+                    let own = agents_of(&inner.body);
+                    let agents = if own.is_empty() { agents.to_vec() } else { own };
+                    walk(f, w, &agents, notes, &inner.body.steps, out);
                 }
                 Step::Run(r) if !r.background => {
                     if let Some(target) = f.workflow(&r.target) {
@@ -779,18 +978,89 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                     r.target
                                 ),
                             ));
+                        } else if let Some(set) = target.body.shared.first() {
+                            out.push((
+                                r.line,
+                                format!(
+                                    "`run {}`: it reads the shared notes `{set}`, which a run reads as it begins: begin it with `spawn`, a schedule or a signal",
+                                    r.target
+                                ),
+                            ));
                         }
                     }
                 }
                 _ => {}
             }
             for b in s.blocks() {
-                walk(f, w, notes, b, out);
+                walk(f, w, agents, notes, b, out);
             }
         }
     }
     fn declared(b: &Body) -> Vec<String> {
         b.notes.iter().map(|n| n.name.clone()).collect()
+    }
+    fn agents_of(b: &Body) -> Vec<String> {
+        b.agents.iter().filter(|a| !a.handed).map(|a| a.name.clone()).collect()
+    }
+    for q in &f.queues {
+        if let Some(owner) = &q.owner {
+            if f.agent(owner).is_none() {
+                out.push((
+                    q.line,
+                    format!(
+                        "queue `{}` is `owned by {owner}`, and there is no agent of that name: the owner is the agent whose workflows take its items{}",
+                        q.name,
+                        crate::check::near(owner, f.agents.iter().map(|a| a.name.as_str()))
+                    ),
+                ));
+            }
+        }
+    }
+    if f.type_decl(crate::ast::ITEM_STATUS).is_some_and(|t| t.line != 0) && !f.queues.is_empty() {
+        out.push((
+            f.type_decl(crate::ast::ITEM_STATUS).map_or(0, |t| t.line),
+            format!(
+                "type `{}` is the language's own where a program carries work: what `queue.status(key)` answers. Choose another name",
+                crate::ast::ITEM_STATUS
+            ),
+        ));
+    }
+    // Shared notes: one name for one thing.
+    let mut sets = std::collections::HashSet::new();
+    for set in &f.shared_notes {
+        if !sets.insert(&set.name) {
+            out.push((set.line, format!("shared notes `{}` are declared twice", set.name)));
+        }
+        let n = &set.name;
+        if f.workflow(n).is_some()
+            || f.queue(n).is_some()
+            || f.metric(n).is_some()
+            || f.signal(n).is_some()
+            || f.memory(n).is_some()
+            || f.session(n).is_some()
+            || f.texts.iter().any(|t| &t.name == n)
+            || f.context.iter().any(|c| c == n)
+            || matches!(n.as_str(), "today" | "started" | "result" | "tenant")
+            || f.workflows.iter().any(|w| {
+                w.params.iter().any(|p| &p.name == n) || w.body.notes.iter().any(|x| &x.name == n)
+            })
+        {
+            out.push((
+                set.line,
+                format!(
+                    "shared notes `{n}`: the name is also a workflow, a queue, a figure, a signal, a memory, an input or a note: choose another (the board keeps them under it, beside each workflow's own)"
+                ),
+            ));
+        }
+        let mut names = std::collections::HashSet::new();
+        for note in &set.notes {
+            if !names.insert(&note.name) {
+                out.push((
+                    note.line,
+                    format!("shared notes `{n}` keep two notes named `{}`", note.name),
+                ));
+            }
+        }
     }
     for w in &f.workflows {
         let notes = declared(&w.body);
@@ -815,8 +1085,19 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 ));
             }
         }
-        walk(f, &w.name, &notes, &w.body.steps, &mut out);
+        walk(f, &w.name, &agents_of(&w.body), &notes, &w.body.steps, &mut out);
         for l in &w.body.ready_listens {
+            if let Some(owner) = f.queue(&l.queue).and_then(|q| q.owner.as_ref()) {
+                if !agents_of(&w.body).contains(owner) && f.agent(owner).is_some() {
+                    out.push((
+                        l.line,
+                        format!(
+                            "`on ready {}`: `{owner}` owns `{}`, and `{}` is not run by it: a run begun by ready work is there to take it",
+                            l.queue, l.queue, w.name
+                        ),
+                    ));
+                }
+            }
             if f.queue(&l.queue).is_none() {
                 out.push((
                     l.line,

@@ -13,6 +13,10 @@
 //! is what waits; `at most 6 per hour` counts the batches of the last hour,
 //! and what arrives over it waits for the next.
 //!
+//! A listener that says `urgent e when ...` makes a batch of one for each
+//! signal the condition holds for, as soon as anyone looks: it waits for no
+//! window, is not counted by `at most`, and is never in another batch.
+//!
 //! Who looks: `leash serve` every few seconds, `leash tick` when asked, and
 //! `leash emit` after it has kept a signal. A signal waits at most a day to be
 //! gathered.
@@ -42,6 +46,26 @@ fn plain(t: &str) -> String {
     t.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
+}
+
+/// Whether a listener's `urgent` condition holds for this signal: read as
+/// `skip` is, with the signal and the program's own values only.
+pub fn urgent(file: &File, bound: &str, cond: &Expr, src: &str, value: &Value) -> Result<bool, String> {
+    match crate::testing::eval_in(file, cond, &json!({ bound: value })) {
+        Ok(Value::Bool(b)) => Ok(b),
+        Ok(v) => Err(format!("`urgent {bound} when {src}` is {v}, not true or false")),
+        Err(m) => Err(format!("`urgent {bound} when {src}`: {m}")),
+    }
+}
+
+/// The batches of a workflow made in the last hour that `at most` counts:
+/// not those an urgent signal made.
+fn counted(runs: &Path, workflow: &str, now: u64) -> usize {
+    batches_of(runs, workflow)
+        .iter()
+        .filter(|(_, b)| b["urgent"] != true)
+        .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
+        .count()
 }
 
 /// Whether a listener's `skip` condition holds for this signal. Read with
@@ -239,13 +263,32 @@ pub fn tick(
     let mut asked = vec![];
     for (w, l) in gatherers(&program.file) {
         let window = crate::expr::duration_ms(l.gather.as_deref().unwrap_or("0s")).unwrap_or(0) as u64;
-        let pending = waiting(program, runs, w, l, now)?;
+        let mut pending = waiting(program, runs, w, l, now)?;
+        // An urgent signal is a batch of its own, made now, named by the
+        // signal: it waits for no window and no `at most`, and it is never
+        // in a batch of the others, which are made from what is left.
+        if let Some((bound, cond, src)) = &l.urgent {
+            let mut rest = vec![];
+            for s in pending {
+                if !urgent(&program.file, bound, cond, src, &s.value)? {
+                    rest.push(s);
+                    continue;
+                }
+                let id = format!("urgent-{}-{}", plain(&w.name), hash_of(&json!(s.id)));
+                let batch = json!({
+                    "id": id, "workflow": w.name, "role": l.role, "signal": l.signal,
+                    "ids": [s.id], "at": now, "urgent": true,
+                    "inputs": {w.params[0].name.clone(): [s.value]},
+                    "origin": {"signal": l.signal, "from": "urgent", "gathered": 1,
+                               "first": s.at, "last": s.at, "urgent": src},
+                });
+                create_once(&batches_dir(runs).join(format!("{id}.json")), &batch.to_string())?;
+            }
+            pending = rest;
+        }
         if let Some(first) = pending.first() {
             let due = first.at + window <= now;
-            let made = batches_of(runs, &w.name)
-                .iter()
-                .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
-                .count() as i64;
+            let made = counted(runs, &w.name, now) as i64;
             let room = l.cap.is_none_or(|cap| made < cap);
             if due && room {
                 let id = format!("gather-{}-{}", plain(&w.name), hash_of(&json!(first.id)));
@@ -298,15 +341,22 @@ pub fn held(program: &Program, runs: &Path, now: u64) -> Vec<Value> {
         .into_iter()
         .filter_map(|(w, l)| {
             let pending = waiting(program, runs, w, l, now).ok()?;
-            let made = batches_of(runs, &w.name)
+            let made = counted(runs, &w.name, now);
+            let urgent = batches_of(runs, &w.name)
                 .iter()
+                .filter(|(_, b)| b["urgent"] == true)
                 .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
                 .count();
-            Some(json!({
+            let mut v = json!({
                 "workflow": w.name, "signal": l.signal, "waiting": pending.len(),
                 "since": pending.first().map(|s| s.at),
                 "runs_last_hour": made, "at_most_per_hour": l.cap,
-            }))
+            });
+            if let Some((_, _, src)) = &l.urgent {
+                v["urgent_when"] = json!(src);
+                v["urgent_last_hour"] = json!(urgent);
+            }
+            Some(v)
         })
         .collect()
 }

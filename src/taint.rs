@@ -443,6 +443,26 @@ impl<'f> Taint<'f> {
                     },
                 );
             }
+            // Shared notes: each note marked untrusted is an untrusted field
+            // of the set's record.
+            for set in &self.f.shared_notes {
+                let mut t = T::default();
+                for n in &set.notes {
+                    if n.untrusted && !self.private && !self.closed(&n.ty, 0) {
+                        t.fields.insert(
+                            n.name.clone(),
+                            T::of(format!("note `{}.{}`, marked untrusted", set.name, n.name)),
+                        );
+                    }
+                }
+                self.vars.insert(
+                    set.name.clone(),
+                    V {
+                        t,
+                        ty: Some(Type::Named(set.type_name())),
+                    },
+                );
+            }
             let mut ret = T::default();
             self.body(&w.body, &mut ret, &mut None);
             if let Some(out) = &w.out_name {
@@ -1618,18 +1638,20 @@ impl<'f> Taint<'f> {
             return;
         }
         match &k.op {
-            KeepOp::Note { name, value, .. } => {
+            KeepOp::Note { set, name, value, .. } => {
                 let v = self.ev(value, &mut vec![]);
-                let decl = self
-                    .f
-                    .workflow(&self.wf)
-                    .and_then(|w| w.body.notes.iter().find(|n| &n.name == name));
+                let decl = self.f.note_decl(&self.wf, set.as_deref(), name);
+                let short = name;
+                let name = &match set {
+                    Some(s) => format!("{s}.{name}"),
+                    None => name.clone(),
+                };
                 if let (Some(o), Some(d)) = (self.whole(&v).origin(), decl) {
                     if !d.untrusted && !self.closed(&d.ty, 0) {
                         self.err(
                             k.line,
                             format!(
-                                "`note {name}` is written untrusted text: {o}. A note is read by the next run as the program's own: mark it `{name}: ... untrusted` where it is declared, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`"
+                                "`note {name}` is written untrusted text: {o}. A note is read by the next run as the program's own: mark it `{short}: ... untrusted` where it is declared, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`"
                             ),
                         );
                     }
@@ -1685,6 +1707,16 @@ impl<'f> Taint<'f> {
                 self.bind(bind, V { t, ty: Some(ty) });
             }
             // What a proposal says is read by the person who decides it.
+            // The state of an item is the program's own words.
+            KeepOp::Look { bind, .. } => {
+                self.bind(
+                    bind,
+                    V {
+                        t: T::default(),
+                        ty: Some(Type::Named(crate::ast::ITEM_STATUS.into())),
+                    },
+                );
+            }
             KeepOp::Close { .. } | KeepOp::Propose { .. } => {}
         }
     }
