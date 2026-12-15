@@ -7148,9 +7148,27 @@ checks follow the system text there, instead of closing the message, when
 they read the same for every item the task is played on; checks written
 with the item's values stay in the message, where no other item would read
 them back. What changes stays in the message: the task, what it reads, and
-every refusal so far. A run's `cost` counts what was read back
-(`cache_read`) and written (`cache_write`) apart, and its money prices
-them as the provider does. Measured on the fourth race (`compare/race4`,
+every refusal so far.
+
+Within a task, every turn sends the whole conversation again: the task's
+message, the instructions of a skill the model loaded, every tool's answer.
+So from a task's second turn on, the last message of the turn is marked
+too, and the next turn reads everything before its own new part back
+instead of sending it afresh; the message the turn before ended on keeps
+its mark, so that a long turn in between does not lose the place the
+provider reads back from. That is four marks at most (the tools, the
+system text, two in the conversation), the most the API takes, and only
+on the engine's own messages: the model's turns go back as it wrote them.
+A first turn is marked only where the model has a tool to work with
+besides the one it answers through (`submit`, a judge's `verdict`) and
+`calc`; without one, it mostly answers in that turn, and what it wrote to
+the cache would never be read back. There is no switch: over Anthropic's
+API this is always on, and it costs nothing a run does not get back by its
+next turn (a tenth of the price or less for what is read back, against a
+quarter more for what is written once). A run's `cost` counts what was
+read back (`cache_read`) and written (`cache_write`) apart, `leash status`
+says both under the money when there are any, and its money prices them
+as the provider does. Measured on the fourth race (`compare/race4`,
 Claude Haiku 5.5, five runs to the end, every mark right): a run sent
 55,000 tokens afresh and read 65,000 back, where it had sent 121,000, and
 cost 0.0148 dollar where it had cost 0.021; the same workflow by hand in

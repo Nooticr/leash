@@ -3259,6 +3259,110 @@ workflow main() -> Text {{
     assert_eq!(s["cost"]["money"]["USD"], "0.001500");
 }
 
+/// Within a task, each turn sends the whole conversation again. From the
+/// second turn on, its last message is marked to be kept, and so is the
+/// message the turn before ended on: the next turn reads all of it back
+/// instead of paying for it afresh. Never more than four marks.
+#[test]
+fn the_conversation_of_a_task_is_kept_from_one_turn_to_the_next() {
+    let usage = json!({"input_tokens": 50, "output_tokens": 10,
+        "cache_read_input_tokens": 3000, "cache_creation_input_tokens": 600});
+    let call = |id: &str, name: &str, input: Value| {
+        json!({"content": [{"type": "text", "text": "working"},
+                {"type": "tool_use", "id": id, "name": name, "input": input}],
+            "stop_reason": "tool_use", "usage": usage})
+    };
+    let (url, seen) = model_server(vec![
+        call("c1", "calc", json!({"expression": "2 * 3"})),
+        call("c2", "calc", json!({"expression": "6 * 7"})),
+        call("c3", "submit", json!({"answer": "forty-two"})),
+    ]);
+    let src = format!(
+        r#"
+agent claude {{ provider: anthropic url: "{url}" model: "claude-haiku-5-5" system: "You count."
+  price {{ input: "1.00" output: "5.00" currency: USD }} }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: claude
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  return task "Count" {{ ensure answer.words >= 1 }}
+}}"#
+    );
+    let j = scratch("kept-turns.jsonl");
+    let r = Engine::live(&accepted(&src))
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "forty-two"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    let kept = json!({"type": "ephemeral"});
+    // Where the marks are: (message, block) of each.
+    let marks = |body: &Value| -> Vec<(usize, usize)> {
+        let mut at = vec![];
+        for (i, m) in body["messages"].as_array().unwrap().iter().enumerate() {
+            for (b, block) in m["content"].as_array().into_iter().flatten().enumerate() {
+                if block.get("cache_control").is_some() {
+                    assert_eq!(block["cache_control"], kept);
+                    assert_eq!(m["role"], "user", "the model's turns go back untouched");
+                    at.push((i, b));
+                }
+            }
+        }
+        at
+    };
+    let all = |body: &Value| body.to_string().matches("\"cache_control\"").count();
+    for body in seen.iter() {
+        // The tools and the system text stay marked.
+        assert_eq!(
+            body["tools"].as_array().unwrap().last().unwrap()["cache_control"],
+            kept
+        );
+        assert_eq!(body["system"][0]["cache_control"], kept);
+        assert!(all(body) <= 4, "{body}");
+    }
+    // The first turn, with nothing to work with but `calc`, writes no more
+    // than the start: a task answered there would never read it back.
+    assert!(seen[0]["messages"][0]["content"].is_string());
+    assert_eq!(marks(&seen[0]), vec![]);
+    // The second: the tool's answer that ends it, and the task's message,
+    // where the first turn ended.
+    let m1 = seen[1]["messages"].as_array().unwrap();
+    assert_eq!(m1.len(), 3);
+    assert_eq!(marks(&seen[1]), vec![(0, 0), (2, 0)]);
+    assert_eq!(m1[2]["content"][0]["type"], "tool_result");
+    assert_eq!(m1[0]["content"][0]["type"], "text");
+    // The third: its own end, and where the second ended, which the
+    // provider holds already; four marks in all.
+    assert_eq!(seen[2]["messages"].as_array().unwrap().len(), 5);
+    assert_eq!(marks(&seen[2]), vec![(2, 0), (4, 0)]);
+    assert_eq!(all(&seen[2]), 4);
+    // What was read back and written is counted apart, and priced: three
+    // turns of 50 + 3000 / 10 + 600 * 1.25 = 1100 in at 1.00 a million and
+    // 10 out at 5.00.
+    let s = leash::status(&j).unwrap();
+    assert_eq!(s["cost"]["input_tokens"], 150);
+    assert_eq!(s["cost"]["cache_read"], 9000);
+    assert_eq!(s["cost"]["cache_write"], 1800);
+    assert_eq!(s["cost"]["money"]["USD"], "0.003450");
+    let turns: Vec<Value> = std::fs::read_to_string(&j)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["kind"] == "agent.turn")
+        .collect();
+    assert_eq!(turns.len(), 3);
+    for t in &turns {
+        assert_eq!(t["data"]["cache_read"], 3000);
+        assert_eq!(t["data"]["cache_write"], 600);
+        assert_eq!(t["data"]["money"]["micros"], 1150);
+    }
+}
+
 /// OpenAI, and the servers of its shape, keep the beginning of a prompt
 /// they have seen without being asked: what they need is that beginning to
 /// be the same from one call to the next, and what they held is read from

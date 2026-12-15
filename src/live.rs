@@ -1036,6 +1036,9 @@ impl LiveHost {
         if !req.system.is_empty() {
             body["system"] = json!([{"type": "text", "text": req.system, "cache_control": kept}]);
         }
+        if let Some(messages) = body["messages"].as_array_mut() {
+            keep_conversation(messages, req.messages, req.tools);
+        }
         // Depth is an effort level; the model decides when to think. Unset
         // leaves the model's own default in place; `off` turns thinking off,
         // or fails the call on a model that always thinks.
@@ -2639,6 +2642,76 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_after_the_first_marks_where_it_ends_and_where_the_last_one_ended() {
+        let tool = |n: &str| ToolSpec {
+            name: n.into(),
+            description: String::new(),
+            schema: json!({}),
+        };
+        let said = |calls: usize| Msg::Assistant {
+            raw: json!([]),
+            text: String::new(),
+            calls: vec![ToolCall {
+                id: format!("c{calls}"),
+                name: "fetch".into(),
+                args: json!({}),
+            }],
+        };
+        let results = || Msg::ToolResults(vec![]);
+        let wire = |sent: &[Msg]| -> Vec<Value> {
+            sent.iter()
+                .map(|m| match m {
+                    Msg::User(t) => json!({"role": "user", "content": t}),
+                    Msg::Assistant { .. } => json!({"role": "assistant", "content": [{"type": "thinking", "thinking": ""}]}),
+                    Msg::ToolResults(_) => json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "r"}]}),
+                })
+                .collect()
+        };
+        let marked = |m: &[Value]| -> Vec<usize> {
+            m.iter()
+                .enumerate()
+                .filter(|(_, m)| m.to_string().contains("cache_control"))
+                .map(|(i, _)| i)
+                .collect()
+        };
+        let working = [tool("submit"), tool("calc"), tool("fetch")];
+        // A first turn with a tool to work with: its message is kept, and
+        // becomes a block to carry the mark.
+        let sent = [Msg::User("the task".into())];
+        let mut m = wire(&sent);
+        keep_conversation(&mut m, &sent, &working);
+        assert_eq!(marked(&m), vec![0]);
+        assert_eq!(
+            m[0]["content"],
+            json!([{"type": "text", "text": "the task", "cache_control": {"type": "ephemeral"}}])
+        );
+        // A judge's one turn, or a task with nothing but `calc`: not kept.
+        for tools in [vec![tool("verdict")], vec![tool("submit"), tool("calc")]] {
+            let mut m = wire(&sent);
+            keep_conversation(&mut m, &sent, &tools);
+            assert_eq!(marked(&m), Vec::<usize>::new());
+        }
+        // Later turns: two marks, on the engine's own messages only.
+        let sent = [
+            Msg::User("the task".into()),
+            said(1),
+            results(),
+            said(2),
+            results(),
+            said(3),
+            Msg::User("Answer again.".into()),
+        ];
+        let mut m = wire(&sent);
+        keep_conversation(&mut m, &sent, &working);
+        assert_eq!(marked(&m), vec![4, 6]);
+        assert_eq!(
+            m[4]["content"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(m[6]["content"][0]["text"], "Answer again.");
+    }
+
+    #[test]
     fn a_field_is_drawn_with_what_the_program_says_of_it() {
         let s = json!({"type": "object", "properties": {
             "vendor": {"type": "string", "description": "as printed at the top"},
@@ -2648,6 +2721,52 @@ mod tests {
             shape_of(&s),
             r#"{"vendor": "<text: as printed at the top>", "days": <whole number>}"#
         );
+    }
+}
+
+/// Within a task, every turn sends the whole conversation again: the task's
+/// message, a skill the model loaded, every tool's answer. The last message
+/// of each turn is marked to be kept, so the next turn reads everything
+/// before its own new part from the provider's cache (at a twentieth or a
+/// tenth of the price) instead of sending it afresh; the message the turn
+/// before ended on is marked too, where the provider already holds it, so
+/// that a long turn in between (many blocks) does not lose the place it
+/// reads back from. With the tools and the system text, that is four marks
+/// at most, the most the API takes. Only messages the engine writes are
+/// marked: the model's own turns go back untouched.
+///
+/// A first turn is marked only where the model has a tool to work with
+/// besides the one it answers through (`submit`, a judge's `verdict`) and
+/// `calc`: without one, it mostly answers in that one turn, and what is
+/// written to the cache there would never be read back (writing costs a
+/// quarter more).
+fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
+    let kept = json!({"type": "ephemeral"});
+    let first_turn = !sent.iter().any(|m| matches!(m, Msg::Assistant { .. }));
+    let works = tools.iter().filter(|t| t.name != "calc").count() > 1;
+    if first_turn && !works {
+        return;
+    }
+    let mut marks = vec![messages.len().wrapping_sub(1)];
+    // Where the turn before ended: just before the model's last answer.
+    if let Some(i) = sent
+        .iter()
+        .rposition(|m| matches!(m, Msg::Assistant { .. }))
+    {
+        if i > 0 {
+            marks.push(i - 1);
+        }
+    }
+    for i in marks {
+        let Some(m) = messages.get_mut(i).filter(|m| m["role"] == "user") else {
+            continue;
+        };
+        if let Some(t) = m["content"].as_str() {
+            m["content"] = json!([{"type": "text", "text": t}]);
+        }
+        if let Some(last) = m["content"].as_array_mut().and_then(|b| b.last_mut()) {
+            last["cache_control"] = kept.clone();
+        }
     }
 }
 

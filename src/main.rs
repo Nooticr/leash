@@ -4403,6 +4403,16 @@ fn cmd_status(
         for (currency, amount) in c["money"].as_object().into_iter().flatten() {
             println!("      {} {currency}", amount.as_str().unwrap_or(""));
         }
+        // The input the provider's cache served, and what was written to
+        // it (SPEC section 11): counted apart from `tokens in`, which is
+        // what was sent afresh.
+        let (read, wrote) = (
+            c["cache_read"].as_u64().unwrap_or(0),
+            c["cache_write"].as_u64().unwrap_or(0),
+        );
+        if read + wrote > 0 {
+            println!("      {read} token(s) in read back from the provider's cache, {wrote} written to it");
+        }
         if let Some(speed) = leash::evaluate::speed(c) {
             println!("      the models took {speed}");
         }

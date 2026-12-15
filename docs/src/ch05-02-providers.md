@@ -45,6 +45,14 @@ call. Anthropic takes `temperature`, `top_p` and `stop`, but no `seed` (the
 compiler refuses one). `price` is per million tokens; add `cached: "0.10"`
 for a token read back from the provider's cache.
 
+What every call of a task starts with (its tools and the system text) is
+marked for Anthropic to keep, and so is the conversation of a task from one
+turn to the next: a skill the model loaded, or a long tool answer, is paid
+for in full once and read back at a tenth of the price or less on every
+later turn. Nothing has to be said for it; `leash status` shows how many
+tokens were read back from the cache and written to it, and the money
+counts them at their own prices.
+
 ## `openai`, and the servers that speak its protocol
 
 The `openai` door is the most general. OpenAI's own API is one server behind

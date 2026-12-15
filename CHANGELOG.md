@@ -78,6 +78,22 @@
   were. `rule.applied` lines gain `scope`, `set_by` and `set_at` where a
   setting decided, and `workflow` where the call was made in one.
 
+### Cheaper turns over Anthropic
+
+- **A task's conversation is kept from one turn to the next.** Over
+  Anthropic's API each turn re-sent everything said so far (a skill the
+  model loaded, every tool's answer) at the full input price; only the
+  tools and the system text were kept. Now the last message of each turn
+  is marked too, and the message the turn before ended on keeps its mark,
+  so the next turn reads all of it back from the provider's cache. Four
+  marks at most, as the API takes; the model's own turns are sent back
+  untouched. A first turn is marked only where the model has a tool to
+  work with, since a turn that only answers would never read it back. On
+  by default, with nothing to say; other providers are unchanged.
+- **`leash status` says what the cache served**: under the money, the
+  tokens read back from the provider's cache and written to it, when there
+  are any. The journal and `cost` already counted them apart.
+
 ## 2.2.0 (2026-12-15)
 
 Teams of agents that keep their own day: a program's work in queues with an
