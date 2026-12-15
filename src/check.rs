@@ -2699,7 +2699,8 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _, _)
                         if self.f.full_tool(n).is_some_and(|f| f.starts_with("leash."))
                             && !crate::files::NAMES.contains(&n.as_str())
-                            && !crate::builtin::answers_in_test_as_told(n) =>
+                            && !crate::builtin::answers_in_test_as_told(n)
+                            && !crate::code::SCRIPTED.contains(&n.as_str()) =>
                     {
                         self.err(
                             t.line,

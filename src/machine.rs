@@ -110,7 +110,7 @@ fn capped(mut from: impl Read) -> (Vec<u8>, bool) {
 /// started with, and the mark in it: on Linux the engine finds it by that
 /// and stops it with the call. Only a program that clears its own
 /// environment on purpose escapes this.
-fn stop_marked(mark: &str) {
+pub(crate) fn stop_marked(mark: &str) {
     #[cfg(target_os = "linux")]
     {
         let wanted = format!("LEASH_CALL={mark}");
@@ -150,7 +150,7 @@ fn stop_marked(mark: &str) {
 }
 
 /// Everything the program started, stopped: it and whatever it left behind.
-fn stop_group(child: &mut std::process::Child) {
+pub(crate) fn stop_group(child: &mut std::process::Child) {
     #[cfg(unix)]
     unsafe {
         // The child leads a group of its own: the whole group goes.
@@ -160,17 +160,16 @@ fn stop_group(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// Runs one program, waits for it at most `limit`, and answers what it
-/// printed. Ending with code 1 and nothing on its error output is an answer
-/// (`grep` that finds nothing); any other error, or a death by a signal, is
-/// a failure.
-pub fn run(
+/// A program of the set, ready to start: its arguments checked, in the
+/// set's directory, in a group of its own, with only what it needs of the
+/// engine's environment and a mark of its own that whatever it starts
+/// inherits. Answers the command and the mark.
+pub(crate) fn command(
     dir: &Path,
     program: &str,
     args: &Value,
-    limit: Duration,
     key: &str,
-) -> Result<Value, String> {
+) -> Result<(Command, String), String> {
     let argv = arguments_in(args, Some(dir))?;
     let mut cmd = Command::new(program);
     cmd.args(&argv)
@@ -200,6 +199,21 @@ pub fn run(
         CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
     cmd.env("LEASH_CALL", &mark);
+    Ok((cmd, mark))
+}
+
+/// Runs one program, waits for it at most `limit`, and answers what it
+/// printed. Ending with code 1 and nothing on its error output is an answer
+/// (`grep` that finds nothing); any other error, or a death by a signal, is
+/// a failure.
+pub fn run(
+    dir: &Path,
+    program: &str,
+    args: &Value,
+    limit: Duration,
+    key: &str,
+) -> Result<Value, String> {
+    let (mut cmd, mark) = command(dir, program, args, key)?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("`{program}` could not be started: {e}"))?;

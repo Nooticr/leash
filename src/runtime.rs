@@ -310,7 +310,7 @@ impl Host for Guard<'_> {
             None
         } else {
             let writes = self.inner.writes_files();
-            crate::builtin::call_reading(full, args, &Value::Null, self.root, writes)
+            crate::builtin::call_reading_in(full, args, &Value::Null, self.root, writes, self.file.sandbox.as_ref())
         };
         let r = match own {
             Some(own) => own,
@@ -3311,12 +3311,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let own = if self.host.answers_for(&full) {
                         None
                     } else {
-                        crate::builtin::call_reading(
+                        crate::builtin::call_reading_in(
                             &full,
                             &args,
                             &Value::Null,
                             self.file.root.as_deref(),
                             self.host.writes_files(),
+                            self.file.sandbox.as_ref(),
                         )
                     };
                     let result = match own {
@@ -7233,12 +7234,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let own = if self.host.answers_for(&full) {
                     None
                 } else {
-                    crate::builtin::call_reading(
+                    crate::builtin::call_reading_in(
                         &full,
                         &sum_for(&full, &call.args, &t.out_name),
                         &inputs,
                         self.file.root.as_deref(),
                         self.host.writes_files(),
+                        self.file.sandbox.as_ref(),
                     )
                 };
                 let answered = match (own, self.file.offered_workflow(&full)) {

@@ -44,6 +44,9 @@ pub struct LiveHost {
     /// wait (`Retry-After` past the engine's own limit) is not waited for
     /// here, the failure is the program's to handle.
     hold_waits: bool,
+    /// The processes this run started (`start_process`), shared by every
+    /// fork, and stopped when the last of them is let go: when the run ends.
+    procs: std::sync::Arc<crate::process::Processes>,
 }
 
 /// The longest the engine itself waits between two tries of a busy service.
@@ -260,6 +263,7 @@ impl LiveHost {
             stream: None,
             quick: false,
             hold_waits: false,
+            procs: crate::process::Processes::new(),
         }
     }
 
@@ -2123,20 +2127,17 @@ impl Host for LiveHost {
         if set == crate::builtin::SET && crate::web::NAMES.contains(&name) {
             return self.web(name, args);
         }
+        // A program of the machine that keeps running, for this run.
+        if set == crate::builtin::SET {
+            if let Some(answer) = self.procs.call(name, args, &self.file, key) {
+                return answer;
+            }
+        }
         // A program of this machine, run directly, in the set's directory.
         if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
-            let base = self.file.root.clone().unwrap_or_default();
-            let root = ep.root.as_deref().unwrap_or(".");
             // The folder itself is reached through no link: written inside,
             // it must be inside.
-            if crate::machine::arguments_in(&serde_json::json!({ "args": [root] }), Some(&base))
-                .is_err()
-            {
-                return Err(format!(
-                    "`tools {set}`: its `root` goes through a link; give a folder of the program's directory"
-                ));
-            }
-            let dir = base.join(root);
+            let dir = crate::process::set_dir(self.file.root.as_deref(), ep)?;
             let limit = ep
                 .timeout
                 .as_deref()

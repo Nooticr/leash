@@ -240,12 +240,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let own = if self.host.answers_for(&full) {
             None
         } else {
-            crate::builtin::call_reading(
+            crate::builtin::call_reading_in(
                 &full,
                 &args,
                 &Value::Null,
                 self.file.root.as_deref(),
                 self.host.writes_files(),
+                self.file.sandbox.as_ref(),
             )
         };
         let result = match own {
