@@ -348,6 +348,8 @@ workflow main() -> Text {
 }
 "#;
 
+// The programs it starts (`sh`, `sleep`) are those of a Unix machine.
+#[cfg(unix)]
 #[test]
 fn a_process_keeps_running_while_the_run_works_and_is_stopped_when_it_ends() {
     let dir = project("procs", &[("main.leash", PROCS)]);
@@ -378,6 +380,8 @@ fn scratch_path(name: &str) -> String {
         .to_string()
 }
 
+// The programs it starts (`sh`, `sleep`) are those of a Unix machine.
+#[cfg(unix)]
 #[test]
 fn only_a_listed_program_is_started_and_a_process_ends_on_its_own() {
     let src = r#"
@@ -416,6 +420,8 @@ workflow main(program: Text = "sh") -> Text {
     assert!(matches!(&out, Outcome::Failed(m) if m.contains("reaches outside")), "{out:?}");
 }
 
+// The programs it starts (`sh`, `sleep`) are those of a Unix machine.
+#[cfg(unix)]
 #[test]
 fn a_process_is_scripted_in_a_test_and_never_started_there() {
     let src = PROCS.replace("41.5", "43.5")
@@ -449,6 +455,8 @@ test "unsaid" {
     assert!(!alive("sleep 43.5"), "a test started a process");
 }
 
+// The programs it starts (`sh`, `sleep`) are those of a Unix machine.
+#[cfg(unix)]
 #[test]
 fn a_rule_on_a_program_holds_its_process_too() {
     let src = PROCS.replace(
@@ -466,6 +474,8 @@ fn a_rule_on_a_program_holds_its_process_too() {
     load(&dir);
 }
 
+// The programs it starts (`sh`, `sleep`) are those of a Unix machine.
+#[cfg(unix)]
 #[test]
 fn the_machine_says_what_it_is_and_which_programs_it_has() {
     let p = accepted(

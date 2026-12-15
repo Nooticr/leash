@@ -279,6 +279,9 @@ pub fn run(
             lang.input()
         ));
     }
+    // Refused before anything is written, the same on every machine that
+    // cannot hold the code.
+    available()?;
     let own = std::env::temp_dir().join(format!(
         "leash-code-{}-{}",
         std::process::id(),
