@@ -613,18 +613,28 @@ use tools { calc, word_count, read_file }
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
 | `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
-| `read_file`, `list_files`, `file_exists` | `path: Text` | the file's text; its names; `Bool` |
+| `read_file` | `path: Text`; `from_line: Int`, `lines: Int` if wanted | the file's text, or the lines asked for |
+| `list_files`, `file_exists` | `path: Text` | its names; `Bool` |
 | `write_file` | `path: Text, text: Text` | what was written |
-| `find_files` | `pattern: Text` | the paths that match |
-| `grep` | `text: Text, path: Text` | `path:line: text` for each line that holds the text |
+| `find_files` | `pattern: Text` | the paths that match a glob (`src/**/*.rs`) |
+| `grep` | `text: Text, path: Text`; `regex: Bool`, `ignore_case: Bool`, `files: Text`, `context: Int` if wanted | `path:line: text` for each line that holds the text |
+| `read_lines` | `path: Text`; `from_line: Int`, `lines: Int` if wanted | the lines, each after its number |
+| `edit_file` | `path: Text, old_text: Text, new_text: Text`; `all: Bool` if wanted | what was replaced, where `old_text` is there once |
+| `append_file` | `path: Text, text: Text` | what was added |
+| `make_dir`, `delete_file` | `path: Text` | what was made; what was deleted (a file, or an empty folder) |
+| `move_file` | `from: Text, to: Text` | what was moved (nothing is replaced) |
+| `diff_files`, `diff_text` | `a: Text, b: Text`; `old: Text, new: Text` | a unified diff, `""` when the same |
+| `file_info` | `path: Text` | size, lines, when it was changed |
 | `moderate`, `injection_scan` | `text: Text` | `ok`, or what was found ([next section](ch08-02-untrusted.md#the-engines-screens-moderate-and-injection_scan)) |
 
 Every model task is offered `calc` whether or not it is listed (except on
 small local models and remote agents), so a figure a model writes can be
 worked out rather than guessed. Files stay inside the program's directory:
-an absolute path, a `..` or a link is refused, and an agent never writes the
-program itself, `.env` or a journal. The policy names these tools
-`leash.calc`, `leash.write_file`. A name the engine does not bring is
+an absolute path, a `..` or a link is refused, and an agent never writes,
+moves or deletes the program itself, `.env` or a journal. The tools that
+change files are `acts`, and in a test they change nothing unless the test
+says what they answer. The policy names these tools `leash.calc`,
+`leash.write_file`, `leash.delete_file`. A name the engine does not bring is
 refused, with the list of those it does.
 
 ## Programs of the machine

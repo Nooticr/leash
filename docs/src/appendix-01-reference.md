@@ -2484,10 +2484,18 @@ speaks of them as `leash.<tool>`.
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
 | `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
-| `read_file`, `list_files`, `file_exists` | `path` | the file's text; its names; `Bool` |
+| `read_file` | `path`; `from_line`, `lines` if wanted | the file's text, or the lines asked for |
+| `list_files`, `file_exists` | `path` | its names; `Bool` |
 | `write_file` | `path`, `text` | what was written (never `*.leash`, `.env`, a journal) |
-| `find_files` | `pattern` | the paths that match |
-| `grep` | `text`, `path` | `path:line: text` for each line that holds the text |
+| `find_files` | `pattern` | the paths that match a glob (`src/**/*.rs`, `*.{md,txt}`) |
+| `grep` | `text`, `path`; `regex`, `ignore_case`, `files`, `context` if wanted | `path:line: text` for each line that holds the text |
+| `read_lines` | `path`; `from_line`, `lines` if wanted | the lines, each after its number |
+| `edit_file` | `path`, `old_text`, `new_text`; `all` if wanted | what was replaced; refused unless `old_text` is there once (or `all`) |
+| `append_file` | `path`, `text` | what was added |
+| `make_dir`, `delete_file` | `path` | what was made; what was deleted (a file, or an empty folder) |
+| `move_file` | `from`, `to` | what was moved (nothing is replaced) |
+| `diff_files`, `diff_text` | `a`, `b`; `old`, `new` | a unified diff, `""` when the same |
+| `file_info` | `path` | size, lines, when it was changed |
 
 Every model task is offered `calc` whether or not it is listed (except small
 local models and remote agents). Paths stay inside the program's directory.

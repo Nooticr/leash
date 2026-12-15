@@ -517,7 +517,7 @@ fn unit_of(name: &str, rel: String, program: &Program) -> Unit {
         writes: file
             .tools
             .iter()
-            .any(|e| e.builtin && e.names.iter().any(|n| n == "write_file")),
+            .any(|e| e.builtin && crate::files::writes_any(&e.names)),
         tests: file.tests.len(),
     }
 }

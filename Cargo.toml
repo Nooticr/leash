@@ -24,9 +24,11 @@ tar = { version = "0.4", default-features = false }
 flate2 = "1"
 pdf-extract = "0.12.1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
-# Patterns in texts (`.matches`, `.find_all`, `.replace_all`): linear time, no back-tracking.
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+# Patterns in texts (`.matches`, `.find_all`, `.replace_all`) and `grep`: linear time, no back-tracking.
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode"] }
 base64 = "0.22"
+globset = { version = "0.4.22", default-features = false }
+similar = "3.3.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

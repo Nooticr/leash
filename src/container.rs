@@ -196,10 +196,10 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
     if file
         .tools
         .iter()
-        .any(|e| e.builtin && e.names.iter().any(|n| n == "write_file"))
+        .any(|e| e.builtin && crate::files::writes_any(&e.names))
     {
         notes.push(
-            "the program writes files (`write_file`): they are written under /app, inside the container, and go when it does. Mount a folder there to keep them."
+            "the program writes files (`write_file`, `edit_file`, ...): they are written under /app, inside the container, and go when it does. Mount a folder there to keep them."
                 .to_string(),
         );
     }
