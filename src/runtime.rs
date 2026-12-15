@@ -7453,7 +7453,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 // What a tool answers that someone outside wrote is kept
                 // back, to be marked as the next turn is sent.
-                let content = if is_error || full.starts_with("leash.") {
+                // The engine's tools answer the engine's text, but for the
+                // web's (`fetch_page`, `web_search`), whose text is outside's.
+                let own_text = full.starts_with("leash.")
+                    && !self.file.contract(&full).is_some_and(|c| c.untrusted);
+                let content = if is_error || own_text {
                     content
                 } else {
                     match self.file.contract(&full) {

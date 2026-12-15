@@ -1498,7 +1498,7 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.rubrics.push(self.rubric()?);
-            } else if (self.is_kw("moderation") || self.is_kw("injection_scan"))
+            } else if (self.is_kw("moderation") || self.is_kw("injection_scan") || self.is_kw("web_search"))
                 && matches!(self.peek_n(1), Tok::Sym("{"))
             {
                 f.screens.push(self.screen()?);

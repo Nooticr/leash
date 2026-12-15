@@ -678,6 +678,16 @@ impl Fence {
                 kinds: vec![],
             });
         }
+        // The web (`web.rs`): an address a model gave, held harder, and the
+        // rules kept for each redirect it meets.
+        crate::web::hold(full, &self.egress);
+        if let Some(why) = crate::web::first_refusal(full, args, &self.egress) {
+            return Err(Refusal {
+                reason: "egress",
+                why,
+                kinds: vec![],
+            });
+        }
         // What it is given.
         let denied = denied_to_tool(f, agent, full);
         if !denied.is_empty() {

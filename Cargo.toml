@@ -24,6 +24,10 @@ tar = { version = "0.4", default-features = false }
 flate2 = "1"
 pdf-extract = "0.12.1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+# `fetch_page`: a page read as text, by a browser-grade HTML parser.
+html2text = "0.17"
+# Where a redirect or a link points, read against the page.
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

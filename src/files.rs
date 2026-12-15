@@ -385,6 +385,45 @@ pub fn call(
     })())
 }
 
+/// The place a file an agent writes goes, inside `root`, or why it may not:
+/// a kept file, a folder, a path outside. For a tool that writes besides
+/// `write_file` (`download_file`).
+pub fn writable(root: &Path, given: &str) -> Result<PathBuf, String> {
+    if kept(Path::new(given)) {
+        return Err(format!(
+            "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
+        ));
+    }
+    let p = inside(root, given)?;
+    if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
+        return Err(format!("`{given}` is a folder: give a file's path"));
+    }
+    Ok(p)
+}
+
+/// The bytes written whole at a place `writable` gave, or not at all:
+/// beside it under a name of its own, then put in its place.
+pub fn put(p: &Path, given: &str, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
+    }
+    let mut part = p.to_path_buf().into_os_string();
+    part.push(format!(
+        ".leash-part-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let part = PathBuf::from(part);
+    std::fs::write(&part, bytes).map_err(|e| format!("`{given}`: {e}"))?;
+    std::fs::rename(&part, p).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("`{given}`: {e}")
+    })
+}
+
 /// `*` for any characters, a folder's `/` included; the whole path must match.
 fn glob(pattern: &str, path: &str) -> bool {
     let pattern = pattern.trim_start_matches("./");
