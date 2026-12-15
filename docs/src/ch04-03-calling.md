@@ -444,6 +444,59 @@ main { run make_banner("autumn") -> b  return b }
 main.leash:6:10: workflow `make_banner` is offered as a tool to a task it starts itself (make_banner -> make_banner): it would never end
 ```
 
+## Tasks and workflows an agent makes
+
+A workflow offered as a tool is one the program wrote. A task can also let
+its agent make work of its own while the run goes on: `new_task` hands part
+of the task to a task the agent describes, and `new_workflow` runs a workflow
+the agent writes in Leash. Both are engine tools, named in `use tools` and in
+the task's `tools:`:
+
+```leash
+use roles { owner }
+use tools { new_task, word_count }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+main(collection: Text = "autumn") -> Text {
+  agent: producer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: one line to go with it."
+    tools: [word_count, new_task]
+    makes: 2
+    ensure plan.words <= 20 else "one line"
+  }
+  return plan
+}
+
+test "the producer has a tagline written" {
+  run main() as owner
+  task produce calls new_task(goal: "A tagline for autumn.", tools: ["word_count"], checks: ["result.words <= 6"]) returns "Autumn, wrapped warm."
+  task subtask returns "Autumn, wrapped warm."
+  expect done
+  expect event task.made
+}
+```
+
+The agent says the goal, the tools the new task may use (among its own, never
+more) and checks on its answer, `result`, written as the program writes
+them. The engine writes that out as a person would, one task with an `ensure`
+for each check, and compiles it; a check that does not compile comes back to
+the agent with the compiler's words. A workflow the agent writes is compiled
+in the same way, as one more workflow of the program: it reads the program's
+types, functions and tools, and is refused if it declares anything else,
+reaches a tool, a workflow or an agent the calling task does not have, or
+steps outside the run (`spawn`, `start`, `emit`, a schedule). What compiles is
+played like a workflow offered as a tool, under a place `made1` below the
+task, and journaled with its source (`task.made`, `workflow.made`), so a run
+played again plays the same thing. Two deep at most, `makes:` of them a task
+(10 by default), and their turns and money are the run's. The policy names the
+tools `leash.new_task` and `leash.new_workflow`: `approve tool_call
+leash.new_workflow by owner` has a person read each workflow, shown whole,
+before it runs. And `leash adopt shop runs/r1.jsonl --as autumn_tagline` keeps
+one an agent wrote as `workflows/autumn_tagline.leash`, for a person to read
+and keep.
+
 ## A task at the top of a file
 
 The last kind of reusable work is a single task. A **task** is the step that
@@ -541,7 +594,8 @@ runs, and the run writes a journal as it walks that plan, so that a run can
 wait, resume, be audited and finish on its own version. Workflows call each
 other with `run`, nest where a part is used once, go side by side with `start
 … await`, begin separate runs with `spawn`, and are offered to agents as
-tools when the agent should choose; a task declared at the top of
+tools when the agent should choose, or written by an agent and compiled
+first; a task declared at the top of
 a file is played the same way. So far every step has been computed; the
 [next chapter](ch05-00-agents.md) brings in the agents that do the work a
 program cannot compute.

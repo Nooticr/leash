@@ -110,7 +110,21 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         else {
             continue;
         };
-        let Some(wf) = file.workflow(name) else { continue };
+        // One an agent made is compiled again from the source on record.
+        let made;
+        let wf = match file.workflow(name) {
+            Some(wf) => wf,
+            None => match crate::made::of_journal(file, &ev["data"]) {
+                Some(m) => {
+                    made = m;
+                    match made.file.workflow(&made.name) {
+                        Some(wf) => wf,
+                        None => continue,
+                    }
+                }
+                None => continue,
+            },
+        };
         if !walked.insert(child.to_string()) {
             continue;
         }

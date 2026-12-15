@@ -8273,6 +8273,8 @@ impl<'s> Parser<'s> {
             reads: vec![list.clone()],
             requires: vec![],
             answer_from: vec![],
+            delegates: vec![],
+            makes: None,
             autonomy: t.autonomy,
             fixes: vec![],
             example: None,
@@ -8372,6 +8374,8 @@ impl<'s> Parser<'s> {
             reads: vec![],
             requires: vec![],
             answer_from: vec![],
+            delegates: vec![],
+            makes: None,
             autonomy: None,
             fixes: vec![],
             example: None,
@@ -8451,6 +8455,18 @@ impl<'s> Parser<'s> {
                 t.requires = self.ident_list()?;
             } else if self.setting("answer")? {
                 t.answer_from = self.ident_list()?;
+            } else if self.setting("delegates")? {
+                t.delegates = self.ident_list()?;
+            } else if self.setting("makes")? {
+                let at = self.line();
+                match self.bump() {
+                    Tok::Int(n) if (1..=100).contains(&n) => t.makes = Some(n as usize),
+                    _ => {
+                        return Err(format!(
+                            "line {at}: `makes:` is how many tasks and workflows the agent may make, 1 to 100 (`makes: 4`)"
+                        ))
+                    }
+                }
             } else if self.setting("explore")? {
                 self.explore.0 = Some(self.int()?);
             } else if self.setting("pick")? {
@@ -8514,6 +8530,8 @@ impl<'s> Parser<'s> {
                             "goal",
                             "tools",
                             "requires",
+                            "delegates",
+                            "makes",
                             "reads",
                             "remembers",
                             "knows",
@@ -8532,7 +8550,7 @@ impl<'s> Parser<'s> {
                     _ => String::new(),
                 };
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure` and `on fail`{}",
                     hint
                 ));
             }

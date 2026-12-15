@@ -9,6 +9,21 @@
 
 ### Language
 
+- **Tasks and workflows an agent makes.** `use tools { new_task, new_workflow }`
+  and `tools: [..., new_task, new_workflow]` let a task's agent hand part of its
+  work to a task it describes (goal, tools among its own, checks on `result`)
+  or write a workflow in Leash and run it. Both are compiled as the program is,
+  in its context, and refused for anything the calling task could not do
+  itself (another tool, workflow or agent; `spawn`, `start`, `emit`, a
+  schedule, any declaration but the workflow); the compiler's words go back to
+  the agent, which may mend and send again. They are played inside the run as
+  a workflow offered as a tool is, journaled (`task.made`, `workflow.made`,
+  `made.refused`, with the source), replayed from the journal, two deep at
+  most, `makes:` of them a task (10 by default), their turns and money the
+  run's. The policy names them `leash.new_task` and `leash.new_workflow`; an
+  approval shows the source. `delegates: [writer]` names the agents a task's
+  agent may hand work to. `leash adopt <program> <RUN.jsonl> [--as NAME]`
+  keeps a workflow an agent wrote as `workflows/NAME.leash`.
 - **A task that looks**: an `Image`, or a list of them, named in a task's
   `reads:` is shown to its model as the picture itself (`anthropic` and
   `openai` agents), so a model can look at what it made and mend it.

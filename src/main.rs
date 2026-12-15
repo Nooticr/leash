@@ -117,6 +117,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                          under DIR (journals are only read): run, when, task, agent,
                                          state (running, waiting on a person, done, failed), and
                                          what it gave. --workflow takes its path or its name
+  leash adopt  <program> <RUN.jsonl> [--workflow NAME] [--as NAME]
+                                         keeps a workflow an agent wrote in that run (`new_workflow`,
+                                         or the one a `new_task` stood for) as workflows/NAME.leash,
+                                         for a person to read and keep in the program; never writes
+                                         over a file. --workflow picks one when the run made several
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N]
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -577,6 +582,7 @@ fn real_main() -> i32 {
         Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
         Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
         Some("calls") if pos.len() == 2 => cmd_calls(&pos[1], &flags),
+        Some("adopt") if pos.len() == 3 => cmd_adopt(&pos[1], &pos[2], &flags),
         Some("learn") if (2..=4).contains(&pos.len()) => cmd_learn(&pos[1..], &flags),
         Some("judges") if pos.len() == 2 => cmd_judges(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
@@ -4471,6 +4477,16 @@ fn cmd_status(
         };
         // A workflow an agent started as a tool says so, and by whom.
         let by = match &step["call"] {
+            // One an agent made says so: written by whom, in which task.
+            c if c.is_object() && matches!(c["made"].as_str(), Some("task" | "workflow")) => format!(
+                "  ({} {}, {} by agent {} in task {}, call {})",
+                c["made"].as_str().unwrap_or(""),
+                c["workflow"].as_str().unwrap_or(""),
+                if c["made"] == "task" { "made" } else { "written" },
+                c["agent"].as_str().unwrap_or(""),
+                c["task"].as_str().unwrap_or("").rsplit('/').next().unwrap_or(""),
+                c["key"].as_str().unwrap_or("")
+            ),
             c if c.is_object() => format!(
                 "  (workflow {}, started as a tool by task {}{}, call {})",
                 leash::offered::written(c["workflow"].as_str().unwrap_or("")),
@@ -5070,9 +5086,11 @@ fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     if let Some(n) = name {
         let bare = leash::offered::unshown(n).unwrap_or(n);
         let bare = bare.strip_prefix("workflow.").unwrap_or(bare);
-        if !offered
-            .iter()
-            .any(|(short, full)| short == bare || full == bare || leash::offered::written(full) == bare)
+        // A workflow an agent wrote is named as it wrote it: any name may be one.
+        if !leash::made::asked(&program.file)
+            && !offered
+                .iter()
+                .any(|(short, full)| short == bare || full == bare || leash::offered::written(full) == bare)
         {
             let names: Vec<&str> = offered.iter().map(|(_, full)| leash::offered::written(full)).collect();
             return Err(if names.is_empty() {
@@ -5148,6 +5166,81 @@ fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     println!(
         "\n{} call(s). `leash status <journal>` shows one where it stands; in the journal, every line of a call carries `call.key`",
         found.len()
+    );
+    Ok(0)
+}
+
+/// `leash adopt`: a workflow an agent wrote in a run, kept as a file of the
+/// program for a person to read, mend and keep. Nothing is written over.
+fn cmd_adopt(path: &str, journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let events = leash::trace::read(journal)?;
+    let made: Vec<&Value> = events
+        .iter()
+        .filter(|e| matches!(e["kind"].as_str(), Some("workflow.made" | "task.made")))
+        .collect();
+    let name_of = |e: &Value| e["data"]["workflow"].as_str().unwrap_or("").to_string();
+    let chosen: Vec<&Value> = match flags.get("workflow") {
+        Some(w) => made.iter().copied().filter(|e| name_of(e) == *w).collect(),
+        None => made.clone(),
+    };
+    let ev = match chosen.as_slice() {
+        [one] => *one,
+        [] if made.is_empty() => return Err(format!("{journal}: no agent made a task or a workflow in this run")),
+        [] => {
+            return Err(format!(
+                "--workflow {}: no workflow of that name was made in this run (made: {})",
+                flags.get("workflow").map(String::as_str).unwrap_or(""),
+                made.iter().map(|e| name_of(e)).collect::<Vec<_>>().join(", ")
+            ))
+        }
+        several => {
+            // The same source made more than once is one workflow.
+            let first = several[0]["data"]["source"].clone();
+            if several.iter().all(|e| e["data"]["source"] == first) {
+                several[0]
+            } else {
+                return Err(format!(
+                    "this run made {} workflows ({}): say which with --workflow NAME",
+                    several.len(),
+                    several.iter().map(|e| name_of(e)).collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+    };
+    let source = ev["data"]["source"].as_str().ok_or("the journal holds no source for it")?;
+    let (name, text) = leash::made::adopted(
+        source,
+        flags.get("as").map(String::as_str),
+        ev["data"]["agent"].as_str(),
+    )?;
+    let taken = program.file.workflows.iter().any(|w| {
+        w.name == name || w.name == format!("workflows::{name}") || w.name == format!("workflows::{name}::{name}")
+    });
+    if taken {
+        return Err(format!("the program has a workflow named `{name}` already: give it another with --as NAME"));
+    }
+    let dir = program.root.join("workflows");
+    let file = dir.join(format!("{name}.leash"));
+    if file.exists() {
+        return Err(format!("{} is there already: nothing is written over (--as NAME for another name)", file.display()));
+    }
+    let who = ev["data"]["agent"].as_str().unwrap_or("?");
+    let task = ev["data"]["task"].as_str().unwrap_or("?");
+    let run = events
+        .first()
+        .and_then(|e| e["data"]["id"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let header = format!(
+        "// Written by agent {who} in task {task}, run {run} ({}).\n// Read it before you keep it: from here on it is part of the program.\n",
+        ev["addr"].as_str().unwrap_or("")
+    );
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::write(&file, format!("{header}{}\n", text.trim_end())).map_err(|e| format!("{}: {e}", file.display()))?;
+    println!(
+        "wrote {}: workflow `{name}`, written by agent {who} in task {task}. `leash check {path}` reads it with the program",
+        file.display()
     );
     Ok(0)
 }

@@ -504,6 +504,10 @@ pub struct Called {
     /// What it handed back, or why it failed.
     pub result: serde_json::Value,
     pub args: serde_json::Value,
+    /// Made by the agent itself (`new_task`, `new_workflow`): `task` or
+    /// `workflow`, empty for a workflow of the program. Its source is on
+    /// the `task.made` or `workflow.made` line.
+    pub made: String,
 }
 
 impl Called {
@@ -512,7 +516,7 @@ impl Called {
             "workflow": self.workflow, "tool": self.tool, "key": self.key,
             "addr": self.child, "task": self.task, "task_addr": self.task_addr,
             "agent": self.agent, "started": self.at, "state": self.state,
-            "result": self.result, "args": self.args,
+            "result": self.result, "args": self.args, "made": self.made,
         })
     }
     /// The state, as a person reads it: `waiting on a person`.
@@ -536,13 +540,30 @@ impl Called {
             ("done", r) => format!(": {r}"),
             (_, r) => format!(" ({r})"),
         };
-        format!(
-            "workflow {} at {}, started as a tool by task {task}{agent}, call {}: {}{result}",
-            written(&self.workflow),
-            self.child,
-            self.key,
-            self.state_said()
-        )
+        let by = self.agent.as_str();
+        match self.made.as_str() {
+            "workflow" => format!(
+                "workflow {} at {}, written by agent {by} in task {task}, call {}: {}{result}",
+                self.workflow,
+                self.child,
+                self.key,
+                self.state_said()
+            ),
+            "task" => format!(
+                "task {} at {}, made by agent {by} in task {task}, call {}: {}{result}",
+                self.workflow.strip_prefix("made_").unwrap_or(&self.workflow),
+                self.child,
+                self.key,
+                self.state_said()
+            ),
+            _ => format!(
+                "workflow {} at {}, started as a tool by task {task}{agent}, call {}: {}{result}",
+                written(&self.workflow),
+                self.child,
+                self.key,
+                self.state_said()
+            ),
+        }
     }
     /// What it gave, or why not, on one line and short.
     pub fn result_said(&self) -> String {
@@ -601,6 +622,7 @@ pub fn calls(events: &[serde_json::Value]) -> Vec<Called> {
                     state: "running".into(),
                     result: serde_json::Value::Null,
                     args: d["args"].clone(),
+                    made: s(&d["made"]),
                 });
             }
             "workflow.returned" => {
