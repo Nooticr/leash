@@ -34,5 +34,5 @@ test "the owner says yes before a picture goes on the front page" {
   tool post_picture returns "posted"
   answer announce with approve
   expect done
-  expect event approval.requested in announce
+  expect event task.attempt_resumed in announce
 }

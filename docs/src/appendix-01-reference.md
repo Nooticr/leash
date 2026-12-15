@@ -2789,6 +2789,63 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
 
+### A workflow offered as a tool
+
+```leash,fragment
+/// What it does, in words the agent reads.
+workflow <name>(<input>: <type>, ...) -> <type> { ... }
+
+task <task> { tools: [<path::of::name>, ...] ... }
+```
+
+**Meaning.** A workflow named in a task's `tools:` is offered to its agent as
+a tool named after it, described by its `///` lines (or its `label:`), with
+its inputs as arguments (one with a default may be left out; one that holds
+an `Agent` is not an argument and needs a default) and its result as the
+answer. A call plays it inside the run as `run` does, as the run's role; its
+failure is a tool error the agent reads. The policy names it
+`workflow.<name>`. It acts unless every tool it reaches only reads and it
+begins no run and says no signal. A call that ended is read back, never begun
+twice; a person asked inside it parks the task. Refused: a workflow offered
+to a task it starts itself, a task of its own offered, two offered under one
+name, an `access` narrower than who may start the task, `call` of it, and
+`tool <name> returns` in a test. Journal: `workflow.called`,
+`workflow.returned`, `workflow.waiting`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Draws one banner for a campaign, at the size given ("1200x628"), and
+/// answers the path of the picture.
+workflow make_banner(theme: Text, size: Text = "1200x628") -> Text {
+  return "out/banner-{size}.png"
+}
+
+main(collection: Text = "autumn") -> Text {
+  agent: producer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: a banner, and one line to go with it."
+    tools: [make_banner]
+    ensure plan.contains(".png") else "names the banner it made"
+    ensure plan.words <= 20      else "one line"
+  }
+  return plan
+}
+
+test "the producer draws a banner itself" {
+  run main() as owner
+  task produce calls make_banner(theme: "autumn") returns "Autumn, wrapped warm: out/banner-1200x628.png"
+  expect done
+  expect begun make_banner
+}
+```
+
+[SPEC §4, A workflow offered as a tool](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-offered-as-a-tool)
+
 ## Tasks
 
 ### task

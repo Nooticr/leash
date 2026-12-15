@@ -409,7 +409,12 @@ fn walk<'f>(f: &'f File, steps: &'f [Step], around: &mut Vec<&'f Workflow>, out:
                 let mut unknown = vec![];
                 for name in &t.tools {
                     let Some(full) = f.full_tool(name) else { continue };
-                    if full.starts_with(&format!("{}.", crate::builtin::SET)) || f.is_once(&full) {
+                    // A workflow offered as a tool that ended is read back by a
+                    // later attempt, never begun again: it is done once.
+                    if full.starts_with(&format!("{}.", crate::builtin::SET))
+                        || full.starts_with(&format!("{}.", crate::offered::SET))
+                        || f.is_once(&full)
+                    {
                         continue;
                     }
                     let set = full.split('.').next().unwrap_or("").to_string();

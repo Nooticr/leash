@@ -101,6 +101,31 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     }
     w.step("1", &root.name, "workflow.done", 0);
     w.steps(&root.body.steps, "1", "", 0);
+    // A workflow an agent started as a tool is played under the call's
+    // place: its plan is walked there. One that failed or waits holds
+    // what it got to; only one that ended is owed whole.
+    let mut walked: HashSet<String> = HashSet::new();
+    for ev in events.iter().filter(|e| e["kind"] == "workflow.called") {
+        let (Some(child), Some(name)) = (ev["data"]["child"].as_str(), ev["data"]["workflow"].as_str())
+        else {
+            continue;
+        };
+        let Some(wf) = file.workflow(name) else { continue };
+        if !walked.insert(child.to_string()) {
+            continue;
+        }
+        let ended = events.iter().any(|e| {
+            e["kind"] == "workflow.returned" && e["data"]["child"] == child && e["data"]["ok"] == true
+        });
+        let kept = (w.audit.planned, w.audit.done, w.audit.remaining.len());
+        w.step(child, &wf.name, "workflow.done", 0);
+        w.steps(&wf.body.steps, child, "", 0);
+        if !ended {
+            w.audit.planned = kept.0;
+            w.audit.done = kept.1;
+            w.audit.remaining.truncate(kept.2);
+        }
+    }
     // What the agents read of their skills is what the program holds.
     w.audit.problems.extend(crate::skills::audit(file, events));
     // Nothing may be done that the plan does not hold.

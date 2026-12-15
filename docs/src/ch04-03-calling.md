@@ -316,6 +316,90 @@ main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a 
 
 A loop is the way to repeat work; see [Control flow](ch03-05-control-flow.md).
 
+## A workflow an agent starts itself
+
+`run`, `start` and `spawn` are the program's decisions: the plan says which
+workflow runs, and when. Sometimes the choice belongs to the agent doing a
+task: a creative producer with a toolbox of small design workflows decides,
+while it works, whether the launch needs a banner, and in which sizes. A
+workflow named in a task's `tools:` is offered to its agent as a tool:
+
+```leash
+use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Draws one banner for a campaign, at the size given ("1200x628"), and
+/// answers the path of the picture.
+workflow make_banner(theme: Text, size: Text = "1200x628") -> Text {
+  return "out/banner-{size}.png"
+}
+
+main(collection: Text = "autumn") -> Text {
+  agent: producer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: a banner, and one line to go with it."
+    tools: [make_banner]
+    ensure plan.contains(".png") else "names the banner it made"
+    ensure plan.words <= 20      else "one line"
+  }
+  return plan
+}
+
+test "the producer draws a banner itself" {
+  run main() as owner
+  task produce calls make_banner(theme: "autumn") returns "Autumn, wrapped warm: out/banner-1200x628.png"
+  expect done
+  expect begun make_banner
+}
+```
+
+The agent sees a tool named `make_banner`, described by the `///` lines above
+the workflow, whose arguments are the workflow's inputs (`size` has a default,
+so it may be left out) and whose answer is its result. When it calls the
+tool, the engine plays the workflow inside the run, as `run` would, and hands
+its result back; a workflow that fails is a tool error the agent reads, and
+its attempt goes on. A workflow in a module is named by its path, as
+anywhere else: `tools: [workflows::design::make_banner]`.
+
+It is a tool from end to end. The policy calls it `workflow.make_banner`, so
+`approve tool_call workflow.make_banner by owner` asks a person before each
+start and `limit tool_call workflow.* to 6` counts them; what its tasks spend
+is the run's. The journal holds `workflow.called` and `workflow.returned`
+under the task, and the workflow's own steps below it, so a run played again
+reads the result back instead of starting it twice. A person asked inside
+the workflow parks the task that started it until they answer. In a test the
+call is scripted like any (`task produce calls make_banner(...)`), the
+workflow's own tasks are scripted as usual, and `expect begun make_banner`
+says it ran. [Untrusted text and acting tools](ch08-02-untrusted.md) says
+which of these workflows *act*, and what that changes.
+
+A workflow cannot be offered to a task it starts itself, directly or through
+what it runs:
+
+```leash,fails
+use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Makes a banner, and asks for another.
+workflow make_banner(theme: Text) -> Text {
+  agent: producer
+  b: Text = task draw {
+    goal:  "A banner about {theme}"
+    tools: [make_banner]
+    ensure b.ends_with(".png") else "a png file"
+  }
+  return b
+}
+
+main { run make_banner("autumn") -> b  return b }
+```
+
+```text
+main.leash:6:10: workflow `make_banner` is offered as a tool to a task it starts itself (make_banner -> make_banner): it would never end
+```
+
 ## A task at the top of a file
 
 The last kind of reusable work is a single task. A **task** is the step that
@@ -412,7 +496,8 @@ and steps in the order written. The compiler makes it a plan before anything
 runs, and the run writes a journal as it walks that plan, so that a run can
 wait, resume, be audited and finish on its own version. Workflows call each
 other with `run`, nest where a part is used once, go side by side with `start
-… await`, and begin separate runs with `spawn`; a task declared at the top of
+… await`, begin separate runs with `spawn`, and are offered to agents as
+tools when the agent should choose; a task declared at the top of
 a file is played the same way. So far every step has been computed; the
 [next chapter](ch05-00-agents.md) brings in the agents that do the work a
 program cannot compute.

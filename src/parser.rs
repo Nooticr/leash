@@ -5033,13 +5033,28 @@ impl<'s> Parser<'s> {
         // What `///` lines above it say: above `public` when it is written.
         let marked = self.pos > 0
             && matches!(self.toks.get(self.pos - 1).map(|t| &t.tok), Some(Tok::Ident(w)) if w == "public" || w == "private");
-        let doc = if marked {
-            self.pos -= 1;
-            let d = self.docs_before();
-            self.pos += 1;
-            d
+        let at = if marked { self.pos - 1 } else { self.pos };
+        let doc: Vec<String> = if at == 0 {
+            // The first declaration of a file: what is above it is the
+            // file's top, every line of it.
+            let first = self.toks.first().map(|t| t.start).unwrap_or(0);
+            let gap = self.src.get(..first).unwrap_or("");
+            let lines: Vec<&str> = gap.lines().collect();
+            let mut out: Vec<String> = lines
+                .iter()
+                .rev()
+                .map(|l| l.trim())
+                .take_while(|l| l.starts_with("///"))
+                .map(|l| l.trim_start_matches("///").trim().to_string())
+                .collect();
+            out.reverse();
+            out.into_iter().filter(|d| !d.is_empty()).collect()
         } else {
-            self.docs_before()
+            let keep = self.pos;
+            self.pos = at;
+            let d = self.docs_before();
+            self.pos = keep;
+            d
         };
         let doc = (!doc.is_empty()).then(|| doc.join(" "));
         self.expect_kw("workflow")?;
