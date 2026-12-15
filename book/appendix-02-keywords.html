@@ -696,11 +696,16 @@
 <td><a href="ch09-03-autonomy.html">Autonomy rules</a></td>
 </tr>
 <tr class="even">
+<td><code>every action</code>, <code>even untrusted</code></td>
+<td>one rule over every tool that acts; a bound whose role's choice holds for untrusted text</td>
+<td><a href="ch09-03-autonomy.html">Autonomy rules</a></td>
+</tr>
+<tr class="odd">
 <td><code>before</code>, <code>after</code></td>
 <td>hooks played before or after each task</td>
 <td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>backoff</code></td>
 <td>in <code>on fail</code>: wait before each retry, doubled</td>
 <td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td>
@@ -1114,6 +1119,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [Autonomy rules](ch09-03-autonomy.md) |
 | `auto` | acts alone | [Autonomy rules](ch09-03-autonomy.md) |
 | `never`, `always`, `may change`, `propose rule`, `because`, `when` | rules the owner can adjust, and proposals to change them | [Autonomy rules](ch09-03-autonomy.md) |
+| `every action`, `even untrusted` | one rule over every tool that acts; a bound whose role's choice holds for untrusted text | [Autonomy rules](ch09-03-autonomy.md) |
 | `before`, `after` | hooks played before or after each task | [`on fail`](ch10-01-on-fail.md) |
 | `backoff` | in `on fail`: wait before each retry, doubled | [`on fail`](ch10-01-on-fail.md) |
 

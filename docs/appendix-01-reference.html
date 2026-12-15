@@ -333,6 +333,8 @@ engine on it.</li>
 <tr><td><code>mask</code></td><td>in a policy: the model reads placeholders for emails, phones and the like; the engine puts the values back</td><td><a href="#data-in-flight">Data in flight</a></td></tr>
 <tr><td><code>never</code></td><td>in a rule of the policy: the call is refused</td><td><a href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
 <tr><td><code>may change</code></td><td>in a rule of the policy: who may move it, and how far</td><td><a href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
+<tr><td><code>every action</code></td><td>in a rule of the policy: every tool that acts</td><td><a href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
+<tr><td><code>even untrusted</code></td><td>after a <code>may change</code> line: the role's choice holds for calls that carry untrusted text</td><td><a href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
 <tr><td><code>parallel</code></td><td>steps side by side; <code>for … parallel N</code></td><td><a href="#parallel">parallel</a>, <a href="#for">for</a></td></tr>
 <tr><td><code>persona</code></td><td>role, voice and language of an agent, told to its model; the language is checked</td><td><a href="#house-rules">House rules</a></td></tr>
 <tr><td><code>per</code></td><td>a window or a key of a limit: <code>per hour</code>, <code>per customer(to)</code></td><td><a href="#limits-over-time-and-by-key">Limits over time and by key</a></td></tr>
@@ -2469,6 +2471,61 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 }
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program">SPEC §1</a></p>
+<h3 id="a-workflow-offered-as-a-tool"><a class="header" href="#a-workflow-offered-as-a-tool">A workflow offered as a tool</a></h3>
+<pre><code class="language-leash fragment">/// What it does, in words the agent reads.
+workflow &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; { ... }
+
+task &lt;task&gt; { tools: [&lt;path::of::name&gt;, ...] ... }
+</code></pre>
+<p><strong>Meaning.</strong> A workflow named in a task's <code>tools:</code> is offered to its agent as
+a tool named after it with <code>workflow_</code> before it (<code>workflow_make_banner</code>),
+described by its <code>///</code> lines (or its <code>label:</code>) and one sentence saying that
+calling it starts a workflow of the program, which may take a while and may
+wait for a person's approval, with
+its inputs as arguments (one with a default may be left out; one that holds
+an <code>Agent</code> is not an argument and needs a default) and its result as the
+answer. A call plays it inside the run as <code>run</code> does, as the run's role; its
+failure is a tool error the agent reads. The policy names it
+<code>workflow.&lt;name&gt;</code>. It acts unless every tool it reaches only reads and it
+begins no run and says no signal. A call that ended is read back, never begun
+twice; a person asked inside it parks the task. Refused: a workflow offered
+to a task it starts itself, a task of its own offered, two offered under one
+name, an <code>access</code> narrower than who may start the task, <code>call</code> of it, and
+<code>tool &lt;name&gt; returns</code> in a test. Journal: <code>workflow.called</code>,
+<code>workflow.returned</code>, <code>workflow.waiting</code>; every line of a call, and inside
+it, carries <code>call</code> (the workflow's path, the call's key, its place). Seen
+as a span <code>workflow &lt;name&gt;</code> under the call in <code>leash trace</code>, under the task
+in <code>leash status</code>, and across runs with <code>leash calls &lt;program&gt; --workflow &lt;name&gt;</code> (or <code>GET /runs?called=&lt;name&gt;</code>).</p>
+<p><strong>Example.</strong></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Draws one banner for a campaign, at the size given ("1200x628"), and
+/// answers the path of the picture.
+workflow make_banner(theme: Text, size: Text = "1200x628") -&gt; Text {
+  return "out/banner-{size}.png"
+}
+
+main(collection: Text = "autumn") -&gt; Text {
+  agent: producer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: a banner, and one line to go with it."
+    tools: [make_banner]
+    ensure plan.contains(".png") else "names the banner it made"
+    ensure plan.words &lt;= 20      else "one line"
+  }
+  return plan
+}
+
+test "the producer draws a banner itself" {
+  run main() as owner
+  task produce calls make_banner(theme: "autumn") returns "Autumn, wrapped warm: out/banner-1200x628.png"
+  expect done
+  expect begun make_banner
+}
+</code></pre>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-offered-as-a-tool">SPEC §4, A workflow offered as a tool</a></p>
 <h2 id="tasks"><a class="header" href="#tasks">Tasks</a></h2>
 <h3 id="task"><a class="header" href="#task">task</a></h3>
 <pre><code class="language-leash fragment">task &lt;name&gt; -&gt; &lt;result&gt;: &lt;type&gt; {
@@ -3718,7 +3775,7 @@ main(name: Text = "Ana") {
 <pre><code class="language-leash fragment">policy {
   approve tool_call &lt;pattern&gt; by &lt;role&gt; [timeout &lt;duration&gt;]
   gate tool_call &lt;pattern&gt; { require &lt;condition&gt; }
-  rule &lt;name&gt; for &lt;pattern&gt; { ... }        // see Rules the owner can adjust
+  rule &lt;name&gt; for &lt;target&gt; { ... }         // see Rules the owner can adjust
   limit tool_call &lt;pattern&gt; to &lt;N&gt;
   limit total &lt;set&gt;.&lt;tool&gt;.&lt;input&gt; to &lt;N&gt;
   limit turns &lt;N&gt;
@@ -3820,15 +3877,19 @@ main(order: Text = "A-17") {
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run">SPEC §8, The policy</a>, <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-engine-fetches-sends-and-keeps">SPEC §3, What the engine fetches, sends and keeps</a></p>
 <h3 id="rules-the-owner-can-adjust"><a class="header" href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></h3>
 <pre><code class="language-leash fragment">policy {
-  rule &lt;name&gt; for &lt;pattern&gt; {
-    &lt;level&gt; when &lt;condition&gt;
+  rule &lt;name&gt; for &lt;target&gt; {
+    [always] &lt;level&gt; [for &lt;tools&gt;] when &lt;condition&gt; [, else &lt;role&gt; after &lt;duration&gt;] [, timeout &lt;duration&gt; [skip "&lt;why&gt;"]]
+    [always] &lt;level&gt; for &lt;tools&gt; ...
     ...
-    &lt;level&gt; otherwise
-    &lt;role&gt; may change it up to &lt;level&gt; [when &lt;condition&gt;]
+    &lt;level&gt; otherwise ...
+    &lt;role&gt; may change it up to &lt;level&gt; [for &lt;tools&gt;] [when &lt;condition&gt;] [even untrusted]
     ...
   }
 }
 </code></pre>
+<p><code>&lt;target&gt;</code> is a tool, <code>set.*</code>, a list <code>[a.x, b.*]</code>, <code>every action</code> (every
+tool that acts) or <code>every action in [set, ...]</code>. <code>&lt;tools&gt;</code> is a tool, a
+pattern or a list.</p>
 <p><code>&lt;level&gt;</code> is <code>auto</code>, <code>notify</code>, <code>ask &lt;role&gt;</code> or <code>never</code>, from the loosest to
 the strictest. A step: <code>propose rule &lt;name&gt; &lt;level&gt; [when &lt;condition&gt;] because "&lt;why&gt;"</code>.</p>
 <p><strong>Meaning.</strong> For each call to the tools <code>&lt;pattern&gt;</code> names (a tool, or
@@ -3851,6 +3912,25 @@ counts from the next call; the level each call went at is on the journal
 (<code>rule.applied</code>), so a run played again never reads the setting. A setting
 looser than the code allows is held to the ceiling call by call; a change
 beyond any ceiling the role has is refused, naming the ceiling.</p>
+<p><strong>Many tools, scopes, clients.</strong> An arm or a bound with <code>for &lt;tools&gt;</code>
+speaks of those tools only. <code>always</code> keeps an arm's level against every
+setting. An <code>ask</code> arm's backup and timeout work as on <code>approve</code> and belong to
+the arm the code decides the call by. A setting speaks of every call or of a
+scope: <code>for &lt;name&gt;</code> (a tool, set, agent or workflow, read by its name), <code>for tool|set|agent|workflow &lt;name&gt;</code>, or several joined by <code>and</code>. The most
+specific setting that speaks of a call decides (tool, then set; then
+workflow, then agent; the last written among equals), held to the code's
+bounds. <code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [for &lt;scope&gt;] [when &lt;condition&gt;]</code>, <code>… reset &lt;rule&gt; [for &lt;scope&gt;]</code>; <code>POST /rules/{name}</code> takes
+<code>"for": "&lt;scope words&gt;"</code> or <code>"scope": {"tool"?, "set"?, "agent"?, "workflow"?}</code> (an unknown scope is a <code>422</code>). <code>GET /rules</code> lists, for each
+rule, every scope it can be set for with what holds there (<code>now</code>, <code>from</code>,
+<code>set_by</code>, <code>set_at</code>), what the code says there and what each role may set.
+Settings are on the tenant's board. <code>approve always</code> on a rule over several
+tools sets the tool asked about.</p>
+<p><strong>Untrusted text.</strong> A rule of the program's policy that asks a person of
+every call to a tool (no arm for it looser than <code>ask</code>) is a way out for
+untrusted text, as <code>approve</code> is. A bound that lets a role loosen such calls
+to <code>auto</code> or <code>notify</code> is refused unless it ends with <code>even untrusted</code>; with
+it, each call that goes out on such a setting carries <code>untrusted: true</code> on
+its <code>rule.applied</code> line, with <code>scope</code>, <code>set_by</code>, <code>set_at</code> and <code>version</code>.</p>
 <p>The strictest line wins: a rule, <code>approve</code>, a <code>gate</code> and a limit must each
 let a call through. Answering a rule's question with <code>leash answer RUN ID approve --always [--when COND]</code> lets this call through and sets the rule to
 <code>auto</code> for calls like it (the same arm, and the <code>when</code>), if the person's role
@@ -3859,7 +3939,9 @@ step asks the roles of the <code>may change</code> lines; only a yes sets the ru
 <p>The compiler refuses a rule with no <code>otherwise</code>, an arm after it, a role not
 in <code>use roles</code>, a condition that reads what the tool does not take, a ceiling
 of <code>never</code>, a ceiling no looser than the arms, and a ceiling that reaches the
-calls the code says <code>never</code> to. In a test: <code>rule refunds set auto [as owner] [when cents &lt;= 10000]</code>, <code>rule refunds reset</code>, <code>answer t with approve always</code>,
+calls the code says <code>never</code> to; an arm or bound <code>for</code> a tool the rule does
+not speak of, <code>always auto</code>, a backup or timeout on an arm that does not ask,
+<code>even untrusted</code> on a ceiling of <code>ask</code>. In a test: <code>rule refunds set auto [for &lt;scope&gt;] [as owner] [when cents &lt;= 10000]</code>, <code>rule refunds reset [for &lt;scope&gt;]</code>, <code>answer t with approve always</code>,
 and <code>expect rule refunds notify</code> (the level of the last call the rule
 weighed).</p>
 <p><strong>Example.</strong></p>
@@ -5509,9 +5591,9 @@ no program, <code>leash run</code> uses the current directory.</p>
 <tr><td><code>leash answer &lt;RUN.jsonl&gt; &lt;ask-id&gt; &lt;approve|reject|retry|provide|abort&gt; --as ROLE [--who NAME] [--value JSON]</code></td><td>answers a run's question; <code>--who</code> names the person (<code>run</code> takes it too: who started the run)</td></tr>
 <tr><td><code>leash policy show &lt;program&gt;</code></td><td>what each agent may do with each tool: the program's policy and each <code>policy for</code></td></tr>
 <tr><td><code>leash answer &lt;RUN.jsonl&gt; &lt;ask-id&gt; approve|reject --always [--when COND] --as ROLE [--program DIR]</code></td><td>answers a rule's question, and sets the rule for calls like it from now on</td></tr>
-<tr><td><code>leash rules &lt;program&gt; [--runs DIR]</code></td><td>the rules the owner can adjust: the code, what is set now, the history</td></tr>
-<tr><td><code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [when &lt;cond&gt;] --as ROLE [--reason TEXT]</code></td><td>changes a rule while the program runs, within the bounds in the code</td></tr>
-<tr><td><code>leash rules &lt;program&gt; reset &lt;rule&gt; --as ROLE</code></td><td>gives a rule back to the code</td></tr>
+<tr><td><code>leash rules &lt;program&gt; [--runs DIR]</code></td><td>the rules the owner can adjust: the code, what is set now, every scope it can be set for, the history</td></tr>
+<tr><td><code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [for &lt;scope&gt;] [when &lt;cond&gt;] --as ROLE [--reason TEXT]</code></td><td>changes a rule while the program runs, for every call or one tool, set, agent or workflow, within the bounds in the code</td></tr>
+<tr><td><code>leash rules &lt;program&gt; reset &lt;rule&gt; [for &lt;scope&gt;] --as ROLE</code></td><td>gives a rule (or one scope of it) back to the code</td></tr>
 <tr><td><code>leash cancel &lt;program&gt; &lt;RUN.jsonl&gt; --as ROLE [--reason TEXT] [--spawned yes]</code></td><td>tells a run to stop</td></tr>
 <tr><td><code>leash audit &lt;program&gt; &lt;RUN.jsonl&gt; [--verify] [--pubkey HEX] [--format json]</code></td><td>was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); exits 1 on the first line edited, removed or added (<code>--verify</code>: also on a journal not chained, or signed and not checked), 2 for a run not ended</td></tr>
 <tr><td><code>leash policy check &lt;program&gt; --against RUNS [--format json] [--settings code|board]</code></td><td>what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called</td></tr>

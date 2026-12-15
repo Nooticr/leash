@@ -217,6 +217,7 @@ ok    a mail that gives orders gets nothing it asked for  (14 events)
 <p>The fourth way out is a person. With <code>approve tool_call shop.reply by owner</code> in the policy, no call of <code>reply</code> goes out before someone of the role <code>owner</code> has seen that very call, its arguments included, and said yes. Listing 8-8 with that one line added is accepted:</p>
 <div class="code fragment"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-frag" title="A part of a program, shown for its shape">part of a program</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">policy</span> { <span class="t-k">approve</span> tool_call shop.reply <span class="t-k">by</span> owner }</code></pre></div>
 <p><a href="ch09-02-approvals.html">Approvals and gates</a> explains approvals in full. The same line lifts the refusal of Listing 8-9, for the task offered <code>refund</code>.</p>
+<p>A <code>rule</code> of the policy that asks a person of every call to the tool counts as the same yes: <code>rule actions for every action { ask owner otherwise }</code> lifts these refusals for every tool that acts. If the rule lets a role make those calls automatic, its <code>may change</code> line must end with <code>even untrusted</code>, and each call that goes out on that setting is marked on the journal (<a href="ch09-03-autonomy.html#one-rule-for-every-action-set-by-each-client">One rule for every action</a>).</p>
 <h3 id="a-tool-with-no-contract"><a class="anchor" href="#a-tool-with-no-contract">A tool with no contract</a></h3>
 <p>In a program that marks something untrusted, a tool with no contract is taken to act, so the refusal says what is missing:</p>
 <figure class="listing"><figcaption>Listing 8-12: an untrusted value given to a tool that says nothing of itself</figcaption><div class="code fails"><div class="code-bar"><span class="lbl">leash</span><span class="tag tag-fails" title="The compiler refuses this program; the block below shows what it says">does not compile</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
@@ -766,6 +767,13 @@ policy { approve tool_call shop.reply by owner }
 
 [Approvals and gates](ch09-02-approvals.md) explains approvals in full. The
 same line lifts the refusal of Listing 8-9, for the task offered `refund`.
+
+A `rule` of the policy that asks a person of every call to the tool counts as
+the same yes: `rule actions for every action { ask owner otherwise }` lifts
+these refusals for every tool that acts. If the rule lets a role make those
+calls automatic, its `may change` line must end with `even untrusted`, and
+each call that goes out on that setting is marked on the journal
+([One rule for every action](ch09-03-autonomy.md#one-rule-for-every-action-set-by-each-client)).
 
 ### A tool with no contract
 

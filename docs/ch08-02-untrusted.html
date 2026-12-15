@@ -456,6 +456,12 @@ Listing 8-8 with that one line added is accepted:</p>
 </code></pre>
 <p><a href="ch09-02-approvals.html">Approvals and gates</a> explains approvals in full. The
 same line lifts the refusal of Listing 8-9, for the task offered <code>refund</code>.</p>
+<p>A <code>rule</code> of the policy that asks a person of every call to the tool counts as
+the same yes: <code>rule actions for every action { ask owner otherwise }</code> lifts
+these refusals for every tool that acts. If the rule lets a role make those
+calls automatic, its <code>may change</code> line must end with <code>even untrusted</code>, and
+each call that goes out on that setting is marked on the journal
+(<a href="ch09-03-autonomy.html#one-rule-for-every-action-set-by-each-client">One rule for every action</a>).</p>
 <h3 id="a-tool-with-no-contract"><a class="header" href="#a-tool-with-no-contract">A tool with no contract</a></h3>
 <p>In a program that marks something untrusted, a tool with no contract is
 taken to act, so the refusal says what is missing:</p>

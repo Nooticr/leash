@@ -458,6 +458,9 @@ call go: the agent is told it was not made and why, and the run says so
 (<code>approval.skipped</code>). A <code>call</code> step needs what its tool answers, so the
 compiler refuses one whose approval may be skipped.</li>
 <li>An <code>ask</code> step takes the same backup: <code>ask finance -&gt; ok: Approval { label: "Go?"  else admin after 2h  timeout 1d then abort }</code>.</li>
+<li>An <code>ask</code> arm of a rule takes them too: <code>ask owner for mail.send, else admin after 4h, timeout 1d skip "…"</code>. One rule over every action can so
+stand for many <code>approve</code> lines, and let each client choose which of those
+calls go alone (<a href="ch09-03-autonomy.html#one-rule-for-every-action-set-by-each-client">One rule for every action</a>).</li>
 <li><code>leash carried &lt;program&gt; --figures</code> says how long approvals waited, by the
 agent whose run asked and by the role that answered, and how many went to
 a backup.</li>

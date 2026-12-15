@@ -33,7 +33,8 @@ This chapter has three sections:
 
 - [Declaring tools](ch08-01-declaring.md): `api` and `tools` blocks,
   contracts, `once`, `require` and `fails`, the engine's own tools, programs
-  of the machine, and handlers, the application's own code.
+  of the machine, handlers, the application's own code, and workflows of
+  the program offered to an agent as tools.
 - [Untrusted text and acting tools](ch08-02-untrusted.md): the threat in
   detail, then `untrusted`, `acts` and `reads`, what the compiler refuses,
   `.vouch`, `quarantined` agents, `spotlight`, and the engine's moderation

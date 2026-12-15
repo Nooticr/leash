@@ -486,6 +486,136 @@ The compiler refuses a proposal nobody could say yes to, and one for a rule
 the policy does not have.</p>
 <p>Nothing a run does changes a rule but a person's yes, to a proposal or with
 <code>always</code>, and no setting reaches past the bounds the code writes.</p>
+<h2 id="one-rule-for-every-action-set-by-each-client"><a class="header" href="#one-rule-for-every-action-set-by-each-client">One rule for every action, set by each client</a></h2>
+<p>A program with many tools, many agents and many workflows does not need a
+rule, or an <code>approve</code> line, for each tool. One rule can speak of every tool
+that acts, and each client (each tenant) chooses in its own settings what
+goes alone. <a href="https://github.com/nooticr/leash/blob/main/examples/client-rules/main.leash"><code>examples/client-rules</code></a>
+is a whole program built so; its policy is this:</p>
+<pre><code class="language-leash fragment">policy {
+  rule actions for every action {
+    never for shop.close_account                                            // nobody may allow it
+    always ask owner for shop.refund when cents &gt; 5000, else admin after 4h // over 50.00: always a yes
+    ask owner for mail.send, else admin after 4h, timeout 1d skip "nobody approved the reply: the mail comes back tomorrow"
+    ask owner otherwise, else admin after 4h
+    owner may change it up to auto even untrusted
+  }
+}
+</code></pre>
+<ul>
+<li><code>for every action</code> speaks of every tool that acts: a tool whose contract
+says <code>acts</code> or <code>once</code>, an api tool that is not a <code>get</code>, a tool its set does
+not list in <code>reads:</code>, a tool nothing describes. A tool that only reads is
+not an action, and is not asked about. <code>for every action in [mail, shop]</code>
+keeps to some sets; <code>for [mail.send, shop.refund]</code> names tools.</li>
+<li>An arm, or a <code>may change</code> line, may say <code>for shop.refund</code>: it speaks of
+those tools alone, with a <code>when</code> that reads their inputs, or of all their
+calls without one.</li>
+<li><code>always</code> keeps an arm's level: no setting loosens what it decides. Here a
+refund over 50.00 waits for the owner even when the client has made
+everything automatic, as <code>never</code> keeps closing an account out of reach.</li>
+<li>An <code>ask</code> arm takes what an <code>approve</code> line takes: a backup (<code>else admin after 4h</code>), a <code>timeout</code>, and a <code>timeout … skip "why"</code> that lets the agent
+go on without the call. A program can replace its <code>approve</code> lines by one
+rule and lose nothing of what they did.</li>
+</ul>
+<p>The client then chooses, for the whole program or for one part of it:</p>
+<pre><code class="language-bash">leash rules client-rules --tenant acme set actions auto for send --as owner
+leash rules client-rules --tenant acme set actions ask owner for agent billing --as owner
+leash rules client-rules --tenant acme reset actions for send --as owner
+</code></pre>
+<p>A setting speaks of every call, or of a tool (<code>for send</code>, <code>for tool mail.send</code>), a set (<code>for set mail</code>), an agent (<code>for agent billing</code>, and the
+agents that start from it), a workflow (<code>for workflow reply</code>), or several
+together (<code>for agent care and tool mail.send</code>). Of the settings that speak of
+a call, the most specific decides: what the call is first (a tool, then a
+set), then where it is made (a workflow, then an agent); between two as
+specific, the last written. Whatever decides is held to the code's bounds,
+call by call, and a stricter rule, an <code>approve</code>, a gate or a limit still win.</p>
+<p><code>leash rules</code> lists every scope a client can set, with what holds there now
+and where it comes from; <code>GET /rules</code> (and <code>GET /tenants/{id}/rules</code>) gives
+the same as JSON, with what the code says in each scope and how far each role
+may go: enough for an application to draw its screen of settings. <code>POST /rules/actions</code> takes the scope as <code>"for": "send"</code> or <code>"scope": {"agent": "billing"}</code>. The settings live on the tenant's board, so one client's choice
+is never another's. Answering <code>approve always</code> to a question of a rule that
+speaks of several tools sets that one tool.</p>
+<h3 id="text-from-outside-and-a-clients-yes-to-automatic"><a class="header" href="#text-from-outside-and-a-clients-yes-to-automatic">Text from outside, and a client's yes to automatic</a></h3>
+<p>A task that reads a customer's mail and is offered a tool that acts is
+refused (<a href="ch08-02-untrusted.html">Untrusted text</a>) unless a person says yes to
+each call. A rule that asks a person of every call to a tool counts as that
+yes, as <code>approve</code> does. But a <code>may change</code> line lets the owner make those
+calls automatic, and then nobody reads them before they go. The compiler
+asks the code to say that this is meant:</p>
+<pre><code class="language-leash fails">use roles { owner }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Mail { from: Text, body: Text untrusted }
+
+api mail {
+  url: "https://mail.example"
+  tool next() -&gt; Mail                      get  "/next" "The next customer mail."
+  tool send(to: Text, body: Text) -&gt; Text  once post "/send" "Send an email."
+}
+
+policy {
+  rule actions for every action {
+    ask owner otherwise
+    owner may change it up to auto
+  }
+}
+
+workflow reply() -&gt; Text {
+  agent: care
+  access { run: [owner]  decide: [owner] }
+  call next() -&gt; mail: Mail
+  task answer -&gt; said: Text {
+    goal: "Answer {mail.from}: {mail.body}"
+    tools: [send]
+    ensure said.words &lt;= 60
+  }
+  return said
+}
+</code></pre>
+<pre><code class="language-text">main.leash:16:5: policy: rule `actions`: `owner may change it up to auto` lets untrusted text that task `answer` reads
+</code></pre>
+<p>With <code>even untrusted</code> at the end of the line, the owner's choice is the
+decision. Each call that goes out on it is marked on the journal: its
+<code>rule.applied</code> line says <code>untrusted: true</code>, the scope of the setting it went
+out on, who set it (<code>set_by</code>), when (<code>set_at</code>) and the version:</p>
+<pre><code class="language-leash">use roles { owner }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Mail { from: Text, body: Text untrusted }
+
+api mail {
+  url: "https://mail.example"
+  tool next() -&gt; Mail                      get  "/next" "The next customer mail."
+  tool send(to: Text, body: Text) -&gt; Text  once post "/send" "Send an email."
+}
+
+policy {
+  rule actions for every action {
+    ask owner otherwise
+    owner may change it up to auto even untrusted
+  }
+}
+
+workflow reply() -&gt; Text {
+  agent: care
+  access { run: [owner]  decide: [owner] }
+  call next() -&gt; mail: Mail
+  task answer -&gt; said: Text {
+    goal: "Answer {mail.from}: {mail.body}"
+    tools: [send]
+    ensure said.words &lt;= 60
+  }
+  return said
+}
+</code></pre>
+<p>A line that keeps to <code>ask</code> (or a rule nobody may loosen) needs nothing more,
+and <code>even untrusted</code> on such a line is refused: it says nothing.</p>
+<p>In a test, <code>rule actions set auto for send as owner</code> (and <code>for agent care</code>,
+<code>for workflow reply</code>, <code>for set mail</code>) sets the rule for the test's tenant
+before the run.</p>
 <h2 id="rules-beside-the-rest-of-the-policy"><a class="header" href="#rules-beside-the-rest-of-the-policy">Rules beside the rest of the policy</a></h2>
 <p>A rule is one more line that must let a call through. <code>approve</code> still asks
 where a rule says <code>auto</code>; a gate or a limit still refuses where a rule says

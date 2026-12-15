@@ -234,8 +234,8 @@
   leash rules  &lt;program&gt; [--runs DIR | --board FILE]
                                          the rules the owner can adjust: the code, what is set now, what changed
                                          (the board in DIR, `runs` by default, or else the board.json here)
-  leash rules  &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [when &lt;cond&gt;] --as ROLE [--reason TEXT]
-  leash rules  &lt;program&gt; reset &lt;rule&gt; --as ROLE [--reason TEXT]
+  leash rules  &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [for &lt;scope&gt;] [when &lt;cond&gt;] --as ROLE [--reason TEXT]
+  leash rules  &lt;program&gt; reset &lt;rule&gt; [for &lt;scope&gt;] --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
   leash fmt    &lt;file-or-dir&gt;... [--check yes]   one layout for every program; `leash fmt -`
                                          lays out standard input on standard output
@@ -660,8 +660,8 @@ leash: a workflow language for agents
   leash rules  <program> [--runs DIR | --board FILE]
                                          the rules the owner can adjust: the code, what is set now, what changed
                                          (the board in DIR, `runs` by default, or else the board.json here)
-  leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
-  leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
+  leash rules  <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]
+  leash rules  <program> reset <rule> [for <scope>] --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
   leash fmt    <file-or-dir>... [--check yes]   one layout for every program; `leash fmt -`
                                          lays out standard input on standard output

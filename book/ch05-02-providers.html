@@ -71,6 +71,7 @@
   <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"One friendly sentence thanking {name} for an order"</span>
 }</code></pre></div></figure>
 <p><code>model:</code> is Anthropic's id for the model. <code>thinking:</code> maps to the API's own setting: a level, or <code>off</code>. <code>off</code> is refused for a model that thinks on every call. Anthropic takes <code>temperature</code>, <code>top_p</code> and <code>stop</code>, but no <code>seed</code> (the compiler refuses one). <code>price</code> is per million tokens; add <code>cached: "0.10"</code> for a token read back from the provider's cache.</p>
+<p>What every call of a task starts with (its tools and the system text) is marked for Anthropic to keep, and so is the conversation of a task from one turn to the next: a skill the model loaded, or a long tool answer, is paid for in full once and read back at a tenth of the price or less on every later turn. Nothing has to be said for it; <code>leash status</code> shows how many tokens were read back from the cache and written to it, and the money counts them at their own prices.</p>
 <h2 id="openai-and-the-servers-that-speak-its-protocol"><a class="anchor" href="#openai-and-the-servers-that-speak-its-protocol"><code>openai</code>, and the servers that speak its protocol</a></h2>
 <p>The <code>openai</code> door is the most general. OpenAI's own API is one server behind it; so is any program that answers <code>POST /v1/chat/completions</code>. Most local model servers do: Ollama, LM Studio, llama.cpp's <code>llama-server</code>, vLLM. Point <code>url:</code> at the server and give the model the name the server knows it by:</p>
 <figure class="listing"><figcaption>Listing 5-15: a model served by Ollama on this machine (desk/main.leash)</figcaption><div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> office {
@@ -372,6 +373,14 @@ setting: a level, or `off`. `off` is refused for a model that thinks on every
 call. Anthropic takes `temperature`, `top_p` and `stop`, but no `seed` (the
 compiler refuses one). `price` is per million tokens; add `cached: "0.10"`
 for a token read back from the provider's cache.
+
+What every call of a task starts with (its tools and the system text) is
+marked for Anthropic to keep, and so is the conversation of a task from one
+turn to the next: a skill the model loaded, or a long tool answer, is paid
+for in full once and read back at a tenth of the price or less on every
+later turn. Nothing has to be said for it; `leash status` shows how many
+tokens were read back from the cache and written to it, and the money
+counts them at their own prices.
 
 ## `openai`, and the servers that speak its protocol
 

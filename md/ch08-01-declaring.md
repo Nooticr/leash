@@ -697,12 +697,44 @@ values the workflow could see. The call is written to the journal first, so
 it leaves at most once per run. A handler that fails does not fail the run:
 it is an event, `handler.failed`, said at the end of the run.
 
+## A workflow as a tool
+
+A tool need not live outside the program. A workflow of the program, named
+in a task's `tools:` by its path, is offered to the agent as a tool: its
+name after `workflow_` (`workflow_make_banner`, so the model can tell it
+from a tool that answers at once), the words of its `///` lines and a
+sentence saying it starts a workflow that may take a while and may wait for
+a person's approval, its inputs as arguments, its result as the answer. The
+engine plays it inside the run when the agent calls it.
+[Calling workflows](ch04-03-calling.md#a-workflow-an-agent-starts-itself)
+shows one; here is what it is to the rest of this chapter:
+
+- the policy names it `workflow.<name>`: approvals, gates, limits and rules
+  hold it as any tool;
+- it *acts* unless the compiler finds it acts on nothing: every tool it
+  calls or offers, through every workflow it runs, only reads, and it
+  begins no run and says no signal. So a task that reads untrusted text may
+  be offered a workflow that only draws, and is refused one that posts;
+- what the agent writes as its arguments, having read untrusted text, is
+  untrusted inside the workflow, and what the workflow returns is untrusted
+  when its result can hold such text;
+- its `access` is held: only a workflow that whoever may start it is allowed
+  to run can be offered;
+- `leash doctor` lists the set `workflow`, and `leash org` says which agent
+  can start which workflow.
+
+[`examples/toolbox`](https://github.com/nooticr/leash/tree/main/examples/toolbox)
+is a producer with three: `make_banner` and `resize_visuals`, which act on
+nothing, and `publish_visual`, which posts a picture and which the owner
+approves.
+
 The Reference has every form: [tools](appendix-01-reference.md#tools),
 [Tool contracts](appendix-01-reference.md#tool-contracts),
 [api](appendix-01-reference.md#api), [require](appendix-01-reference.md#require),
 [fails](appendix-01-reference.md#fails), [use tools](appendix-01-reference.md#use-tools),
 [Programs of the machine](appendix-01-reference.md#programs-of-the-machine) and
-[handlers](appendix-01-reference.md#handlers).
+[handlers](appendix-01-reference.md#handlers), and
+[A workflow offered as a tool](appendix-01-reference.md#a-workflow-offered-as-a-tool).
 
 The next section, [Untrusted text and acting tools](ch08-02-untrusted.md),
 gives the desk a customer's mail to read, and keeps that mail away from

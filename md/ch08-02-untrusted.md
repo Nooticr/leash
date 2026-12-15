@@ -332,6 +332,13 @@ policy { approve tool_call shop.reply by owner }
 [Approvals and gates](ch09-02-approvals.md) explains approvals in full. The
 same line lifts the refusal of Listing 8-9, for the task offered `refund`.
 
+A `rule` of the policy that asks a person of every call to the tool counts as
+the same yes: `rule actions for every action { ask owner otherwise }` lifts
+these refusals for every tool that acts. If the rule lets a role make those
+calls automatic, its `may change` line must end with `even untrusted`, and
+each call that goes out on that setting is marked on the journal
+([One rule for every action](ch09-03-autonomy.md#one-rule-for-every-action-set-by-each-client)).
+
 ### A tool with no contract
 
 In a program that marks something untrusted, a tool with no contract is

@@ -192,7 +192,7 @@ own machine.</p>
 <code>leash test</code> and every program that asks no model work with no key and no
 network.</p>
 <h2 id="installing-with-the-installer"><a class="header" href="#installing-with-the-installer">Installing with the installer</a></h2>
-<p>The current release of Leash, <strong>v2.2.0</strong>, ships a binary for <strong>Linux on
+<p>The current release of Leash, <strong>v2.3.0</strong>, ships a binary for <strong>Linux on
 x86_64</strong>. On such a machine, run this in a terminal:</p>
 <pre><code class="language-bash">curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
 </code></pre>
@@ -242,7 +242,7 @@ program installed in root's home is rarely what you meant.</p>
 <h3 id="other-platforms"><a class="header" href="#other-platforms">Other platforms</a></h3>
 <p>The installer already knows the names of the macOS archives
 (<code>x86_64-apple-darwin</code>, <code>aarch64-apple-darwin</code>) and of Linux on ARM
-(<code>aarch64-unknown-linux-musl</code>), but v2.2.0 does not ship them yet. On those
+(<code>aarch64-unknown-linux-musl</code>), but v2.3.0 does not ship them yet. On those
 machines the installer stops with a message that names the archive it could
 not find; build from source instead, as described below.</p>
 <h3 id="windows"><a class="header" href="#windows">Windows</a></h3>
@@ -264,7 +264,7 @@ irm https://nooticr.github.io/leash/install.ps1 | iex
 otherwise refuses. <code>LEASH_HOME</code>, <code>LEASH_VERSION</code> and <code>LEASH_DOWNLOAD_URL</code>
 work as on Linux. Saved as a file, the script takes the same options as
 switches: <code>.\install.ps1 -NoModifyPath</code>.</p>
-<p>The Windows archive (<code>x86_64-pc-windows-msvc</code>) is not part of v2.2.0 either;
+<p>The Windows archive (<code>x86_64-pc-windows-msvc</code>) is not part of v2.3.0 either;
 until it is, build from source.</p>
 <h3 id="without-the-installer"><a class="header" href="#without-the-installer">Without the installer</a></h3>
 <p>Every archive, and the <code>SHA256SUMS</code> file, are on the
@@ -292,7 +292,7 @@ of one per processor.</p>
 <p>Whichever way you installed it, ask Leash for its version:</p>
 <pre><code class="language-bash">leash --version
 </code></pre>
-<pre><code class="language-text">leash 2.2.0 (26a532d00 2026-12-15)
+<pre><code class="language-text">leash 2.3.0 (c4d895164 2026-12-15)
 </code></pre>
 <p>The line holds the version, and in brackets the commit the binary was
 built from. A binary from a release also prints the day it was built; one

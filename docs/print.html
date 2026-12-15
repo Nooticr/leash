@@ -464,7 +464,7 @@ own machine.</p>
 <code>leash test</code> and every program that asks no model work with no key and no
 network.</p>
 <h2 id="installing-with-the-installer"><a class="header" href="#installing-with-the-installer">Installing with the installer</a></h2>
-<p>The current release of Leash, <strong>v2.2.0</strong>, ships a binary for <strong>Linux on
+<p>The current release of Leash, <strong>v2.3.0</strong>, ships a binary for <strong>Linux on
 x86_64</strong>. On such a machine, run this in a terminal:</p>
 <pre><code class="language-bash">curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
 </code></pre>
@@ -514,7 +514,7 @@ program installed in root's home is rarely what you meant.</p>
 <h3 id="other-platforms"><a class="header" href="#other-platforms">Other platforms</a></h3>
 <p>The installer already knows the names of the macOS archives
 (<code>x86_64-apple-darwin</code>, <code>aarch64-apple-darwin</code>) and of Linux on ARM
-(<code>aarch64-unknown-linux-musl</code>), but v2.2.0 does not ship them yet. On those
+(<code>aarch64-unknown-linux-musl</code>), but v2.3.0 does not ship them yet. On those
 machines the installer stops with a message that names the archive it could
 not find; build from source instead, as described below.</p>
 <h3 id="windows"><a class="header" href="#windows">Windows</a></h3>
@@ -536,7 +536,7 @@ irm https://nooticr.github.io/leash/install.ps1 | iex
 otherwise refuses. <code>LEASH_HOME</code>, <code>LEASH_VERSION</code> and <code>LEASH_DOWNLOAD_URL</code>
 work as on Linux. Saved as a file, the script takes the same options as
 switches: <code>.\install.ps1 -NoModifyPath</code>.</p>
-<p>The Windows archive (<code>x86_64-pc-windows-msvc</code>) is not part of v2.2.0 either;
+<p>The Windows archive (<code>x86_64-pc-windows-msvc</code>) is not part of v2.3.0 either;
 until it is, build from source.</p>
 <h3 id="without-the-installer"><a class="header" href="#without-the-installer">Without the installer</a></h3>
 <p>Every archive, and the <code>SHA256SUMS</code> file, are on the
@@ -564,7 +564,7 @@ of one per processor.</p>
 <p>Whichever way you installed it, ask Leash for its version:</p>
 <pre><code class="language-bash">leash --version
 </code></pre>
-<pre><code class="language-text">leash 2.2.0 (26a532d00 2026-12-15)
+<pre><code class="language-text">leash 2.3.0 (c4d895164 2026-12-15)
 </code></pre>
 <p>The line holds the version, and in brackets the commit the binary was
 built from. A binary from a release also prints the day it was built; one
@@ -4707,6 +4707,113 @@ main {
 <pre><code class="language-text">main.leash:1:10: workflow `again` runs itself, directly or through a spawn or a signal: it would never end
 </code></pre>
 <p>A loop is the way to repeat work; see <a href="ch03-05-control-flow.html">Control flow</a>.</p>
+<h2 id="a-workflow-an-agent-starts-itself"><a class="header" href="#a-workflow-an-agent-starts-itself">A workflow an agent starts itself</a></h2>
+<p><code>run</code>, <code>start</code> and <code>spawn</code> are the program's decisions: the plan says which
+workflow runs, and when. Sometimes the choice belongs to the agent doing a
+task: a creative producer with a toolbox of small design workflows decides,
+while it works, whether the launch needs a banner, and in which sizes. A
+workflow named in a task's <code>tools:</code> is offered to its agent as a tool:</p>
+<pre><code class="language-leash">use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Draws one banner for a campaign, at the size given ("1200x628"), and
+/// answers the path of the picture.
+workflow make_banner(theme: Text, size: Text = "1200x628") -&gt; Text {
+  return "out/banner-{size}.png"
+}
+
+main(collection: Text = "autumn") -&gt; Text {
+  agent: producer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: a banner, and one line to go with it."
+    tools: [make_banner]
+    ensure plan.contains(".png") else "names the banner it made"
+    ensure plan.words &lt;= 20      else "one line"
+  }
+  return plan
+}
+
+test "the producer draws a banner itself" {
+  run main() as owner
+  task produce calls make_banner(theme: "autumn") returns "Autumn, wrapped warm: out/banner-1200x628.png"
+  expect done
+  expect begun make_banner
+}
+</code></pre>
+<p>The agent sees a tool named <code>workflow_make_banner</code>, described by the <code>///</code>
+lines above the workflow and one sentence more, whose arguments are the
+workflow's inputs (<code>size</code> has a default, so it may be left out) and whose
+answer is its result:</p>
+<pre><code class="language-text">workflow_make_banner: Draws one banner for a campaign, at the size given
+  ("1200x628"), and answers the path of the picture. Calling it starts a
+  workflow of this program: it may take a while, and may wait for a
+  person's approval.
+  {"theme": string, "size"?: string}
+</code></pre>
+<p>The <code>workflow_</code> before its name, and the last sentence, tell the model this
+is not a tool that answers at once. Only the model sees them: the program,
+the policy and the tests call it <code>make_banner</code>, and <code>leash explain</code> shows
+the tools as the model gets them. When it calls the
+tool, the engine plays the workflow inside the run, as <code>run</code> would, and hands
+its result back; a workflow that fails is a tool error the agent reads, and
+its attempt goes on. A workflow in a module is named by its path, as
+anywhere else: <code>tools: [workflows::design::make_banner]</code>.</p>
+<p>It is a tool from end to end. The policy calls it <code>workflow.make_banner</code>, so
+<code>approve tool_call workflow.make_banner by owner</code> asks a person before each
+start and <code>limit tool_call workflow.* to 6</code> counts them; what its tasks spend
+is the run's. The journal holds <code>workflow.called</code> and <code>workflow.returned</code>
+under the task, and the workflow's own steps below it, so a run played again
+reads the result back instead of starting it twice. A person asked inside
+the workflow parks the task that started it until they answer. In a test the
+call is scripted like any (<code>task produce calls make_banner(...)</code>, or
+<code>workflow_make_banner(...)</code>), the workflow's own tasks are scripted as
+usual, and <code>expect begun make_banner</code> says it ran. <a href="ch08-02-untrusted.html">Untrusted text and
+acting tools</a> says which of these workflows <em>act</em>, and
+what that changes.</p>
+<p>A workflow an agent started is easy to find again. Every line the journal
+writes for the call, and for each step inside the workflow, carries <code>call</code>:
+the workflow's path, the call's key and its place (<code>1.1.tool1</code>), so one
+<code>grep</code> of the key, or <code>jq 'select(.call.key == "...")'</code>, gives all of it.
+<code>leash status</code> draws it under the task that started it, with its state:</p>
+<pre><code class="language-text">1              ● main  running
+1.1              ⏸ produce  waiting
+1.1.tool1          ⏸ make_banner  waiting on a person  (workflow make_banner, started as a tool by task produce, agent producer, call 39f9bcb85a61340753eccd98)
+1.1.tool1.1          ⏸ ok  waiting
+</code></pre>
+<p><code>leash trace</code> makes it a span of its own, <code>workflow make_banner</code>, under the
+call in the task's attempt, with the call's key, the task, the agent and how
+it ended as attributes. And <code>leash calls</code> lists every call of it across the
+runs of a folder:</p>
+<pre><code class="language-text">$ leash calls shop --workflow make_banner --runs runs
+run                  when             workflow                       task           agent        state                result
+1a27ab536ba-494f-d   2026-12-15 17:17 make_banner                    produce        producer     done                 out/banner-1200x628.png
+1a27ab536bb-494f-f   2026-12-15 17:17 make_banner                    produce        producer     waiting on a person
+</code></pre>
+<p><code>--state waiting</code> keeps those still waiting, <code>--since 7d</code> the recent ones,
+<code>--json yes</code> gives them to a script; a server answers the same at
+<code>GET /runs?called=make_banner</code>.</p>
+<p>A workflow cannot be offered to a task it starts itself, directly or through
+what it runs:</p>
+<pre><code class="language-leash fails">use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Makes a banner, and asks for another.
+workflow make_banner(theme: Text) -&gt; Text {
+  agent: producer
+  b: Text = task draw {
+    goal:  "A banner about {theme}"
+    tools: [make_banner]
+    ensure b.ends_with(".png") else "a png file"
+  }
+  return b
+}
+
+main { run make_banner("autumn") -&gt; b  return b }
+</code></pre>
+<pre><code class="language-text">main.leash:6:10: workflow `make_banner` is offered as a tool to a task it starts itself (make_banner -&gt; make_banner): it would never end
+</code></pre>
 <h2 id="a-task-at-the-top-of-a-file"><a class="header" href="#a-task-at-the-top-of-a-file">A task at the top of a file</a></h2>
 <p>The last kind of reusable work is a single task. A <strong>task</strong> is the step that
 asks a model for a result; it is the subject of
@@ -4785,7 +4892,8 @@ model writes the note, and <code>main</code> awaits it only when it needs the su
 and steps in the order written. The compiler makes it a plan before anything
 runs, and the run writes a journal as it walks that plan, so that a run can
 wait, resume, be audited and finish on its own version. Workflows call each
-other with <code>run</code>, nest where a part is used once, go side by side with <code>start … await</code>, and begin separate runs with <code>spawn</code>; a task declared at the top of
+other with <code>run</code>, nest where a part is used once, go side by side with <code>start … await</code>, begin separate runs with <code>spawn</code>, and are offered to agents as
+tools when the agent should choose; a task declared at the top of
 a file is played the same way. So far every step has been computed; the
 <a href="ch05-00-agents.html">next chapter</a> brings in the agents that do the work a
 program cannot compute.</p>
@@ -5347,6 +5455,13 @@ setting: a level, or <code>off</code>. <code>off</code> is refused for a model t
 call. Anthropic takes <code>temperature</code>, <code>top_p</code> and <code>stop</code>, but no <code>seed</code> (the
 compiler refuses one). <code>price</code> is per million tokens; add <code>cached: "0.10"</code>
 for a token read back from the provider's cache.</p>
+<p>What every call of a task starts with (its tools and the system text) is
+marked for Anthropic to keep, and so is the conversation of a task from one
+turn to the next: a skill the model loaded, or a long tool answer, is paid
+for in full once and read back at a tenth of the price or less on every
+later turn. Nothing has to be said for it; <code>leash status</code> shows how many
+tokens were read back from the cache and written to it, and the money
+counts them at their own prices.</p>
 <h2 id="openai-and-the-servers-that-speak-its-protocol"><a class="header" href="#openai-and-the-servers-that-speak-its-protocol"><code>openai</code>, and the servers that speak its protocol</a></h2>
 <p>The <code>openai</code> door is the most general. OpenAI's own API is one server behind
 it; so is any program that answers <code>POST /v1/chat/completions</code>. Most local
@@ -9576,7 +9691,8 @@ reach a tool that sends it out.</p>
 <ul>
 <li><a href="ch08-01-declaring.html">Declaring tools</a>: <code>api</code> and <code>tools</code> blocks,
 contracts, <code>once</code>, <code>require</code> and <code>fails</code>, the engine's own tools, programs
-of the machine, and handlers, the application's own code.</li>
+of the machine, handlers, the application's own code, and workflows of
+the program offered to an agent as tools.</li>
 <li><a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>: the threat in
 detail, then <code>untrusted</code>, <code>acts</code> and <code>reads</code>, what the compiler refuses,
 <code>.vouch</code>, <code>quarantined</code> agents, <code>spotlight</code>, and the engine's moderation
@@ -10158,12 +10274,42 @@ main {
 values the workflow could see. The call is written to the journal first, so
 it leaves at most once per run. A handler that fails does not fail the run:
 it is an event, <code>handler.failed</code>, said at the end of the run.</p>
+<h2 id="a-workflow-as-a-tool"><a class="header" href="#a-workflow-as-a-tool">A workflow as a tool</a></h2>
+<p>A tool need not live outside the program. A workflow of the program, named
+in a task's <code>tools:</code> by its path, is offered to the agent as a tool: its
+name after <code>workflow_</code> (<code>workflow_make_banner</code>, so the model can tell it
+from a tool that answers at once), the words of its <code>///</code> lines and a
+sentence saying it starts a workflow that may take a while and may wait for
+a person's approval, its inputs as arguments, its result as the answer. The
+engine plays it inside the run when the agent calls it.
+<a href="ch04-03-calling.html#a-workflow-an-agent-starts-itself">Calling workflows</a>
+shows one; here is what it is to the rest of this chapter:</p>
+<ul>
+<li>the policy names it <code>workflow.&lt;name&gt;</code>: approvals, gates, limits and rules
+hold it as any tool;</li>
+<li>it <em>acts</em> unless the compiler finds it acts on nothing: every tool it
+calls or offers, through every workflow it runs, only reads, and it
+begins no run and says no signal. So a task that reads untrusted text may
+be offered a workflow that only draws, and is refused one that posts;</li>
+<li>what the agent writes as its arguments, having read untrusted text, is
+untrusted inside the workflow, and what the workflow returns is untrusted
+when its result can hold such text;</li>
+<li>its <code>access</code> is held: only a workflow that whoever may start it is allowed
+to run can be offered;</li>
+<li><code>leash doctor</code> lists the set <code>workflow</code>, and <code>leash org</code> says which agent
+can start which workflow.</li>
+</ul>
+<p><a href="https://github.com/nooticr/leash/tree/main/examples/toolbox"><code>examples/toolbox</code></a>
+is a producer with three: <code>make_banner</code> and <code>resize_visuals</code>, which act on
+nothing, and <code>publish_visual</code>, which posts a picture and which the owner
+approves.</p>
 <p>The Reference has every form: <a href="appendix-01-reference.html#tools">tools</a>,
 <a href="appendix-01-reference.html#tool-contracts">Tool contracts</a>,
 <a href="appendix-01-reference.html#api">api</a>, <a href="appendix-01-reference.html#require">require</a>,
 <a href="appendix-01-reference.html#fails">fails</a>, <a href="appendix-01-reference.html#use-tools">use tools</a>,
 <a href="appendix-01-reference.html#programs-of-the-machine">Programs of the machine</a> and
-<a href="appendix-01-reference.html#handlers">handlers</a>.</p>
+<a href="appendix-01-reference.html#handlers">handlers</a>, and
+<a href="appendix-01-reference.html#a-workflow-offered-as-a-tool">A workflow offered as a tool</a>.</p>
 <p>The next section, <a href="ch08-02-untrusted.html">Untrusted text and acting tools</a>,
 gives the desk a customer's mail to read, and keeps that mail away from
 <code>refund</code>.</p>
@@ -10442,6 +10588,12 @@ Listing 8-8 with that one line added is accepted:</p>
 </code></pre>
 <p><a href="ch09-02-approvals.html">Approvals and gates</a> explains approvals in full. The
 same line lifts the refusal of Listing 8-9, for the task offered <code>refund</code>.</p>
+<p>A <code>rule</code> of the policy that asks a person of every call to the tool counts as
+the same yes: <code>rule actions for every action { ask owner otherwise }</code> lifts
+these refusals for every tool that acts. If the rule lets a role make those
+calls automatic, its <code>may change</code> line must end with <code>even untrusted</code>, and
+each call that goes out on that setting is marked on the journal
+(<a href="ch09-03-autonomy.html#one-rule-for-every-action-set-by-each-client">One rule for every action</a>).</p>
 <h3 id="a-tool-with-no-contract"><a class="header" href="#a-tool-with-no-contract">A tool with no contract</a></h3>
 <p>In a program that marks something untrusted, a tool with no contract is
 taken to act, so the refusal says what is missing:</p>
@@ -11840,6 +11992,9 @@ call go: the agent is told it was not made and why, and the run says so
 (<code>approval.skipped</code>). A <code>call</code> step needs what its tool answers, so the
 compiler refuses one whose approval may be skipped.</li>
 <li>An <code>ask</code> step takes the same backup: <code>ask finance -&gt; ok: Approval { label: "Go?"  else admin after 2h  timeout 1d then abort }</code>.</li>
+<li>An <code>ask</code> arm of a rule takes them too: <code>ask owner for mail.send, else admin after 4h, timeout 1d skip "…"</code>. One rule over every action can so
+stand for many <code>approve</code> lines, and let each client choose which of those
+calls go alone (<a href="ch09-03-autonomy.html#one-rule-for-every-action-set-by-each-client">One rule for every action</a>).</li>
 <li><code>leash carried &lt;program&gt; --figures</code> says how long approvals waited, by the
 agent whose run asked and by the role that answered, and how many went to
 a backup.</li>
@@ -12355,6 +12510,136 @@ The compiler refuses a proposal nobody could say yes to, and one for a rule
 the policy does not have.</p>
 <p>Nothing a run does changes a rule but a person's yes, to a proposal or with
 <code>always</code>, and no setting reaches past the bounds the code writes.</p>
+<h2 id="one-rule-for-every-action-set-by-each-client"><a class="header" href="#one-rule-for-every-action-set-by-each-client">One rule for every action, set by each client</a></h2>
+<p>A program with many tools, many agents and many workflows does not need a
+rule, or an <code>approve</code> line, for each tool. One rule can speak of every tool
+that acts, and each client (each tenant) chooses in its own settings what
+goes alone. <a href="https://github.com/nooticr/leash/blob/main/examples/client-rules/main.leash"><code>examples/client-rules</code></a>
+is a whole program built so; its policy is this:</p>
+<pre><code class="language-leash fragment">policy {
+  rule actions for every action {
+    never for shop.close_account                                            // nobody may allow it
+    always ask owner for shop.refund when cents &gt; 5000, else admin after 4h // over 50.00: always a yes
+    ask owner for mail.send, else admin after 4h, timeout 1d skip "nobody approved the reply: the mail comes back tomorrow"
+    ask owner otherwise, else admin after 4h
+    owner may change it up to auto even untrusted
+  }
+}
+</code></pre>
+<ul>
+<li><code>for every action</code> speaks of every tool that acts: a tool whose contract
+says <code>acts</code> or <code>once</code>, an api tool that is not a <code>get</code>, a tool its set does
+not list in <code>reads:</code>, a tool nothing describes. A tool that only reads is
+not an action, and is not asked about. <code>for every action in [mail, shop]</code>
+keeps to some sets; <code>for [mail.send, shop.refund]</code> names tools.</li>
+<li>An arm, or a <code>may change</code> line, may say <code>for shop.refund</code>: it speaks of
+those tools alone, with a <code>when</code> that reads their inputs, or of all their
+calls without one.</li>
+<li><code>always</code> keeps an arm's level: no setting loosens what it decides. Here a
+refund over 50.00 waits for the owner even when the client has made
+everything automatic, as <code>never</code> keeps closing an account out of reach.</li>
+<li>An <code>ask</code> arm takes what an <code>approve</code> line takes: a backup (<code>else admin after 4h</code>), a <code>timeout</code>, and a <code>timeout … skip "why"</code> that lets the agent
+go on without the call. A program can replace its <code>approve</code> lines by one
+rule and lose nothing of what they did.</li>
+</ul>
+<p>The client then chooses, for the whole program or for one part of it:</p>
+<pre><code class="language-bash">leash rules client-rules --tenant acme set actions auto for send --as owner
+leash rules client-rules --tenant acme set actions ask owner for agent billing --as owner
+leash rules client-rules --tenant acme reset actions for send --as owner
+</code></pre>
+<p>A setting speaks of every call, or of a tool (<code>for send</code>, <code>for tool mail.send</code>), a set (<code>for set mail</code>), an agent (<code>for agent billing</code>, and the
+agents that start from it), a workflow (<code>for workflow reply</code>), or several
+together (<code>for agent care and tool mail.send</code>). Of the settings that speak of
+a call, the most specific decides: what the call is first (a tool, then a
+set), then where it is made (a workflow, then an agent); between two as
+specific, the last written. Whatever decides is held to the code's bounds,
+call by call, and a stricter rule, an <code>approve</code>, a gate or a limit still win.</p>
+<p><code>leash rules</code> lists every scope a client can set, with what holds there now
+and where it comes from; <code>GET /rules</code> (and <code>GET /tenants/{id}/rules</code>) gives
+the same as JSON, with what the code says in each scope and how far each role
+may go: enough for an application to draw its screen of settings. <code>POST /rules/actions</code> takes the scope as <code>"for": "send"</code> or <code>"scope": {"agent": "billing"}</code>. The settings live on the tenant's board, so one client's choice
+is never another's. Answering <code>approve always</code> to a question of a rule that
+speaks of several tools sets that one tool.</p>
+<h3 id="text-from-outside-and-a-clients-yes-to-automatic"><a class="header" href="#text-from-outside-and-a-clients-yes-to-automatic">Text from outside, and a client's yes to automatic</a></h3>
+<p>A task that reads a customer's mail and is offered a tool that acts is
+refused (<a href="ch08-02-untrusted.html">Untrusted text</a>) unless a person says yes to
+each call. A rule that asks a person of every call to a tool counts as that
+yes, as <code>approve</code> does. But a <code>may change</code> line lets the owner make those
+calls automatic, and then nobody reads them before they go. The compiler
+asks the code to say that this is meant:</p>
+<pre><code class="language-leash fails">use roles { owner }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Mail { from: Text, body: Text untrusted }
+
+api mail {
+  url: "https://mail.example"
+  tool next() -&gt; Mail                      get  "/next" "The next customer mail."
+  tool send(to: Text, body: Text) -&gt; Text  once post "/send" "Send an email."
+}
+
+policy {
+  rule actions for every action {
+    ask owner otherwise
+    owner may change it up to auto
+  }
+}
+
+workflow reply() -&gt; Text {
+  agent: care
+  access { run: [owner]  decide: [owner] }
+  call next() -&gt; mail: Mail
+  task answer -&gt; said: Text {
+    goal: "Answer {mail.from}: {mail.body}"
+    tools: [send]
+    ensure said.words &lt;= 60
+  }
+  return said
+}
+</code></pre>
+<pre><code class="language-text">main.leash:16:5: policy: rule `actions`: `owner may change it up to auto` lets untrusted text that task `answer` reads
+</code></pre>
+<p>With <code>even untrusted</code> at the end of the line, the owner's choice is the
+decision. Each call that goes out on it is marked on the journal: its
+<code>rule.applied</code> line says <code>untrusted: true</code>, the scope of the setting it went
+out on, who set it (<code>set_by</code>), when (<code>set_at</code>) and the version:</p>
+<pre><code class="language-leash">use roles { owner }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Mail { from: Text, body: Text untrusted }
+
+api mail {
+  url: "https://mail.example"
+  tool next() -&gt; Mail                      get  "/next" "The next customer mail."
+  tool send(to: Text, body: Text) -&gt; Text  once post "/send" "Send an email."
+}
+
+policy {
+  rule actions for every action {
+    ask owner otherwise
+    owner may change it up to auto even untrusted
+  }
+}
+
+workflow reply() -&gt; Text {
+  agent: care
+  access { run: [owner]  decide: [owner] }
+  call next() -&gt; mail: Mail
+  task answer -&gt; said: Text {
+    goal: "Answer {mail.from}: {mail.body}"
+    tools: [send]
+    ensure said.words &lt;= 60
+  }
+  return said
+}
+</code></pre>
+<p>A line that keeps to <code>ask</code> (or a rule nobody may loosen) needs nothing more,
+and <code>even untrusted</code> on such a line is refused: it says nothing.</p>
+<p>In a test, <code>rule actions set auto for send as owner</code> (and <code>for agent care</code>,
+<code>for workflow reply</code>, <code>for set mail</code>) sets the rule for the test's tenant
+before the run.</p>
 <h2 id="rules-beside-the-rest-of-the-policy"><a class="header" href="#rules-beside-the-rest-of-the-policy">Rules beside the rest of the policy</a></h2>
 <p>A rule is one more line that must let a call through. <code>approve</code> still asks
 where a rule says <code>auto</code>; a gate or a limit still refuses where a rule says
@@ -24389,6 +24674,8 @@ engine on it.</li>
 <tr><td><code>mask</code></td><td>in a policy: the model reads placeholders for emails, phones and the like; the engine puts the values back</td><td><a href="appendix-01-reference.html#data-in-flight">Data in flight</a></td></tr>
 <tr><td><code>never</code></td><td>in a rule of the policy: the call is refused</td><td><a href="appendix-01-reference.html#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
 <tr><td><code>may change</code></td><td>in a rule of the policy: who may move it, and how far</td><td><a href="appendix-01-reference.html#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
+<tr><td><code>every action</code></td><td>in a rule of the policy: every tool that acts</td><td><a href="appendix-01-reference.html#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
+<tr><td><code>even untrusted</code></td><td>after a <code>may change</code> line: the role's choice holds for calls that carry untrusted text</td><td><a href="appendix-01-reference.html#rules-the-owner-can-adjust">Rules the owner can adjust</a></td></tr>
 <tr><td><code>parallel</code></td><td>steps side by side; <code>for … parallel N</code></td><td><a href="appendix-01-reference.html#parallel">parallel</a>, <a href="appendix-01-reference.html#for">for</a></td></tr>
 <tr><td><code>persona</code></td><td>role, voice and language of an agent, told to its model; the language is checked</td><td><a href="appendix-01-reference.html#house-rules">House rules</a></td></tr>
 <tr><td><code>per</code></td><td>a window or a key of a limit: <code>per hour</code>, <code>per customer(to)</code></td><td><a href="appendix-01-reference.html#limits-over-time-and-by-key">Limits over time and by key</a></td></tr>
@@ -26525,6 +26812,61 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 }
 </code></pre>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program">SPEC §1</a></p>
+<h3 id="a-workflow-offered-as-a-tool"><a class="header" href="#a-workflow-offered-as-a-tool">A workflow offered as a tool</a></h3>
+<pre><code class="language-leash fragment">/// What it does, in words the agent reads.
+workflow &lt;name&gt;(&lt;input&gt;: &lt;type&gt;, ...) -&gt; &lt;type&gt; { ... }
+
+task &lt;task&gt; { tools: [&lt;path::of::name&gt;, ...] ... }
+</code></pre>
+<p><strong>Meaning.</strong> A workflow named in a task's <code>tools:</code> is offered to its agent as
+a tool named after it with <code>workflow_</code> before it (<code>workflow_make_banner</code>),
+described by its <code>///</code> lines (or its <code>label:</code>) and one sentence saying that
+calling it starts a workflow of the program, which may take a while and may
+wait for a person's approval, with
+its inputs as arguments (one with a default may be left out; one that holds
+an <code>Agent</code> is not an argument and needs a default) and its result as the
+answer. A call plays it inside the run as <code>run</code> does, as the run's role; its
+failure is a tool error the agent reads. The policy names it
+<code>workflow.&lt;name&gt;</code>. It acts unless every tool it reaches only reads and it
+begins no run and says no signal. A call that ended is read back, never begun
+twice; a person asked inside it parks the task. Refused: a workflow offered
+to a task it starts itself, a task of its own offered, two offered under one
+name, an <code>access</code> narrower than who may start the task, <code>call</code> of it, and
+<code>tool &lt;name&gt; returns</code> in a test. Journal: <code>workflow.called</code>,
+<code>workflow.returned</code>, <code>workflow.waiting</code>; every line of a call, and inside
+it, carries <code>call</code> (the workflow's path, the call's key, its place). Seen
+as a span <code>workflow &lt;name&gt;</code> under the call in <code>leash trace</code>, under the task
+in <code>leash status</code>, and across runs with <code>leash calls &lt;program&gt; --workflow &lt;name&gt;</code> (or <code>GET /runs?called=&lt;name&gt;</code>).</p>
+<p><strong>Example.</strong></p>
+<pre><code class="language-leash">use roles { owner }
+
+agent producer { provider: local  model: hub::text::qwen_0_5b }
+
+/// Draws one banner for a campaign, at the size given ("1200x628"), and
+/// answers the path of the picture.
+workflow make_banner(theme: Text, size: Text = "1200x628") -&gt; Text {
+  return "out/banner-{size}.png"
+}
+
+main(collection: Text = "autumn") -&gt; Text {
+  agent: producer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: a banner, and one line to go with it."
+    tools: [make_banner]
+    ensure plan.contains(".png") else "names the banner it made"
+    ensure plan.words &lt;= 20      else "one line"
+  }
+  return plan
+}
+
+test "the producer draws a banner itself" {
+  run main() as owner
+  task produce calls make_banner(theme: "autumn") returns "Autumn, wrapped warm: out/banner-1200x628.png"
+  expect done
+  expect begun make_banner
+}
+</code></pre>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-offered-as-a-tool">SPEC §4, A workflow offered as a tool</a></p>
 <h2 id="tasks-1"><a class="header" href="#tasks-1">Tasks</a></h2>
 <h3 id="task"><a class="header" href="#task">task</a></h3>
 <pre><code class="language-leash fragment">task &lt;name&gt; -&gt; &lt;result&gt;: &lt;type&gt; {
@@ -27774,7 +28116,7 @@ main(name: Text = "Ana") {
 <pre><code class="language-leash fragment">policy {
   approve tool_call &lt;pattern&gt; by &lt;role&gt; [timeout &lt;duration&gt;]
   gate tool_call &lt;pattern&gt; { require &lt;condition&gt; }
-  rule &lt;name&gt; for &lt;pattern&gt; { ... }        // see Rules the owner can adjust
+  rule &lt;name&gt; for &lt;target&gt; { ... }         // see Rules the owner can adjust
   limit tool_call &lt;pattern&gt; to &lt;N&gt;
   limit total &lt;set&gt;.&lt;tool&gt;.&lt;input&gt; to &lt;N&gt;
   limit turns &lt;N&gt;
@@ -27876,15 +28218,19 @@ main(order: Text = "A-17") {
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run">SPEC §8, The policy</a>, <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-engine-fetches-sends-and-keeps">SPEC §3, What the engine fetches, sends and keeps</a></p>
 <h3 id="rules-the-owner-can-adjust"><a class="header" href="#rules-the-owner-can-adjust">Rules the owner can adjust</a></h3>
 <pre><code class="language-leash fragment">policy {
-  rule &lt;name&gt; for &lt;pattern&gt; {
-    &lt;level&gt; when &lt;condition&gt;
+  rule &lt;name&gt; for &lt;target&gt; {
+    [always] &lt;level&gt; [for &lt;tools&gt;] when &lt;condition&gt; [, else &lt;role&gt; after &lt;duration&gt;] [, timeout &lt;duration&gt; [skip "&lt;why&gt;"]]
+    [always] &lt;level&gt; for &lt;tools&gt; ...
     ...
-    &lt;level&gt; otherwise
-    &lt;role&gt; may change it up to &lt;level&gt; [when &lt;condition&gt;]
+    &lt;level&gt; otherwise ...
+    &lt;role&gt; may change it up to &lt;level&gt; [for &lt;tools&gt;] [when &lt;condition&gt;] [even untrusted]
     ...
   }
 }
 </code></pre>
+<p><code>&lt;target&gt;</code> is a tool, <code>set.*</code>, a list <code>[a.x, b.*]</code>, <code>every action</code> (every
+tool that acts) or <code>every action in [set, ...]</code>. <code>&lt;tools&gt;</code> is a tool, a
+pattern or a list.</p>
 <p><code>&lt;level&gt;</code> is <code>auto</code>, <code>notify</code>, <code>ask &lt;role&gt;</code> or <code>never</code>, from the loosest to
 the strictest. A step: <code>propose rule &lt;name&gt; &lt;level&gt; [when &lt;condition&gt;] because "&lt;why&gt;"</code>.</p>
 <p><strong>Meaning.</strong> For each call to the tools <code>&lt;pattern&gt;</code> names (a tool, or
@@ -27907,6 +28253,25 @@ counts from the next call; the level each call went at is on the journal
 (<code>rule.applied</code>), so a run played again never reads the setting. A setting
 looser than the code allows is held to the ceiling call by call; a change
 beyond any ceiling the role has is refused, naming the ceiling.</p>
+<p><strong>Many tools, scopes, clients.</strong> An arm or a bound with <code>for &lt;tools&gt;</code>
+speaks of those tools only. <code>always</code> keeps an arm's level against every
+setting. An <code>ask</code> arm's backup and timeout work as on <code>approve</code> and belong to
+the arm the code decides the call by. A setting speaks of every call or of a
+scope: <code>for &lt;name&gt;</code> (a tool, set, agent or workflow, read by its name), <code>for tool|set|agent|workflow &lt;name&gt;</code>, or several joined by <code>and</code>. The most
+specific setting that speaks of a call decides (tool, then set; then
+workflow, then agent; the last written among equals), held to the code's
+bounds. <code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [for &lt;scope&gt;] [when &lt;condition&gt;]</code>, <code>… reset &lt;rule&gt; [for &lt;scope&gt;]</code>; <code>POST /rules/{name}</code> takes
+<code>"for": "&lt;scope words&gt;"</code> or <code>"scope": {"tool"?, "set"?, "agent"?, "workflow"?}</code> (an unknown scope is a <code>422</code>). <code>GET /rules</code> lists, for each
+rule, every scope it can be set for with what holds there (<code>now</code>, <code>from</code>,
+<code>set_by</code>, <code>set_at</code>), what the code says there and what each role may set.
+Settings are on the tenant's board. <code>approve always</code> on a rule over several
+tools sets the tool asked about.</p>
+<p><strong>Untrusted text.</strong> A rule of the program's policy that asks a person of
+every call to a tool (no arm for it looser than <code>ask</code>) is a way out for
+untrusted text, as <code>approve</code> is. A bound that lets a role loosen such calls
+to <code>auto</code> or <code>notify</code> is refused unless it ends with <code>even untrusted</code>; with
+it, each call that goes out on such a setting carries <code>untrusted: true</code> on
+its <code>rule.applied</code> line, with <code>scope</code>, <code>set_by</code>, <code>set_at</code> and <code>version</code>.</p>
 <p>The strictest line wins: a rule, <code>approve</code>, a <code>gate</code> and a limit must each
 let a call through. Answering a rule's question with <code>leash answer RUN ID approve --always [--when COND]</code> lets this call through and sets the rule to
 <code>auto</code> for calls like it (the same arm, and the <code>when</code>), if the person's role
@@ -27915,7 +28280,9 @@ step asks the roles of the <code>may change</code> lines; only a yes sets the ru
 <p>The compiler refuses a rule with no <code>otherwise</code>, an arm after it, a role not
 in <code>use roles</code>, a condition that reads what the tool does not take, a ceiling
 of <code>never</code>, a ceiling no looser than the arms, and a ceiling that reaches the
-calls the code says <code>never</code> to. In a test: <code>rule refunds set auto [as owner] [when cents &lt;= 10000]</code>, <code>rule refunds reset</code>, <code>answer t with approve always</code>,
+calls the code says <code>never</code> to; an arm or bound <code>for</code> a tool the rule does
+not speak of, <code>always auto</code>, a backup or timeout on an arm that does not ask,
+<code>even untrusted</code> on a ceiling of <code>ask</code>. In a test: <code>rule refunds set auto [for &lt;scope&gt;] [as owner] [when cents &lt;= 10000]</code>, <code>rule refunds reset [for &lt;scope&gt;]</code>, <code>answer t with approve always</code>,
 and <code>expect rule refunds notify</code> (the level of the last call the rule
 weighed).</p>
 <p><strong>Example.</strong></p>
@@ -29565,9 +29932,9 @@ no program, <code>leash run</code> uses the current directory.</p>
 <tr><td><code>leash answer &lt;RUN.jsonl&gt; &lt;ask-id&gt; &lt;approve|reject|retry|provide|abort&gt; --as ROLE [--who NAME] [--value JSON]</code></td><td>answers a run's question; <code>--who</code> names the person (<code>run</code> takes it too: who started the run)</td></tr>
 <tr><td><code>leash policy show &lt;program&gt;</code></td><td>what each agent may do with each tool: the program's policy and each <code>policy for</code></td></tr>
 <tr><td><code>leash answer &lt;RUN.jsonl&gt; &lt;ask-id&gt; approve|reject --always [--when COND] --as ROLE [--program DIR]</code></td><td>answers a rule's question, and sets the rule for calls like it from now on</td></tr>
-<tr><td><code>leash rules &lt;program&gt; [--runs DIR]</code></td><td>the rules the owner can adjust: the code, what is set now, the history</td></tr>
-<tr><td><code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [when &lt;cond&gt;] --as ROLE [--reason TEXT]</code></td><td>changes a rule while the program runs, within the bounds in the code</td></tr>
-<tr><td><code>leash rules &lt;program&gt; reset &lt;rule&gt; --as ROLE</code></td><td>gives a rule back to the code</td></tr>
+<tr><td><code>leash rules &lt;program&gt; [--runs DIR]</code></td><td>the rules the owner can adjust: the code, what is set now, every scope it can be set for, the history</td></tr>
+<tr><td><code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [for &lt;scope&gt;] [when &lt;cond&gt;] --as ROLE [--reason TEXT]</code></td><td>changes a rule while the program runs, for every call or one tool, set, agent or workflow, within the bounds in the code</td></tr>
+<tr><td><code>leash rules &lt;program&gt; reset &lt;rule&gt; [for &lt;scope&gt;] --as ROLE</code></td><td>gives a rule (or one scope of it) back to the code</td></tr>
 <tr><td><code>leash cancel &lt;program&gt; &lt;RUN.jsonl&gt; --as ROLE [--reason TEXT] [--spawned yes]</code></td><td>tells a run to stop</td></tr>
 <tr><td><code>leash audit &lt;program&gt; &lt;RUN.jsonl&gt; [--verify] [--pubkey HEX] [--format json]</code></td><td>was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); exits 1 on the first line edited, removed or added (<code>--verify</code>: also on a journal not chained, or signed and not checked), 2 for a run not ended</td></tr>
 <tr><td><code>leash policy check &lt;program&gt; --against RUNS [--format json] [--settings code|board]</code></td><td>what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called</td></tr>
@@ -29805,6 +30172,7 @@ anywhere else: a value may be called <code>note</code> or <code>limit</code>.</p
 <tr><td><code>autonomy</code></td><td><code>auto</code>, <code>notify</code> or <code>ask</code> before a task runs</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
 <tr><td><code>auto</code></td><td>acts alone</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
 <tr><td><code>never</code>, <code>always</code>, <code>may change</code>, <code>propose rule</code>, <code>because</code>, <code>when</code></td><td>rules the owner can adjust, and proposals to change them</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
+<tr><td><code>every action</code>, <code>even untrusted</code></td><td>one rule over every tool that acts; a bound whose role's choice holds for untrusted text</td><td><a href="ch09-03-autonomy.html">Autonomy rules</a></td></tr>
 <tr><td><code>before</code>, <code>after</code></td><td>hooks played before or after each task</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
 <tr><td><code>backoff</code></td><td>in <code>on fail</code>: wait before each retry, doubled</td><td><a href="ch10-01-on-fail.html"><code>on fail</code></a></td></tr>
 </tbody></table>
@@ -30203,8 +30571,8 @@ number and a unit; see <a href="std/time.html#durations">Time and durations</a>.
   leash rules  &lt;program&gt; [--runs DIR | --board FILE]
                                          the rules the owner can adjust: the code, what is set now, what changed
                                          (the board in DIR, `runs` by default, or else the board.json here)
-  leash rules  &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [when &lt;cond&gt;] --as ROLE [--reason TEXT]
-  leash rules  &lt;program&gt; reset &lt;rule&gt; --as ROLE [--reason TEXT]
+  leash rules  &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [for &lt;scope&gt;] [when &lt;cond&gt;] --as ROLE [--reason TEXT]
+  leash rules  &lt;program&gt; reset &lt;rule&gt; [for &lt;scope&gt;] --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
   leash fmt    &lt;file-or-dir&gt;... [--check yes]   one layout for every program; `leash fmt -`
                                          lays out standard input on standard output
