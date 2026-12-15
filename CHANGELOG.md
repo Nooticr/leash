@@ -1,0 +1,111 @@
+# Changelog
+
+## 2.0.0 (2026-12-15)
+
+Leash 2.0.0 makes the language stricter in places where it used to accept a
+program that could not mean what it said. Most programs written for 1.0.0
+still compile; the ones that do not get a message that says what to change.
+See [Breaking changes](#breaking-changes) below.
+
+### Breaking changes
+
+- **Reserved words cannot name anything.** `true false none self Self if else
+  match for in let fn return yield not and` are refused as names. Step words
+  (`task run ask say` …) cannot name a value, but can still name a workflow or
+  an agent.
+- **A program's method cannot take the name of a built-in method** (`len`,
+  `map`, `filter`, `to_*`, `is_*` …). In 1.0.0 the program's own method came
+  first.
+- **`.first`, `.last` and `Text.int` are optional** (`T?`, `Int?`): write
+  `.first ?? x`, or `.at(1)` when the list cannot be empty.
+- **An `Approval` cannot be a condition.** A rejection still fails the `ask`
+  and goes to `on fail`; for a real choice, ask for one of a few words.
+- **Refused at compile time:** `+` between a text and a non-text, lists that
+  mix types, unknown fields on a record written without a type, `.sort` on
+  anything but numbers and texts (use `.sort_by(x => …)`).
+- **`labelled` needs the whole label followed by `:` or `=`.**
+- **`.or` stands in for `""` and `[]` as well as none**, the same rule as
+  `.exists`.
+- **`leash audit` exit codes:** 0 when the run is done, 1 when the journal is
+  broken (with or without `--verify`), unchained under `--verify`, or ended
+  with steps left, and 2 when the run is still waiting.
+- **`leash versions plan --check`** exits 1 when a `never` policy leaves runs
+  on an earlier version.
+- **`leash tenants show`** prints text; pass `--format json` for JSON.
+
+### Organizations and deployment
+
+- **Workspaces:** several programs, each an employee, in one organization,
+  with contracts between them checked by the compiler, and `leash org`.
+- **NATS JetStream** as the transport between members on several machines,
+  with TLS, NKey and JWT credentials, and no clear-text secrets.
+- **Tenants:** one program serving many client businesses, with every piece
+  of data kept apart per tenant, a typed tenant record, quotas and a fair
+  queue.
+- **Waiting runs move to a new version by themselves** when the compiler
+  proves it safe (`migrate: auto | ask | never`); `leash versions plan` shows
+  what a deploy would do.
+- **`leash deploy`:** Docker Compose and Kubernetes from a `deploy.toml`;
+  `/health` and `/ready` on the server.
+
+### Agents, judges and learning
+
+- **Rules the owner can adjust:** `auto`, `notify`, `ask`, `never` per call,
+  changed live with `leash rules`, `leash answer --always` or the server's
+  `/rules`, within limits the program sets.
+- **Policies for one agent,** limits over time windows and keys, separation
+  of duties.
+- **House rules on the agent,** model settings, limit tokens and moderation
+  screens.
+- **Skills:** folders of instructions an agent loads when it needs them.
+- **Memory, knowledge and sessions:** read before the model, written after
+  the checks; `leash memory` and `leash knowledge`.
+- **Judges:** `ensure judge by <agent>`, quorums of judges, rubrics, best of
+  N, cascading judges, sampled judging and judges that see pictures.
+- **Learning from refusals:** lessons, `leash learn` (proposals checked in a
+  folder of their own) and `leash judges`.
+- **`leash steps`:** per task, whether a small model holds it.
+
+### Safety and audit
+
+- Journals chained so an edit shows; policies put to past runs; live scoring.
+- Data in flight: egress rules and hardening against prompt injection.
+
+### Modules
+
+- One declaration per file can be reached by the file's path alone:
+  `run tasks::classify(...)`.
+
+### Commands
+
+- `leash clean` removes downloaded models and built servers.
+- A progress bar while a model downloads.
+- `leash check` and `leash test` with no argument take the current folder.
+- `leash knowledge` takes its arguments in either order.
+- A run without `--as` takes the first role written in the program.
+
+### Fixes
+
+- Two runs begun in the same second each get their own journal.
+- Two tenants could get the same run id when their runs began in the same
+  millisecond, and one could then read the other's run.
+- `leash learn` works with a relative path.
+- `leash help` lists every command.
+- `leash explain`, `leash status`, `leash history` and `leash eval` give more
+  accurate and complete information.
+- Re-emitting a signal with the same `--id` begins nothing.
+- `leash answer` on a missing journal says so.
+- Tests answer questions asked side by side in the order of the plan.
+- `x.len` and `x.len()` are both accepted for every built-in that takes
+  nothing; `-5.abs` is 5; `\t` is accepted; clearer error messages.
+- The installer adds Leash to `PATH` by default.
+
+### Documentation
+
+- A new book in the style of the Rust book, a standard library reference and
+  appendices, at https://nooticr.github.io/leash/. Every listing in it is
+  checked against the compiler.
+
+## 1.0.0 (2026-12-14)
+
+The first release.
