@@ -1669,6 +1669,10 @@ as numbers: `order.quantity * order.unit_cents`. A name that is no number
 is refused with the names that are. And when one of these tools cannot do
 what it is asked, the agent is told why in the engine's words.
 
+Two more make work: `new_task` hands part of a task's work to a task its
+agent describes, and `new_workflow` runs a workflow its agent writes, each
+compiled as the program is (§4, *Tasks and workflows an agent makes*).
+
 They are tools like any other: a task is offered them in its `tools:`, a
 `call` or a `check` uses them with no model at all, and the policy speaks of
 them as `leash.calc`. Each has its contract, is the same on every machine and
@@ -3132,6 +3136,134 @@ plan: Plan = task produce {
 [`examples/toolbox`](examples/toolbox/main.leash) is a creative producer
 with three small design workflows: two that act on nothing and one that
 posts a picture, which the owner approves.
+
+### Tasks and workflows an agent makes
+
+The plan of a program is the program's. A task can also let its agent add to
+it while the run goes on: hand part of its work to a task it describes, or
+write a small workflow and run it. What the agent writes is held to the same
+compiler as what a person writes, is played inside the run, and is
+journaled, replayed and under the policy like any step.
+
+```
+use tools { new_task, new_workflow, word_count }
+
+plan: Text = task produce {
+  goal:      "Prepare the launch of the {collection} collection"
+  tools:     [read_products, word_count, new_task, new_workflow]
+  delegates: [writer]
+  makes:     4
+  ensure plan.contains("launch") else "says launch"
+}
+```
+
+- *Asked for like the engine's other tools.* `new_task` and `new_workflow`
+  are tools of the engine (`use tools { ... }`), offered to a task in its
+  `tools:`, and the policy names them `leash.new_task` and
+  `leash.new_workflow`. `delegates:` names the agents a task its agent makes
+  may be given to, besides its own; `makes:` how many tasks and workflows it
+  may make, over all its attempts (10 when it says nothing). Both are refused
+  on a task offered neither tool, and `call new_task(...)` is refused: an
+  agent makes, the program writes its own.
+- *A task the agent describes.* `new_task` takes `goal` (what the task must
+  do), `tools` (those it may use, among the calling task's own), `checks`
+  (conditions on its answer, `result`, written as the program writes them:
+  `result.words <= 80`, `result.contains("€")`), and may take `agent` (one of
+  the task's own and its `delegates`) and `name` (one word; `subtask` when
+  none is given). The engine writes it out as a person would, one task in a
+  workflow of its own, and compiles it:
+
+  ```
+  workflow made_subtask() -> Text {
+    agent: writer
+    task subtask -> result: Text {
+      goal: "A tagline for the autumn launch, in French."
+      tools: [word_count]
+      ensure result.words <= 8
+      ensure result.contains("automne")
+    }
+    return result
+  }
+  ```
+
+  It is then a task like any: its checks refuse an answer and tell its agent
+  which, and it is tried again (three times, as a task with no `on fail`);
+  its answer, a `Text`, is what `new_task` answers. A check that does not
+  compile is told to the agent with the compiler's words (*the check
+  `result.wordz <= 3`: a Text has no `.wordz` (did you mean `words`?)*), as is
+  a tool or an agent it may not hand on. A task with no check is held to
+  having something in it.
+- *A workflow the agent writes.* `new_workflow` takes `source`, one
+  `workflow name(inputs) -> Type { ... }` in Leash, and `args`, the values of
+  its inputs as a JSON object. It is compiled as one more workflow of the
+  program: it reads the program's types, functions, rules, agents and tools by
+  their names, and every pass of the compiler holds for it (types, checks,
+  approvals the policy asks for, where text from outside goes). Its tasks are
+  done by the calling task's agent unless it names one of those the task may
+  hand work to. It runs as a workflow offered as a tool does: inside the run,
+  as the run's role, under a place of its own below the task, with its result
+  as the answer.
+- *What is refused.* The source declares the workflow and nothing else (no
+  `tools`, `api`, `agent`, `type`, `fn`, `policy`, `use roles`, `handlers`,
+  `signal`, `import`, `test`, ...); it has no `schedule`, `expose`,
+  `access`, `notes` or hook but `on fail`; it stays inside the run (no
+  `spawn`, `start`, `emit`, `wait for signal`, `post`, queue or notes); it
+  uses no tool the calling task is not offered and runs no workflow the task
+  is not offered; it names no agent but the task's own and its `delegates`,
+  and takes no agent as an input; it is at most 20 000 bytes and its name is
+  not one the program has. When the calling task read text from outside, its
+  inputs are untrusted, and a workflow that acts is refused unless the policy
+  has a person approve each one (below). Whatever is refused, the compiler's
+  words go back to the agent as the tool's error, its lines counted from the
+  first of the source (*the workflow was not made: the compiler refused it.
+  line 7: ... Mend the source and send it again.*). That is a call, not a
+  failed attempt: the agent mends it and sends it again.
+- *The policy.* `approve tool_call leash.new_workflow by owner` has a person
+  read each workflow written before it runs: the question shows its source
+  whole (`show`), and nothing is compiled or played before the yes. `limit
+  tool_call leash.new_task to 6`, a `gate`, a `rule` and an agent's `policy
+  for` speak of them as of any tool.
+- *Limits.* What agents make goes two deep: a task of the program makes a
+  task or a workflow, whose task may make one more; that one may not, and is
+  not handed `new_task` or `new_workflow`. A task makes at most `makes:` of
+  them. The turns, money and time of what is made are the run's: they count
+  toward its `limit turns`, its budgets and its deadline. A limit reached is a
+  tool error the agent reads: *no task is made: this task's agent has made 4
+  already, and may make 4. Do the rest yourself.*
+- *The journal.* `task.made` says what the agent asked (goal, tools, checks,
+  agent) and the source written for it; `workflow.made` the source as the
+  agent wrote it; both say the task, the agent, the depth and the call's key.
+  `made.refused` holds what the compiler said of a source it refused. The
+  play itself is that of a workflow offered as a tool: `workflow.called`
+  (with `made: "task"` or `"workflow"` and the source), the steps under the
+  place `1.1.made1`, `workflow.returned`. A run played again after a crash
+  reads the agent's turn back, compiles the same source and goes on where it
+  stood; one that ended is read back and not begun again. `leash audit` and
+  the end of a run hold its steps to the plan of that source; `leash status`
+  draws it under its task (*workflow tagline, written by agent writer in task
+  produce*), `leash audit` lists it, `leash calls` finds it across runs.
+- *Keeping one.* `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as
+  NAME]` writes a workflow an agent wrote in that run to
+  `workflows/NAME.leash`, with a line saying who wrote it, in which task and
+  run, and the agent it ran with when it named none. It never writes over a
+  file. A person reads it, and it is part of the program from the next
+  `leash check`.
+- *In a test* the agent's call is scripted like any (`task produce calls
+  new_task(goal: "...", tools: ["word_count"], checks: ["result.words <= 4"])
+  returns "..."`), and what it makes is scripted by its task's name: `task
+  subtask returns "soft wool"`, or for a workflow, the names of the tasks in
+  the source the test gives (`source: r"""workflow tagline(...) ..."""`).
+  `expect event workflow.made` says one was made.
+
+```
+test "a tagline is made" {
+  run main() as owner
+  task produce calls new_task(goal: "A tagline.", checks: ["result.words <= 4"]) returns "launch: soft wool"
+  task subtask returns "soft wool"
+  expect done
+  expect event task.made
+}
+```
 
 ## 5. `ensure`: what "ready" means
 
@@ -6875,7 +7007,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
-`spotlight.applied`. `expect told describe "text"` holds if the agent of task
+`spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt. A judge of a
 rubric is asked once for each criterion and answers its lines in turn, so a
 rubric of three criteria takes three lines for each attempt, in the order
@@ -8468,6 +8600,7 @@ that holds the certificate.
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused, and one proposed change for each group: a computed `ensure`, or a criterion; nothing applies until approved (§9) |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge, and each criterion, against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9) |
 | `leash calls <program> [--workflow NAME] [--runs DIR] [--since 7d] [--state STATE] [--json yes]` | every workflow an agent started as a tool, across the runs under DIR: run, when, task, agent, state (running, waiting on a person, done, failed) and what it gave; `--workflow` takes its path, its name or the name the model is shown (§4, *A workflow offered as a tool*) |
+| `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read and keep; never writes over a file (§4, *Tasks and workflows an agent makes*) |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and a verdict on whether the small model holds it (§9) |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |

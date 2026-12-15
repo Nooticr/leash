@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 87] = [
+pub const EVENT_KINDS: [&str; 90] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -135,6 +135,9 @@ pub const EVENT_KINDS: [&str; 87] = [
     "workflow.called",
     "workflow.returned",
     "workflow.waiting",
+    "task.made",
+    "workflow.made",
+    "made.refused",
     "task.started",
     "task.attempt_failed",
     "task.attempt_interrupted",
@@ -2640,6 +2643,7 @@ impl<'a> Checker<'a> {
         }
         self.evals(&asks);
         self.live_evals();
+        let made_tasks = crate::made::test_tasks(self.f);
         let mut seen = HashSet::new();
         for t in &self.f.tests {
             if !seen.insert(&t.name) {
@@ -2690,7 +2694,7 @@ impl<'a> Checker<'a> {
                     | TestStep::Judge(n, _, _, _, _)
                     | TestStep::Pick(n, _, _, _)
                     | TestStep::Trusted(n, _)
-                        if !tasks.contains(n.as_str()) => {
+                        if !tasks.contains(n.as_str()) && !made_tasks.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
                     }
                     // What the engine works out itself is not said for it.
@@ -3598,6 +3602,14 @@ impl<'a> Checker<'a> {
                 }
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
+                    if crate::made::NAMES.contains(&c.tool.as_str())
+                        && self.f.full_tool(&c.tool).is_some_and(|f| crate::made::is(&f))
+                    {
+                        self.err(
+                            c.line,
+                            format!("`call {}`: an agent makes tasks and workflows, in a task offered `{}`; a program writes its own", c.tool, c.tool),
+                        );
+                    }
                     if let Some(w) = self.f.offered_workflow(&c.tool) {
                         self.err(
                             c.line,
@@ -4168,6 +4180,31 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+            }
+        }
+        // What its agent may make, and who may do it.
+        let makes = t.tools.iter().any(|n| {
+            crate::made::NAMES.contains(&n.as_str()) && self.f.full_tool(n).is_some_and(|f| crate::made::is(&f))
+        });
+        if !makes && (!t.delegates.is_empty() || t.makes.is_some()) {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}` says `{}`, and its agent makes nothing: offer it `new_task` or `new_workflow` (`use tools {{ new_task }}`, then `tools: [new_task]`)",
+                    t.name,
+                    if t.delegates.is_empty() { "makes:" } else { "delegates:" }
+                ),
+            );
+        }
+        for d in &t.delegates {
+            if self.f.agent(d).is_none() {
+                let hint = near(d, self.f.agents.iter().map(|a| a.name.as_str()));
+                self.err(t.line, format!("task `{}` delegates to `{d}`, which is no agent of the program{hint}", t.name));
+            } else if self.f.agent(d).is_some_and(|a| a.provider == "remote") {
+                self.err(
+                    t.line,
+                    format!("task `{}` delegates to `{d}`, a remote agent: a task made here is done here", t.name),
+                );
             }
         }
         // What a failed task does: what it says itself, else what its agent

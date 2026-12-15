@@ -6681,6 +6681,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     None => call,
                 };
+                // The inputs of a workflow an agent writes, given as an
+                // object: read as the JSON text the contract takes.
+                let objected;
+                let call = if call.name == crate::made::NEW_WORKFLOW && call.args["args"].is_object() {
+                    let mut args = call.args.clone();
+                    args["args"] = json!(call.args["args"].to_string());
+                    objected = crate::host::ToolCall {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        args,
+                    };
+                    &objected
+                } else {
+                    call
+                };
                 // The engine's own tools for skills: read from the skills the
                 // program holds, never from the disk.
                 if !skills.is_empty() && (call.name == crate::skills::LOAD || call.name == crate::skills::READ) {
@@ -7093,7 +7108,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     } else {
                         String::new()
                     };
-                    let context = json!({"task": t.name});
+                    let mut context = json!({"task": t.name});
+                    // What an agent wrote is shown whole to whoever approves it.
+                    if let Some(src) = crate::made::shown(&full, &call.args) {
+                        context["show"] = json!(src);
+                    }
                     match self.need_yes(a, p, &key, &full, &call.args, &context, &note, need) {
                         Ok(None) => {}
                         // Nobody answered in time, and the policy lets the
@@ -7132,7 +7151,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 // The rules of the policy: the strictest of them and of the
                 // lines above holds.
-                let context = json!({"task": t.name});
+                let mut context = json!({"task": t.name});
+                    // What an agent wrote is shown whole to whoever approves it.
+                    if let Some(src) = crate::made::shown(&full, &call.args) {
+                        context["show"] = json!(src);
+                    }
                 match self.rule_check(a, p, &key, &full, &call.args, context, policy_asked.as_deref(), Some(&agent.name), t.line) {
                     Ok(None) => {}
                     // Nobody answered in time, and the rule's arm lets the
@@ -7252,6 +7275,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     )
                 };
                 let answered = match (own, self.file.offered_workflow(&full)) {
+                    // A task or a workflow the agent made: compiled, then
+                    // played here.
+                    (None, _) if crate::made::is(&full) => {
+                        match self.made_tool(&full, &call.args, t, &task_tools, (a, p, &agent.name), &key, attempt) {
+                            Ok(v) => Ok(v),
+                            Err(Stop::Failed(m)) => Err(m),
+                            Err(Stop::Waiting) => return Err(Fault::Waiting),
+                            Err(Stop::Cancelled) => return Err(Fault::Cancelled),
+                        }
+                    }
                     (Some(own), _) => own,
                     // A workflow offered as a tool is played here, not sent.
                     (None, Some(wf)) => {
@@ -7589,7 +7622,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         key: &str,
         attempt: u32,
     ) -> R<Value> {
-        let (done, open, made) = self.journal.with(|j| {
+        self.workflow_at(wf, full, args, (a, p, task, agent), key, attempt, None)
+    }
+
+    /// The same, for a workflow offered as a tool (`made` is None) or one an
+    /// agent made (`made` says what it made: its place is `made1`, not
+    /// `tool1`, and `workflow.called` carries what is said there).
+    #[allow(clippy::too_many_arguments)]
+    fn workflow_at(
+        &mut self,
+        wf: &'a Workflow,
+        full: &str,
+        args: &Value,
+        (a, p, task, agent): (&str, &str, &str, &str),
+        key: &str,
+        attempt: u32,
+        made: Option<&Value>,
+    ) -> R<Value> {
+        let (done, open, open_count) = self.journal.with(|j| {
             let mine = || j.events.iter().filter(|e| e["addr"] == a);
             let done = mine()
                 .filter(|e| e["kind"] == "workflow.returned" && e["data"]["key"] == key && e["data"]["ok"] == true)
@@ -7604,9 +7654,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|e| &e["data"]["child"])
                 .find(|c| !ended.contains(c))
                 .and_then(|c| c.as_str().map(String::from));
-            let made = mine().filter(|e| e["kind"] == "workflow.called").count();
-            (done, open, made)
+            let slot = if made.is_some() { "made" } else { "tool" };
+            let count = mine()
+                .filter(|e| e["kind"] == "workflow.called")
+                .filter(|e| {
+                    e["data"]["child"]
+                        .as_str()
+                        .and_then(|c| c.rsplit('.').next())
+                        .is_some_and(|last| last.starts_with(slot))
+                })
+                .count();
+            (done, open, count)
         });
+        let count = open_count;
         if let Some(output) = done {
             return Ok(output);
         }
@@ -7630,16 +7690,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )));
             }
         }
-        let child = open.unwrap_or_else(|| format!("{a}.tool{}", made + 1));
+        let slot = if made.is_some() { "made" } else { "tool" };
+        let child = open.unwrap_or_else(|| format!("{a}.{slot}{}", count + 1));
         let cp = format!("{p}/{name}");
-        self.emit(
-            a,
-            p,
-            "workflow.called",
-            attempt,
-            json!({"workflow": wf.name, "tool": full, "key": key, "child": child, "args": args,
-                   "task": task, "agent": agent}),
-        );
+        let mut said = json!({"workflow": wf.name, "tool": full, "key": key, "child": child, "args": args,
+                   "task": task, "agent": agent});
+        if let Some(Value::Object(m)) = made {
+            for (k, v) in m {
+                said[k] = v.clone();
+            }
+        }
+        self.emit(a, p, "workflow.called", attempt, said);
         // What it is given: the call's arguments, held to its inputs, and
         // the defaults of those the call leaves out, worked out in turn.
         let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
@@ -7729,6 +7790,199 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             Err(Stop::Cancelled) => {}
         }
+        res
+    }
+
+    /// A call to `new_task` or `new_workflow` (SPEC §4, *Tasks and
+    /// workflows an agent makes*): what the agent described or wrote is
+    /// compiled as the program is, held to what the calling task may do,
+    /// and played inside the run as a workflow offered as a tool is, under
+    /// a place of its own below the task (`made1`). What the compiler
+    /// refuses, and a limit reached, are the tool's error: the agent reads
+    /// them and may call again.
+    #[allow(clippy::too_many_arguments)]
+    fn made_tool(
+        &mut self,
+        full: &str,
+        args: &Value,
+        t: &'a Task,
+        task_tools: &[String],
+        (a, p, agent): (&str, &str, &str),
+        key: &str,
+        attempt: u32,
+    ) -> R<Value> {
+        use crate::made;
+        let task = full.strip_prefix("leash.").unwrap_or(full) == made::NEW_TASK;
+        // Done before, with this very call: its answer is on record.
+        let (done, made_before) = self.journal.with(|j| {
+            let mine = || j.events.iter().filter(|e| e["addr"] == a);
+            let done = mine()
+                .filter(|e| e["kind"] == "workflow.returned" && e["data"]["key"] == key && e["data"]["ok"] == true)
+                .map(|e| e["data"]["output"].clone())
+                .last();
+            let mut keys: Vec<&Value> = mine()
+                .filter(|e| matches!(e["kind"].as_str(), Some("task.made" | "workflow.made")))
+                .map(|e| &e["data"]["key"])
+                .filter(|k| *k != key)
+                .collect();
+            keys.dedup();
+            (done, keys.len())
+        });
+        if let Some(output) = done {
+            return Ok(output);
+        }
+        let what = if task { "task" } else { "workflow" };
+        let depth = made::depth(a);
+        if depth >= made::DEPTH {
+            return Err(Stop::Failed(format!(
+                "no {what} is made: this task was itself made by an agent, {depth} deep, and {} is the deepest what agents make may go. Do the work yourself",
+                made::DEPTH
+            )));
+        }
+        let most = t.makes.unwrap_or(made::MAKES);
+        if made_before >= most {
+            return Err(Stop::Failed(format!(
+                "no {what} is made: this task's agent has made {made_before} already, and may make {most}. Do the rest yourself"
+            )));
+        }
+        // What it may hand on: its own tools, the workflows it was offered,
+        // its own agent and those it may delegate to. Making more only
+        // while the depth allows.
+        let deeper = depth + 1 < made::DEPTH;
+        let tools: Vec<String> = task_tools
+            .iter()
+            .filter(|n| n.as_str() != "submit")
+            .filter(|n| deeper || !made::NAMES.contains(&n.as_str()))
+            .cloned()
+            .collect();
+        let workflows: Vec<String> = task_tools
+            .iter()
+            .filter_map(|n| self.file.offered_workflow(n).map(|w| w.name.clone()))
+            .collect();
+        let mut agents = vec![agent.to_string()];
+        agents.extend(t.delegates.iter().filter(|d| d.as_str() != agent).cloned());
+        let untrusted = self
+            .spots
+            .get_or_init(|| crate::taint::sources(self.file))
+            .get(&t.line)
+            .is_some_and(|s| !s.is_empty());
+        let approved = !crate::policy_scope::needs(self.file, Some(agent), "leash.new_workflow").is_empty();
+        let allowed = made::Allowed {
+            tools,
+            workflows,
+            agents,
+            agent: agent.to_string(),
+            untrusted,
+            approved,
+            replayed: false,
+        };
+        // The source: written by the agent, or the task it described
+        // written out as a person would.
+        let mut said = json!({"made": what, "depth": depth + 1});
+        let (source, described, inputs) = if task {
+            let d = made::Described::of(args, agent).map_err(Stop::Failed)?;
+            if let Some(x) = d.tools.iter().find(|x| !allowed.tools.iter().any(|y| y == *x)) {
+                return Err(Stop::Failed(format!(
+                    "`{x}` is not a tool you may hand on: a task you make uses tools among your own{}",
+                    if allowed.tools.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", allowed.tools.join(", "))
+                    }
+                )));
+            }
+            if !allowed.agents.contains(&d.agent) {
+                return Err(Stop::Failed(format!(
+                    "agent `{}` is not one you may hand work to: you may name {}",
+                    d.agent,
+                    allowed.agents.join(", ")
+                )));
+            }
+            said["goal"] = json!(d.goal);
+            said["tools"] = json!(d.tools);
+            said["checks"] = json!(d.checks);
+            said["by"] = json!(d.agent);
+            (d.source(), Some(d), json!({}))
+        } else {
+            let src = args["source"].as_str().unwrap_or("").to_string();
+            let inputs = match &args["args"] {
+                Value::Null => json!({}),
+                Value::String(s) if s.trim().is_empty() => json!({}),
+                Value::String(s) => match serde_json::from_str::<Value>(s) {
+                    Ok(v @ Value::Object(_)) => v,
+                    _ => {
+                        return Err(Stop::Failed(
+                            "`args` is not a JSON object of the workflow's inputs, like {\"theme\": \"autumn\"}".into(),
+                        ))
+                    }
+                },
+                v @ Value::Object(_) => v.clone(),
+                _ => return Err(Stop::Failed("`args` is not an object of the workflow's inputs".into())),
+            };
+            (src, None, inputs)
+        };
+        let compiled = made::compile(self.file, &source, &allowed).and_then(|m| match &described {
+            Some(d) if !d.holds(m.file, &m.name) => Err(vec![
+                "a check holds more than one condition on `result`: write each as one condition".to_string(),
+            ]),
+            _ => Ok(m),
+        });
+        let m = match compiled {
+            Ok(m) => m,
+            Err(errs) => {
+                let errs = match &described {
+                    Some(d) => d.said(&errs),
+                    None => errs,
+                };
+                self.emit(
+                    a,
+                    p,
+                    "made.refused",
+                    attempt,
+                    json!({"made": what, "key": key, "source": source, "errors": errs}),
+                );
+                return Err(Stop::Failed(format!(
+                    "the {what} was not made: the compiler refused it. {}{}",
+                    errs.join("; "),
+                    if task { "" } else { ". Mend the source and send it again." }
+                )));
+            }
+        };
+        let made_file: &'a File = m.file;
+        let Some(wf) = made_file.workflow(&m.name) else {
+            return Err(Stop::Failed(format!("the {what} was not made")));
+        };
+        let on_record = self.journal.with(|j| {
+            j.events
+                .iter()
+                .any(|e| e["addr"] == a && e["kind"] == format!("{what}.made").as_str() && e["data"]["key"] == key)
+        });
+        said["key"] = json!(key);
+        said["workflow"] = json!(m.name);
+        said["source"] = json!(source);
+        said["task"] = json!(t.name);
+        said["agent"] = json!(agent);
+        if !on_record {
+            self.emit(a, p, &format!("{what}.made"), attempt, said.clone());
+        }
+        // Played with the program it was compiled into: the program and
+        // one more workflow. What the engine worked out of the program for
+        // its tasks is worked out of that one while it plays.
+        let saved = std::mem::replace(&mut self.file, made_file);
+        let spots = std::mem::take(&mut self.spots);
+        let relied = std::mem::take(&mut self.relied);
+        let res = self.workflow_at(
+            wf,
+            full,
+            &inputs,
+            (a, p, &t.name, agent),
+            key,
+            attempt,
+            Some(&json!({"made": what, "source": source, "untrusted": untrusted})),
+        );
+        self.file = saved;
+        self.spots = spots;
+        self.relied = relied;
         res
     }
 

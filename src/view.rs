@@ -293,6 +293,9 @@ pub struct View {
     rows: Vec<String>,
     /// The plan of each workflow offered to agents as a tool, by its path.
     offered: HashMap<String, Node>,
+    /// What a workflow an agent made is compiled with, to draw it: the
+    /// program as read, and where it works.
+    made: File,
     /// The workflows the agent of a task started as tools: by the task's
     /// place, each one's plan at the place it is played.
     called: HashMap<String, Vec<Node>>,
@@ -336,6 +339,12 @@ impl View {
                 .map(|w| (w.name.clone(), workflow_node(file, w, NOWHERE.into(), 1)))
                 .collect(),
             called: HashMap::new(),
+            made: File {
+                made_base: file.made_base.clone(),
+                root: file.root.clone(),
+                pins: file.pins.clone(),
+                ..Default::default()
+            },
         }
     }
 
@@ -431,12 +440,21 @@ impl View {
             "workflow.called" => {
                 let child = s(&d["child"]);
                 let have = self.called.get(&addr).is_some_and(|k| k.iter().any(|n| n.addr == child));
-                if let (false, Some(plan)) = (have || child.is_empty(), self.offered.get(&s(&d["workflow"]))) {
+                // One an agent made is drawn from its source on record.
+                let made = (!have && !child.is_empty() && d["source"].is_string())
+                    .then(|| crate::made::of_journal(&self.made, d))
+                    .flatten()
+                    .and_then(|m| m.file.workflow(&m.name).map(|w| workflow_node(m.file, w, NOWHERE.into(), 1)));
+                let plan = made.as_ref().or_else(|| self.offered.get(&s(&d["workflow"])));
+                if let (false, Some(plan)) = (have || child.is_empty(), plan) {
                     let mut n = readdress(plan, NOWHERE, &child);
                     n.name = crate::offered::written(&n.name).to_string();
-                    n.note = match d["agent"].as_str().filter(|a| !a.is_empty()) {
-                        Some(a) => format!("started as a tool by {a}"),
-                        None => "started as a tool".into(),
+                    let who = d["agent"].as_str().filter(|a| !a.is_empty());
+                    n.note = match (d["made"].as_str(), who) {
+                        (Some("workflow"), Some(a)) => format!("written by {a}"),
+                        (Some("task"), Some(a)) => format!("made by {a}"),
+                        (_, Some(a)) => format!("started as a tool by {a}"),
+                        _ => "started as a tool".into(),
                     };
                     self.called.entry(addr).or_default().push(n);
                 }

@@ -109,6 +109,7 @@ What to notice:
 | `call` | the engine calls a tool itself; a hook calls a handler | [call](#call), [Hook actions](#hook-actions) |
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
 | `close` | end an item of a queue, `done` or `blocked` | [Queue steps](#queue-steps-add-defer-close) |
+| `delegates` | a task setting: the agents a task its agent makes may be given to | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
 | `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
@@ -146,6 +147,7 @@ What to notice:
 | `lessons` | what was refused, kept for the task that learns from it | [lessons](#lessons) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
+| `makes` | a task setting: how many tasks and workflows its agent may make | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
 | `mark` | change what a work item says (priority, due, stage, next, evidence…) without taking it | [Work items](#work-items-mark-hand-refuse) |
 | `memory` | what the program remembers of each subject | [memory](#memory) |
@@ -2567,6 +2569,8 @@ speaks of them as `leash.<tool>`.
 | `stop_process` | `id` | that it was stopped, and the end of its output |
 | `which` | `program` | where the program is, or that it is not there |
 | `machine_info` | nothing | the system, processors, memory, the code that can run |
+| `new_task` | `goal`, `tools`, `checks`, `agent`, `name` | the answer of a task the agent describes ([made](#tasks-and-workflows-an-agent-makes)) |
+| `new_workflow` | `source`, `args` | the result of a workflow the agent writes, compiled first ([made](#tasks-and-workflows-an-agent-makes)) |
 
 Every model task is offered `calc` whether or not it is listed (except small
 local models and remote agents). Paths stay inside the program's directory.
@@ -3074,6 +3078,69 @@ test "the producer draws a banner itself" {
 
 [SPEC §4, A workflow offered as a tool](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-offered-as-a-tool)
 
+### Tasks and workflows an agent makes
+
+```leash,fragment
+use tools { new_task, new_workflow }
+
+task <task> {
+  tools: [<tool>, ..., new_task, new_workflow]
+  [delegates: [<agent>, ...]]
+  [makes: <n>]
+  ...
+}
+```
+
+**Meaning.** `new_task(goal, tools, checks, agent, name)` has the agent hand
+part of its work to a task it describes: the engine writes it out as one task
+in a workflow (`ensure` for each check, on `result`), compiles it and plays it;
+its answer is the tool's. `new_workflow(source, args)` has it write one
+`workflow` in Leash: compiled as one more workflow of the program, then played
+as a workflow offered as a tool is, inside the run, as the run's role, under a
+place `made1` below the task. What is made uses only the calling task's tools,
+the workflows it is offered, and its own agent or its `delegates`; it declares
+nothing but the workflow, stays inside the run (no `spawn`, `start`, `emit`,
+`schedule`, signal, `notes`, queue, `post`, `access`, `expose`, hooks but `on
+fail`), and passes every check of the compiler. What is refused goes back to
+the agent as the tool's error, with the compiler's words; it may send it again.
+Two deep at most; `makes:` of them a task (10 by default); their turns, money
+and time are the run's. The policy names them `leash.new_task` and
+`leash.new_workflow`; an approval shows the source (`show`). Journal:
+`task.made`, `workflow.made` (with the source), `made.refused`, then
+`workflow.called` / `workflow.returned` with `made`. `leash adopt <program>
+<RUN.jsonl> [--as NAME]` keeps one as `workflows/NAME.leash`. A test scripts
+what is made by its tasks' names (`subtask` by default).
+
+**Example.**
+
+```leash
+use roles { owner }
+use tools { new_task, word_count }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(collection: Text = "autumn") -> Text {
+  agent: writer
+  plan: Text = task produce {
+    goal:  "Prepare the launch of the {collection} collection: one line to go with it."
+    tools: [word_count, new_task]
+    makes: 2
+    ensure plan.words <= 20 else "one line"
+  }
+  return plan
+}
+
+test "the producer has a tagline written" {
+  run main() as owner
+  task produce calls new_task(goal: "A tagline for autumn.", tools: ["word_count"], checks: ["result.words <= 6"]) returns "Autumn, wrapped warm."
+  task subtask returns "Autumn, wrapped warm."
+  expect done
+  expect event task.made
+}
+```
+
+[SPEC §4, Tasks and workflows an agent makes](https://github.com/nooticr/leash/blob/main/SPEC.md#tasks-and-workflows-an-agent-makes)
+
 ## Tasks
 
 ### task
@@ -3140,6 +3207,8 @@ main(name: Text = "Ana") {
 | `learns: copy_lessons last 3` | the agent is shown what was refused before (and why), from a [lessons](#lessons) store; what this task refuses is kept for the next run |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
+| `delegates: [writer]` | the agents a task its agent makes (`new_task`, `new_workflow`) may be given to, besides its own |
+| `makes: 4` | how many tasks and workflows its agent may make, over all its attempts (10 when not said) |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
 | `empty: ok` | an empty text is a result |
@@ -6941,6 +7010,7 @@ no program, `leash run` uses the current directory.
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds `--holds-first-try`, `--holds-escalation`, `--hand-over-escalation`, `--hand-over-first-try`, `--min-runs`) |
+| `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |

@@ -43,6 +43,7 @@ pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lsp;
+pub mod made;
 pub mod maps;
 pub mod machine;
 pub mod mcp_stdio;
@@ -1311,11 +1312,13 @@ impl Program {
         if !wrong.is_empty() {
             return Err(wrong);
         }
+        let base = made::asked(&file).then(|| std::sync::Arc::new(file.clone()));
         let errs = verify(&mut file);
         if !errs.is_empty() {
             return Err(errs);
         }
         migrate::seal(&mut file);
+        file.made_base = base;
         Ok(Program {
             file,
             plan: plan::plan_hash(src),
@@ -1343,6 +1346,7 @@ impl Program {
             text_sources,
             root,
         } = merge(path, locking)?;
+        let base = made::asked(&merged).then(|| std::sync::Arc::new(merged.clone()));
         let errs = verify(&mut merged);
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
@@ -1357,6 +1361,7 @@ impl Program {
             }
         }
         migrate::seal(&mut merged);
+        merged.made_base = base;
         Ok(Program {
             file: merged,
             plan: plan::plan_hash_of(
@@ -2333,7 +2338,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
             }
             if let Some(c) = call {
                 step["call"] = json!({"workflow": c.workflow, "key": c.key, "task": c.task,
-                                      "task_addr": c.task_addr, "agent": c.agent, "tool": c.tool});
+                                      "task_addr": c.task_addr, "agent": c.agent, "tool": c.tool,
+                                      "made": c.made});
             }
             step
         })
@@ -3045,7 +3051,7 @@ fn interpolations(text: &str) -> Vec<String> {
 /// `tasks::classify::classify` when `tasks/classify.leash` declares
 /// `classify` and nothing is declared as `tasks::classify` itself. One task
 /// or one workflow per file is then reached by the file's path alone.
-fn named_by_file(cand: &str, declared: &std::collections::HashSet<String>) -> Option<String> {
+pub(crate) fn named_by_file(cand: &str, declared: &std::collections::HashSet<String>) -> Option<String> {
     if declared.contains(cand) {
         return Some(cand.to_string());
     }

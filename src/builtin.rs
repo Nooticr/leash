@@ -205,7 +205,9 @@ pub fn calc_contract() -> &'static ApiTool {
 }
 
 pub fn names() -> Vec<&'static str> {
-    table().iter().map(|t| t.0).collect()
+    let mut all: Vec<&'static str> = table().iter().map(|t| t.0).collect();
+    all.extend(crate::made::NAMES);
+    all
 }
 
 /// The set, holding the tools a program asked for, each under its contract.
@@ -217,7 +219,14 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
         ..Default::default()
     };
     for name in asked {
-        let Some((_, describe, inputs, output)) = table().into_iter().find(|t| t.0 == name) else {
+        // The tools that make tasks and workflows: their own module.
+        let made = crate::made::table().into_iter().find(|t| t.0 == name);
+        let made_optional: Vec<String> = made.iter().flat_map(|t| t.4.iter().map(|o| o.to_string())).collect();
+        let found = table()
+            .into_iter()
+            .find(|t| t.0 == name)
+            .or(made.map(|(n, d, i, o, _)| (n, d, i, o)));
+        let Some((_, describe, inputs, output)) = found else {
             return Err(format!(
                 "line {line}: `{name}` is not a tool the engine brings. It brings: {}",
                 names().join(", ")
@@ -227,11 +236,12 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             continue;
         }
         e.names.push(name.clone());
-        let optional = inputs
+        let mut optional: Vec<String> = inputs
             .iter()
             .filter(|(_, t)| matches!(t, Type::Optional(_)))
             .map(|(n, _)| n.to_string())
             .collect();
+        optional.extend(made_optional);
         let mut c = ApiTool {
             name: name.clone(),
             describe: describe.to_string(),

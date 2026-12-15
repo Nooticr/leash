@@ -2110,6 +2110,12 @@ pub struct Task {
     /// its place does not have to write it down again; nothing is accepted
     /// that the task's checks would refuse.
     pub answer_from: Vec<String>,
+    /// `delegates: [writer, researcher]`: the agents a task its agent makes
+    /// (`new_task`, `new_workflow`) may be given to, besides its own.
+    pub delegates: Vec<String>,
+    /// `makes: 4`: how many tasks and workflows its agent may make, over
+    /// all its attempts (`crate::made::MAKES` when it says nothing).
+    pub makes: Option<usize>,
     pub autonomy: Option<Autonomy>,
     /// `fix: line.first_words(5)`: what the engine does to the result before
     /// it is checked, each in turn. For what a program does exactly and an
@@ -3380,6 +3386,10 @@ pub struct File {
     /// A fingerprint of everything declared outside workflows: agents, tools,
     /// handlers, roles, context, types and imported texts.
     pub decl: u32,
+    /// The program as it was read, before the compiler's passes, kept when
+    /// a task may make workflows (`new_task`, `new_workflow`): what an
+    /// agent writes is compiled with it, as one more workflow of it.
+    pub made_base: Option<std::sync::Arc<File>>,
 }
 
 impl File {
