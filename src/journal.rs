@@ -228,6 +228,9 @@ pub struct Journal {
     /// Attempts begun, and attempts a dead process left unfinished.
     started: HashMap<String, u32>,
     interrupted: HashMap<String, u32>,
+    /// Attempts that waited on a person and went on, the same attempt,
+    /// once the answer was in.
+    resumed: HashMap<String, u32>,
     /// Set when a line could not be written: a run must not go on unrecorded.
     pub broken: Option<String>,
     cost: HashMap<String, i64>,
@@ -269,6 +272,7 @@ impl Journal {
             failed: HashMap::new(),
             started: HashMap::new(),
             interrupted: HashMap::new(),
+            resumed: HashMap::new(),
             broken: None,
             cost: HashMap::new(),
             ms: HashMap::new(),
@@ -551,6 +555,7 @@ impl Journal {
                 *self.ms.entry(addr).or_default() += d["ms"].as_i64().unwrap_or(0)
             }
             "task.attempt_interrupted" => *self.interrupted.entry(addr).or_default() += 1,
+            "task.attempt_resumed" => *self.resumed.entry(addr).or_default() += 1,
             "task.attempt_failed" => {
                 *self.failed.entry(addr.clone()).or_default() += 1;
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
@@ -789,6 +794,54 @@ impl Journal {
     }
     pub fn interrupted(&self, addr: &str) -> u32 {
         self.interrupted.get(addr).copied().unwrap_or(0)
+    }
+    pub fn resumed(&self, addr: &str) -> u32 {
+        self.resumed.get(addr).copied().unwrap_or(0)
+    }
+    /// Whether the last attempt begun at this step stopped to wait on a
+    /// person (an approval of one of its calls, a rule that asks) and did
+    /// nothing after: nothing but the question and what was said of it
+    /// follows the question. A process that died in the middle of an
+    /// attempt leaves something else last.
+    pub fn paused(&self, addr: &str) -> bool {
+        let mine = || self.events.iter().enumerate().filter(|(_, e)| e["addr"] == addr);
+        let Some(began) = mine().filter(|(_, e)| e["kind"] == "task.started").map(|(i, _)| i).last()
+        else {
+            return false;
+        };
+        let asked = mine()
+            .filter(|(i, e)| *i > began && e["kind"] == "ask.waiting")
+            .map(|(i, _)| i)
+            .last();
+        let worked = mine()
+            .filter(|(i, e)| *i > began && !e["kind"].as_str().unwrap_or("").starts_with("ask."))
+            .map(|(i, _)| i)
+            .last();
+        match (asked, worked) {
+            (Some(q), Some(w)) => q > w,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+    /// Where the events of this step's attempt `n` are written from now
+    /// on: after those it already holds. An attempt that goes on after a
+    /// person's answer is played again from its start; what it writes then
+    /// is new, and must not be taken for what it wrote before it waited.
+    pub fn write_past(&mut self, addr: &str, n: u32) {
+        let head = format!("{addr}|");
+        let tail = format!("|{n}");
+        for e in &self.events {
+            let Some(k) = e["k"].as_str().filter(|k| k.starts_with(&head)) else {
+                continue;
+            };
+            let Some((base, ord)) = k.rsplit_once('|') else { continue };
+            let Ok(ord) = ord.parse::<u32>() else { continue };
+            if !base.ends_with(&tail) || base[head.len()..].matches('|').count() != 1 {
+                continue;
+            }
+            let next = self.ord.entry(base.to_string()).or_default();
+            *next = (*next).max(ord + 1);
+        }
     }
     pub fn ms(&self, addr: &str) -> i64 {
         self.ms.get(addr).copied().unwrap_or(0)
@@ -1189,6 +1242,15 @@ impl Shared {
     pub fn interrupted(&self, addr: &str) -> u32 {
         self.with(|j| j.interrupted(addr))
     }
+    pub fn resumed(&self, addr: &str) -> u32 {
+        self.with(|j| j.resumed(addr))
+    }
+    pub fn paused(&self, addr: &str) -> bool {
+        self.with(|j| j.paused(addr))
+    }
+    pub fn write_past(&self, addr: &str, n: u32) {
+        self.with(|j| j.write_past(addr, n))
+    }
     pub fn cost(&self, addr: &str) -> i64 {
         self.with(|j| j.cost(addr))
     }
@@ -1448,6 +1510,9 @@ pub fn fmt_event(ev: &Value) -> String {
         "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
         "task.attempt_interrupted" => {
             format!("attempt {} was cut short: it is run again", d["attempt"])
+        }
+        "task.attempt_resumed" => {
+            format!("attempt {} goes on after a person's answer", d["attempt"])
         }
         "branch.taken" => format!("{}  ({} branch)", s(&d["condition"]), s(&d["taken"])),
         "repeat.round" if d["of"].is_null() => format!(

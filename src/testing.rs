@@ -66,7 +66,7 @@ struct TestHost<'a> {
     /// Tasks that ran although the test says nothing of them.
     unscripted: Arc<Mutex<Vec<String>>>,
     said: Arc<Mutex<Vec<Exchange>>>,
-    /// The lines with a `when` that answered at least once.
+    /// The `task` and `tool` lines that answered at least once.
     played: Arc<Mutex<Vec<usize>>>,
     /// How many times each judge was asked about each task.
     asked: Arc<Mutex<HashMap<String, usize>>>,
@@ -161,7 +161,14 @@ impl TestHost<'_> {
                 Err(m) => return Err(format!("the `when` of `{what}`: {m}")),
             }
         }
-        Ok(lines.iter().find(|(_, w)| w.is_none()).map(|(i, _)| *i))
+        let rest = lines.iter().find(|(_, w)| w.is_none()).map(|(i, _)| *i);
+        if let Some(i) = rest {
+            let mut played = self.played.lock().unwrap();
+            if !played.contains(&i) {
+                played.push(i);
+            }
+        }
+        Ok(rest)
     }
 
     /// What the test says this agent does on this turn.
@@ -1269,6 +1276,44 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 let k = nth(&|x| matches!(x, TestStep::Tool(m, ..) if m == n));
                 report.failures.push(format!(
                     "the {k} `tool {n}` line never answered: no call made its `when` hold"
+                ))
+            }
+            // A line with no `when` answers what the others leave: one that
+            // never did was written for a run that went elsewhere.
+            // A task the run reached and stopped before its model was asked
+            // (a person's no, or a sibling in a `parallel` loop failing first,
+            // which races with it) does not make its line a mistake.
+            TestStep::Task(n, _, None)
+                if !played.contains(&i)
+                    && (test.steps.iter().enumerate().any(|(j, x)| {
+                        matches!(x, TestStep::Task(m, ..) if m == n) && played.contains(&j)
+                    }) || !journal.events.iter().any(|ev| {
+                        ev["kind"].as_str().is_some_and(|k| k == "task.started" || k.starts_with("ask."))
+                            && step_name(ev["path"].as_str().unwrap_or("")) == n.as_str()
+                    })) =>
+            {
+                let k = nth(&|x| matches!(x, TestStep::Task(m, ..) if m == n));
+                let ran = test.steps.iter().enumerate().any(|(j, x)| {
+                    matches!(x, TestStep::Task(m, ..) if m == n) && played.contains(&j)
+                });
+                report.failures.push(if ran {
+                    format!("the {k} `task {n}` line never answered: another line answered each time the task ran")
+                } else {
+                    format!("the {k} `task {n}` line never answered: task `{n}` never ran")
+                })
+            }
+            // A tool line whose tool was never called stays allowed: it says
+            // what the call would answer, in a test that shows the call is
+            // not made. One the other lines always answered first is a mistake.
+            TestStep::Tool(n, _, None)
+                if !played.contains(&i)
+                    && test.steps.iter().enumerate().any(|(j, x)| {
+                        matches!(x, TestStep::Tool(m, ..) if m == n) && played.contains(&j)
+                    }) =>
+            {
+                let k = nth(&|x| matches!(x, TestStep::Tool(m, ..) if m == n));
+                report.failures.push(format!(
+                    "the {k} `tool {n}` line never answered: another line answered each call"
                 ))
             }
             _ => {}

@@ -119,7 +119,6 @@ workflow main() -> Text {{
 test "the loop fails" {{
   run main() as owner
   task reply when t == "t1" returns "boom"
-  task reply returns "ok"
   expect failed
 }}
 "#

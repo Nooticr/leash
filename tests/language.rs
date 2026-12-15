@@ -424,7 +424,6 @@ test "an approval refused stops the run and someone hears" {
 }
 test "nobody answers: the run waits, it does not end" {
   run main() as owner
-  task write returns "pour {who}"
   expect waiting
 }
 "#),

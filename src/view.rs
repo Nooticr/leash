@@ -388,7 +388,7 @@ impl View {
                 let st = self.steps.entry(addr).or_default();
                 st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
-            "task.attempt_interrupted" => {}
+            "task.attempt_interrupted" | "task.attempt_resumed" => {}
             "task.done" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;

@@ -457,3 +457,106 @@ fn the_warning_names_the_retry_it_comes_from() {
     );
     assert!(w(&own).contains("its own `on fail` tries it again (`retry 1`)"), "{}", w(&own));
 }
+
+// ------------------------------------------------- an attempt that waits on a person
+
+/// The shop, its refund done once, and every refund approved by the owner.
+fn approved_shop() -> String {
+    SHOP.replace(
+        "  use: [refund, look]\n  reads: [look]\n",
+        "  use: [look]\n  reads: [look]\n  tool refund(order: Text) -> Text once \"Refund an order.\"\n",
+    )
+    .replace(
+        "workflow main(",
+        "policy { approve tool_call shop.refund by owner }\nworkflow main(",
+    )
+    .replace(
+        "on fail { retry 2 then",
+        "access { run: [owner]  decide: [owner] }\n  on fail { retry 1 then",
+    )
+}
+
+#[test]
+fn an_attempt_that_waits_for_an_approval_goes_on_as_the_same_attempt() {
+    // Failed before this change: the attempt that waited was taken for one
+    // a dead process had cut, and went on as attempt 2. A test that wanted
+    // a retry to find the approved call had to script three attempts.
+    let p = accepted(&approved_shop());
+    let host = Desk::new(vec![
+        // Attempt 1 asks for the refund, and the run waits for the owner.
+        ("refund", json!({"order": "A-1"})),
+        // The owner says yes: the same attempt makes the call, then hands
+        // in something its check refuses.
+        ("refund", json!({"order": "A-1"})),
+        ("submit", json!({"out": "bad"})),
+        // Attempt 2, the one retry there is: the refund is found done.
+        ("refund", json!({"order": "A-1"})),
+        ("submit", json!({"out": "good"})),
+    ]);
+    let d = dir("approval-same-attempt");
+    let j = d.join("run.jsonl").to_string_lossy().to_string();
+    let play = || {
+        Engine::new(&p, host.clone())
+            .journal(&j)
+            .board(FileBoard(d.join("board.json")))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(play(), Outcome::Waiting));
+    assert!(host.sent().is_empty(), "nothing is sent before the yes");
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"].as_str().unwrap().to_string();
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
+    let out = play();
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    // The approved call went out once.
+    assert_eq!(host.sent().len(), 1, "{:?}", host.sent());
+    let evs = events(&PathBuf::from(&j));
+    let attempts: Vec<&Value> = evs
+        .iter()
+        .filter(|e| e["kind"] == "task.started")
+        .map(|e| &e["data"]["attempt"])
+        .collect();
+    assert_eq!(attempts, vec![&json!(1), &json!(1), &json!(2)], "{evs:?}");
+    assert_eq!(count(&evs, "task.attempt_resumed"), 1);
+    assert_eq!(count(&evs, "task.attempt_interrupted"), 0);
+    let failed: Vec<&Value> = evs
+        .iter()
+        .filter(|e| e["kind"] == "task.attempt_failed")
+        .map(|e| &e["data"]["attempt"])
+        .collect();
+    assert_eq!(failed, vec![&json!(1)]);
+    let found: Vec<&Value> = evs.iter().filter(|e| e["kind"] == "once.found").collect();
+    assert_eq!(found.len(), 1, "{evs:?}");
+    assert_eq!(found[0]["data"]["attempt"], 1);
+    // Every key is its own: what the attempt wrote after the wait is not
+    // taken for what it wrote before.
+    let mut keys: Vec<&str> = evs.iter().filter_map(|e| e["k"].as_str()).collect();
+    let n = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), n);
+    // Played again, the record says the same.
+    assert!(p.audit(&j).unwrap().problems.is_empty());
+}
+
+#[test]
+fn a_test_scripts_an_attempt_that_waits_for_an_approval_as_one_attempt() {
+    let src = approved_shop()
+        + r#"
+test "the retry finds the refund the owner let through" {
+  run main() as owner
+  task t calls refund(order: "A-1") returns "bad" then calls refund(order: "A-1") returns "good"
+  answer t with approve
+  tool refund returns "refunded"
+  expect done
+  expect event once.found
+  expect event task.attempt_resumed
+}
+"#;
+    let reports = accepted(&src).test();
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
+    let attempts: Vec<u32> = reports[0].said.iter().map(|x| x.attempt).collect();
+    assert_eq!(attempts, vec![1, 1, 1, 2, 2], "{attempts:?}");
+}

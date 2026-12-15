@@ -120,7 +120,27 @@ chain: intact, 12 line(s) chained; head efa0097f58dd2d4c52474bd65a21bfdfc412ff0c
 
 When an agent makes the call, the same happens in the middle of its task:
 the run waits, and *no model is called while it waits*. On a yes, the agent
-is told which call was let through and makes it. On a no, the task fails
+is told which call was let through and makes it. The wait is not an attempt
+of its own: the task goes on as the same attempt (the journal says
+`task.attempt_resumed`), and none of its retries is spent on it. In a test,
+the first `returns` answers that attempt, before and after the answer:
+
+```leash,fragment
+test "the retry finds the refund the owner let through" {
+  run main() as owner
+  task pay calls refund(order: "A-1") returns "refunded"
+    then calls refund(order: "A-1") returns "A-1 refunded"
+  answer pay with approve
+  tool refund returns "ok"
+  expect event once.found
+}
+```
+
+Attempt 1 asks for the refund and waits; the owner says yes, the refund is
+made, and the attempt hands in `"refunded"`, which a check that wants the
+order named refuses.
+Attempt 2 asks for the same refund, and is told it was done (a `once`
+tool). On a no, the task fails
 there and then: nothing is sent, no model is called to hear it, and nothing
 is tried again, since another attempt would only ask the same question.
 

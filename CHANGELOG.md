@@ -22,6 +22,24 @@
 
 ### Fixed
 
+- **Waiting for an approval is not a new attempt:** a task whose call waits
+  for a person's yes (`approve tool_call …`, a rule that asks) goes on as the
+  same attempt once the answer is in (`task.attempt_resumed` in the
+  journal), where it was taken for an attempt a dead process had cut and
+  went on as the next. The attempt number, what a test's `then` answers and
+  the `once` record agree: a test that wants a retry to find the approved
+  call (`once.found`) scripts two attempts, not three. Journals already
+  written read as they were. A test written for the old numbering (three
+  `calls … then` for two attempts) now scripts one attempt too many.
+- **A scripted line that never answered fails the test, as documented:** a
+  `task t returns …` line with no `when` that never answered (the task never
+  ran, or other lines answered every time it ran) now fails the test, like an
+  `answer` nobody asked for and a `when` line that never held; so does a
+  `tool x returns …` line the other lines for `x` always answered first. A
+  `tool` line for a call that was never made stays allowed: it is how a test
+  shows the call a gate, a no or a limit keeps from being made; and so does a
+  `task` line for a task the run reached but stopped before its model was
+  asked (a `parallel` sibling failing first races with it).
 - **A queue or a rule declared in one file is used in another:** the parser
   now knows every file's queues and rules before it reads any, so `for r in
   public_reviews.ready`, `close`, `hand`, `mark` and `q.status(k)` work in a

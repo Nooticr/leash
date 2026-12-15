@@ -4885,18 +4885,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut asked = 0u32;
         let mut notified: Vec<&'static str> = vec![];
 
-        // An attempt that began and never ended was cut by a dead process.
-        // It is recorded as such and run again under a new number, so its
-        // second life is written in full; it does not count as a failure.
+        // An attempt that began and never ended either waited on a person
+        // (a call it made needs a yes) or was cut by a dead process. One
+        // that waited goes on as the same attempt once the answer is in: it
+        // is not a new attempt and spends nothing of the retries. One that
+        // was cut is recorded as such and run again under a new number, so
+        // its second life is written in full; it does not count as a
+        // failure either.
         let begun = self.journal.started(&a);
-        if begun > self.journal.failed(&a) + self.journal.interrupted(&a) {
-            self.emit(
-                &a,
-                &p,
-                "task.attempt_interrupted",
-                begun,
-                json!({"attempt": begun}),
-            );
+        let lives = self.journal.failed(&a) + self.journal.interrupted(&a);
+        if begun > lives + self.journal.resumed(&a) {
+            let (kind, attempt) = if self.journal.paused(&a) {
+                ("task.attempt_resumed", lives + 1)
+            } else {
+                ("task.attempt_interrupted", lives + 1)
+            };
+            self.emit(&a, &p, kind, begun, json!({"attempt": attempt}));
         }
 
         loop {
@@ -5109,6 +5113,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Err(Stop::Waiting);
             }
             let attempt = failed + self.journal.interrupted(&a) + 1;
+            // An attempt that waited on a person is played again from its
+            // start: what it writes now comes after what it wrote before.
+            if self.journal.resumed(&a) > 0 {
+                self.journal.write_past(&a, attempt);
+            }
             let given = json!(up.values);
             let done = if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)

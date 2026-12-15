@@ -1605,7 +1605,6 @@ main() {{
 test "by name" {{
   run main()
   task choose returns "strict"
-  task read returns "ok"
   expect done
   expect result == "strict strict true true true true"
   expect begun heard
@@ -1613,7 +1612,6 @@ test "by name" {{
 test "with what it takes" {{
   run main()
   task choose returns {{ agent: "boss", given: {{ helper: "strict", level: 2 }} }}
-  task read returns "ok"
   expect done
   expect result == "strict boss true true true true"
 }}"#

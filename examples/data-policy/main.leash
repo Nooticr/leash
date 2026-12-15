@@ -147,7 +147,6 @@ test "a model reads placeholders and the CRM is written to with the real address
 test "a card number is never sent to a model" {
   run reply(id: "c1", mail: "Charge my card 4111 1111 1111 1111 again") as clerk
   tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000", memo: "" }
-  task draft calls add_note(id: "c1", text: "x") returns "x"
   expect failed
   expect event data.denied in draft
 }

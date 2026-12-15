@@ -303,7 +303,7 @@ fn what_the_compiler_says_says_what_to_write() {
 
 #[test]
 fn the_first_of_a_list_of_agents_does_the_task_or_stops_the_run() {
-    let src = "use roles { owner }\nagent junior { provider: local  model: hub::text::qwen_0_5b  on fail { notify owner \"x\"  abort } }\n\nworkflow go(all: List<Agent>) -> Text {\n  task t -> out: Text {\n    by: all.first\n    goal: \"g\"\n    ensure out.exists\n  }\n  return out\n}\n\ntest \"some\" {\n  run go(all: [junior])\n  task t returns \"x\"\n  expect done\n}\ntest \"none\" {\n  run go(all: [])\n  task t returns \"x\"\n  expect failed\n}\n";
+    let src = "use roles { owner }\nagent junior { provider: local  model: hub::text::qwen_0_5b  on fail { notify owner \"x\"  abort } }\n\nworkflow go(all: List<Agent>) -> Text {\n  task t -> out: Text {\n    by: all.first\n    goal: \"g\"\n    ensure out.exists\n  }\n  return out\n}\n\ntest \"some\" {\n  run go(all: [junior])\n  task t returns \"x\"\n  expect done\n}\ntest \"none\" {\n  run go(all: [])\n  expect failed\n}\n";
     let (code, out) = leash("first-agent", "test", &[("main.leash", src)]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("2 test(s), 0 failed"), "{out}");

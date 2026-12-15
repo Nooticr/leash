@@ -4500,7 +4500,10 @@ for` that agent (below).
 - **`approve`**: no such call goes out before a person of that role has said
   yes to that very call, tool and arguments. The run waits, and while it waits
   no model is called. On a yes the agent is told which call was let through
-  and makes it. On a no the task fails there and then: nothing is sent, no
+  and makes it, in the same attempt: waiting on a person is not a new
+  attempt, spends none of the task's retries (`task.attempt_resumed` in the
+  journal), and a later attempt that asks for a `once` call the person let
+  through finds it done (`once.found`). On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must. Asked again with other arguments, it is another call and
   another question. Asked again with the same arguments after it was
@@ -6191,6 +6194,8 @@ test "a spike begins the campaign, from where the team stands" {
 
 `returns … then returns …` is counted by attempts: the first for a task's
 first attempt, the next for its second, the last for every attempt after.
+An attempt that waits on a person's yes to one of its calls is one attempt,
+before and after the answer.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
 so a result refused once is refused once an item.
 
@@ -6198,8 +6203,13 @@ A task or a tool may have several lines, each with a `when`: the first whose
 condition holds answers, and the line without one answers the rest. A
 task's `when` reads what stands where the task runs (the loop's item,
 `round`, `previous(...)`, what earlier steps made); a tool's reads the
-call's arguments by name. A line with a `when` that never answered fails the
-test: it would have let it pass by accident.
+call's arguments by name. A line that never answered fails the test: it
+would have let it pass by accident. Two lines with no `when` are let be: a
+`tool` line for a tool that was never called, which says what a call the
+test shows is not made would have answered, and a `task` line for a task the
+run reached but stopped before its model was asked (a person's no to
+`autonomy: ask`, or a sibling in a `parallel` loop failing first, which
+races with it).
 
 `answer` lines are given in the order written, each to the first open question
 of that name. Questions open side by side (in a `parallel` loop) are taken in
@@ -6247,7 +6257,10 @@ skill, or read that file of it.
 - it is refused at compile time if it names a task, a tool, an input, a step or
   an event that does not exist;
 - it fails if a task ran without the test saying what it does, or if one of its
-  answers was never asked for;
+  answers was never asked for: an `answer` no question took, a `task` line
+  that never answered (the task never ran, or other lines answered every
+  time), a `tool` line other lines always answered first, a `when` that never
+  held;
 - a refused launch (role, inputs, context) is `refused`, not `failed`;
 - `cancel as` is played like `later`, when the run waits on a person and the
   test has no answer left to give; a run that ended first fails the test,

@@ -34,14 +34,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
     ) -> Option<(u32, String, String)> {
         self.journal.with(|j| {
-            let mine: Vec<(&Value, u32)> = j
+            // What was done before this attempt began: by earlier attempts,
+            // and by this one before it waited on a person and went on.
+            let since = j
                 .events
+                .iter()
+                .rposition(|e| e["addr"] == a && e["kind"] == "task.started")
+                .unwrap_or(j.events.len());
+            let mine: Vec<(&Value, u32)> = j.events[..since]
                 .iter()
                 .filter(|e| e["addr"] == a && e["data"]["by"].is_null())
                 .filter(|e| matches!(e["kind"].as_str(), Some("tool.called" | "tool.returned" | "once.found")))
                 .filter_map(|e| {
                     let n = e["k"].as_str()?.rsplit('|').nth(1)?.parse::<u32>().ok()?;
-                    (n < attempt).then_some((e, n))
+                    (n <= attempt).then_some((e, n))
                 })
                 .collect();
             let same = |e: &Value| {

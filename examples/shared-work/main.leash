@@ -112,7 +112,6 @@ test "the triage answers a review once, and keeps it for the weekly review" {
   run triage() as owner
   given rep.handled = ["r1"]
   given rep.week_low = 2
-  task answer returns "Thank you, we are on it."
   expect done
   expect rep.handled == ["r1"]
   expect rep.last_run != ""

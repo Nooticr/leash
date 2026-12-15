@@ -300,6 +300,14 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 t.attempts.insert((addr.to_string(), attempt), at);
                 t.open_attempt.insert(addr.to_string(), at);
             }
+            // The attempt waited on a person and goes on: the part before
+            // the wait ends here, with no error.
+            "task.attempt_resumed" => {
+                if let Some(at) = t.open_attempt.remove(addr) {
+                    t.close(at, ts);
+                    t.attr(at, "leash.waited", true);
+                }
+            }
             "task.attempt_failed" | "task.attempt_interrupted" => {
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);

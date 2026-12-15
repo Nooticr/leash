@@ -45,7 +45,6 @@ test "it answers from the policies" {
 test "a source nobody gave it is refused" {
   run ask(question: "How long does a refund take?") as owner
   task answer returns Answer { text: "Within five business days.", sources: ["invented.md#x"] }
-  task answer returns Answer { text: "Within five business days.", sources: ["invented.md#x"] }
   expect failed
 }
 "#;
