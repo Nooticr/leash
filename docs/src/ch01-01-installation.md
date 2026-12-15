@@ -179,7 +179,7 @@ The same list, with every flag explained, is
 `nooticr`): search for "Leashlang" in the Extensions view, or run
 
 ```bash
-code --install-extension nooticr.leash
+code --install-extension nooticr.leashlang
 ```
 
 VSCodium, Cursor and the other editors built on VS Code find the same

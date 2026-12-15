@@ -10,7 +10,7 @@ async function run() {
   const doc = await vscode.workspace.openTextDocument(path.join(folder, "desk", "main.leash"));
   await vscode.window.showTextDocument(doc);
   assert.strictEqual(doc.languageId, "leash");
-  const ext = vscode.extensions.getExtension("nooticr.leash");
+  const ext = vscode.extensions.getExtension("nooticr.leashlang");
   for (let i = 0; i < 100 && !ext.isActive; i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(ext.isActive, "the extension is active");
   assert.strictEqual(ext.exports.client(), undefined, "no server was started");

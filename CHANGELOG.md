@@ -102,7 +102,7 @@ See [Breaking changes](#breaking-changes) below.
 
 ### Editors
 
-- **The VS Code extension** (`nooticr.leash`, on the Marketplace and Open
+- **The VS Code extension** (`nooticr.leashlang`, on the Marketplace and Open
   VSX): snippets, commands to check a program and run its tests, a status
   bar item, and it finds `leash` in `~/.leash/bin` or offers to install it.
 - **Quick fixes:** a remark that says `did you mean ...` comes with the fix.

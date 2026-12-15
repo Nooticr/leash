@@ -35,8 +35,8 @@ check("the file is Leash, and the extension is active", async () => {
   doc = await vscode.workspace.openTextDocument(path.join(folder(), "desk", "main.leash"));
   editor = await vscode.window.showTextDocument(doc);
   assert.strictEqual(doc.languageId, "leash");
-  const ext = vscode.extensions.getExtension("nooticr.leash");
-  assert.ok(ext, "extension nooticr.leash is installed");
+  const ext = vscode.extensions.getExtension("nooticr.leashlang");
+  assert.ok(ext, "extension nooticr.leashlang is installed");
   await until("activation", () => ext.isActive);
   await until("the server", () => ext.exports.client() && ext.exports.client().isRunning());
 });
@@ -164,7 +164,7 @@ check("the commands are registered", async () => {
 });
 
 check("the server restarts", async () => {
-  const ext = vscode.extensions.getExtension("nooticr.leash");
+  const ext = vscode.extensions.getExtension("nooticr.leashlang");
   await vscode.commands.executeCommand("leash.restartServer");
   await until("the server again", () => ext.exports.client() && ext.exports.client().isRunning());
 });

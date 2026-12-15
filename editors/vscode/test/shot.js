@@ -9,7 +9,7 @@ async function run() {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const doc = await vscode.workspace.openTextDocument(path.join(folder, "desk", "main.leash"));
   const editor = await vscode.window.showTextDocument(doc);
-  const ext = vscode.extensions.getExtension("nooticr.leash");
+  const ext = vscode.extensions.getExtension("nooticr.leashlang");
   for (let i = 0; i < 200 && !(ext.isActive && ext.exports.client() && ext.exports.client().isRunning()); i++) await wait(100);
   const text = doc.getText();
   const at = text.indexOf("note.words <= 40");
