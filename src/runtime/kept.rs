@@ -224,8 +224,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .task_failed(a, p, &format!("{shown}: `{full}` blocked: {why}"))
                 .map(|_| vec![]);
         }
-        match self.rule_check(a, p, &key, &full, &args, json!({"knowledge": k.source}), None, None) {
-            Ok(()) => {}
+        match self.rule_check(a, p, &key, &full, &args, json!({"knowledge": k.source}), None, None, 0) {
+            Ok(None) => {}
+            Ok(Some(why)) => {
+                return self
+                    .task_failed(a, p, &format!("{shown}: nobody answered in time ({why})"))
+                    .map(|_| vec![])
+            }
             Err(Held::Shut(m)) => return self.task_failed(a, p, &format!("{shown}: {m}")).map(|_| vec![]),
             Err(Held::Refused(m)) => return self.task_failed(a, p, &format!("{shown}: {m}")).map(|_| vec![]),
             Err(Held::Stop(stop)) => return Err(stop),

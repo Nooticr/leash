@@ -1,0 +1,135 @@
+// One rule for every action of the program, set by each client.
+//
+// The code says once, for every tool that acts, of every employee and every
+// workflow: a person says yes first. Each client (a tenant) then chooses, in
+// its own settings, which actions go alone: "send customer emails
+// automatically: yes". The code keeps the bounds: a refund over 50.00 is
+// always asked, closing an account is never done by an agent, and the
+// owner's choice of "automatic" for an email that quotes the customer's own
+// words is allowed because the line says `even untrusted`. Every call that
+// goes out on such a setting is marked on the journal, with who set it.
+//
+//   leash check examples/client-rules
+//   leash test  examples/client-rules
+//   leash rules examples/client-rules --tenant acme                       every scope, what holds there
+//   leash rules examples/client-rules --tenant acme set actions auto for send --as owner
+//   leash rules examples/client-rules --tenant acme set actions ask owner for agent billing --as owner
+//   leash rules examples/client-rules --tenant acme reset actions for send --as owner
+
+use roles { owner, admin, clerk }
+
+tenant Shop {
+  name: Text
+}
+
+agent care    { provider: http  url: "http://agent.invalid" }
+agent billing { provider: http  url: "http://agent.invalid" }
+
+type Mail { id: Text, from: Text, body: Text untrusted }
+
+api mail {
+  url: MAIL_URL
+  tool next() -> Mail                        get  "/next"    "The next customer mail."
+  tool send(to: Text, body: Text) -> Text    once post "/send"    "Send an email to a customer."
+}
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -> Text  once post "/orders/{order}/refund"  "Refund an order, in cents."
+  tool close_account(customer: Text) -> Text    once post "/customers/{customer}/close" "Close a customer's account."
+}
+
+policy {
+  rule actions for every action {
+    never for shop.close_account                                            // nobody may allow it
+    always ask owner for shop.refund when cents > 5000, else admin after 4h // over 50.00: always a yes
+    ask owner for mail.send, else admin after 4h, timeout 1d skip "nobody approved the reply: the mail comes back tomorrow"
+    ask owner otherwise, else admin after 4h
+    owner may change it up to auto even untrusted
+  }
+}
+
+workflow reply() -> Text {
+  agent: care
+  access { run: [owner, clerk]  decide: [owner] }
+  call next() -> mail: Mail
+  task answer -> said: Text {
+    goal: "Answer {mail.from} in a few kind words. Their mail: {mail.body}"
+    tools: [send]
+    ensure said.words <= 60                 else "a few kind words"
+    ensure said.lower.contains("sent") || said.lower.contains("answer") else "it says what was done"
+  }
+  return said
+}
+
+workflow refund(order: Text, cents: Int) -> Text {
+  agent: billing
+  access { run: [owner, clerk]  decide: [owner] }
+  task give -> said: Text {
+    goal: "Refund order {order}: {cents} cents. Then say what was done."
+    tools: [refund]
+    ensure said.contains(order)             else "it says which order"
+    ensure said.words <= 40                 else "in a few words"
+    ensure said.lower.contains("refund")    else "it says what was done"
+  }
+  return said
+}
+
+// Acme has said: emails automatic. Refunds stay asked, as the code says.
+test "Acme: an email goes alone" {
+  tenant acme = Shop { name: "Acme" }
+  rule actions set auto for send as owner
+  run reply() as clerk
+  tool next returns Mail { id: "m-1", from: "ann@example.com", body: "Where is my parcel?" }
+  task answer calls send(to: "ann@example.com", body: "It left today.") returns "answered"
+  tool send returns "sent"
+  expect done
+  expect rule actions auto
+}
+
+test "Acme: everything automatic, yet a refund over 50.00 is asked" {
+  tenant acme = Shop { name: "Acme" }
+  rule actions set auto as owner
+  run refund(order: "A-7", cents: 9000) as clerk
+  task give calls refund(order: "A-7", cents: 9000) returns "refunded A-7"
+  tool refund returns "ok"
+  answer give with approve
+  expect done
+  expect rule actions ask owner
+}
+
+test "Acme: a small refund goes alone once the owner says so" {
+  tenant acme = Shop { name: "Acme" }
+  rule actions set auto for tool refund as owner
+  run refund(order: "A-8", cents: 3000) as clerk
+  task give calls refund(order: "A-8", cents: 3000) returns "refunded A-8"
+  tool refund returns "ok"
+  expect done
+  expect rule actions auto
+}
+
+// Bolt has set nothing: every action waits, with a backup after four hours.
+test "Bolt: an email waits for the owner, then an admin" {
+  tenant bolt = Shop { name: "Bolt" }
+  clock "2026-03-04T09:00:00Z"
+  run reply() as clerk
+  tool next returns Mail { id: "m-2", from: "bo@example.com", body: "Thanks!" }
+  task answer calls send(to: "bo@example.com", body: "You are welcome.") returns "answered"
+  tool send returns "sent"
+  later 5h
+  answer answer with approve as admin
+  expect done
+  expect event ask.escalated
+  expect rule actions ask owner
+}
+
+test "Bolt: a reply nobody approves in a day is skipped" {
+  tenant bolt = Shop { name: "Bolt" }
+  clock "2026-03-04T09:00:00Z"
+  run reply() as clerk
+  tool next returns Mail { id: "m-3", from: "cy@example.com", body: "Hello" }
+  task answer calls send(to: "cy@example.com", body: "Hello to you.") returns "not sent: nobody approved it"
+  later 25h
+  expect done
+  expect event approval.skipped
+}

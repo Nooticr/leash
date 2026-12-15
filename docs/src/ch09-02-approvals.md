@@ -328,6 +328,10 @@ test "nobody answers the note in a day: it is not made" {
   compiler refuses one whose approval may be skipped.
 - An `ask` step takes the same backup: `ask finance -> ok: Approval {
   label: "Go?"  else admin after 2h  timeout 1d then abort }`.
+- An `ask` arm of a rule takes them too: `ask owner for mail.send, else
+  admin after 4h, timeout 1d skip "…"`. One rule over every action can so
+  stand for many `approve` lines, and let each client choose which of those
+  calls go alone ([One rule for every action](ch09-03-autonomy.md#one-rule-for-every-action-set-by-each-client)).
 - `leash carried <program> --figures` says how long approvals waited, by the
   agent whose run asked and by the role that answered, and how many went to
   a backup.

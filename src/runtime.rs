@@ -755,6 +755,9 @@ pub struct Runtime<'a, 'h> {
     levels: Vec<Level<'a>>,
     autonomy: Vec<Autonomy>,
     decide: Vec<Vec<String>>,
+    /// The workflows being played, the innermost last: where a call is
+    /// made, for the settings of the policy's rules.
+    flows: Vec<String>,
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
@@ -862,6 +865,9 @@ pub struct Runtime<'a, 'h> {
     /// What each task of the program reads that came in from outside, for
     /// the engine to spotlight: worked out once, when a program asks.
     spots: Arc<std::sync::OnceLock<crate::hardening::Sources>>,
+    /// Where the compiler let untrusted text reach a tool that acts on the
+    /// word of a rule: the task or step, and the tool.
+    relied: Arc<std::sync::OnceLock<std::collections::HashSet<(usize, String)>>>,
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
@@ -892,6 +898,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             levels: vec![],
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
+            flows: vec![],
             budgets: vec![],
             round_reads: vec![],
             judge_turns: vec![],
@@ -945,6 +952,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             halt: Default::default(),
             winding: false,
             spots: Default::default(),
+            relied: Default::default(),
         }
     }
 
@@ -1118,6 +1126,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             levels: self.levels.clone(),
             autonomy: self.autonomy.clone(),
             decide: self.decide.clone(),
+            flows: self.flows.clone(),
             budgets: self.budgets.clone(),
             till: self.till.clone(),
             flying: self.flying.clone(),
@@ -1167,6 +1176,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             halt: self.halt.clone(),
             winding: self.winding,
             spots: self.spots.clone(),
+            relied: self.relied.clone(),
         }
     }
 
@@ -2124,6 +2134,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     level: Some(level.clone()),
                                     when: when.clone(),
                                     like: None,
+                                    scope: Default::default(),
                                     by: by.clone(),
                                     reason: why.clone(),
                                     via: "proposed by a run".into(),
@@ -2913,6 +2924,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             _ => self.decide.last().cloned().unwrap_or_default(),
         };
         self.decide.push(decide);
+        self.flows.push(wf.name.clone());
         let own_budget = b
             .budget
             .as_ref()
@@ -3041,6 +3053,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.hooks.truncate(hooks_len);
         self.autonomy.pop();
         self.decide.pop();
+        self.flows.pop();
         if own_budget.is_some() {
             self.budgets.pop();
         }
@@ -3230,7 +3243,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .first()
                         .filter(|n| n.people == 1 && !n.not_starter)
                         .map(|n| n.roles[0].clone());
-                    if !needs.is_empty() {
+                    if !needs.is_empty() || !crate::autonomy::rules_for(self.file, &full).is_empty() {
                         self.expire_approvals(&a);
                     }
                     for need in &needs {
@@ -3258,8 +3271,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     let context = json!({"step": c.out_name});
-                    match self.rule_check(&a, &p, &key, &full, &args, context, asked.as_deref(), None) {
-                        Ok(()) => {}
+                    match self.rule_check(&a, &p, &key, &full, &args, context, asked.as_deref(), None, c.line) {
+                        Ok(None) => {}
+                        // Checked at compile time, as for `approve`.
+                        Ok(Some(why)) => {
+                            return Err(Stop::Failed(format!("`call {}`: nobody answered in time ({why})", c.tool)))
+                        }
                         Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
                         Err(Held::Refused(_)) => {
                             return Err(Stop::Failed(format!("`call {}`: a person refused it", c.tool)))
@@ -7039,8 +7056,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The rules of the policy: the strictest of them and of the
                 // lines above holds.
                 let context = json!({"task": t.name});
-                match self.rule_check(a, p, &key, &full, &call.args, context, policy_asked.as_deref(), Some(&agent.name)) {
-                    Ok(()) => {}
+                match self.rule_check(a, p, &key, &full, &call.args, context, policy_asked.as_deref(), Some(&agent.name), t.line) {
+                    Ok(None) => {}
+                    // Nobody answered in time, and the rule's arm lets the
+                    // call go: the agent goes on without it.
+                    Ok(Some(why)) => {
+                        self.emit_new(
+                            a,
+                            p,
+                            "approval.skipped",
+                            key_of(&[&key]),
+                            json!({"tool": full, "args": call.args, "key": key, "why": why}),
+                        );
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!(
+                                "`{}` was not called: nobody approved it in time ({why}). Go on without it; if the task is done, hand in the result with `submit`.",
+                                call.name
+                            ),
+                            is_error: true,
+                        });
+                        continue;
+                    }
                     Err(Held::Shut(m)) | Err(Held::Refused(m)) => {
                         return Err(Fault::Attempt(m, turns))
                     }
@@ -7864,7 +7902,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// setting is read on the board as the call is weighed, and what was
     /// used goes on the journal (`rule.applied`). Weighed again, after a
     /// crash or in a run played again, the journal answers: the board is
-    /// not read.
+    /// not read. `line` is the task or the step the call is made from:
+    /// where the compiler let untrusted text reach the tool on the word of
+    /// a rule, the line says so, and who set the level it went out at.
+    #[allow(clippy::too_many_arguments)]
     fn rule_decision(
         &mut self,
         a: &str,
@@ -7873,6 +7914,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         full: &str,
         args: &Value,
         agent: Option<&str>,
+        line: usize,
     ) -> Option<Value> {
         if crate::autonomy::rules_for_agent(self.file, full, agent).is_empty() {
             return None;
@@ -7885,10 +7927,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(b) => crate::autonomy::stored(&**b),
             None => json!({}),
         };
-        let d = crate::autonomy::decide_all_for(self.file, full, args, &stored, agent)?;
+        let workflow = self.flows.last().cloned();
+        let at = crate::autonomy::At {
+            agent,
+            workflow: workflow.as_deref(),
+        };
+        let d = crate::autonomy::decide_all_at(self.file, full, args, &stored, at)?;
         let mut data = d.json(full);
         if let Some(who) = agent {
             data["agent"] = json!(who);
+        }
+        if let Some(w) = &workflow {
+            data["workflow"] = json!(w);
+        }
+        let untrusted = self
+            .relied
+            .get_or_init(|| crate::taint::relied(self.file))
+            .contains(&(line, full.to_string()));
+        if untrusted {
+            // Text from outside may be in this call: a person's yes, or the
+            // setting that stands for it, is what lets it out.
+            data["untrusted"] = json!(true);
+        }
+        if let Some(i) = d.arm_at {
+            let arm = &crate::autonomy::rule(self.file, &d.rule).ok()?.arms[i];
+            if let Some((to, after)) = &arm.backup {
+                data["backup"] = json!({"to": to, "after": after});
+            }
+            if let Some(t) = &arm.timeout {
+                data["timeout"] = json!(t);
+            }
+            if let Some(why) = &arm.skip {
+                data["skip"] = json!(why);
+            }
         }
         data["key"] = json!(key);
         self.emit(a, p, "rule.applied", n, data.clone());
@@ -7897,8 +7968,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// The rules of the policy over a call: `auto` lets it go, `notify` lets
     /// it go and tells those who decide, `ask role` waits for that person's
-    /// yes as `approve` does, `never` refuses it as a shut gate does. `asked`
-    /// is the role the policy's `approve` already asked of this very call.
+    /// yes as `approve` does (with the arm's backup and timeout), `never`
+    /// refuses it as a shut gate does. `asked` is the role the policy's
+    /// `approve` already asked of this very call. `Ok(Some(why))`: nobody
+    /// answered in time, and the arm lets the call be skipped.
     #[allow(clippy::too_many_arguments)]
     fn rule_check(
         &mut self,
@@ -7910,9 +7983,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         context: Value,
         asked: Option<&str>,
         agent: Option<&str>,
-    ) -> Result<(), Held> {
-        let Some(d) = self.rule_decision(a, p, key, full, args, agent) else {
-            return Ok(());
+        line: usize,
+    ) -> Result<Option<String>, Held> {
+        let Some(d) = self.rule_decision(a, p, key, full, args, agent, line) else {
+            return Ok(None);
         };
         let rule = d["rule"].as_str().unwrap_or("").to_string();
         let level = d["level"]
@@ -7920,7 +7994,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .and_then(crate::ast::Level::parse)
             .unwrap_or(crate::ast::Level::Never);
         match level {
-            crate::ast::Level::Auto => Ok(()),
+            crate::ast::Level::Auto => Ok(None),
             crate::ast::Level::Notify => {
                 let message = format!(
                     "{full} {} goes out: rule `{rule}` lets it go alone, and tells you",
@@ -7937,7 +8011,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 for role in to {
                     self.note(a, p, &role, &message);
                 }
-                Ok(())
+                Ok(None)
             }
             crate::ast::Level::Never => {
                 let why = format!("rule `{rule}` does not allow this call");
@@ -7952,32 +8026,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             crate::ast::Level::Ask(role) => {
                 if asked == Some(role.as_str()) {
-                    return Ok(());
+                    return Ok(None);
                 }
-                let id = format!("{a}!{}~{rule}", &key[..8.min(key.len())]);
-                let message = format!(
-                    "Allow this call to {full}? {} (rule `{rule}`; answer `approve always` to let calls like it go alone from now on)",
-                    expr::short(args, 300)
-                );
                 let mut ctx = context;
-                ctx["tool"] = json!(full);
-                ctx["args"] = args.clone();
                 ctx["rule"] = json!(rule);
                 ctx["arm"] = d["arm"].clone();
-                match self.ask(&id, a, p, 0, &[role], &message, &["approve", "reject"], ctx) {
-                    Ok(ans) if ans["answer"] == "approve" => Ok(()),
-                    Ok(ans) => {
-                        if ans["by"] != "timeout" {
-                            self.heard();
-                        }
-                        Err(Held::Refused(if ans["by"] == "timeout" {
-                            format!("nobody answered in time about its call to {full}")
-                        } else {
-                            format!("a person refused its call to {full}")
-                        }))
-                    }
-                    Err(stop) => Err(Held::Stop(stop)),
-                }
+                let need = crate::policy_scope::Need {
+                    tag: rule.clone(),
+                    roles: vec![role],
+                    people: 1,
+                    not_starter: false,
+                    timeout: d["timeout"].as_str().map(String::from),
+                    backup: d["backup"]["to"]
+                        .as_str()
+                        .zip(d["backup"]["after"].as_str())
+                        .map(|(t, a)| (t.to_string(), a.to_string())),
+                    skip: d["skip"].as_str().map(String::from),
+                    rule: Some(rule.clone()),
+                    line: 0,
+                };
+                self.need_yes(a, p, key, full, args, &ctx, "", &need)
             }
         }
     }

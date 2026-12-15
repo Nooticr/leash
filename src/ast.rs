@@ -1663,12 +1663,19 @@ impl Level {
 /// `rule refunds for shop.refund { ... }` in the policy: for each call to
 /// the tools it names, the first arm whose condition holds says how far the
 /// agent goes alone; the `may change` lines say who may move that, and how
-/// far, while the program runs.
+/// far, while the program runs. `rule actions for every action { ... }`
+/// speaks of every tool that acts, of every set (or of the sets it names
+/// after `in`); `for [a.x, b.*]` of a list.
 #[derive(Debug, Clone)]
 pub struct AutoRule {
     pub name: String,
-    /// A tool, or a set of tools: `mail.*`.
+    /// What the rule speaks of, as written: `shop.refund`, `mail.*`,
+    /// `every action`, `[a.x, b.y]`.
     pub target: String,
+    /// The tools it names: patterns, as `approve` matches them.
+    pub tools: Vec<String>,
+    /// `every action`: of the tools named, only those that act.
+    pub actions: bool,
     pub arms: Vec<RuleArm>,
     pub bounds: Vec<RuleBound>,
     pub line: usize,
@@ -1677,29 +1684,128 @@ pub struct AutoRule {
     pub agent: Option<String>,
 }
 
-/// `auto when cents <= 2000`, or `never otherwise` (no condition).
+impl AutoRule {
+    /// Whether the rule speaks of calls to this tool.
+    pub fn covers(&self, file: &File, full: &str) -> bool {
+        self.tools.iter().any(|p| tool_matches(p, full))
+            && (!self.actions || tool_acts(file, full))
+    }
+    /// The arms that can decide a call to this tool, in order: those for
+    /// it, up to the first that holds for every call to it.
+    pub fn arms_for(&self, full: &str) -> Vec<&RuleArm> {
+        let mut out = vec![];
+        for a in self.arms.iter().filter(|a| a.applies(full)) {
+            out.push(a);
+            if a.when.is_none() {
+                break;
+            }
+        }
+        out
+    }
+    /// The one tool the rule names, when it names one.
+    pub fn single(&self) -> Option<&str> {
+        match self.tools.as_slice() {
+            [one] if !self.actions && !one.ends_with('*') => Some(one),
+            _ => None,
+        }
+    }
+    /// Every declared tool the rule speaks of.
+    pub fn covered(&self, file: &File) -> Vec<String> {
+        file.tools
+            .iter()
+            .flat_map(|e| e.names.iter().map(move |n| format!("{}.{n}", e.name)))
+            .filter(|full| self.covers(file, full))
+            .collect()
+    }
+}
+
+/// Whether a tool changes something outside the program, by what the
+/// program says of it: its contract (`acts`, `once`, an api tool that is
+/// not a `get`, unless it `reads`), its set's `reads:` and `once:` lists. A
+/// tool nothing describes may do anything: it acts.
+pub fn tool_acts(file: &File, full: &str) -> bool {
+    match file.contract(full) {
+        Some(c) => crate::taint::acts(c),
+        None => file.short_contract(full).map(|(a, _)| a).unwrap_or(true),
+    }
+}
+
+/// `auto when cents <= 2000`, or `never otherwise` (no condition); `always
+/// ask owner for shop.refund when cents > 5000, else admin after 4h`.
 #[derive(Debug, Clone)]
 pub struct RuleArm {
     pub level: Level,
     pub when: Option<(Expr, String)>,
+    /// `for shop.refund`: the arm speaks only of calls to these tools.
+    pub tools: Vec<String>,
+    /// `always`: no setting loosens the calls this arm decides.
+    pub always: bool,
+    /// `else admin after 4h`: who is asked as well, and when (an `ask` arm).
+    pub backup: Option<(String, String)>,
+    /// `timeout 24h`: a question nobody answered in that time is a no.
+    pub timeout: Option<String>,
+    /// `timeout 24h skip "why"`: past the timeout the call is let go.
+    pub skip: Option<String>,
     pub line: usize,
 }
 
 impl RuleArm {
-    /// What names the arm in the store: its condition as written.
-    pub fn src(&self) -> &str {
-        self.when.as_ref().map(|w| w.1.as_str()).unwrap_or("otherwise")
+    /// What names the arm in the store: its condition as written, with the
+    /// tools it is for.
+    pub fn src(&self) -> String {
+        let tools = match self.tools.as_slice() {
+            [] => String::new(),
+            [one] => format!("for {one}"),
+            many => format!("for [{}]", many.join(", ")),
+        };
+        match (&self.when, tools.is_empty()) {
+            (Some(w), true) => w.1.clone(),
+            (Some(w), false) => format!("{tools} when {}", w.1),
+            (None, true) => "otherwise".into(),
+            (None, false) => tools,
+        }
+    }
+    /// Whether the arm speaks of calls to this tool.
+    pub fn applies(&self, full: &str) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|p| tool_matches(p, full))
     }
 }
 
 /// `owner may change it up to auto when cents <= 10000`: the loosest the
-/// role may set, for the calls the condition holds for (all, without one).
+/// role may set, for the calls the condition holds for (all, without one),
+/// of the tools it names (all the rule's, without `for`). `even untrusted`:
+/// the role's choice holds for calls that carry text from outside, which
+/// the compiler otherwise only lets through with a person's yes.
 #[derive(Debug, Clone)]
 pub struct RuleBound {
     pub role: String,
     pub up_to: Level,
     pub when: Option<(Expr, String)>,
+    pub tools: Vec<String>,
+    pub untrusted: bool,
     pub line: usize,
+}
+
+impl RuleBound {
+    pub fn applies(&self, full: &str) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|p| tool_matches(p, full))
+    }
+    /// As written, after the role: `up to auto for shop.refund when cents <= 100`.
+    pub fn said(&self) -> String {
+        let mut s = format!("up to {}", self.up_to.word());
+        match self.tools.as_slice() {
+            [] => {}
+            [one] => s.push_str(&format!(" for {one}")),
+            many => s.push_str(&format!(" for [{}]", many.join(", "))),
+        }
+        if let Some(w) = &self.when {
+            s.push_str(&format!(" when {}", w.1));
+        }
+        if self.untrusted {
+            s.push_str(" even untrusted");
+        }
+        s
+    }
 }
 
 /// What a program may raise, or lift, to let a computation go on: the steps
@@ -2999,8 +3105,8 @@ pub enum TestStep {
     /// tells it to stop.
     Cancel(String, String),
     Expect(Expectation, usize),
-    /// `rule refunds set auto [as owner] [when cents <= 5000]`, or `rule
-    /// refunds reset`: a person changes a rule of the policy, held to its
+    /// `rule refunds set auto [for SCOPE] [as owner] [when cents <= 5000]`,
+    /// or `rule refunds reset [for SCOPE]`: a person changes a rule of the policy, held to its
     /// bounds as on the command line. Before the run if written before any
     /// answer; else while it waits.
     RuleSet {
@@ -3008,6 +3114,9 @@ pub enum TestStep {
         level: Option<String>,
         role: Option<String>,
         when: Option<String>,
+        /// `for send_reply`, `for agent support`: what the setting speaks
+        /// of, as written (read as `leash rules ... for` reads it).
+        scope: Vec<String>,
         line: usize,
     },
     /// `answer t with approve always [when cents <= 5000]`: yes to this

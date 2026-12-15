@@ -117,6 +117,9 @@ pub struct Need {
     pub backup: Option<(String, String)>,
     /// `timeout 24h skip "..."`: past the timeout, the call is let go.
     pub skip: Option<String>,
+    /// The adjustable rule that asks, when one does (`ask owner` of a
+    /// `rule`), not an `approve` line.
+    pub rule: Option<String>,
     pub line: usize,
 }
 
@@ -146,6 +149,7 @@ fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
             timeout: timeout.clone(),
             backup: duty.and_then(|d| d.backup.clone()),
             skip: duty.and_then(|d| d.skip.clone()),
+            rule: None,
             line: *line,
         });
     }
@@ -159,6 +163,16 @@ pub fn skips(file: &File, full: &str) -> bool {
     std::iter::once(&file.policy[..])
         .chain(file.agent_policies.iter().map(|a| &a.lines[..]))
         .any(|lines| need_of(lines, full, "").into_iter().take(1).any(|n| n.skip.is_some()))
+        || rule_skips(file, full)
+}
+
+/// Whether an `ask` arm of a rule over `full` lets an unanswered question
+/// skip the call (`timeout 24h skip "..."`).
+pub fn rule_skips(file: &File, full: &str) -> bool {
+    file.autonomy_rules
+        .iter()
+        .filter(|r| r.covers(file, full))
+        .any(|r| r.arms.iter().any(|a| a.applies(full) && a.skip.is_some()))
 }
 
 /// Who must say yes to a call to `full` by an agent. The program's `approve`
@@ -607,10 +621,15 @@ pub fn cell(file: &File, agent: &str, full: &str) -> Cell {
             .agent
             .as_ref()
             .is_none_or(|a| chain(file, agent).contains(a));
-        if !mine || !tool_matches(&r.target, full) {
+        if !mine || !r.covers(file, full) {
             continue;
         }
-        let levels: Vec<&Level> = r.arms.iter().map(|a| &a.level).collect();
+        let levels: Vec<&Level> = r
+            .arms
+            .iter()
+            .filter(|a| a.applies(full))
+            .map(|a| &a.level)
+            .collect();
         let l = levels
             .iter()
             .copied()

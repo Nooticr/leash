@@ -387,21 +387,27 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     // The conditions of the policy's rules read a call's arguments: those
     // of the one tool the rule names, typed by its contract.
     for r in &f.autonomy_rules {
-        let typed: Option<HashMap<String, Ty>> = (!r.target.ends_with('*'))
-            .then(|| f.contract(&r.target))
-            .flatten()
-            .map(|c| {
+        let typed_for = |tools: &Vec<String>| -> Option<HashMap<String, Ty>> {
+            let one = match tools.as_slice() {
+                [t] if !t.ends_with('*') => Some(t.as_str()),
+                [] => r.single(),
+                _ => None,
+            }?;
+            f.contract(one).map(|c| {
                 c.inputs
                     .iter()
                     .map(|(n, ty)| (n.clone(), Some(ty.clone())))
                     .collect()
-            });
+            })
+        };
         let conds = r
             .arms
             .iter()
-            .filter_map(|a| a.when.as_ref().map(|w| (&w.0, &w.1, a.line)))
-            .chain(r.bounds.iter().filter_map(|b| b.when.as_ref().map(|w| (&w.0, &w.1, b.line))));
-        for (e, src, line) in conds {
+            .filter_map(|a| a.when.as_ref().map(|w| (&w.0, &w.1, a.line, typed_for(&a.tools))))
+            .chain(r.bounds.iter().filter_map(|b| {
+                b.when.as_ref().map(|w| (&w.0, &w.1, b.line, typed_for(&b.tools)))
+            }));
+        for (e, src, line, typed) in conds {
             let scope = match &typed {
                 Some(m) => m.clone(),
                 None => {

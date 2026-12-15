@@ -381,6 +381,159 @@ the policy does not have.
 Nothing a run does changes a rule but a person's yes, to a proposal or with
 `always`, and no setting reaches past the bounds the code writes.
 
+## One rule for every action, set by each client
+
+A program with many tools, many agents and many workflows does not need a
+rule, or an `approve` line, for each tool. One rule can speak of every tool
+that acts, and each client (each tenant) chooses in its own settings what
+goes alone. [`examples/client-rules`](https://github.com/nooticr/leash/blob/main/examples/client-rules/main.leash)
+is a whole program built so; its policy is this:
+
+```leash,fragment
+policy {
+  rule actions for every action {
+    never for shop.close_account                                            // nobody may allow it
+    always ask owner for shop.refund when cents > 5000, else admin after 4h // over 50.00: always a yes
+    ask owner for mail.send, else admin after 4h, timeout 1d skip "nobody approved the reply: the mail comes back tomorrow"
+    ask owner otherwise, else admin after 4h
+    owner may change it up to auto even untrusted
+  }
+}
+```
+
+- `for every action` speaks of every tool that acts: a tool whose contract
+  says `acts` or `once`, an api tool that is not a `get`, a tool its set does
+  not list in `reads:`, a tool nothing describes. A tool that only reads is
+  not an action, and is not asked about. `for every action in [mail, shop]`
+  keeps to some sets; `for [mail.send, shop.refund]` names tools.
+- An arm, or a `may change` line, may say `for shop.refund`: it speaks of
+  those tools alone, with a `when` that reads their inputs, or of all their
+  calls without one.
+- `always` keeps an arm's level: no setting loosens what it decides. Here a
+  refund over 50.00 waits for the owner even when the client has made
+  everything automatic, as `never` keeps closing an account out of reach.
+- An `ask` arm takes what an `approve` line takes: a backup (`else admin
+  after 4h`), a `timeout`, and a `timeout … skip "why"` that lets the agent
+  go on without the call. A program can replace its `approve` lines by one
+  rule and lose nothing of what they did.
+
+The client then chooses, for the whole program or for one part of it:
+
+```bash
+leash rules client-rules --tenant acme set actions auto for send --as owner
+leash rules client-rules --tenant acme set actions ask owner for agent billing --as owner
+leash rules client-rules --tenant acme reset actions for send --as owner
+```
+
+A setting speaks of every call, or of a tool (`for send`, `for tool
+mail.send`), a set (`for set mail`), an agent (`for agent billing`, and the
+agents that start from it), a workflow (`for workflow reply`), or several
+together (`for agent care and tool mail.send`). Of the settings that speak of
+a call, the most specific decides: what the call is first (a tool, then a
+set), then where it is made (a workflow, then an agent); between two as
+specific, the last written. Whatever decides is held to the code's bounds,
+call by call, and a stricter rule, an `approve`, a gate or a limit still win.
+
+`leash rules` lists every scope a client can set, with what holds there now
+and where it comes from; `GET /rules` (and `GET /tenants/{id}/rules`) gives
+the same as JSON, with what the code says in each scope and how far each role
+may go: enough for an application to draw its screen of settings. `POST
+/rules/actions` takes the scope as `"for": "send"` or `"scope": {"agent":
+"billing"}`. The settings live on the tenant's board, so one client's choice
+is never another's. Answering `approve always` to a question of a rule that
+speaks of several tools sets that one tool.
+
+### Text from outside, and a client's yes to automatic
+
+A task that reads a customer's mail and is offered a tool that acts is
+refused ([Untrusted text](ch08-02-untrusted.md)) unless a person says yes to
+each call. A rule that asks a person of every call to a tool counts as that
+yes, as `approve` does. But a `may change` line lets the owner make those
+calls automatic, and then nobody reads them before they go. The compiler
+asks the code to say that this is meant:
+
+```leash,fails
+use roles { owner }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Mail { from: Text, body: Text untrusted }
+
+api mail {
+  url: "https://mail.example"
+  tool next() -> Mail                      get  "/next" "The next customer mail."
+  tool send(to: Text, body: Text) -> Text  once post "/send" "Send an email."
+}
+
+policy {
+  rule actions for every action {
+    ask owner otherwise
+    owner may change it up to auto
+  }
+}
+
+workflow reply() -> Text {
+  agent: care
+  access { run: [owner]  decide: [owner] }
+  call next() -> mail: Mail
+  task answer -> said: Text {
+    goal: "Answer {mail.from}: {mail.body}"
+    tools: [send]
+    ensure said.words <= 60
+  }
+  return said
+}
+```
+
+```text
+main.leash:16:5: policy: rule `actions`: `owner may change it up to auto` lets untrusted text that task `answer` reads
+```
+
+With `even untrusted` at the end of the line, the owner's choice is the
+decision. Each call that goes out on it is marked on the journal: its
+`rule.applied` line says `untrusted: true`, the scope of the setting it went
+out on, who set it (`set_by`), when (`set_at`) and the version:
+
+```leash
+use roles { owner }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Mail { from: Text, body: Text untrusted }
+
+api mail {
+  url: "https://mail.example"
+  tool next() -> Mail                      get  "/next" "The next customer mail."
+  tool send(to: Text, body: Text) -> Text  once post "/send" "Send an email."
+}
+
+policy {
+  rule actions for every action {
+    ask owner otherwise
+    owner may change it up to auto even untrusted
+  }
+}
+
+workflow reply() -> Text {
+  agent: care
+  access { run: [owner]  decide: [owner] }
+  call next() -> mail: Mail
+  task answer -> said: Text {
+    goal: "Answer {mail.from}: {mail.body}"
+    tools: [send]
+    ensure said.words <= 60
+  }
+  return said
+}
+```
+
+A line that keeps to `ask` (or a rule nobody may loosen) needs nothing more,
+and `even untrusted` on such a line is refused: it says nothing.
+
+In a test, `rule actions set auto for send as owner` (and `for agent care`,
+`for workflow reply`, `for set mail`) sets the rule for the test's tenant
+before the run.
+
 ## Rules beside the rest of the policy
 
 A rule is one more line that must let a call through. `approve` still asks

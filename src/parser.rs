@@ -1179,7 +1179,7 @@ impl<'s> Parser<'s> {
             Tok::Ident(w) if w == "ask" => {
                 self.bump();
                 match self.peek() {
-                    Tok::Ident(r) if r != "when" && r != "otherwise" => Ok(Level::Ask(self.ident()?)),
+                    Tok::Ident(r) if r != "when" && r != "otherwise" && r != "for" => Ok(Level::Ask(self.ident()?)),
                     _ => Err(format!("line {line}: `ask` says whom: `ask owner`")),
                 }
             }
@@ -1189,18 +1189,67 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// The tools a rule or one of its lines speaks of: `shop.refund`,
+    /// `mail.*`, or a list `[shop.refund, mail.*]`.
+    fn tool_list(&mut self) -> PResult<Vec<String>> {
+        if self.eat_sym("[") {
+            let mut out = vec![];
+            while !self.is_sym("]") {
+                out.push(self.dotted()?);
+                self.eat_sym(",");
+            }
+            self.expect_sym("]")?;
+            if out.is_empty() {
+                return Err(format!("line {}: `[]` names no tool", self.line()));
+            }
+            return Ok(out);
+        }
+        Ok(vec![self.dotted()?])
+    }
+
     /// `rule refunds for shop.refund { auto when cents <= 2000 ... never
-    /// otherwise  owner may change it up to auto when cents <= 10000 }`
+    /// otherwise  owner may change it up to auto when cents <= 10000 }`;
+    /// `rule actions for every action [in nooticr, mail] { ... }`.
     fn autonomy_rule(&mut self) -> PResult<AutoRule> {
         let line = self.line();
         self.expect_kw("rule")?;
         let name = self.ident()?;
         self.expect_kw("for")?;
-        let target = self.dotted()?;
+        let (target, tools, actions) = if self.is_kw("every")
+            && matches!(self.peek_n(1), Tok::Ident(w) if w == "action" || w == "actions")
+        {
+            self.bump();
+            self.bump();
+            if self.eat_kw("in") {
+                let sets = self.tool_list()?;
+                let tools: Vec<String> = sets
+                    .iter()
+                    .map(|s| if s.contains('.') { s.clone() } else { format!("{s}.*") })
+                    .collect();
+                let said = if sets.len() == 1 {
+                    sets[0].clone()
+                } else {
+                    format!("[{}]", sets.join(", "))
+                };
+                (format!("every action in {said}"), tools, true)
+            } else {
+                ("every action".to_string(), vec!["*".to_string()], true)
+            }
+        } else {
+            let tools = self.tool_list()?;
+            let said = if tools.len() == 1 {
+                tools[0].clone()
+            } else {
+                format!("[{}]", tools.join(", "))
+            };
+            (said, tools, false)
+        };
         self.expect_sym("{")?;
         let mut r = AutoRule {
             name,
             target,
+            tools,
+            actions,
             arms: vec![],
             bounds: vec![],
             line,
@@ -1211,7 +1260,7 @@ impl<'s> Parser<'s> {
             let bound = matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Ident(w) if w == "may");
             if bound {
-                // `owner may change it up to auto [when ...]`
+                // `owner may change it up to auto [for ...] [when ...] [even untrusted]`
                 let role = self.ident()?;
                 self.expect_kw("may")?;
                 self.expect_kw("change")?;
@@ -1219,27 +1268,43 @@ impl<'s> Parser<'s> {
                 self.expect_kw("up")?;
                 self.expect_kw("to")?;
                 let up_to = self.level()?;
+                let tools = if self.eat_kw("for") { self.tool_list()? } else { vec![] };
                 let when = if self.eat_kw("when") {
                     Some(self.expr_src()?)
                 } else {
                     None
                 };
+                let untrusted = if self.eat_kw("even") {
+                    if !self.eat_kw("untrusted") {
+                        return Err(format!(
+                            "line {l}: `even` is followed by `untrusted`: `owner may change it up to auto even untrusted`"
+                        ));
+                    }
+                    true
+                } else {
+                    false
+                };
                 r.bounds.push(RuleBound {
                     role,
                     up_to,
                     when,
+                    tools,
+                    untrusted,
                     line: l,
                 });
             } else {
+                let always = self.eat_kw("always");
                 let level = self.level()?;
+                let tools = if self.eat_kw("for") { self.tool_list()? } else { vec![] };
                 let when = if self.eat_kw("when") {
                     Some(self.expr_src()?)
-                } else if self.eat_kw("otherwise") {
+                } else if self.eat_kw("otherwise") || !tools.is_empty() {
                     None
                 } else {
                     return Err(format!(
-                        "line {l}: an arm of rule `{}` says when it holds: `{} when cents <= 2000`, or `{} otherwise`",
+                        "line {l}: an arm of rule `{}` says when it holds: `{} when cents <= 2000`, `{} for shop.refund`, or `{} otherwise`",
                         r.name,
+                        level.word(),
                         level.word(),
                         level.word()
                     ));
@@ -1250,11 +1315,76 @@ impl<'s> Parser<'s> {
                         r.name
                     ));
                 }
-                r.arms.push(RuleArm {
+                let mut arm = RuleArm {
                     level,
                     when,
+                    tools,
+                    always,
+                    backup: None,
+                    timeout: None,
+                    skip: None,
                     line: l,
-                });
+                };
+                // `, else admin after 4h, timeout 20h skip "why"`: as on an
+                // `approve` line, for the question an `ask` arm puts.
+                loop {
+                    let comma = self.eat_sym(",");
+                    if self.is_kw("else") && arm.backup.is_none() {
+                        self.bump();
+                        let role = self.ident()?;
+                        if !self.eat_kw("after") {
+                            return Err(format!(
+                                "line {l}: a backup says after how long it is asked: `else {role} after 4h`"
+                            ));
+                        }
+                        let after = match self.bump() {
+                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
+                            _ => {
+                                return Err(format!(
+                                    "line {l}: `after` takes a duration of a minute or more: 30m, 4h, 1d"
+                                ))
+                            }
+                        };
+                        arm.backup = Some((role, after));
+                    } else if self.is_kw("timeout") && arm.timeout.is_none() {
+                        self.bump();
+                        arm.timeout = Some(match self.bump() {
+                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
+                            _ => {
+                                return Err(format!(
+                                    "line {l}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
+                                ))
+                            }
+                        });
+                        if self.eat_kw("skip") {
+                            if !matches!(self.peek(), Tok::Str(_)) {
+                                return Err(format!(
+                                    "line {l}: a call skipped says why, for the agent and the record: `timeout 24h skip \"nobody was there to approve it\"`"
+                                ));
+                            }
+                            arm.skip = Some(plain(&self.raw_string()?));
+                        } else {
+                            let _ = self.eat_kw("fail");
+                        }
+                    } else {
+                        let _ = comma;
+                        break;
+                    }
+                }
+                if (arm.backup.is_some() || arm.timeout.is_some()) && !matches!(arm.level, Level::Ask(_)) {
+                    return Err(format!(
+                        "line {l}: rule `{}`: `else ... after` and `timeout` are for the question an `ask` arm puts, and this arm is `{}`",
+                        r.name,
+                        arm.level.word()
+                    ));
+                }
+                if arm.always && arm.level == Level::Auto {
+                    return Err(format!(
+                        "line {l}: rule `{}`: `always auto` holds nothing: `always` keeps a level no setting may loosen, and `auto` is the loosest",
+                        r.name
+                    ));
+                }
+                r.arms.push(arm);
             }
             self.eat_sym(",");
         }
@@ -3379,6 +3509,35 @@ impl<'s> Parser<'s> {
                     self.expect_kw("set")?;
                     Some(self.level()?.word())
                 };
+                // `for send_reply`, `for agent support and workflow main`.
+                let mut scope = vec![];
+                if self.eat_kw("for") {
+                    loop {
+                        if let Tok::Ident(w) = self.peek().clone() {
+                            if matches!(w.as_str(), "tool" | "set" | "agent" | "workflow")
+                                && matches!(self.peek_n(1), Tok::Ident(_))
+                            {
+                                self.bump();
+                                scope.push(w);
+                            }
+                        }
+                        let mut name = self.ident()?;
+                        loop {
+                            if self.eat_sym("::") {
+                                name.push_str("::");
+                            } else if self.eat_sym(".") {
+                                name.push('.');
+                            } else {
+                                break;
+                            }
+                            name.push_str(&self.ident()?);
+                        }
+                        scope.push(name);
+                        if !(self.eat_kw("and") || self.eat_sym(",")) {
+                            break;
+                        }
+                    }
+                }
                 let role = if self.eat_kw("as") {
                     Some(self.ident()?)
                 } else {
@@ -3394,6 +3553,7 @@ impl<'s> Parser<'s> {
                     level,
                     role,
                     when,
+                    scope,
                     line: l,
                 });
             } else if self.is_kw("tenant") && matches!(self.peek_n(1), Tok::Ident(_)) {

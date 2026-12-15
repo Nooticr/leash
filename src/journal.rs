@@ -1565,12 +1565,21 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "rule.applied" => format!(
-            "{} {}: {} ({}, version {}){}",
+            "{} {}: {} ({}{}, version {}){}{}",
             s(&d["rule"]),
             s(&d["tool"]),
             s(&d["level"]),
             s(&d["from"]),
+            match d["scope"].as_str() {
+                Some(sc) => format!(" for {sc}, set by {}", s(&d["set_by"])),
+                None => String::new(),
+            },
             d["version"],
+            if d["untrusted"] == true {
+                ": it may carry untrusted text"
+            } else {
+                ""
+            },
             if d["note"].as_str().is_some_and(|n| !n.is_empty()) {
                 format!(": {}", s(&d["note"]))
             } else {

@@ -33,6 +33,51 @@
   which agent can start which workflow. `examples/toolbox` is a creative
   producer with a toolbox of design workflows.
 
+### One rule for every action, set by each client
+
+- **`rule actions for every action { ... }`:** one adjustable rule speaks of
+  every tool that acts (a contract that says `acts` or `once`, an api tool
+  that is not a `get`, a tool its set does not list in `reads:`, a tool
+  nothing describes); `for every action in [mail, shop]` keeps to some sets
+  and `for [mail.send, shop.*]` names tools. Tools that only read are not
+  asked about.
+- **Arms and bounds for some tools:** `ask owner for mail.send`, `never for
+  shop.close_account`, `owner may change it up to auto for [mail.send]`. A
+  condition reads the inputs of the tool its line names.
+- **`always`:** `always ask owner for shop.refund when cents > 5000` keeps
+  that level against every setting, as `never` does.
+- **Backups and timeouts on an `ask` arm:** `, else admin after 4h`, `,
+  timeout 20h`, `, timeout 20h skip "why"`, as on `approve` (`ask.escalated`,
+  `approval.skipped`). One rule can replace many `approve` lines without
+  losing what they did.
+- **Settings by scope:** a setting speaks of every call, or of a tool, a set,
+  an agent (and the agents that start from it), a workflow, or several
+  together: `leash rules prog set actions auto for send --as owner`, `… for
+  agent billing`, `… reset actions for send`; `POST /rules/{name}` takes
+  `"for"` or `"scope"`; in a test, `rule actions set auto for send as owner`.
+  The most specific setting decides (tool, then set; then workflow, then
+  agent), always held to the code's bounds; stricter rules, `approve`, gates
+  and limits still win. `approve always` on a rule over several tools sets
+  that tool alone. Settings are kept on the tenant's board.
+- **What a client can set:** `leash rules` and `GET /rules` list each rule's
+  scopes (the program, each set and tool, each agent, each workflow) with
+  what the code says there, what each role may set, the level that holds now
+  and where it comes from: enough for a screen of settings.
+- **A rule that asks is a way out for untrusted text,** as `approve` is: a
+  task that reads a customer's mail may be offered a tool that a rule asks a
+  person about for every call. A bound that lets a role make such calls
+  automatic must end with `even untrusted`, or the compiler refuses it on its
+  own line; the `rule.applied` line of each call that goes out on such a
+  setting then says `untrusted: true`, with the setting's scope, who set it,
+  when and the version.
+- **`examples/client-rules`:** a whole program with one rule for every
+  action, a client who makes emails automatic, refunds over 50.00 always
+  asked, and closing an account never.
+- **Nothing changes for a program that says nothing new:** a rule over one
+  tool, its settings with no scope, `approve` and `autonomy` are as they
+  were. `rule.applied` lines gain `scope`, `set_by` and `set_at` where a
+  setting decided, and `workflow` where the call was made in one.
+
 ## 2.2.0 (2026-12-15)
 
 Teams of agents that keep their own day: a program's work in queues with an

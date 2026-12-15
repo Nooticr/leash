@@ -187,6 +187,11 @@ struct Taint<'f> {
     facts: Vec<Fact>,
     /// The agents whose workflows are being read, innermost last.
     agents: Vec<Option<String>>,
+    /// Where untrusted text reaches a tool that acts on the word of a rule
+    /// of the policy: the line of the task or step, and the tool.
+    relied: HashSet<(usize, String)>,
+    /// The `may change` lines already refused.
+    bounds_said: HashSet<usize>,
 }
 
 /// What one task read and was offered: for the lint of a task that can
@@ -289,6 +294,8 @@ fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
         private,
         facts: vec![],
         agents: vec![],
+        relied: HashSet::new(),
+        bounds_said: HashSet::new(),
     };
     for w in &f.workflows {
         for p in &w.params {
@@ -316,13 +323,79 @@ fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
     t.report = true;
     t.facts.clear();
     t.round();
+    RELIED.with(|r| *r.borrow_mut() = std::mem::take(&mut t.relied));
     (t.errs, t.facts)
 }
 
-fn approved_in(f: &File, full: &str) -> bool {
+thread_local! {
+    /// What the last pass found the rules let through: read by `relied`.
+    static RELIED: std::cell::RefCell<HashSet<(usize, String)>> = Default::default();
+}
+
+/// Where untrusted text reaches a tool that acts, let through on the word
+/// of an adjustable rule of the policy (its `ask`, or a setting a role made
+/// under an `even untrusted` bound): the line of the task or step, and the
+/// tool. The engine marks those calls on the journal.
+pub fn relied(f: &File) -> HashSet<(usize, String)> {
+    if !used(f) || f.autonomy_rules.is_empty() {
+        return HashSet::new();
+    }
+    run(f, false);
+    RELIED.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+fn approve_line(f: &File, full: &str) -> bool {
     f.policy
         .iter()
         .any(|p| matches!(p, Policy::Approve(pattern, ..) if tool_matches(pattern, full)))
+}
+
+/// What the rules of the program's policy say of calls to `full` that
+/// carry text from outside.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RuleWay {
+    /// No rule asks for every call.
+    Nothing,
+    /// A rule asks a person for every call, or lets a role choose
+    /// otherwise only where its bound says `even untrusted`.
+    Person(String),
+    /// A rule would ask for every call, but a bound lets a role loosen it
+    /// without saying `even untrusted`: the line, the rule, the bound.
+    Bound(usize, String, String),
+}
+
+pub fn rule_way(f: &File, full: &str) -> RuleWay {
+    let mut out = RuleWay::Nothing;
+    for r in f
+        .autonomy_rules
+        .iter()
+        .filter(|r| r.agent.is_none() && r.covers(f, full))
+    {
+        let arms: Vec<&RuleArm> = r.arms_for(full);
+        // A call the code lets go alone carries what it carries.
+        if arms.is_empty() || arms.iter().any(|a| a.level.rank() < 2) {
+            continue;
+        }
+        let loosened = arms.iter().any(|a| !a.always && a.level != Level::Never);
+        let bad = r
+            .bounds
+            .iter()
+            .filter(|b| loosened && b.applies(full) && b.up_to.rank() < 2 && !b.untrusted)
+            .next();
+        match bad {
+            None => return RuleWay::Person(r.name.clone()),
+            Some(b) if out == RuleWay::Nothing => {
+                out = RuleWay::Bound(b.line, r.name.clone(), format!("{} may change it {}", b.role, b.said()))
+            }
+            Some(_) => {}
+        }
+    }
+    out
+}
+
+/// A person says yes to each call: an `approve` line, or a rule that asks.
+fn approved_in(f: &File, full: &str) -> bool {
+    approve_line(f, full) || matches!(rule_way(f, full), RuleWay::Person(_))
 }
 
 /// The bit a kind of data stands for.
@@ -699,9 +772,39 @@ impl<'f> Taint<'f> {
         }
     }
 
-    /// A person says yes to each call of the tool.
-    fn approved(&self, full: &str) -> bool {
-        approved_in(self.f, full)
+    /// A person says yes to each call of the tool. Where it is a rule that
+    /// asks, the line is kept: the engine marks those calls.
+    fn approved(&mut self, full: &str, line: usize) -> bool {
+        if approve_line(self.f, full) {
+            return true;
+        }
+        if matches!(rule_way(self.f, full), RuleWay::Person(_)) {
+            if self.report && !self.private {
+                self.relied.insert((line, full.to_string()));
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The refusal of a bound that lets a role loosen, without a person, a
+    /// rule that would otherwise be the person's yes to calls carrying
+    /// untrusted text. `true`: said.
+    fn bound_refused(&mut self, full: &str, what: &str) -> bool {
+        let RuleWay::Bound(line, rule, bound) = rule_way(self.f, full) else {
+            return false;
+        };
+        // Said once for each line: the fix is the same for every call.
+        if !self.report || !self.bounds_said.insert(line) {
+            return true;
+        }
+        self.err(
+            line,
+            format!(
+                "policy: rule `{rule}`: `{bound}` lets {what} reach `{full}` without a person's yes. The rule asks a person for these calls, and the compiler takes that yes in place of `approve`; this line lets a role make them automatic. If the role's choice is the decision you want for calls that carry text from outside, say so: `{bound} even untrusted` (the journal marks each call that goes out so). Otherwise keep its ceiling at `ask`, or give it a `for` that leaves `{full}` out"
+            ),
+        );
+        true
     }
 
     // ---- expressions ----
@@ -1595,10 +1698,17 @@ impl<'f> Taint<'f> {
             seen
         };
         if let (Some(why), false) = (&seen, self.private) {
-            let loose: Vec<&Info> = tools
-                .iter()
-                .filter(|i| i.acts && !self.approved(&i.full))
-                .collect();
+            let mut loose: Vec<&Info> = vec![];
+            for i in tools.iter().filter(|i| i.acts) {
+                if self.approved(&i.full, t.line) {
+                    continue;
+                }
+                let what = format!("untrusted text that task `{}` reads ({why})", t.name);
+                if self.bound_refused(&i.full, &what) {
+                    continue;
+                }
+                loose.push(i);
+            }
             if !loose.is_empty() {
                 let names = loose
                     .iter()
@@ -1835,7 +1945,16 @@ impl<'f> Taint<'f> {
                 bad.push((name.clone(), o));
             }
         }
-        if !self.private && !handler && info.acts && !bad.is_empty() && !self.approved(&info.full) {
+        let refused_here = !self.private
+            && !handler
+            && info.acts
+            && !bad.is_empty()
+            && !self.approved(&info.full, c.line)
+            && !self.bound_refused(
+                &info.full,
+                &format!("the untrusted input `{}` of `call {}`", bad[0].0, c.tool),
+            );
+        if refused_here {
             let (arg, why) = &bad[0];
             let more = if bad.len() > 1 {
                 format!(" (and {} more of its inputs)", bad.len() - 1)

@@ -559,8 +559,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if need.not_starter {
                 message.push_str(" (not the person who started the run)");
             }
-            if !need.tag.is_empty() {
-                message.push_str(&format!(" (the policy for {})", need.tag));
+            match &need.rule {
+                Some(rule) => message.push_str(&format!(
+                    " (rule `{rule}`; answer `approve always` to let calls like it go alone from now on)"
+                )),
+                None if !need.tag.is_empty() => {
+                    message.push_str(&format!(" (the policy for {})", need.tag))
+                }
+                None => {}
             }
             let asked = self.ask(
                 &id,

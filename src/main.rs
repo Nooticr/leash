@@ -209,8 +209,8 @@ const USAGE: &str = "leash: a workflow language for agents
   leash rules  <program> [--runs DIR | --board FILE]
                                          the rules the owner can adjust: the code, what is set now, what changed
                                          (the board in DIR, `runs` by default, or else the board.json here)
-  leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
-  leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
+  leash rules  <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]
+  leash rules  <program> reset <rule> [for <scope>] --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
   leash fmt    <file-or-dir>... [--check yes]   one layout for every program; `leash fmt -`
                                          lays out standard input on standard output

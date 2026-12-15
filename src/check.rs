@@ -2754,9 +2754,14 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
-                    TestStep::RuleSet { rule, role, line, .. } => {
-                        if let Err(m) = crate::autonomy::rule(self.f, rule) {
-                            self.err(*line, format!("test \"{}\": {m}", t.name));
+                    TestStep::RuleSet { rule, role, scope, line, .. } => {
+                        match crate::autonomy::rule(self.f, rule) {
+                            Err(m) => self.err(*line, format!("test \"{}\": {m}", t.name)),
+                            Ok(r) => {
+                                if let Err(m) = crate::autonomy::parse_scope(self.f, r, scope) {
+                                    self.err(*line, format!("test \"{}\": rule {rule}: {m}", t.name));
+                                }
+                            }
                         }
                         if let Some(r) = role {
                             self.role(r, *line);
@@ -3576,7 +3581,9 @@ impl<'a> Checker<'a> {
                     // A `call` step needs its answer: a call the policy lets
                     // go unanswered (`timeout ... skip`) is for agents.
                     if let Some(full) = self.f.full_tool(&c.tool) {
-                        if crate::policy_scope::needs(self.f, None, &full).iter().any(|n| n.skip.is_some()) {
+                        if crate::policy_scope::needs(self.f, None, &full).iter().any(|n| n.skip.is_some())
+                            || crate::policy_scope::rule_skips(self.f, &full)
+                        {
                             self.err(
                                 c.line,
                                 format!(

@@ -1528,7 +1528,12 @@ in, an `fn` of it, a field of a record it filled). Three things are not:
 
 And a person's yes lets anything through: a tool the policy has `approve
 tool_call` for may be given any value, since a person sees each call as it
-is made (§8).
+is made (§8). So does a `rule` of the program's policy that asks a person of
+every call it speaks of (no arm below `ask` for that tool): the compiler
+takes it for `approve`. If one of its `may change` lines lets a role make
+those calls `auto` or `notify`, the line must say `even untrusted`, or it is
+refused: the role's choice then stands for the person's yes, and the journal
+marks each call that goes out on it (§8, *Rules the owner can adjust*).
 
 What is not followed on purpose is *which branch was taken*: the text may
 choose among the program's own values, and the program wrote each of them.
@@ -4731,7 +4736,8 @@ policy {
 - *When it counts.* The setting is read as each call a rule speaks of is
   weighed, so a change counts from the next call. What was used (the level,
   the rule, the arm, whether it came from the code or the setting, and the
-  version of the setting) is written on the journal, a line `rule.applied`. A
+  version of the setting, and for a setting its scope, who set it and when)
+  is written on the journal, a line `rule.applied`. A
   call weighed again after a crash, a run played again, and `leash audit`
   read that line: they never read the board. A setting is held to the bounds
   of the version of the program a run is on, call by call: a run parked on an
@@ -4768,6 +4774,90 @@ policy {
   step's journal line (`rule.proposed`) says what was proposed, who decided,
   and the version it made. The compiler refuses a proposal nobody could say
   yes to.
+
+#### One rule over every action, set by each client
+
+A program with many tools and many agents says once, for all of them, what
+goes alone and what waits for a person; each client (tenant) then chooses,
+in its own settings, which actions are automatic:
+
+```
+policy {
+  rule actions for every action {
+    never for shop.close_account                                  // nobody may allow it
+    always ask owner for shop.refund when cents > 5000, else admin after 4h
+    ask owner for mail.send, else admin after 4h, timeout 1d skip "nobody approved the mail"
+    ask owner otherwise, else admin after 4h
+    owner may change it up to auto even untrusted
+  }
+}
+```
+
+- *What it speaks of.* `for every action` names every tool that acts, in
+  every set: a tool whose contract says `acts` or `once`, an api tool that
+  is not a `get` (and does not say `reads`), a tool its set does not list in
+  `reads:`, and a tool nothing describes. A tool that only reads is not an
+  action. `for every action in [mail, shop]` keeps to those sets; `for
+  [mail.send, shop.*]` names tools, as `approve` matches them.
+- *Arms for some tools.* An arm, and a `may change` line, may say `for
+  shop.refund` (or `for [a.x, b.*]`): it speaks of calls to those tools
+  alone. An arm with `for` and no `when` speaks of every call to them; the
+  last arm is still `otherwise`. A condition reads the inputs of the one tool
+  its line, or its rule, names. `always` before an arm's level keeps that
+  level: no setting loosens the calls it decides (it may still be
+  tightened), as no setting loosens a `never`; a setting looser than the
+  code for a scope whose calls only such arms decide is refused when it is
+  made. `always auto` is refused: it would hold nothing.
+- *What an `ask` asks.* An `ask` arm takes what an `approve` line takes after
+  it: `, else admin after 4h` (the backup, asked as well once that time has
+  passed, `ask.escalated`), `, timeout 20h` (an unanswered question is a no)
+  and `, timeout 20h skip "why"` (the call is not made, the agent goes on
+  without it, `approval.skipped`). They belong to the arm the code decides
+  a call by, and hold whenever the call is asked, whatever the setting. A
+  program can so replace its `approve` lines by one rule and lose none of
+  their behaviour. A `call` step is refused a tool an arm may skip, as with
+  `approve`; `not starter` and `quorum` stay `approve`'s.
+- *Scopes.* A setting speaks of every call of the rule, or of one scope: a
+  tool (`for mail.send`, or its short name `send`), a set (`for set mail`),
+  an agent (`for agent support`, and the agents that start from it), a
+  workflow (`for workflow reply`), or several together (`for agent support
+  and tool mail.send`). Of the settings that speak of a call, the most
+  specific decides: what the call is first (a tool before a set before
+  nothing said), then where (a workflow before an agent before nothing
+  said); between as specific ones, the last written. The code's bounds hold
+  over the setting that decides, call by call, and a `never`, an `always`
+  arm, a stricter rule, an `approve`, a `gate` and a limit still win.
+  `leash rules <program> set actions auto for send --as owner`, `… set
+  actions ask owner for agent support --as owner`, `… reset actions for
+  send --as owner` (`reset` without `for` gives every scope back to the
+  code); on the server `POST /rules/actions` `{"level": "auto", "for":
+  "send", "as": "owner"}` or `{"scope": {"agent": "support"}, …}` (a scope
+  the rule cannot be set for is a `422`). Answering `approve always` to a
+  rule that speaks of several tools sets that tool alone.
+- *What a client can set.* `leash rules` and `GET /rules` list, for each
+  rule, every scope it can be set for (the program, each set and each tool
+  it speaks of, each agent, each workflow), each with what the code says
+  there (`code`, with `always`, backups and timeouts), what each role may
+  set (`may_change`), the level that holds now (`now`) and the scope it
+  comes from (`from`, `set_by`, `set_at`), and the settings that speak of
+  part of it (`also`): what an application needs to draw a screen of
+  settings.
+- *Per tenant.* Settings live on the board, and a tenant's board is its
+  own (§8, *tenants*): `leash rules --tenant acme …`, `POST
+  /tenants/acme/rules/actions`. In a test, `rule actions set auto for send
+  as owner` (and `for agent support`, `for workflow reply`, `for set mail`)
+  sets it for the test's tenant.
+- *Untrusted text.* A rule that asks a person of every call to a tool (no
+  arm for it below `ask`) is a way out for untrusted text as `approve` is
+  (§3): a task that reads a customer's mail may be offered `mail.send`. A
+  `may change` line that lets a role loosen such calls to `auto` or `notify`
+  must say so, with `even untrusted` at its end; the compiler refuses it
+  otherwise, on its own line, saying what to write. With it, the role's
+  choice of `auto` is the decision, and the `rule.applied` line of each such
+  call says `untrusted: true`, with the setting's `scope`, `set_by`,
+  `set_at` and `version`: who let text from outside go out unread, when, on
+  which version of the setting. `even untrusted` on a ceiling of `ask` is
+  refused: it says nothing.
 
 What a rule does not do: nothing a run does changes the setting but a
 person's yes (to a proposal, or an `always`), and no setting reaches past the

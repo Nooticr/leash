@@ -732,6 +732,7 @@ fn set_rule(
         level,
         role,
         when,
+        scope,
         ..
     } = step
     else {
@@ -754,9 +755,10 @@ fn set_rule(
         Some(l) => format!("rule {rule} set {l}"),
         None => format!("rule {rule} reset"),
     };
+    let scope = crate::autonomy::parse_scope(file, r, scope).map_err(|m| format!("{said}: {m}"))?;
     match level {
-        Some(l) => crate::autonomy::set(file, board, rule, l, when.as_deref(), &role, "", "test"),
-        None => crate::autonomy::reset(file, board, rule, &role, "", "test"),
+        Some(l) => crate::autonomy::set_for(file, board, rule, l, when.as_deref(), &scope, &role, "", "test"),
+        None => crate::autonomy::reset_for(file, board, rule, &scope, &role, "", "test"),
     }
     .map(|_| ())
     .map_err(|m| format!("{said}: {m}"))
