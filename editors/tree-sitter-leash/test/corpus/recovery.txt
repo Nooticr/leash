@@ -1,0 +1,68 @@
+================================================================================
+A half-typed line stays local
+================================================================================
+
+workflow main() -> Text {
+  return line
+  ensure line.
+}
+
+agent worker { provider: anthropic }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters)
+    (arrow_binding
+      (type_identifier))
+    (block
+      (clause
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier))
+      (ERROR)))
+  (agent_declaration
+    (identifier)
+    (block
+      (field
+        (field_name
+          (identifier))
+        (identifier)))))
+
+================================================================================
+An unclosed string stays local
+================================================================================
+
+workflow main() -> Text {
+  say "Write {text"
+}
+
+agent worker { provider: anthropic }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters)
+    (arrow_binding
+      (type_identifier))
+    (block
+      (clause
+        (identifier)
+        (string
+          (string_content)
+          (interpolation
+            (identifier)
+            (MISSING "}"))))))
+  (agent_declaration
+    (identifier)
+    (block
+      (field
+        (field_name
+          (identifier))
+        (identifier)))))

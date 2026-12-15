@@ -1,0 +1,27 @@
+{
+  "name": "tree-sitter-leash",
+  "version": "0.1.0",
+  "description": "Leash grammar for tree-sitter",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nooticr/leash.git",
+    "directory": "editors/tree-sitter-leash"
+  },
+  "license": "(MIT OR Apache-2.0)",
+  "keywords": ["incremental", "parsing", "tree-sitter", "leash"],
+  "files": ["grammar.js", "tree-sitter.json", "src/**", "queries/*"],
+  "devDependencies": {
+    "tree-sitter-cli": "^0.25.0"
+  },
+  "scripts": {
+    "generate": "tree-sitter generate --abi 14",
+    "test": "tree-sitter test && scripts/parse-all.py && scripts/editor-queries.py --check"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.leash",
+      "file-types": ["leash"],
+      "highlights": "queries/highlights.scm"
+    }
+  ]
+}

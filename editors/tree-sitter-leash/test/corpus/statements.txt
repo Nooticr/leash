@@ -1,0 +1,390 @@
+============================================================
+Let, assignment, typed binding
+============================================================
+
+workflow main() -> Text {
+  let first = who.name.split(" ").first ?? who.name
+  let (a, b) = pair
+  tone = "long"
+  signups += count
+  verdict: Text = task check {
+    goal: "Is this right? {text}"
+    ensure verdict.lower.starts_with("yes")   else "not good enough yet"
+  }
+  return verdict
+}
+
+------------------------------------------------------------
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters)
+    (arrow_binding
+      (type_identifier))
+    (block
+      (let_statement
+        (identifier)
+        (binary_expression
+          (field_expression
+            (call_expression
+              (field_expression
+                (field_expression
+                  (identifier)
+                  (field_identifier))
+                (field_identifier))
+              (arguments
+                (string
+                  (string_content))))
+            (field_identifier))
+          (field_expression
+            (identifier)
+            (field_identifier))))
+      (let_statement
+        (tuple_pattern
+          (identifier)
+          (identifier))
+        (identifier))
+      (assignment
+        (identifier)
+        (string
+          (string_content)))
+      (assignment
+        (identifier)
+        (identifier))
+      (field
+        (field_name
+          (identifier))
+        (type_identifier)
+        (task_expression
+          (identifier)
+          (block
+            (field
+              (field_name
+                (identifier))
+              (string
+                (string_content)
+                (interpolation
+                  (identifier))))
+            (clause
+              (identifier)
+              (call_expression
+                (field_expression
+                  (field_expression
+                    (identifier)
+                    (field_identifier))
+                  (field_identifier))
+                (arguments
+                  (string
+                    (string_content))))
+              (identifier)
+              (string
+                (string_content))))))
+      (clause
+        (identifier)
+        (identifier)))))
+
+============================================================
+Task with a result and a body
+============================================================
+
+task research -> fact: Text {
+  goal:  "One fact about {who.company}"
+  tools: [fetch_page]
+  ensure check fetch_page(url: "https://{who.company}.example").contains(fact)
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (task_expression
+      (identifier)
+      (arrow_binding
+        (identifier)
+        (type_identifier))
+      (block
+        (field
+          (field_name
+            (identifier))
+          (string
+            (string_content)
+            (interpolation
+              (field_expression
+                (identifier)
+                (field_identifier)))))
+        (field
+          (field_name
+            (identifier))
+          (list
+            (identifier)))
+        (clause
+          (identifier)
+          (identifier)
+          (call_expression
+            (field_expression
+              (call_expression
+                (identifier)
+                (arguments
+                  (named_argument
+                    (field_name
+                      (identifier))
+                    (string
+                      (string_content)
+                      (interpolation
+                        (field_expression
+                          (identifier)
+                          (field_identifier)))
+                      (string_content)))))
+              (field_identifier))
+            (arguments
+              (identifier))))))))
+
+============================================================
+Clauses end at the end of their line
+============================================================
+
+policy {
+  owner approves crm.add_note within 24h
+  at most 20 calls to crm.add_note
+  at most 2.00 USD per day
+}
+schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (field_expression
+          (identifier)
+          (field_identifier))
+        (identifier)
+        (duration))
+      (clause
+        (identifier)
+        (identifier)
+        (integer)
+        (identifier)
+        (identifier)
+        (field_expression
+          (identifier)
+          (field_identifier)))
+      (clause
+        (identifier)
+        (identifier)
+        (decimal)
+        (type_identifier)
+        (identifier)
+        (identifier))))
+  (clause
+    (identifier)
+    (identifier)
+    (string
+      (string_content))
+    (identifier)
+    (string
+      (string_content))
+    (identifier)
+    (identifier)))
+
+============================================================
+A line that the next one continues
+============================================================
+
+test "retries" {
+  task answer returns "We will look into it."
+    then returns "We refund you."
+  let names = leads
+    .filter(l => l.score > 3)
+    .map(l => l.name)
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (string
+      (string_content))
+    (block
+      (clause
+        (task_expression
+          (identifier))
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (identifier)
+        (string
+          (string_content)))
+      (let_statement
+        (identifier)
+        (call_expression
+          (field_expression
+            (call_expression
+              (field_expression
+                (identifier)
+                (field_identifier))
+              (arguments
+                (lambda
+                  (identifier)
+                  (binary_expression
+                    (field_expression
+                      (identifier)
+                      (field_identifier))
+                    (integer)))))
+            (field_identifier))
+          (arguments
+            (lambda
+              (identifier)
+              (field_expression
+                (identifier)
+                (field_identifier)))))))))
+
+============================================================
+If, else on the next line
+============================================================
+
+if count > 100 {
+  emit signup_spike(Spike { day: day, signups: count })
+}
+else {
+  say "quiet"
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (if_expression
+      (binary_expression
+        (identifier)
+        (integer))
+      (block
+        (clause
+          (identifier)
+          (call_expression
+            (identifier)
+            (arguments
+              (struct_expression
+                (type_identifier)
+                (block
+                  (field
+                    (field_name
+                      (identifier))
+                    (identifier))
+                  (field
+                    (field_name
+                      (identifier))
+                    (identifier))))))))
+      (block
+        (clause
+          (identifier)
+          (string
+            (string_content)))))))
+
+============================================================
+For and match
+============================================================
+
+notes = for reader in readers {
+  yield reader.name
+}
+let usual = match kind {
+  "billing" | "refund" => 4
+  -1 => 0
+  Cell(v, _) if v > 0 => v
+  (a, b) => a
+  _ => 1
+}
+
+------------------------------------------------------------
+
+(source_file
+  (assignment
+    (identifier)
+    (for_expression
+      (identifier)
+      (identifier)
+      (block
+        (clause
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))))))
+  (let_statement
+    (identifier)
+    (match_expression
+      (identifier)
+      (match_block
+        (match_arm
+          (string
+            (string_content))
+          (string
+            (string_content))
+          (integer))
+        (match_arm
+          (negative_integer
+            (integer))
+          (integer))
+        (match_arm
+          (variant_pattern
+            (type_identifier)
+            (identifier)
+            (wildcard_pattern))
+          (binary_expression
+            (identifier)
+            (integer))
+          (identifier))
+        (match_arm
+          (tuple_pattern
+            (identifier)
+            (identifier))
+          (identifier))
+        (match_arm
+          (wildcard_pattern)
+          (integer))))))
+
+============================================================
+Several clauses on one line, fields side by side
+============================================================
+
+on fail { retry 1  notify lead "No advice"  abort }
+ask owner -> ok: Approval { label: "Send this?"  show: reply }
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (integer)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))
+        (identifier))))
+  (clause
+    (identifier)
+    (identifier)
+    (arrow_binding
+      (identifier)
+      (type_identifier))
+    (block
+      (field
+        (field_name
+          (identifier))
+        (string
+          (string_content)))
+      (field
+        (field_name
+          (identifier))
+        (identifier)))))

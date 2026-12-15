@@ -1,0 +1,95 @@
+============================================================
+Interpolation
+============================================================
+
+say "{tone}: {line} {note ?? "-"}"
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (string
+      (interpolation
+        (identifier))
+      (string_content)
+      (interpolation
+        (identifier))
+      (string_content)
+      (interpolation
+        (binary_expression
+          (identifier)
+          (string
+            (string_content)))))))
+
+============================================================
+Escapes and literal braces
+============================================================
+
+say "Braces: \{ and \}, JSON: {\"name\": \"{name}\"} and {} and {"k": 1}"
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (string
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (interpolation
+        (identifier))
+      (escape_sequence)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content))))
+
+============================================================
+Block string
+============================================================
+
+"""
+  Dear {name},
+  a "quoted" word
+  """
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (block_string
+      (string_content)
+      (interpolation
+        (identifier))
+      (string_content))))
+
+============================================================
+Comments
+============================================================
+
+/// What it says.
+// A comment.
+type T { a: Int } // after
+
+------------------------------------------------------------
+
+(source_file
+  (comment)
+  (comment)
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))))
+  (comment))

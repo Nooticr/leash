@@ -1,0 +1,19 @@
+id = "leash"
+name = "Leash"
+description = "Leash, the workflow language for LLM agents: highlighting, outline and the `leash lsp` language server."
+version = "0.1.0"
+schema_version = 1
+authors = ["The Leash authors"]
+repository = "https://github.com/Nooticr/leash"
+
+# The grammar is the one in this repository, at editors/tree-sitter-leash.
+# `rev` is the commit Zed builds it from: set it to the release's commit
+# (`git rev-parse HEAD`) when the extension is published.
+[grammars.leash]
+repository = "https://github.com/Nooticr/leash"
+rev = "REPLACE_WITH_RELEASE_COMMIT"
+path = "editors/tree-sitter-leash"
+
+[language_servers.leash]
+name = "Leash"
+languages = ["Leash"]

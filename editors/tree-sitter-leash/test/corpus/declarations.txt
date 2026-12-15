@@ -1,0 +1,431 @@
+============================================================
+Agent
+============================================================
+
+agent worker {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+------------------------------------------------------------
+
+(source_file
+  (agent_declaration
+    (identifier)
+    (block
+      (field
+        (field_name
+          (identifier))
+        (identifier))
+      (field
+        (field_name
+          (identifier))
+        (string
+          (string_content)))
+      (field
+        (field_name
+          (identifier))
+        (type_identifier))
+      (clause
+        (identifier)
+        (block
+          (field
+            (field_name
+              (identifier))
+            (string
+              (string_content)))
+          (field
+            (field_name
+              (identifier))
+            (string
+              (string_content)))
+          (field
+            (field_name
+              (identifier))
+            (type_identifier)))))))
+
+============================================================
+Agent with inputs, from another
+============================================================
+
+agent junior(company: Text, tone: Text = "plain") from base {
+  system: "You answer the customers of {company}."
+  on fail { retry 1  escalate to senior(company, effort: "high")  abort }
+}
+
+------------------------------------------------------------
+
+(source_file
+  (agent_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)
+        (string
+          (string_content))))
+    (identifier)
+    (identifier)
+    (block
+      (field
+        (field_name
+          (identifier))
+        (string
+          (string_content)
+          (interpolation
+            (identifier))
+          (string_content)))
+      (clause
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer)
+            (identifier)
+            (identifier)
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier)
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (string
+                    (string_content)))))
+            (identifier)))))))
+
+============================================================
+Workflow
+============================================================
+
+workflow note_for(email: Text) -> Text {
+  agent: worker
+  call find_contact(email: email) -> who: Contact
+  return "{who.name}"
+}
+
+------------------------------------------------------------
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (arrow_binding
+      (type_identifier))
+    (block
+      (field
+        (field_name
+          (identifier))
+        (identifier))
+      (clause
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (named_argument
+              (field_name
+                (identifier))
+              (identifier))))
+        (arrow_binding
+          (identifier)
+          (type_identifier)))
+      (clause
+        (identifier)
+        (string
+          (interpolation
+            (field_expression
+              (identifier)
+              (field_identifier))))))))
+
+============================================================
+Workflow with a named result over several lines
+============================================================
+
+workflow second_look(
+  text:    Text        = reply,
+  readers: List<Agent> = [checker, billing_desk]
+) -> notes: List<Text> {
+  ensure notes.len == readers.len
+}
+
+------------------------------------------------------------
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)
+        (identifier))
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_identifier))
+        (list
+          (identifier)
+          (identifier))))
+    (arrow_binding
+      (identifier)
+      (generic_type
+        (type_identifier)
+        (type_identifier)))
+    (block
+      (clause
+        (identifier)
+        (binary_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (field_expression
+            (identifier)
+            (field_identifier)))))))
+
+============================================================
+Functions
+============================================================
+
+fn double(n: Int) -> Int = n * 2
+fn total(count: Int, price: Int = 7) -> Int { count * price }
+public fn show<T: Describe>(x: T) -> Text = x.describe()
+
+------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (binary_expression
+      (identifier)
+      (integer)))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)
+        (integer)))
+    (type_identifier)
+    (block
+      (clause
+        (binary_expression
+          (identifier)
+          (identifier)))))
+  (function_declaration
+    (visibility)
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (type_identifier)))
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (call_expression
+      (field_expression
+        (identifier)
+        (field_identifier))
+      (arguments))))
+
+============================================================
+Types
+============================================================
+
+type Contact { id: Int, name: Text, body: Text untrusted pii(email) }
+type Kind = "billing" | "bug" | "question"
+type Page<T> {
+  items: List<T>
+  more:  Int?
+}
+
+------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier))))))
+  (type_declaration
+    (type_identifier)
+    (union_type
+      (string
+        (string_content))
+      (string
+        (string_content))
+      (string
+        (string_content))))
+  (type_declaration
+    (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (generic_type
+          (type_identifier)
+          (type_identifier)))
+      (field_declaration
+        (field_name
+          (identifier))
+        (optional_type
+          (type_identifier))))))
+
+============================================================
+Enum, trait, impl
+============================================================
+
+enum Cells { End  Cell(value: Int, next: Cells) }
+trait Summary {
+  fn line(self) -> Text
+  fn bullet(self) -> Text = "- {self.line()}"
+}
+impl Summary for Section {
+  fn line(self) -> Text = self.title
+}
+
+------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    (type_identifier)
+    (enum_variant_list
+      (enum_variant
+        (type_identifier))
+      (enum_variant
+        (type_identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier))
+          (parameter
+            (identifier)
+            (type_identifier))))))
+  (trait_declaration
+    (type_identifier)
+    (block
+      (function_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (self)))
+        (type_identifier))
+      (function_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (self)))
+        (type_identifier)
+        (string
+          (string_content)
+          (interpolation
+            (call_expression
+              (field_expression
+                (self)
+                (field_identifier))
+              (arguments)))))))
+  (impl_declaration
+    (type_identifier)
+    (type_identifier)
+    (block
+      (function_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (self)))
+        (type_identifier)
+        (field_expression
+          (self)
+          (field_identifier))))))
+
+============================================================
+Tools and APIs
+============================================================
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find_contact(email: Text) -> Contact     get "/contacts/{email}"       "Find a contact by its email."
+  tool add_note(id: Int, body: Text) -> Text once   post "/contacts/{id}/notes"   "Add a note."
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (identifier)
+    (block
+      (field
+        (field_name
+          (identifier))
+        (string
+          (string_content)))
+      (tool_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier)
+        (identifier)
+        (string
+          (string_content)
+          (interpolation
+            (identifier)))
+        (string
+          (string_content)))
+      (tool_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier))
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content)
+          (interpolation
+            (identifier))
+          (string_content))
+        (string
+          (string_content))))))

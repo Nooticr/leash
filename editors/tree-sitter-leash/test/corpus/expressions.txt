@@ -1,0 +1,126 @@
+============================================================
+Operators and precedence
+============================================================
+
+let x = !a && b || c == d + e * -f ?? g
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (unary_expression
+          (identifier))
+        (identifier))
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (binary_expression
+              (identifier)
+              (unary_expression
+                (identifier))))
+          (identifier))))))
+
+============================================================
+Calls, fields, lambdas
+============================================================
+
+let y = xs.map((a, b) => a + b).filter(x => { let n = x.qty  n * 2 })
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (call_expression
+      (field_expression
+        (call_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (arguments
+            (lambda
+              (lambda_parameters
+                (identifier)
+                (identifier))
+              (binary_expression
+                (identifier)
+                (identifier)))))
+        (field_identifier))
+      (arguments
+        (lambda
+          (identifier)
+          (block
+            (let_statement
+              (identifier)
+              (field_expression
+                (identifier)
+                (field_identifier)))
+            (clause
+              (binary_expression
+                (identifier)
+                (integer)))))))))
+
+============================================================
+Records and lists
+============================================================
+
+let r = { ...doc, file: f, rule, detail }
+let l = [1, 2.50, 30m, 90%, "a", true, none]
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (block
+      (spread
+        (identifier))
+      (field
+        (field_name
+          (identifier))
+        (identifier))
+      (clause
+        (identifier))
+      (clause
+        (identifier))))
+  (let_statement
+    (identifier)
+    (list
+      (integer)
+      (decimal)
+      (duration)
+      (percentage)
+      (string
+        (string_content))
+      (boolean)
+      (none))))
+
+============================================================
+Paths
+============================================================
+
+run workflows::email::Example(to: lead.email)
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (call_expression
+      (scoped_identifier
+        (scoped_identifier
+          (identifier)
+          (identifier))
+        (type_identifier))
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (field_expression
+            (identifier)
+            (field_identifier)))))))

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "leash",
+      "camelcase": "Leash",
+      "title": "Leash",
+      "scope": "source.leash",
+      "file-types": ["leash"],
+      "comment-tokens": ["//"],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "injection-regex": "^leash$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT OR Apache-2.0",
+    "description": "Leash grammar for tree-sitter",
+    "authors": [{ "name": "The Leash authors" }],
+    "links": { "repository": "https://github.com/Nooticr/leash" }
+  },
+  "bindings": {
+    "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false, "zig": false
+  }
+}
