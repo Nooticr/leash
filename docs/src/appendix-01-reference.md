@@ -1968,9 +1968,11 @@ main(memo: Audio = "memo.wav") {
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
   [key: <VARIABLE>]
-  [use: [<tool>, ...]]
+  [use: [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
+  [reads: [<tool>, ...]]
+  [untrusted: [<tool>, ...]]
   [timeout: <duration>]
-  [tool <contract>]
+  [tool [<server name> as] <contract>]
 }
 ```
 
@@ -1980,6 +1982,14 @@ offered only the tools its own `tools:` list names. `key:` names the
 variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
 tried again, then fails. `leash tools lock` writes `tools.lock`, so that a
 tool that changed on its server stops the run before anything is played.
+
+`"notion-fetch" as notion_fetch` lets in a tool its server names otherwise:
+the program, its policy, its tests and its journal say `notion_fetch`; the
+server is sent `notion-fetch`. A name in quotes needs its `as`. `reads:` and
+`untrusted:` are a short contract for the tools of the set that have none:
+the tools named in `reads:` only read and the others act; the tools named in
+`untrusted:` answer untrusted text (see [untrusted, acts and
+reads](#untrusted-acts-and-reads)).
 
 **Example.**
 
@@ -2187,6 +2197,7 @@ type <Name> { <field>: Text untrusted, ... }
 workflow <name>(<input>: Text untrusted) -> <type> { ... }
 tool <name>(...) -> Text untrusted "<description>"
 tool <name>(...) -> Text acts "<description>"
+tools <name> { use: [...]  reads: [<tool>, ...]  untrusted: [<tool>, ...] }
 <value>.vouch("<why it is safe>")
 ```
 
@@ -2203,7 +2214,10 @@ values (an `if` or `match` branch, `.filter` of the program's list), or when
 `.vouch("why")` says so in words. A policy `approve` for the tool also lets
 the value through, since a person sees each call. In a program that marks
 something untrusted, a tool with no contract is taken to act and to answer
-untrusted text.
+untrusted text, unless its `tools` set has `reads:`: then it acts unless
+`reads:` names it, and answers untrusted text if `untrusted:` names it. The
+lists say what the tool does, not what it takes: its description and
+arguments are still the server's.
 
 **Example.**
 

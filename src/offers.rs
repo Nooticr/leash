@@ -1195,7 +1195,11 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 ]);
                 return out.0;
             }
-            (_, "tools" | "api" | "handlers") => {
+            (_, "tools") => {
+                out.words(&["url", "key", "use", "reads", "untrusted", "tool", "timeout"]);
+                return out.0;
+            }
+            (_, "api" | "handlers") => {
                 out.words(&["url", "key", "tool", "header", "timeout"]);
                 return out.0;
             }

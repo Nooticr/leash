@@ -934,3 +934,105 @@ fn everything_an_agent_is_handed_counts_as_read() {
     refused(&src, "task `answer` reads untrusted text");
     accepted(&src.replace("{note}", "nothing"));
 }
+
+/// A server of many tools, described in short: which only read, which
+/// answer text someone outside wrote. `TOOLS` is what the task is offered.
+fn care(tools: &str) -> String {
+    format!(
+        r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+use roles {{ owner }}
+tools care {{
+  url: "https://care.example/mcp"
+  use: [list_threads, read_thread, send_reply, recall, "notion-fetch" as notion_fetch]
+  reads:     [list_threads, read_thread, recall, notion_fetch]
+  untrusted: [list_threads, read_thread]
+}}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> out: Text {{
+    goal: "Answer the open threads."
+    tools: [{tools}]
+    ensure out.words >= 2
+  }}
+  return out
+}}
+"#
+    )
+}
+
+#[test]
+fn a_set_says_in_short_which_of_its_tools_only_read_and_which_answer_untrusted_text() {
+    // Tools that read, some of them answering what customers wrote: no
+    // contract is asked for.
+    accepted(&care("list_threads, read_thread, recall, notion_fetch"));
+    // A tool the set does not say reads acts, and the task reads the threads.
+    let acting = care("list_threads, read_thread, send_reply");
+    refused(&acting, "the answer of `care.list_threads`, marked untrusted");
+    refused(&acting, "is offered `care.send_reply`, which acts");
+    // Described in short, it is not asked for a contract.
+    match Program::parse(&acting) {
+        Err(errs) => assert!(
+            !errs.join("\n").contains("does not say what"),
+            "{}",
+            errs.join("\n")
+        ),
+        Ok(_) => panic!("accepted"),
+    }
+    // A person's yes stands in front of it, as for any tool.
+    accepted(&format!(
+        "{acting}\npolicy {{ approve tool_call care.send_reply by owner }}\n"
+    ));
+    // A task that reads nothing untrusted may be offered what acts.
+    accepted(&care("recall, notion_fetch, send_reply"));
+    // Without `reads:`, the tools are not described, and the untrusted
+    // input of a program makes the compiler ask.
+    let undescribed = care("recall, send_reply")
+        .replace(
+            "  reads:     [list_threads, read_thread, recall, notion_fetch]\n  untrusted: [list_threads, read_thread]\n",
+            "",
+        )
+        .replace("workflow main()", "workflow main(m: Text untrusted = \"\")")
+        .replace("Answer the open threads.", "Answer {m}");
+    refused(&undescribed, "The program does not say what `care.recall` and `care.send_reply` do");
+}
+
+#[test]
+fn a_short_contract_names_only_the_sets_own_tools() {
+    refused(
+        &care("recall").replace("recall, notion_fetch]", "recall, notion_fetch, forget]"),
+        "`reads: [forget]`: tools `care` has no tool `forget`",
+    );
+    refused(
+        &care("recall").replace("untrusted: [list_threads,", "untrusted: [lost,"),
+        "`untrusted: [lost]`: tools `care` has no tool `lost`",
+    );
+    // A tool is named in the program by its program name.
+    refused(
+        &care("recall").replace("recall, notion_fetch]", "recall, \"notion-fetch\"]"),
+        "expected a name",
+    );
+    refused(
+        &care("recall").replace("recall, notion_fetch]", "recall, notion_fetch, read_thread]"),
+        "names `read_thread` twice in `reads:`",
+    );
+    // `untrusted:` needs a `reads:` beside it.
+    refused(
+        &care("recall").replace("  reads:     [list_threads, read_thread, recall, notion_fetch]\n", ""),
+        "write `reads: [...]` beside it",
+    );
+    // `acts:` is not a list: what the set does not say reads, acts.
+    refused(
+        &care("recall").replace("untrusted: [list_threads, read_thread]", "acts: [send_reply]"),
+        "every other tool of the set acts",
+    );
+    // A tool with a contract says it there.
+    refused(
+        &care("recall").replace(
+            "  use: [",
+            "  tool recall(q: Text) -> Text \"Recall.\"\n  use: [",
+        ),
+        "`recall` has a contract of its own",
+    );
+}

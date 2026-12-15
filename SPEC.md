@@ -1165,6 +1165,38 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### A tool's own name, under a name of the program
+
+A tool is named in the program by a name of the program, and that name is
+the whole program's: a task's `tools:`, a `call`, the policy (`approve
+tool_call gitlab.gitlab_create_branch by owner`), a test (`tool
+gitlab_create_branch returns ...`), the journal. A server may name a tool
+otherwise: with a hyphen (Notion's `notion-fetch`), or as another server
+names one of its own (GitHub's and GitLab's `create_branch`). `as` gives it
+a name of the program, in `use:`:
+
+```
+tools notion {
+  url: NOTION_MCP_URL
+  key: NOTION_TOKEN
+  use: ["notion-fetch" as notion_fetch, "notion-search" as notion_search]
+}
+tools gitlab {
+  url: GITLAB_MCP_URL
+  key: GITLAB_TOKEN
+  use: [create_branch as gitlab_create_branch]
+}
+```
+
+The server's name, written in quotes or bare, is the one sent in the MCP
+`tools/call` and looked for in its `tools/list` (and in `tools.lock`); the
+agent is offered the tool under the program's name, and calls it by that.
+A name in quotes without `as` is refused, with the name of the program it
+could take. A tool held to a contract is renamed the same way: `tool
+"notion-fetch" as notion_fetch(id: Text) -> Text "Read a page."`. One tool
+of a server has one name in the program. A `handler`'s name is the one the
+application is sent: `as` is for the tools of a server.
+
 ### What the program says of a tool
 
 A tool on an MCP server is described by its server, and what a server says is
@@ -1259,6 +1291,41 @@ is new to both.
   for the compiler's rules on untrusted text (the next section) and for the
   audit (§11).
 
+**A short contract.** A server of three hundred tools is not given three
+hundred contracts, and its server already says which of them only read. A
+set says, beside `use:`, which of its tools only read and which answer text
+someone outside wrote:
+
+```
+tools care {
+  url: CARE_MCP_URL
+  key: CARE_TOKEN
+  use: [list_threads, read_thread, send_reply, recall]
+  reads:     [list_threads, read_thread, recall]   // only read
+  untrusted: [list_threads, read_thread]           // answer what customers wrote
+}
+```
+
+A tool of the set named in `reads:` only reads; every other tool of the set
+acts. That is the safe way round: a tool left out of the list is held as one
+that acts, never the other way, and it is what a server's own list gives
+(what is not a read is a write). A tool named in `untrusted:` answers
+untrusted text; the others answer the program's. Once a set has `reads:`
+(`reads: []` when every tool acts), each of its tools without a contract is
+described, for the rules of the next section and for the audit (§11), by
+these lists. Each name is one of the set's own tools, by its name in the
+program (after `as`); a tool with a contract says `reads` or `untrusted` in
+it, and is not named in the lists. `untrusted:` without `reads:` is refused,
+and so is `acts:`: what does not read, acts.
+
+A short contract is weaker than a contract. What the agent is told of the
+tool, its description and its arguments, is still the server's; its
+arguments are not held to a type, nor its answer; there is no `once` and no
+`require`. It says what the tool does and what it answers, which is what the
+compiler needs to follow untrusted text, for a server whose tools are too
+many to describe one by one. Give a contract to a tool that acts on what an
+agent chooses.
+
 A contract narrows what a server can say to an agent to values of a type. It
 does not make a `Text` safe: a tool whose answer is text can answer any text,
 and that text is data for the agent to work on. Give a tool the narrowest
@@ -1292,6 +1359,7 @@ type Mail { id: Text, from: Text, subject: Text untrusted, body: Text untrusted 
 main(note: Text untrusted = "") -> Text { ... }      // an input
 
 tool fetch_page(url: Text) -> Text untrusted   "Read one page."       // an answer
+untrusted: [read_thread]                     // an answer, in a tools set
 ```
 
 A field marked `untrusted` is untrusted wherever a value of its type goes;
@@ -1306,10 +1374,12 @@ read as it always was.
 does a thing), or an `api` tool whose request is a `post`, `put`, `patch` or
 `delete`; `reads` says that one of the last is a query all the same (a
 search by `post`). A tool the engine brings acts if it writes a file
-(`write_file`). In a program that marks something untrusted, a tool the
-program does not describe (no contract) is taken to act and to answer
-untrusted text: it may do anything, and the compiler asks for a contract
-that says which.
+(`write_file`). A tool of a set with a short contract acts unless the set
+names it in `reads:`, and answers untrusted text if it names it in
+`untrusted:`. In a program that marks something untrusted, a tool the
+program does not describe (no contract, and no `reads:` in its set) is
+taken to act and to answer untrusted text: it may do anything, and the
+compiler asks for a contract, or a `reads:`, that says which.
 
 **What the compiler refuses.** It follows untrusted text through the
 program, name by name, `let`, `fn`, task result, loop, `run`, and refuses
@@ -6341,6 +6411,11 @@ read.
   a contract on a handler, two inputs of one name; `use tools` naming a tool
   the engine does not bring;
   a `call` that does not give a tool what its contract takes;
+- a tool's server name in quotes without `as` and a name of the program; one
+  tool of a server given two names, or one name given two tools; `as` in a
+  `handlers` set; a `reads:` or `untrusted:` that names a tool the set does
+  not have, a tool with a contract, or one tool twice; `untrusted:` without
+  `reads:`; `acts:` in a set;
 - under `tools verified only`, a tool with no contract, no test or no lock;
 - a `call` of a tool that acts given a value untrusted text reached, and a
   task that reads untrusted text, or may read the answer of an `untrusted`

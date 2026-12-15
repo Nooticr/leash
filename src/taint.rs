@@ -214,6 +214,7 @@ pub fn used(f: &File) -> bool {
             .iter()
             .flat_map(|e| e.apis.iter().chain(&e.contracts))
             .any(|c| c.untrusted)
+        || f.tools.iter().any(|e| !e.untrusted.is_empty())
         // What a tool answers as knowledge, and what a conversation holds.
         || f.knowledge.iter().any(|k| k.tool.is_some())
         || !f.sessions.is_empty()
@@ -606,6 +607,20 @@ impl<'f> Taint<'f> {
                     kinds,
                     spot,
                     typed,
+                    said: true,
+                    full,
+                }
+            }
+            // A tool its set describes in short (`reads:`, `untrusted:`):
+            // what it does and what it answers, and nothing of its type.
+            None if self.f.short_contract(&full).is_some() => {
+                let (acts, untrusted) = self.f.short_contract(&full).unwrap_or_default();
+                Info {
+                    acts,
+                    untrusted: untrusted && !self.private,
+                    kinds: 0,
+                    spot: None,
+                    typed: 0,
                     said: true,
                     full,
                 }
@@ -1553,7 +1568,7 @@ impl<'f> Taint<'f> {
                     String::new()
                 } else {
                     format!(
-                        ". The program does not say what {} {}: give {} a contract that says `reads` or `acts`",
+                        ". The program does not say what {} {}: give {} a contract that says `reads` or `acts`, or say which tools of the set only read in its `reads: [...]`",
                         describe.join(" and "),
                         if describe.len() == 1 { "does" } else { "do" },
                         if describe.len() == 1 { "it" } else { "them" },
@@ -1718,7 +1733,7 @@ impl<'f> Taint<'f> {
                 String::new()
             } else {
                 format!(
-                    ". The program does not say what `{}` does: give it a contract that says `reads` or `acts`",
+                    ". The program does not say what `{}` does: give it a contract that says `reads` or `acts`, or say which tools of its set only read in the set's `reads: [...]`",
                     info.full
                 )
             };

@@ -58,7 +58,8 @@ contract marked `acts` or `once`, and an `api` tool sent by `post`, `put`,
 `patch` or `delete`, act; `reads` says that such a request only reads. The
 engine's `write_file` acts. In a program that marks anything untrusted, a
 tool with no contract is taken to act and to answer untrusted text, since
-nothing says otherwise.
+nothing says otherwise, unless its set says so in short (`reads:` and
+`untrusted:`, below).
 
 ## What the compiler refuses
 
@@ -353,11 +354,91 @@ main(mail: Mail) -> Text {
 ```
 
 ```text
-main.leash:8:3: `call post_note` acts, and its input `text` is untrusted text: the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call web.post_note by <role>` in the `policy`). The program does not say what `web.post_note` does: give it a contract that says `reads` or `acts`
+main.leash:8:3: `call post_note` acts, and its input `text` is untrusted text: the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call web.post_note by <role>` in the `policy`). The program does not say what `web.post_note` does: give it a contract that says `reads` or `acts`, or say which tools of its set only read in the set's `reads: [...]`
        8 |   call post_note(text: mail.body) -> sent: Text
          |   ^^^^^^^^^^^^^^
 1 error(s): nothing was run
 ```
+
+### A set described in short: `reads` and `untrusted`
+
+A server with hundreds of tools is not given a contract for each, and the
+server already knows which of its tools only read. A `tools` set can say it
+in two lists, beside `use:`:
+
+```leash
+agent helper { provider: local  model: hub::text::qwen_0_5b }
+
+tools care {
+  url: CARE_MCP_URL
+  key: CARE_TOKEN
+  use:       [list_threads, read_thread, send_reply, recall]
+  reads:     [list_threads, read_thread, recall]     // only read
+  untrusted: [list_threads, read_thread]             // answer what customers wrote
+}
+
+main() {
+  agent: helper
+  summary: Text = task summarise {
+    goal:  "Summarise the open support threads"
+    tools: [list_threads, read_thread, recall]
+    ensure summary.exists
+  }
+  return summary
+}
+```
+
+A tool named in `reads:` only reads; **every other tool of the set acts**.
+That is the safe way round: a tool left out is held as one that acts. A tool
+named in `untrusted:` answers untrusted text; the others answer the
+program's. With `reads:` written (`reads: []` when every tool acts), the
+compiler no longer asks for a contract for the tools of the set: it reads
+the lists, and the rules above apply. The task above reads what customers
+wrote, through `read_thread`, and is offered only tools that read, so it is
+accepted. Offer it `send_reply` too and it is refused:
+
+```leash,fails
+agent helper { provider: local  model: hub::text::qwen_0_5b }
+
+tools care {
+  url: CARE_MCP_URL
+  key: CARE_TOKEN
+  use:       [list_threads, read_thread, send_reply, recall]
+  reads:     [list_threads, read_thread, recall]
+  untrusted: [list_threads, read_thread]
+}
+
+main() {
+  agent: helper
+  summary: Text = task answer {
+    goal:  "Answer the open support threads"
+    tools: [list_threads, read_thread, send_reply]
+    ensure summary.exists
+  }
+  return summary
+}
+```
+
+```text
+main.leash:13:24: task `answer` reads untrusted text (the answer of `care.list_threads`, marked untrusted) and is offered `care.send_reply`, which acts. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call care.send_reply by <role>` in the `policy`)
+      13 |   summary: Text = task answer {
+         |                        ^^^^^^
+1 error(s): nothing was run
+```
+
+As everywhere, `approve tool_call care.send_reply by <role>` in the policy
+lifts the refusal: a person sees each reply before it goes.
+
+Each name in the lists is one of the set's tools, by its name in the
+program (after `as`); a tool with a contract says `reads` or `untrusted` in
+its contract instead. `untrusted:` without `reads:` is refused, and so is
+`acts:`: what does not read, acts.
+
+This is weaker than a contract. The agent is still told what the server says
+of the tool, its description and its arguments; the arguments are not held
+to a type, nor the answer; there is no `once` and no `require`. The lists
+say only what the compiler needs to follow untrusted text. Give a contract
+to the tools that act on what an agent chooses.
 
 ## An agent that can only answer: `quarantined`
 

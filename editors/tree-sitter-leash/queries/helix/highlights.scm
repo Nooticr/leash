@@ -116,6 +116,11 @@
   (#any-of? @keyword
     "get" "post" "put" "patch" "delete" "once" "untrusted" "acts" "fails" "require" "else" "spotlight"
     "pii" "secret" "reads" "writes" "timeout"))
+; `use: ["notion-fetch" as notion_fetch]`: a tool's name on its server, then
+; the program's.
+(list
+  (identifier) @keyword
+  (#eq? @keyword "as"))
 (for_expression
   (identifier) @keyword.control.repeat
   (#any-of? @keyword.control.repeat "parallel" "limit" "isolated" "as" "until"))

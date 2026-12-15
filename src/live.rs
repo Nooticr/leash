@@ -1850,8 +1850,20 @@ impl LiveHost {
     /// describes them from the very answer that was checked against the
     /// lock, and does not ask the server a second time.
     pub fn keep(&mut self, set: &str, listed: &[Value]) {
-        self.specs
-            .insert(set.to_string(), listed.iter().map(spec_of).collect());
+        // A tool is known by the program's name for it (`"notion-fetch" as
+        // notion_fetch`): that is the name an agent is offered and calls.
+        let ep = self.tools.get(set);
+        let specs = listed
+            .iter()
+            .map(spec_of)
+            .filter_map(|mut s| {
+                if let Some(ep) = ep {
+                    s.name = ep.program_name(&s.name)?.to_string();
+                }
+                Some(s)
+            })
+            .collect();
+        self.specs.insert(set.to_string(), specs);
     }
 
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
@@ -2077,7 +2089,13 @@ impl Host for LiveHost {
                 .ok_or_else(|| format!("api `{set}` has no tool `{name}`"))?;
             return self.request(ep, tool, args, key);
         }
-        let mut params = json!({"name": name, "arguments": args});
+        // The server's own name for the tool, which may not be the program's.
+        let remote = self
+            .tools
+            .get(set)
+            .map(|e| e.remote_name(name).to_string())
+            .unwrap_or_else(|| name.to_string());
+        let mut params = json!({"name": remote, "arguments": args});
         if !key.is_empty() {
             // Where MCP carries what is about the call and not part of it.
             params["_meta"] = json!({"idempotencyKey": key});

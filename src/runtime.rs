@@ -6731,6 +6731,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     match self.file.contract(&full) {
                         Some(c) if c.untrusted => sieve.spot.hold(&content, c.labels.spot),
                         Some(_) => content,
+                        // A tool its set says answers the program's own text.
+                        None if self.file.short_contract(&full).is_some_and(|(_, u)| !u) => content,
                         None => sieve.spot.hold(&content, None),
                     }
                 };

@@ -151,7 +151,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `rules`, `forbid`, `disclose` | house rules attached to an agent: what must not hold, words added to every text | [Declaring an agent](ch05-01-declaring.md) |
 | `skill`, `skills` | a folder with a SKILL.md, and the skills an agent may load | [Declaring an agent](ch05-01-declaring.md) |
 | `quarantined` | an agent that reads untrusted text and answers only in the program's words | [Untrusted text and acting tools](ch08-02-untrusted.md) |
-| `reads` | what a task is given to read; a tool that only reads | [Tasks](ch06-01-tasks.md) |
+| `reads` | what a task is given to read; a tool that only reads; in a `tools` set, the tools that only read | [Tasks](ch06-01-tasks.md), [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
 | `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |
 | `explore`, `pick` | a task that explores, and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
@@ -169,7 +169,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `tool` | a tool contract inside `tools` or `api` | [Declaring tools](ch08-01-declaring.md) |
 | `require` | a condition on a tool call's arguments | [Declaring tools](ch08-01-declaring.md) |
 | `fails` | in a tool contract: how a failure is classed | [Kinds of failure](ch10-02-kinds.md) |
-| `untrusted` | text written by someone outside the program | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `untrusted` | text written by someone outside the program; in a `tools` set, the tools that answer it | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `as` | in `use:` of a `tools` set: the program's name for a tool its server names otherwise | [Declaring tools](ch08-01-declaring.md) |
 | `acts` | a tool that changes something | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `spotlight` | marks the text from outside in what a model reads | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `pii`, `secret` | after a type: it holds personal data, a secret | [Protecting data](ch08-03-data.md) |

@@ -2,9 +2,25 @@
 
 ## Unreleased
 
+### Commands
+
 - **A file's path names its one workflow outside the program too:** `leash run
   . workflows::refund_desk`, `leash plan --workflow` and `POST /runs` take the
   short path a `run` step already took, for `workflows::refund_desk::refund_desk`.
+
+### Tools
+
+- **A tool's own name, under a name of the program:** `use: ["notion-fetch"
+  as notion_fetch, create_branch as gitlab_create_branch]`. The program, its
+  policy, its tests and the journal say the name after `as`; the server is
+  sent its own in `tools/call`, and it is looked for in `tools/list` and in
+  `tools.lock`. A contract takes it too: `tool "notion-fetch" as
+  notion_fetch(...)`. A name in quotes without `as` is refused.
+- **A short contract for a set:** `reads: [...]` and `untrusted: [...]`
+  beside `use:`. A tool named in `reads:` only reads, every other tool of the
+  set acts; a tool named in `untrusted:` answers untrusted text. With
+  `reads:` written, the compiler no longer asks for a contract for each tool
+  of the set in a program that marks something untrusted.
 
 ## 2.1.0 (2026-12-15)
 

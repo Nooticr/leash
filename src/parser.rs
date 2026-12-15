@@ -770,6 +770,19 @@ fn decimal_micros(text: &str) -> Option<i64> {
         .checked_add(frac.parse().ok()?)
 }
 
+/// A name of the program for a tool its server names otherwise: `notion-fetch`
+/// becomes `notion_fetch`.
+fn leash_name(remote: &str) -> String {
+    let mut n: String = remote
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    if n.is_empty() || n.starts_with(|c: char| c.is_ascii_digit()) {
+        n.insert(0, '_');
+    }
+    n
+}
+
 fn plain(s: &str) -> String {
     s.replace(OPEN, "{").replace(CLOSE, "}")
 }
@@ -1777,7 +1790,7 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("agent") {
                 f.agents.push(self.agent()?);
             } else if self.eat_kw("tools") {
-                let mut e = self.endpoint()?;
+                let mut e = self.endpoint(false)?;
                 Self::guard_rules(&mut e, &mut f.rules);
                 f.tools.push(e);
             } else if self.is_kw("api") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -1786,7 +1799,7 @@ impl<'s> Parser<'s> {
                 Self::guard_rules(&mut e, &mut f.rules);
                 f.tools.push(e);
             } else if self.eat_kw("handlers") {
-                let e = self.endpoint()?;
+                let e = self.endpoint(true)?;
                 f.handlers.extend(e.names.iter().cloned());
                 f.handler_sets.push(e);
             } else if self.is_kw("test") {
@@ -2761,12 +2774,57 @@ impl<'s> Parser<'s> {
         Ok(t)
     }
 
-    fn endpoint(&mut self) -> PResult<Endpoint> {
+    /// `"notion-fetch" as notion_fetch` or `create_branch as gitlab_create_branch`:
+    /// a tool its server knows by another name than the program does. The
+    /// server's name, when one was written; the program's name comes next.
+    fn remote_tool(&mut self, set: &str) -> PResult<Option<String>> {
+        let line = self.line();
+        let quoted = matches!(self.peek(), Tok::Str(_));
+        if !quoted && !(matches!(self.peek(), Tok::Ident(_)) && self.is_kw_at(1, "as")) {
+            return Ok(None);
+        }
+        let remote = if quoted { self.string()? } else { self.ident()? };
+        if !self.eat_kw("as") {
+            return Err(format!(
+                "line {line}: tools `{set}`: \"{remote}\" is the name its server knows the tool by; give it a name of the program after `as`: \"{remote}\" as {}",
+                leash_name(&remote)
+            ));
+        }
+        if remote.trim().is_empty() || remote.trim() != remote {
+            return Err(format!(
+                "line {line}: tools `{set}`: a tool's name on its server is written as the server lists it, without spaces around it"
+            ));
+        }
+        Ok(Some(remote))
+    }
+
+    /// Records the server's name of a tool, once for each tool and each name.
+    fn rename(e: &mut Endpoint, name: &str, remote: String, line: usize) -> PResult<()> {
+        if let Some((n, _)) = e.remote.iter().find(|(n, r)| *r == remote && n != name) {
+            return Err(format!(
+                "line {line}: tools `{}`: \"{remote}\" is already named `{n}`: a tool of the server has one name in the program",
+                e.name
+            ));
+        }
+        if let Some((_, r)) = e.remote.iter().find(|(n, r)| n == name && *r != remote) {
+            return Err(format!(
+                "line {line}: tools `{}`: `{name}` already names \"{r}\" of its server",
+                e.name
+            ));
+        }
+        if remote != name && !e.remote.iter().any(|(n, _)| n == name) {
+            e.remote.push((name.to_string(), remote));
+        }
+        Ok(())
+    }
+
+    fn endpoint(&mut self, handlers: bool) -> PResult<Endpoint> {
         let mut e = Endpoint {
             line: self.line(),
             ..Default::default()
         };
         let mut served = false;
+        let mut short_line = 0;
         e.name = self.ident()?;
         self.expect_sym("{")?;
         while !self.is_sym("}") {
@@ -2774,7 +2832,11 @@ impl<'s> Parser<'s> {
                 served = true;
                 let line = self.line();
                 self.bump();
+                let remote = self.remote_tool(&e.name)?;
                 let t = self.tool_contract(line, false)?;
+                if let Some(remote) = remote {
+                    Self::rename(&mut e, &t.name, remote, line)?;
+                }
                 // A tool held to a contract is let in: no need to name it twice.
                 if !e.names.contains(&t.name) {
                     e.names.push(t.name.clone());
@@ -2783,6 +2845,7 @@ impl<'s> Parser<'s> {
                 self.eat_sym(",");
                 continue;
             }
+            let key_line = self.line();
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
@@ -2825,11 +2888,47 @@ impl<'s> Parser<'s> {
                 "key" => e.key = Some(self.key_name()?),
                 "use" => {
                     served = true;
-                    for n in self.ident_list()? {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let line = self.line();
+                        let n = match self.remote_tool(&e.name)? {
+                            Some(remote) => {
+                                let n = self.ident()?;
+                                Self::rename(&mut e, &n, remote, line)?;
+                                n
+                            }
+                            None => self.ident()?,
+                        };
                         if !e.names.contains(&n) {
                             e.names.push(n);
                         }
+                        self.eat_sym(",");
                     }
+                    self.expect_sym("]")?;
+                }
+                "reads" | "untrusted" if !handlers => {
+                    let list = self.ident_list()?;
+                    let twice = match key.as_str() {
+                        "reads" => e.reads.replace(list).is_some(),
+                        _ => {
+                            let was = !e.untrusted.is_empty();
+                            e.untrusted = list;
+                            was
+                        }
+                    };
+                    if twice {
+                        return Err(format!(
+                            "line {key_line}: tools `{}` has two `{key}:`: write the tools in one list",
+                            e.name
+                        ));
+                    }
+                    short_line = short_line.max(key_line);
+                }
+                "acts" if !handlers => {
+                    return Err(format!(
+                        "line {key_line}: tools `{}`: name the tools that only read, in `reads: [...]`; every other tool of the set acts",
+                        e.name
+                    ));
                 }
                 "timeout" => match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
@@ -2844,7 +2943,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `key`, `use`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `key`, `use`, `reads`, `untrusted`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -2859,6 +2958,53 @@ impl<'s> Parser<'s> {
                 "line {}: `tools {}` lists programs with `allow`: a set of programs has no `url`, `use` or `tool` of its own",
                 e.line, e.name
             ));
+        }
+        if handlers && !e.remote.is_empty() {
+            return Err(format!(
+                "line {}: `handlers {}`: a handler's name is the one the application is sent; `as` is for the tools of a server",
+                e.line, e.name
+            ));
+        }
+        if e.cli && (e.reads.is_some() || !e.untrusted.is_empty()) {
+            return Err(format!(
+                "line {short_line}: `tools {}` lists programs with `allow`: each one is described by the engine, not by `reads:` or `untrusted:`",
+                e.name
+            ));
+        }
+        if e.reads.is_none() && !e.untrusted.is_empty() {
+            return Err(format!(
+                "line {short_line}: tools `{}` says which tools answer untrusted text, and not which only read: write `reads: [...]` beside it (`reads: []` when every tool acts)",
+                e.name
+            ));
+        }
+        let reads = e.reads.clone().unwrap_or_default();
+        for (key, list) in [("reads", &reads), ("untrusted", &e.untrusted)] {
+            let mut seen = std::collections::HashSet::new();
+            for n in list {
+                if !e.names.contains(n) {
+                    let hint = e
+                        .remote
+                        .iter()
+                        .find(|(_, r)| r == n)
+                        .map(|(p, _)| format!(": the program names it `{p}`"))
+                        .unwrap_or_else(|| ", which names its tools in `use: [...]`".into());
+                    return Err(format!(
+                        "line {short_line}: `{key}: [{n}]`: tools `{}` has no tool `{n}`{hint}",
+                        e.name
+                    ));
+                }
+                if e.contracts.iter().any(|c| &c.name == n) {
+                    return Err(format!(
+                        "line {short_line}: `{key}: [{n}]`: `{n}` has a contract of its own, which says what it is: write `{key}` in it"
+                    ));
+                }
+                if !seen.insert(n) {
+                    return Err(format!(
+                        "line {short_line}: tools `{}` names `{n}` twice in `{key}:`",
+                        e.name
+                    ));
+                }
+            }
         }
         Ok(e)
     }

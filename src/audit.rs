@@ -421,7 +421,10 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
             continue;
         }
         let tool = ev["data"]["tool"].as_str().unwrap_or("");
-        let acts = file.contract(tool).is_none_or(crate::taint::acts);
+        let acts = match file.contract(tool) {
+            Some(c) => crate::taint::acts(c),
+            None => file.short_contract(tool).is_none_or(|(acts, _)| acts),
+        };
         if !acts {
             continue;
         }

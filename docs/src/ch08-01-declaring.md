@@ -474,6 +474,57 @@ main(company: Text = "Nord") {
   ``tool `fetch_page` has no `describe: "..."`: it is what the agent is told
   of it, in place of what the server says``.
 
+### A tool's own name: `as`
+
+A tool's name in the program is the whole program's, and a server may name
+its tools in a way the program cannot: Notion calls its tools `notion-fetch`
+and `notion-search`, and a hyphen is not part of a name; GitHub and GitLab
+both have a `create_branch`, and the program has room for one. `as` gives
+the tool a name of the program, inside `use:`:
+
+```leash
+agent dev { provider: local  model: hub::text::qwen_0_5b }
+
+tools notion {
+  url: NOTION_MCP_URL
+  key: NOTION_TOKEN
+  use: ["notion-fetch" as notion_fetch]
+}
+
+tools gitlab {
+  url: GITLAB_MCP_URL
+  key: GITLAB_TOKEN
+  use: [create_branch as gitlab_create_branch]
+}
+
+main(page: Text = "Release plan") {
+  agent: dev
+  branch: Text = task open {
+    goal:  "Read the page {page} and open the branch it asks for"
+    tools: [notion_fetch, gitlab_create_branch]
+    ensure branch.exists
+  }
+  return branch
+}
+```
+
+The server's name, in quotes or bare, is what is sent in the MCP call and
+looked for in the server's list of tools. Everywhere else the program's name
+is the one: the task's `tools:`, a `call`, the policy (`approve tool_call
+gitlab.gitlab_create_branch by owner`), a test (`tool gitlab_create_branch
+returns "..."`), the journal, and the name the agent is offered. A name in
+quotes without `as` is refused: ``give it a name of the program after `as`:
+"notion-fetch" as notion_fetch``. A contract takes it the same way: `tool
+"notion-fetch" as notion_fetch(id: Text) -> Text "Read one page."`.
+
+A `tools` set can also say, in two lists, which of its tools only read and
+which answer text someone outside wrote, without a contract for each:
+`reads:` and `untrusted:`. [Untrusted text and acting
+tools](ch08-02-untrusted.md#a-set-described-in-short-reads-and-untrusted)
+shows them.
+
+### The lock
+
 A server can change a tool's description or arguments without telling
 anyone. `leash tools lock <program>` writes `tools.lock` beside the program:
 a fingerprint of each MCP tool as its server describes it today, written

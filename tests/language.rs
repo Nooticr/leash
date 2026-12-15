@@ -13838,3 +13838,170 @@ eval "labels" {{
         "this eval scores nothing",
     );
 }
+
+/// An MCP server whose tools have names a program cannot write
+/// (`notion-fetch`), or that another server has too (`create_branch`). It
+/// keeps the name of every tool it is asked to call.
+fn mcp_named() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/mcp",
+        listener.local_addr().unwrap().port()
+    );
+    let called = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = called.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let req: Value = serde_json::from_slice(&body).unwrap();
+            let schema = json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]});
+            let result = match req["method"].as_str().unwrap_or("") {
+                "initialize" => {
+                    json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "t", "version": "0"}})
+                }
+                "tools/list" => json!({"tools": [
+                    {"name": "notion-fetch", "description": "Fetch a Notion page.", "inputSchema": schema},
+                    {"name": "create_branch", "description": "Create a branch.", "inputSchema": schema},
+                ]}),
+                "tools/call" => {
+                    let name = req["params"]["name"].as_str().unwrap_or("").to_string();
+                    sink.lock().unwrap().push(name.clone());
+                    json!({"content": [{"type": "text", "text": format!("{name} answered")}], "isError": false})
+                }
+                _ => Value::Null,
+            };
+            let text = if result.is_null() {
+                String::new()
+            } else {
+                json!({"jsonrpc": "2.0", "id": req["id"], "result": result}).to_string()
+            };
+            let status = if result.is_null() { "202 Accepted" } else { "200 OK" };
+            let mut out = &stream;
+            write!(out, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nmcp-session-id: s\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
+        }
+    });
+    (url, called)
+}
+
+#[test]
+fn a_tool_is_called_by_its_servers_name_and_known_by_the_programs() {
+    let (notion, called) = mcp_named();
+    let (gitlab, gitlab_called) = mcp_named();
+    let (url, seen) = model_server(vec![
+        said(r#"{"name": "notion_fetch", "arguments": {"id": "p1"}}"#),
+        said(r#"{"name": "gitlab_create_branch", "arguments": {"id": "b1"}}"#),
+        said(r#"{"note": "two things done"}"#),
+    ]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 4 }}
+tools notion {{ url: "{notion}" use: ["notion-fetch" as notion_fetch, create_branch] }}
+tools gitlab {{ url: "{gitlab}" use: [create_branch as gitlab_create_branch] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> note: Text {{ goal: "g" tools: [notion_fetch, gitlab_create_branch] ensure note.words == 3 }}
+  return note
+}}
+test "it fetches" {{
+  run main() as owner
+  tool notion_fetch returns "a page"
+  tool gitlab_create_branch returns "made"
+  task t calls notion_fetch(id: "p1") calls gitlab_create_branch(id: "b1") returns "two things done"
+  expect done
+}}"#
+    );
+    let p = accepted(&src);
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{}", r.failures.join("\n"));
+    }
+    let j = scratch("remote-names.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    // The journal says the program's name.
+    let journal = std::fs::read_to_string(&j).unwrap();
+    assert!(journal.contains("\"gitlab.gitlab_create_branch\""), "{journal}");
+    assert!(journal.contains("\"notion.notion_fetch\""), "{journal}");
+    // Each server was asked for its own name of the tool.
+    assert_eq!(*called.lock().unwrap(), ["notion-fetch"]);
+    assert_eq!(*gitlab_called.lock().unwrap(), ["create_branch"]);
+    // With a person's yes in front of it, it waits for the program's name.
+    let j = scratch("remote-names-ruled.jsonl");
+    let (url2, _) = model_server(vec![said(
+        r#"{"name": "gitlab_create_branch", "arguments": {"id": "b2"}}"#,
+    )]);
+    // The policy names it by the program's name.
+    let ruled = accepted(&format!(
+        "{}\npolicy {{ approve tool_call gitlab.gitlab_create_branch by owner }}\n",
+        src.replace(&url, &url2)
+    ));
+    let r = Engine::live(&ruled)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    let asks = leash::pending(&j).unwrap();
+    assert_eq!(asks[0]["data"]["context"]["tool"], "gitlab.gitlab_create_branch");
+    assert_eq!(gitlab_called.lock().unwrap().len(), 1, "not called before the yes");
+    // The agent was offered the program's names, never the server's.
+    let offered = seen.lock().unwrap()[0].to_string();
+    assert!(offered.contains("notion_fetch"), "{offered}");
+    assert!(offered.contains("gitlab_create_branch"), "{offered}");
+    assert!(!offered.contains("notion-fetch"), "{offered}");
+}
+
+#[test]
+fn a_name_only_a_server_can_write_is_given_one_of_the_programs() {
+    let set = |uses: &str| {
+        format!(
+            "{HEAD}tools notion {{ url: \"https://n.example/mcp\" use: [{uses}] }}\nworkflow main() -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"
+        )
+    };
+    refused(&set("\"notion-fetch\""), "give it a name of the program after `as`: \"notion-fetch\" as notion_fetch");
+    accepted(&set("\"notion-fetch\" as notion_fetch, notion_search"));
+    refused(
+        &set("\"notion-fetch\" as fetch, \"notion-fetch\" as fetch_again"),
+        "\"notion-fetch\" is already named `fetch`",
+    );
+    refused(
+        &set("\"a\" as fetch, \"b\" as fetch"),
+        "`fetch` already names \"a\"",
+    );
+    // Two servers' tools of one name, each under its own.
+    let both = format!(
+        "{HEAD}tools github {{ url: \"https://g.example/mcp\" use: [create_branch] }}\ntools gitlab {{ url: \"https://l.example/mcp\" use: [create_branch] }}\nworkflow main() -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"
+    );
+    refused(&both, "tool `create_branch` is declared twice");
+    accepted(&both.replace(
+        "use: [create_branch] }\nworkflow",
+        "use: [create_branch as gitlab_create_branch] }\nworkflow",
+    ));
+    // A contract may say it too.
+    accepted(&set("x").replace(
+        "use: [x]",
+        "tool \"notion-fetch\" as notion_fetch(id: Text) -> Text \"Fetch a page.\"",
+    ));
+    // A handler is the application's: its name is the one it is sent.
+    refused(
+        &format!("{HEAD}handlers app2 {{ url: \"https://app.example/hooks\" use: [\"x-y\" as x_y] }}\nworkflow main() -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"),
+        "a handler's name is the one the application is sent",
+    );
+}

@@ -2550,7 +2550,58 @@ pub struct Endpoint {
     pub root: Option<String>,
     /// `huggingface::download(...)`: models fetched from the hub.
     pub hub: bool,
+    /// `use: ["notion-fetch" as notion_fetch]`: the tools its server knows
+    /// by another name than the program does, as (the program's name, the
+    /// server's). The program's name is the one used everywhere else; the
+    /// server's is the one sent in `tools/call` and read in `tools/list`.
+    pub remote: Vec<(String, String)>,
+    /// `reads: [a, b]`: the tools of the set, without a contract, that only
+    /// read; the others act. Written (even empty), it describes every tool
+    /// of the set for the rules on untrusted text, as a short contract.
+    pub reads: Option<Vec<String>>,
+    /// `untrusted: [a]`: the tools of the set, without a contract, whose
+    /// answer is text someone outside wrote.
+    pub untrusted: Vec<String>,
     pub line: usize,
+}
+
+impl Endpoint {
+    /// The name the set's server knows a tool by: the program's own, unless
+    /// `use:` gives it another with `as`.
+    pub fn remote_name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.remote
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, r)| r.as_str())
+            .unwrap_or(name)
+    }
+
+    /// The name the program knows a tool of the server by, if it lets it in
+    /// at all: the inverse of `remote_name`.
+    pub fn program_name<'a>(&'a self, remote: &'a str) -> Option<&'a str> {
+        if let Some((n, _)) = self.remote.iter().find(|(_, r)| r == remote) {
+            return Some(n);
+        }
+        // A name the program gives another tool is not this one's.
+        if self.remote.iter().any(|(n, _)| n == remote) {
+            return None;
+        }
+        Some(remote)
+    }
+
+    /// What the set's short contract (`reads:`, `untrusted:`) says of one of
+    /// its tools that has no contract of its own: whether it acts, whether
+    /// it answers untrusted text. `None` when the set has no `reads:`.
+    pub fn short_contract(&self, name: &str) -> Option<(bool, bool)> {
+        let reads = self.reads.as_ref()?;
+        if !self.names.iter().any(|n| n == name) || self.contracts.iter().any(|c| c.name == name) {
+            return None;
+        }
+        Some((
+            !reads.iter().any(|n| n == name),
+            self.untrusted.iter().any(|n| n == name),
+        ))
+    }
 }
 
 /// One `require` of a tool's contract: a condition on the arguments of a
@@ -3095,6 +3146,16 @@ impl File {
             .find(|e| e.names.iter().any(|n| n == short))
             .map(|e| format!("{}.{short}", e.name))
             .or_else(|| (short == "calc").then(|| "leash.calc".to_string()))
+    }
+    /// What a set's `reads:` and `untrusted:` say of a tool with no
+    /// contract, by its full or short name: (acts, untrusted).
+    pub fn short_contract(&self, name: &str) -> Option<(bool, bool)> {
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let set = name.rsplit_once('.').map(|(s, _)| s);
+        self.tools
+            .iter()
+            .filter(|e| set.is_none_or(|s| s == e.name))
+            .find_map(|e| e.short_contract(short))
     }
 }
 

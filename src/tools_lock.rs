@@ -137,12 +137,17 @@ pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
         for name in &e.names {
             let full = format!("{}.{name}", e.name);
             let locked = file.lock.as_ref().and_then(|l| l.get(&full).cloned());
-            let Some(tool) = listed.iter().find(|t| t["name"] == name.as_str()) else {
+            let remote = e.remote_name(name);
+            let Some(tool) = listed.iter().find(|t| t["name"] == remote) else {
                 seen.push(Seen {
                     full,
                     sha: String::new(),
                     description: String::new(),
-                    problem: Some("its server has no tool of that name".into()),
+                    problem: Some(if remote == name {
+                        "its server has no tool of that name".into()
+                    } else {
+                        format!("its server has no tool \"{remote}\"")
+                    }),
                     locked,
                 });
                 continue;
