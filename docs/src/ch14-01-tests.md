@@ -604,6 +604,10 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given refund("A-17") = "refunded"` says that a tool done `once by` an
+  input was done for that value before the run, with that answer: the run
+  is given it and sends nothing (`expect event once.found`;
+  [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
 - `signal s(value)` delivers a signal while the run waits for it
   ([Waiting](ch11-02-waiting.md)).
 - `rule refunds set auto [as owner] [when cents <= 10000]` plays the run

@@ -438,6 +438,18 @@ fn given_kept(
 ) -> Result<(), String> {
     use crate::keep::Op;
     use crate::memory::Mop;
+    // `given refund("A-17") = "refunded"`: a tool done once by an input,
+    // already done for that value before the run.
+    if let (Some(Some(_)), Some(full)) = (file.once_of(name), file.full_tool(name)) {
+        let k = eval_in(file, key, &Value::Null)?;
+        let k = crate::once::value_text(&k).ok_or("the value names nothing")?;
+        let answer = match eval_in(file, value, &Value::Null)? {
+            Value::String(t) => t,
+            other => other.to_string(),
+        };
+        crate::once::record(board, &full, &k, &answer, "a test")?;
+        return Ok(());
+    }
     let key = crate::memory::key_of(&eval_in(file, key, &Value::Null)?)?;
     let v = eval_in(file, value, &Value::Null)?;
     let ty = crate::memory::read_type(file, name).ok_or_else(|| format!("no memory or session `{name}`"))?;

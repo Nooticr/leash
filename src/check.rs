@@ -79,7 +79,9 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 75] = [
+pub const EVENT_KINDS: [&str; 77] = [
+    "once.claimed",
+    "once.found",
     "memory.read",
     "memory.written",
     "knowledge.retrieved",
@@ -233,6 +235,9 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for (line, m) in crate::policy_scope::check(f) {
+        c.err(line, m);
+    }
+    for (line, m) in crate::once::check(f) {
         c.err(line, m);
     }
     for (line, m) in crate::data_policy::check(f)
@@ -614,6 +619,7 @@ impl<'a> Checker<'a> {
         for rule in &self.f.policy {
             match rule {
                 Policy::VerifiedOnly(_)
+                | Policy::IdempotentRetries(_)
                 | Policy::KeepJournals(..)
                 | Policy::KeepState(..)
                 | Policy::SignJournals(..) => {}
@@ -875,6 +881,18 @@ impl<'a> Checker<'a> {
                 }
             }
             for t in e.apis.iter().chain(&e.contracts) {
+                if let Some(by) = &t.once_by {
+                    if !t.inputs.iter().any(|(n, _)| n == by) {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}` is done `once by {by}`, and takes no `{by}`{}",
+                                t.name,
+                                near(by, t.inputs.iter().map(|(n, _)| n.as_str()))
+                            ),
+                        );
+                    }
+                }
                 let mut given = HashSet::new();
                 for (name, ty) in &t.inputs {
                     if !given.insert(name) {
@@ -2638,12 +2656,14 @@ impl<'a> Checker<'a> {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
                     TestStep::GivenKept(n, _, _)
-                        if self.f.memory(n).is_none() && self.f.session(n).is_none() =>
+                        if self.f.memory(n).is_none()
+                            && self.f.session(n).is_none()
+                            && !matches!(self.f.once_of(n), Some(Some(_))) =>
                     {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `given {n}(...)`: no memory or session of that name{}",
+                                "test \"{}\": `given {n}(...)`: no memory, session or tool done `once by` an input of that name{}",
                                 t.name,
                                 near(
                                     n,

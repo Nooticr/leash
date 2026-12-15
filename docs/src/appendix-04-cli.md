@@ -196,6 +196,9 @@ leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash once   <program> [tool] [--runs DIR]
+                                         what was done once by an input (`once by`), by which run, and
+                                         what it answered; `clear TOOL [VALUE]`: the next run does it again
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -234,7 +237,8 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | Command | What it does |
 |---|---|
 | `leash new <name>` | a program to start from |
-| `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of) |
+| `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of). On a program it accepts, it also warns of each task that can be tried again and is offered a tool that acts and is not `once` ([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)) |
+| `leash once <program> [tool]`, `leash once <program> clear <tool> [value]` | what tools done `once by` an input have done (the value, the run, the state, the version, the answer); `clear` forgets one value, or every value of the tool, and the next run that asks does it again. The server: `GET /once[/{tool}]`, `DELETE /once/{tool}[/{value}]` |
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `leash plan <program>` | the plan, its addresses and its fingerprint |

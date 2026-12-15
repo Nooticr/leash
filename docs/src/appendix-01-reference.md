@@ -1972,6 +1972,7 @@ tools <name> {
   [use: [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
   [reads: [<tool>, ...]]
   [untrusted: [<tool>, ...]]
+  [once: [<tool> [by <input>], ...]]
   [timeout: <duration>]
   [tool [<server name> as] <contract>]
 }
@@ -1990,7 +1991,9 @@ server is sent `notion-fetch`. A name in quotes needs its `as`. `reads:` and
 `untrusted:` are a short contract for the tools of the set that have none:
 the tools named in `reads:` only read and the others act; the tools named in
 `untrusted:` answer untrusted text (see [untrusted, acts and
-reads](#untrusted-acts-and-reads)).
+reads](#untrusted-acts-and-reads)). The tools named in `once:` do a thing
+once, as `once` says in a contract, and `by <input>` once across runs for
+each value of that input (see [once](#once)).
 
 **Example.**
 
@@ -2081,7 +2084,7 @@ api <name> {
   [key: <VARIABLE>]
   [header: "<header name>"]
   [timeout: <duration>]
-  tool <name>(<input>: <type>, ...) -> <type> [once] <get|post|put|patch|delete> "<path with {input}>" "<description>"
+  tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
     describe: "<description>"
@@ -2190,6 +2193,45 @@ main {
 ```
 
 [SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
+
+### once
+
+```leash,fragment
+tool <name>(<input>: <type>, ...) -> <type> once [by <input>] ... "<description>"
+tools <name> { use: [...]  once: [<tool> [by <input>], ...] }
+policy { retries idempotent only }
+```
+
+**Meaning.** A tool that does a thing. In one attempt of a task, the call it
+has just answered is not made again with the same arguments; in a later
+attempt (an `on fail` retry, a person's `retry`, an attempt played again
+after a crash), a call an earlier attempt made with the same arguments and
+was answered by is not sent again: the agent is given its answer
+(`once.found`). With `by <input>`, the value of that input names the thing
+done, and the call is made once for each value **whichever run asks**: what
+was done is kept on the board with the run, the key, the answer and a
+version (`once.claimed` as it is sent, `once.found` when it is given back),
+shown by `leash once <program>` and `GET /once`, forgotten by `leash once
+<program> clear <tool> [value]` and `DELETE /once/{tool}[/{value}]`. A call
+that failed is sent again under its first key. `leash check` warns of each
+task that can be tried again and is offered a tool that acts and is not
+`once`; `retries idempotent only` refuses it, and a tool nothing describes.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -> Text once by order post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+workflow refund_order(order: Text, cents: Int) -> Text {
+  call refund(order: order, cents: cents) -> done: Text
+  return done
+}
+```
 
 ### untrusted, acts and reads
 
@@ -4260,6 +4302,7 @@ policy {
   limit steps <N | unlimited>
   limit depth <N | unlimited>
   tools verified only
+  retries idempotent only
   keep journals <duration>
   migrate waiting runs <auto | ask | never> [for <workflow>, ...]
   keep notes <duration>
@@ -4289,6 +4332,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `limit money "2.00" USD` | money per run; `per day` for every run together. Every agent needs a `price` |
 | `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, expressions per evaluation, `fn` calls open at once |
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
+| `retries idempotent only` | a task that can be tried again (an `on fail`, the engine's own retries, a crash) is offered no tool that acts unless it is `once` (see [once](#once)) |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
 | `migrate waiting runs auto` | when a new version is deployed, every waiting run the compiler proves can go on in it is moved (`ask`: proposed to the owner, who approves with `leash versions migrate --approve yes`; `never`: left as it is, the default). `for a, b` limits the line to those workflows. Each move is a `run.migrated` line with its proof; the engine says the signal `version_deployed` (type `VersionDeployed`: `member`, `plan`, `previous`, `policy`, `moved`, `stayed`, `proposed`, `reasons`) once per deployment, to workflows that `on signal version_deployed` |
@@ -5613,6 +5657,7 @@ never asked for.
 |---|---|
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
+| `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |

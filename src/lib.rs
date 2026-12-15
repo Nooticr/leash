@@ -53,6 +53,7 @@ pub mod migrate;
 pub mod names;
 pub mod net;
 pub mod offers;
+pub mod once;
 pub mod parser;
 pub mod plan;
 pub mod policy_scope;
@@ -1390,6 +1391,15 @@ impl Program {
         taint::vouched(&self.file)
             .into_iter()
             .map(|(line, why)| locate(&format!("line {line}: vouched: {why}"), &self.files))
+            .collect()
+    }
+
+    /// Where a task that can be tried again is offered a tool that acts and
+    /// is not `once`: what `leash check` warns of.
+    pub fn retry_warnings(&self) -> Vec<String> {
+        once::warnings(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
             .collect()
     }
 

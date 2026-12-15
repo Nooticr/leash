@@ -434,9 +434,26 @@ program (after `as`); a tool with a contract says `reads` or `untrusted` in
 its contract instead. `untrusted:` without `reads:` is refused, and so is
 `acts:`: what does not read, acts.
 
+A third list says which tools do a thing once, as `once` does in a contract
+([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)):
+
+```leash,fragment
+tools care {
+  url: CARE_MCP_URL
+  use: [read_thread, send_reply, refund_order]
+  reads:     [read_thread]
+  untrusted: [read_thread]
+  once:      [send_reply, refund_order by order]
+}
+```
+
+A tool in `once:` acts, and is not named in `reads:` too.
+
 This is weaker than a contract. The agent is still told what the server says
 of the tool, its description and its arguments; the arguments are not held
-to a type, nor the answer; there is no `once` and no `require`. The lists
+to a type, nor the answer; there is no `require`, and the input after `by`
+is not checked against the tool's (a call that does not give it is not
+sent). The lists
 say only what the compiler needs to follow untrusted text. Give a contract
 to the tools that act on what an agent chooses.
 

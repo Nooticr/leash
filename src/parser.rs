@@ -1518,6 +1518,14 @@ impl<'s> Parser<'s> {
                         self.bump();
                         self.expect_kw("only")?;
                         f.policy.push(Policy::VerifiedOnly(line));
+                    } else if self.is_kw("retries")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "idempotent")
+                    {
+                        // `retries idempotent only`
+                        self.bump();
+                        self.bump();
+                        self.expect_kw("only")?;
+                        f.policy.push(Policy::IdempotentRetries(line));
                     } else if self.is_kw("only")
                         && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
                     {
@@ -2613,6 +2621,21 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `once`, or `once by order`, in a tool's contract.
+    fn once_word(&mut self, t: &mut ApiTool) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        if t.once {
+            return Err(format!("line {line}: tool `{}` says `once` twice", t.name));
+        }
+        t.once = true;
+        if self.is_kw("by") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            t.once_by = Some(self.ident()?);
+        }
+        Ok(())
+    }
+
     /// `untrusted`, `acts` or `reads`, in a tool's contract: what the tool
     /// answers, and what it does. Whether one was there.
     fn contract_mark(&mut self, t: &mut ApiTool) -> PResult<bool> {
@@ -2714,8 +2737,7 @@ impl<'s> Parser<'s> {
             }
             loop {
                 if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
-                    self.bump();
-                    t.once = true;
+                    self.once_word(&mut t)?;
                 } else if self.contract_mark(&mut t)? {
                 } else if self.fails_clause(&mut t)? {
                 } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
@@ -2759,8 +2781,7 @@ impl<'s> Parser<'s> {
                 }
                 t.output = Some(self.ty()?);
             } else if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
-                self.bump();
-                t.once = true;
+                self.once_word(&mut t)?;
             } else if self.contract_mark(&mut t)? {
             } else if self.fails_clause(&mut t)? {
             } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
@@ -2953,6 +2974,30 @@ impl<'s> Parser<'s> {
                     }
                     short_line = short_line.max(key_line);
                 }
+                "once" if !handlers => {
+                    if !e.once.is_empty() {
+                        return Err(format!(
+                            "line {key_line}: tools `{}` has two `once:`: write the tools in one list",
+                            e.name
+                        ));
+                    }
+                    // `once: [refund by order, send_reply]`
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let n = self.ident()?;
+                        let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
+                        e.once.push((n, by));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                    if e.once.is_empty() {
+                        return Err(format!(
+                            "line {key_line}: tools `{}`: `once: []` names no tool; leave it out",
+                            e.name
+                        ));
+                    }
+                    short_line = short_line.max(key_line);
+                }
                 "acts" if !handlers => {
                     return Err(format!(
                         "line {key_line}: tools `{}`: name the tools that only read, in `reads: [...]`; every other tool of the set acts",
@@ -2972,7 +3017,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `key`, `use`, `reads`, `untrusted`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `key`, `use`, `reads`, `untrusted`, `once`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -2994,9 +3039,9 @@ impl<'s> Parser<'s> {
                 e.line, e.name
             ));
         }
-        if e.cli && (e.reads.is_some() || !e.untrusted.is_empty()) {
+        if e.cli && (e.reads.is_some() || !e.untrusted.is_empty() || !e.once.is_empty()) {
             return Err(format!(
-                "line {short_line}: `tools {}` lists programs with `allow`: each one is described by the engine, not by `reads:` or `untrusted:`",
+                "line {short_line}: `tools {}` lists programs with `allow`: each one is described by the engine, not by `reads:`, `untrusted:` or `once:`",
                 e.name
             ));
         }
@@ -3007,7 +3052,16 @@ impl<'s> Parser<'s> {
             ));
         }
         let reads = e.reads.clone().unwrap_or_default();
-        for (key, list) in [("reads", &reads), ("untrusted", &e.untrusted)] {
+        let once: Vec<String> = e.once.iter().map(|(n, _)| n.clone()).collect();
+        for n in &once {
+            if reads.contains(n) {
+                return Err(format!(
+                    "line {short_line}: tools `{}` names `{n}` in `reads:` and in `once:`: a tool done once acts, and is not one that only reads",
+                    e.name
+                ));
+            }
+        }
+        for (key, list) in [("reads", &reads), ("untrusted", &e.untrusted), ("once", &once)] {
             let mut seen = std::collections::HashSet::new();
             for n in list {
                 if !e.names.contains(n) {

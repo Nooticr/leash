@@ -194,6 +194,9 @@ const USAGE: &str = "leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash once   <program> [tool] [--runs DIR]
+                                         what was done once by an input (`once by`), by which run, and
+                                         what it answered; `clear TOOL [VALUE]`: the next run does it again
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -444,6 +447,7 @@ fn real_main() -> i32 {
                 | "knowledge"
                 | "rules"
                 | "carried"
+                | "once"
                 | "tick"
                 | "org"
                 | "tenants"
@@ -502,6 +506,11 @@ fn real_main() -> i32 {
             // reviewer reads first.
             for v in p.vouches() {
                 println!("  {v}");
+            }
+            // What a retry could do twice: a task tried again, offered a
+            // tool that acts and is not `once`.
+            for w in p.retry_warnings() {
+                println!("  {w}");
             }
             // What each agent may do, where the policy speaks of agents.
             if !p.file.agent_policies.is_empty() {
@@ -597,6 +606,11 @@ fn real_main() -> i32 {
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
         Some("tenants") if (2..=4).contains(&pos.len()) => cmd_tenants(&pos[1..], &flags),
+        Some("once") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
+            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+            leash::once::command(&program.file, &board, &pos[2..])
+        }),
         Some(c @ ("notes" | "carried")) if pos.len() >= 2 => {
             load(&pos[1]).and_then(|program| {
                 let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");

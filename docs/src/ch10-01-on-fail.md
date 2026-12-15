@@ -475,6 +475,30 @@ main(name: Text = "Ana") {
 main.leash:2:7: agent `writer` escalates to itself: name the agent that takes what it could not do
 ```
 
+## What a retry must not do twice
+
+An attempt that is refused may already have done something: sent a reply,
+refunded an order, booked an entry. The next attempt is a new model turn
+with the same task, and asks for the same tools. A tool marked `once` is
+not sent again for a call an earlier attempt made and was answered by: the
+agent is told it was done, and what it answered
+([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
+A tool that acts and is not `once` is sent again.
+
+`leash check` says where that can happen: for each task that can be tried
+again (by its `on fail`, its agent's or a workflow's, by the engine's own
+two retries when none says otherwise, or by a run resumed after a crash)
+and is offered a tool that acts and is not `once`, it names the retry and
+the line to write:
+
+```text
+main.leash:12: warning: task `reply` can be tried again: the `on fail` of workflow `care` (line 8) tries it again (`retry 2`). It is offered `care.send_reply`, which acts and is not `once`: a second attempt can do again what the first did. To do it once, write `once: [send_reply]` in tools `care`; `once by <input>` keeps it done across runs too
+```
+
+`retries idempotent only` in the policy turns each warning into an error,
+and refuses a tool nothing describes as well: under it, every tool a task
+that can be tried again is offered either only reads or is done once.
+
 ## Ending a workflow on purpose: `fail`
 
 Sometimes the program itself knows that the work cannot go on. The `fail`

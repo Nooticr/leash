@@ -1319,6 +1319,10 @@ pub enum Policy {
     /// `tools verified only`: every tool the program lets in has a contract,
     /// a test that calls it and, on an MCP server, an entry in `tools.lock`.
     VerifiedOnly(usize),
+    /// `retries idempotent only`: a task that can be tried again (by an
+    /// `on fail`, or played again after a crash) is offered no tool that
+    /// acts unless the tool is `once`.
+    IdempotentRetries(usize),
     /// `keep journals 90d`: a finished run's journal is deleted this long
     /// after the run last wrote to it (`leash prune`, and the server).
     KeepJournals(String, usize),
@@ -2605,6 +2609,10 @@ pub struct Endpoint {
     /// `untrusted: [a]`: the tools of the set, without a contract, whose
     /// answer is text someone outside wrote.
     pub untrusted: Vec<String>,
+    /// `once: [refund, send_reply by thread]`: the tools of the set, without
+    /// a contract, that do a thing once (as `once` says in a contract), each
+    /// with the input that names the thing, when `by` gives one.
+    pub once: Vec<(String, Option<String>)>,
     pub line: usize,
 }
 
@@ -2636,10 +2644,14 @@ impl Endpoint {
     /// its tools that has no contract of its own: whether it acts, whether
     /// it answers untrusted text. `None` when the set has no `reads:`.
     pub fn short_contract(&self, name: &str) -> Option<(bool, bool)> {
-        let reads = self.reads.as_ref()?;
         if !self.names.iter().any(|n| n == name) || self.contracts.iter().any(|c| c.name == name) {
             return None;
         }
+        // A tool done once acts, whatever else the set says or does not.
+        if self.once.iter().any(|(n, _)| n == name) {
+            return Some((true, self.untrusted.iter().any(|n| n == name)));
+        }
+        let reads = self.reads.as_ref()?;
         Some((
             !reads.iter().any(|n| n == name),
             self.untrusted.iter().any(|n| n == name),
@@ -2681,6 +2693,10 @@ pub struct ApiTool {
     /// `once`: in one attempt of a task, the same call is made one time.
     /// Asked again, the agent is told it was done; the tool is not called.
     pub once: bool,
+    /// `once by order`: the input whose value names the thing done. The
+    /// program makes the call once for each value of it, whichever run
+    /// asks: what was answered is kept on the board, and given back.
+    pub once_by: Option<String>,
     /// `untrusted`: what the tool answers is text someone outside the
     /// program wrote (a web page, a mailbox): data, never orders.
     pub untrusted: bool,
@@ -3204,6 +3220,24 @@ impl File {
             .find(|e| e.names.iter().any(|n| n == short))
             .map(|e| format!("{}.{short}", e.name))
             .or_else(|| (short == "calc").then(|| "leash.calc".to_string()))
+    }
+    /// Whether a tool does a thing once, by its full or short name: `once`
+    /// in its contract, or named in its set's `once:`. `Some(by)` when it
+    /// does, with the input that names the thing when `by` says one.
+    pub fn once_of(&self, name: &str) -> Option<Option<&str>> {
+        if let Some(c) = self.contract(name) {
+            return c.once.then_some(c.once_by.as_deref());
+        }
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let set = name.rsplit_once('.').map(|(s, _)| s);
+        self.tools
+            .iter()
+            .filter(|e| set.is_none_or(|s| s == e.name))
+            .find_map(|e| e.once.iter().find(|(n, _)| n == short))
+            .map(|(_, by)| by.as_deref())
+    }
+    pub fn is_once(&self, name: &str) -> bool {
+        self.once_of(name).is_some()
     }
     /// What a set's `reads:` and `untrusted:` say of a tool with no
     /// contract, by its full or short name: (acts, untrusted).

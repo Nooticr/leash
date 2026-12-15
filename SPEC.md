@@ -1257,8 +1257,15 @@ is new to both.
   sent. (Open, close, open again is three calls.) Without it, the same
   call asked twice in an attempt is two calls, each with a key of its own,
   which is right for reading a page twice and wrong for writing an entry
-  twice. Across attempts and after a crash, the call's key is what keeps a
-  write single, as for any tool.
+  twice. **Across the attempts of a task** (an `on fail` retry, a person's
+  `retry`, an attempt played again after a crash), a call that an earlier
+  attempt made with the same arguments, and that was answered, is not sent
+  again either: the agent is told it was done in that attempt and given its
+  answer (`once.found` in the journal). A call that failed, or whose answer
+  never came, may have done its work: asked again, it is sent again, under
+  the same key. `once by order` does a thing once **across runs**, for each
+  value of an input (*Done once*, below). A tool whose calls undo one
+  another (open, close) is not `once`.
 - **The engine's own calls are held too**: a `call` step reads the type the
   contract says the tool answers, and a `check` in an `ensure` gives it what
   it takes.
@@ -1293,16 +1300,17 @@ is new to both.
 
 **A short contract.** A server of three hundred tools is not given three
 hundred contracts, and its server already says which of them only read. A
-set says, beside `use:`, which of its tools only read and which answer text
-someone outside wrote:
+set says, beside `use:`, which of its tools only read, which answer text
+someone outside wrote, and which do a thing once:
 
 ```
 tools care {
   url: CARE_MCP_URL
   key: CARE_TOKEN
-  use: [list_threads, read_thread, send_reply, recall]
+  use: [list_threads, read_thread, send_reply, refund_order, recall]
   reads:     [list_threads, read_thread, recall]   // only read
   untrusted: [list_threads, read_thread]           // answer what customers wrote
+  once:      [refund_order by order, send_reply]   // as `once` in a contract
 }
 ```
 
@@ -1314,14 +1322,18 @@ untrusted text; the others answer the program's. Once a set has `reads:`
 (`reads: []` when every tool acts), each of its tools without a contract is
 described, for the rules of the next section and for the audit (§11), by
 these lists. Each name is one of the set's own tools, by its name in the
-program (after `as`); a tool with a contract says `reads` or `untrusted` in
-it, and is not named in the lists. `untrusted:` without `reads:` is refused,
-and so is `acts:`: what does not read, acts.
+program (after `as`); a tool with a contract says `reads`, `untrusted` or
+`once` in it, and is not named in the lists. `untrusted:` without `reads:`
+is refused, and so is `acts:`: what does not read, acts. A tool named in
+`once:` is one that does a thing, exactly as `once` (or `once by order`)
+says in a contract; it acts, with or without `reads:`, and is not named in
+`reads:` too.
 
 A short contract is weaker than a contract. What the agent is told of the
 tool, its description and its arguments, is still the server's; its
-arguments are not held to a type, nor its answer; there is no `once` and no
-`require`. It says what the tool does and what it answers, which is what the
+arguments are not held to a type, nor its answer; there is no `require`
+(and the input after `once ... by` is not checked against the tool's: a
+call that does not give it is not sent). It says what the tool does and what it answers, which is what the
 compiler needs to follow untrusted text, for a server whose tools are too
 many to describe one by one. Give a contract to a tool that acts on what an
 agent chooses.
@@ -1331,6 +1343,86 @@ does not make a `Text` safe: a tool whose answer is text can answer any text,
 and that text is data for the agent to work on. Give a tool the narrowest
 `output` its use allows, and say `untrusted` of a tool that answers what
 someone outside wrote.
+
+### Done once: what a retry does not do twice
+
+A program that refunds, writes to a customer, books an entry or publishes
+is tried again: a task's `on fail` retries it, a person answers `retry`, a
+process dies and the run is resumed, tomorrow's run of the same routine
+meets the same order. Each of these must find what was already done before
+it does it again. The program says which tools do a thing, and the engine
+holds them to it.
+
+```
+tools care {
+  url: CARE_MCP_URL
+  use: [read_order, refund_order, send_reply]
+  reads: [read_order]
+  once:  [refund_order by order, send_reply]
+}
+api books {
+  url: BOOKS_URL
+  tool post_entry(entry: Text, cents: Int) -> Text  once by entry  post "/entries"  "Book an entry."
+}
+```
+
+- **Within a run, across attempts** (`once`). The same call (the tool and
+  its arguments) that an attempt of the task made and that was answered is
+  not sent by a later attempt, nor by the attempt played again after a
+  crash: the agent is told it was already done, in which attempt, and what
+  it answered, and goes on (`once.found`, with the attempt and the key it was
+  sent under). A `call` step whose answer came back just before the process
+  died reads that answer back and sends nothing. The key of a call is the
+  same in every attempt, so a service that honours `Idempotency-Key` (or
+  `_meta.idempotencyKey`) can tell too.
+- **Across runs, by an input** (`once by order`). The value of that input
+  names the thing done: the program makes the call once for each value,
+  whichever run asks, and whatever its other arguments say. What was done is
+  kept on the board, beside the notes (§8), as one record a value: the run
+  that did it, the key it was sent under, its answer, its state and a
+  version that moves with each change. A run that asks again for a value
+  that is done is given the first answer and sends nothing (`once.found`,
+  with the run, the moment and the version); nobody is asked to approve it,
+  and no limit counts it. A `call` step reads the answer as the value of
+  its type. The thing is claimed for the run right before the call goes
+  (`once.claimed`, after the policy and its approvals have said yes), so two
+  runs side by side cannot both send it: the second is told it is under way
+  in the first, and is not sent. A call that failed stays on record as
+  failed: it may have done its work, so the next run that asks sends the
+  same call again, under the key it was first sent with, and a service that
+  honours the key does it once. The key of such a call is made from the
+  first run, the tool and the value. A call that gives no value for the
+  input is not sent.
+- **Seen and cleared by a person.** `leash once <program> [tool]` lists what
+  was done once, by whom, when, and what it answered; `leash once <program>
+  clear refund_order A-17` forgets one value (or, without it, every value of
+  the tool), and the next run that asks does it again, under a new key. The
+  server says the same at `GET /once`, `GET /once/{tool}` and `DELETE
+  /once/{tool}[/{value}]`.
+- **In a test**, `given refund_order("A-17") = "refunded"` says that the
+  thing was done before the run, with that answer (§9); `expect event
+  once.found` and `expect event once.claimed` say which way it went.
+
+**What may be done twice.** A task that can be tried again (by an `on fail`
+that retries it, escalates it or asks a person who may say `retry`, by the
+engine's own two retries when nothing says otherwise, or by a run resumed
+after a crash) and that is offered a tool that acts and is not `once` can do
+again, in its second attempt, what its first did. `leash check` says so, for
+each such task, with the retry it comes from and the line to write:
+
+```
+main.leash:42: warning: task `reply` can be tried again: the `on fail` of
+workflow `care` (line 12) tries it again (`retry 2`). It is offered
+`care.send_reply`, which acts and is not `once`: a second attempt can do
+again what the first did. To do it once, write `once: [send_reply]` in tools
+`care`; `once by <input>` keeps it done across runs too
+```
+
+A tool that nothing describes (no contract, and no `reads:` or `once:` in
+its set) is not warned of: whether it acts is not known. A policy that
+writes `retries idempotent only` makes each of these an error, and a tool
+that nothing describes one too: under it, every tool a task that can be
+tried again is offered either only reads or is `once` (§8).
 
 ### Text from outside, and what acts
 
@@ -4300,6 +4392,7 @@ policy {
   limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
   limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
+  retries idempotent only                                // a task tried again does nothing twice
   sign journals with JOURNAL_KEY                         // every journal line is signed (§11)
 }
 ```
@@ -4338,6 +4431,12 @@ for` that agent (below).
   says the tool is the one a person read and that its shape is held; it does
   not say the service behind it is honest. That is what `approve`, `limit`
   and each task's `ensure` are for.
+- **`retries idempotent only`**: the compiler refuses the program while a
+  task that can be tried again (by an `on fail`, by the engine's own retries,
+  or played again after a crash) is offered a tool that acts and is not
+  `once`, or a tool nothing describes, and says for each the retry it comes
+  from and what to write (§3, *Done once*). Without it, `leash check` warns
+  of the same tasks, and a tool nothing describes is not counted.
 - **`approve`**: no such call goes out before a person of that role has said
   yes to that very call, tool and arguments. The run waits, and while it waits
   no model is called. On a yes the agent is told which call was let through
@@ -5882,6 +5981,9 @@ left them, and `today` and `started` as the run read them (the moment a
 signal (it is put on record, not played: it is a run of its own, with tests of
 its own); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
+`given refund_order("A-17") = "refunded"` says that a tool done `once by` an
+input was done for that value before the run, with that answer (§3, *Done
+once*): the run is given it and sends nothing.
 
 ```
 test "a spike begins the campaign, from where the team stands" {
@@ -6486,8 +6588,12 @@ read.
   tool of a server given two names, or one name given two tools; `as` in a
   `handlers` set; a `reads:` or `untrusted:` that names a tool the set does
   not have, a tool with a contract, or one tool twice; `untrusted:` without
-  `reads:`; `acts:` in a set;
+  `reads:`; `acts:` in a set; the same for `once:`, a tool in both `once:`
+  and `reads:`, and `once: []`; `once by` an input the contract does not
+  take, and `once` twice;
 - under `tools verified only`, a tool with no contract, no test or no lock;
+- under `retries idempotent only`, a task that can be tried again offered a
+  tool that acts and is not `once`, or a tool nothing describes;
 - a `call` of a tool that acts given a value untrusted text reached, and a
   task that reads untrusted text, or may read the answer of an `untrusted`
   tool, offered a tool that acts, unless the policy has a person approve it;
@@ -6777,7 +6883,10 @@ the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
 writes can do the thing once. The order in which the arguments are written
 does not change the key; the same call made again within one attempt is
 another call, with a key of its own. A call that failed, or whose answer was
-lost, may have done its work: asked again, it carries the same key.
+lost, may have done its work: asked again, it carries the same key. A tool
+that is `once` is not asked again at all, in any attempt, once it has
+answered: the agent is given the answer (§3, *Done once*); one done `once by`
+an input carries the key it was first sent with, whichever run sends it.
 
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
@@ -7477,7 +7586,8 @@ that holds the certificate.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check` | what the compiler refuses, every error at its line and column, with the closest name |
+| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*) |
+| `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |

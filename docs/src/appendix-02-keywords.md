@@ -172,6 +172,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `untrusted` | text written by someone outside the program; in a `tools` set, the tools that answer it | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `as` | in `use:` of a `tools` set: the program's name for a tool its server names otherwise | [Declaring tools](ch08-01-declaring.md) |
 | `acts` | a tool that changes something | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `once` | a tool that does a thing once: not again in a later attempt of the task; with `by <input>`, once for each value whichever run asks; in a `tools` set, the tools that do | [Declaring tools](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) |
+| `retries`, `idempotent` | `retries idempotent only` in a policy: a task that can be tried again is offered no tool that acts unless it is `once` | [Declaring tools](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) |
 | `spotlight` | marks the text from outside in what a model reads | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `pii`, `secret` | after a type: it holds personal data, a secret | [Protecting data](ch08-03-data.md) |
 | `mask`, `allow`, `deny` | in a policy: what a model or tool may have of the data | [Protecting data](ch08-03-data.md) |

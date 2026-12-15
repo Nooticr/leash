@@ -1,0 +1,212 @@
+//! A call that does a thing once, across the attempts of a task and across
+//! runs: see `crate::once` for what is kept on the board.
+//!
+//! - Without `by`: a call a task's earlier attempt made, with the same
+//!   arguments, and that was answered, is not sent again in a later one (an
+//!   `on fail` retry, a person's `retry`, an attempt played again after a
+//!   crash). The agent is given what it answered. Its key is the same in
+//!   every attempt, so a service can tell too.
+//! - With `by`: the value of that input names the thing; the board says
+//!   whether any run has done it, and what it answered.
+
+use super::*;
+use crate::once::Taken;
+
+/// What the program says of a call to a tool done `once by` an input,
+/// before anyone is asked about it.
+pub(super) enum Ahead {
+    /// Not done by any run: sent, under this key.
+    Send { key: String, by: String, value: String },
+    /// Done: what it answered, as the agent or the step is told it.
+    Done { told: String, answer: String, fit: bool },
+    /// Not sent, and why.
+    Refused(String),
+}
+
+impl<'a, 'h> Runtime<'a, 'h> {
+    /// A call with these arguments that an earlier attempt of the task at
+    /// this address made and was answered: (that attempt, its key, the answer).
+    pub(super) fn done_before(
+        &self,
+        a: &str,
+        full: &str,
+        again: &str,
+        attempt: u32,
+    ) -> Option<(u32, String, String)> {
+        self.journal.with(|j| {
+            let mine: Vec<(&Value, u32)> = j
+                .events
+                .iter()
+                .filter(|e| e["addr"] == a && e["data"]["by"].is_null())
+                .filter(|e| matches!(e["kind"].as_str(), Some("tool.called" | "tool.returned" | "once.found")))
+                .filter_map(|e| {
+                    let n = e["k"].as_str()?.rsplit('|').nth(1)?.parse::<u32>().ok()?;
+                    (n < attempt).then_some((e, n))
+                })
+                .collect();
+            let same = |e: &Value| {
+                e["data"]["tool"] == full
+                    && format!("{full} {}", canonical(&e["data"]["args"])) == again
+            };
+            for (i, (e, n)) in mine.iter().enumerate() {
+                if e["kind"] == "once.found" && same(e) {
+                    return Some((
+                        *n,
+                        e["data"]["key"].as_str().unwrap_or("").to_string(),
+                        e["data"]["answer"].as_str().unwrap_or("").to_string(),
+                    ));
+                }
+                if e["kind"] != "tool.called" || !same(e) {
+                    continue;
+                }
+                let Some((r, _)) = mine.get(i + 1) else { continue };
+                if r["kind"] == "tool.returned" && r["data"]["ok"] == true && r["data"]["tool"] == full {
+                    let d = &r["data"];
+                    let answer = if d["answer"].is_string() { &d["answer"] } else { &d["result"] };
+                    return Some((
+                        *n,
+                        e["data"]["key"].as_str().unwrap_or("").to_string(),
+                        answer.as_str().map(String::from).unwrap_or_else(|| answer.to_string()),
+                    ));
+                }
+            }
+            None
+        })
+    }
+
+    /// For a tool done `once by` an input: whether this call is sent, and
+    /// under what key, or what was done already. Read only: the thing is
+    /// claimed by `once_take`, right before the call goes.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn once_ahead(
+        &mut self,
+        a: &str,
+        p: &str,
+        n: u32,
+        name: &str,
+        full: &str,
+        by: &str,
+        args: &Value,
+    ) -> Ahead {
+        let Some(value) = crate::once::value_text(&args[by]) else {
+            return Ahead::Refused(format!(
+                "`{name}` is done once by `{by}`, and this call gives no `{by}`: it is not sent"
+            ));
+        };
+        let Some(board) = self.board.clone() else {
+            return Ahead::Refused(format!("`{name}` is done once by `{by}`, and this run has nowhere to keep what was done"));
+        };
+        let held = match crate::once::peek(&*board, full, &value) {
+            Ok(h) => h,
+            Err(m) => return Ahead::Refused(format!("`{name}`: what was done once cannot be read: {m}")),
+        };
+        match held {
+            None => Ahead::Send {
+                key: call_key(&self.run_id, "once", full, &json!({ by: value }), 0),
+                by: by.to_string(),
+                value,
+            },
+            Some(r) if r["state"] == "done" => self.once_found(a, p, n, name, full, by, &value, &r),
+            Some(r) if r["state"] == "sent" && r["run"] != self.run_id.as_str() => {
+                Ahead::Refused(busy(name, full, by, &value, &r))
+            }
+            // Sent by this run and cut, or failed: the same call again.
+            Some(r) => Ahead::Send {
+                key: r["key"].as_str().unwrap_or("").to_string(),
+                by: by.to_string(),
+                value,
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn once_found(
+        &mut self,
+        a: &str,
+        p: &str,
+        n: u32,
+        name: &str,
+        full: &str,
+        by: &str,
+        value: &str,
+        r: &Value,
+    ) -> Ahead {
+        let answer = r["answer"].as_str().unwrap_or("").to_string();
+        let fit = r["fit"] != false;
+        let when = r["updated"].as_u64().map(crate::keep::show).unwrap_or_default();
+        let whose = match r["run"].as_str() {
+            Some(run) if run == self.run_id => "earlier in this run".to_string(),
+            Some(run) if !run.is_empty() => format!("by run {run}, {when}"),
+            _ => when.clone(),
+        };
+        self.emit(
+            a,
+            p,
+            "once.found",
+            n,
+            json!({"tool": full, "input": by, "value": value, "run": r["run"], "key": r["key"],
+                "version": r["version"], "at": r["updated"],
+                "answer": expr::short(&Value::from(answer.clone()), 400)}),
+        );
+        let told = if fit {
+            format!("`{name}` was already done for {by} {value} ({whose}): it is not done again. It answered: {answer}")
+        } else {
+            format!("`{name}` was already done for {by} {value} ({whose}): it is not done again. What it answered is not shown")
+        };
+        Ahead::Done { told, answer, fit }
+    }
+
+    /// Right before the call goes: the thing is claimed for this run, or,
+    /// if another run got there meanwhile, found.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn once_take(
+        &mut self,
+        a: &str,
+        p: &str,
+        n: u32,
+        name: &str,
+        full: &str,
+        by: &str,
+        value: &str,
+        key: &str,
+        args: &Value,
+    ) -> Ahead {
+        let Some(board) = self.board.clone() else {
+            return Ahead::Refused(format!("`{name}`: this run has nowhere to keep what was done"));
+        };
+        match crate::once::take(&*board, full, by, value, &self.run_id, key, args) {
+            Ok(Taken::Go { key, version }) => {
+                self.emit(
+                    a,
+                    p,
+                    "once.claimed",
+                    n,
+                    json!({"tool": full, "input": by, "value": value, "key": key, "version": version}),
+                );
+                Ahead::Send { key, by: by.to_string(), value: value.to_string() }
+            }
+            Ok(Taken::Found(r)) => self.once_found(a, p, n, name, full, by, value, &r),
+            Ok(Taken::Busy(r)) => Ahead::Refused(busy(name, full, by, value, &r)),
+            Err(m) => Ahead::Refused(format!("`{name}`: what was done once cannot be kept: {m}")),
+        }
+    }
+
+    /// What the call answered, kept for every run after this one.
+    pub(super) fn once_settle(&mut self, full: &str, value: &str, answer: Result<(&str, bool), &str>) -> Value {
+        let Some(board) = self.board.clone() else {
+            return Value::Null;
+        };
+        match crate::once::settle(&*board, full, value, &self.run_id, answer) {
+            Ok(v) => json!(v),
+            Err(m) => json!(m),
+        }
+    }
+}
+
+fn busy(name: &str, full: &str, by: &str, value: &str, r: &Value) -> String {
+    format!(
+        "`{name}` for {by} {value} is under way in run {} (since {}), and its answer is not in yet: it is not sent twice. If that run is gone, a person clears it: `leash once <program> clear {full} {value}`",
+        r["run"].as_str().unwrap_or("?"),
+        r["updated"].as_u64().map(crate::keep::show).unwrap_or_default()
+    )
+}

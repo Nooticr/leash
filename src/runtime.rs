@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 mod kept;
+mod once;
 mod learn;
 mod rubric;
 
@@ -2862,10 +2863,55 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             )));
                         }
                     }
+                    // Done once: by an input, whichever run did it; without
+                    // one, sent and answered before this process died.
+                    // What it answered is the step's, and nothing is sent.
+                    let once_by: Option<String> = self.file.once_of(&full).flatten().map(String::from);
+                    let mut once_key: Option<(String, String, String)> = None;
+                    let mut found: Option<String> = None;
+                    if let Some(by) = &once_by {
+                        match self.once_ahead(&a, &p, 0, &c.tool, &full, by, &args) {
+                            once::Ahead::Send { key, by, value } => once_key = Some((key, by, value)),
+                            once::Ahead::Done { answer, fit: true, .. } => found = Some(answer),
+                            once::Ahead::Done { told, .. } | once::Ahead::Refused(told) => {
+                                return Err(Stop::Failed(format!("`call {}`: {told}", c.tool)));
+                            }
+                        }
+                    } else if self.file.is_once(&full) {
+                        let again = format!("{full} {}", canonical(&args));
+                        if let Some((_, before, answer)) = self.done_before(&a, &full, &again, 1) {
+                            self.emit(
+                                &a,
+                                &p,
+                                "once.found",
+                                0,
+                                json!({"tool": full, "args": args, "key": before, "attempt": 0,
+                                    "answer": expr::short(&Value::from(answer.clone()), 400)}),
+                            );
+                            found = Some(answer);
+                        }
+                    }
+                    if let Some(answer) = found {
+                        let answer = serde_json::from_str::<Value>(answer.trim())
+                            .unwrap_or_else(|_| Value::from(answer));
+                        let value = expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+                            Stop::Failed(format!(
+                                "`call {}`: what it answered when it was done is not a {}: {m}",
+                                c.tool,
+                                expr::type_name(&c.out_type)
+                            ))
+                        })?;
+                        self.emit(&a, &p, "call.done", 0, json!({"output": value, "def": c.def, "once": true}));
+                        self.bind(&c.out_name, value);
+                        continue;
+                    }
                     // Under the same gates, limits and approvals as a call
                     // an agent makes: the policy speaks of tools, not of
                     // who calls them.
-                    let moment = call_key(&self.run_id, &a, &full, &args, 0);
+                    let moment = match &once_key {
+                        Some((k, _, _)) if !k.is_empty() => k.clone(),
+                        _ => call_key(&self.run_id, &a, &full, &args, 0),
+                    };
                     self.stamp(&a, &p, &moment, &full, None);
                     if let Some(src) = self.gate(&full, None) {
                         self.emit(
@@ -2906,7 +2952,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             )));
                         }
                     };
-                    let key = call_key(&self.run_id, &a, &full, &args, 0);
+                    let key = moment.clone();
                     if let Some(why) = self.limits_say(&a, &p, &key, &full, &args, None) {
                         self.emit(
                             &a,
@@ -2952,6 +2998,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             return Err(Stop::Failed(format!("`call {}`: a person refused it", c.tool)))
                         }
                         Err(Held::Stop(stop)) => return Err(stop),
+                    }
+                    if let Some((k, by, value)) = &once_key {
+                        match self.once_take(&a, &p, 0, &c.tool, &full, by, value, k, &args) {
+                            once::Ahead::Send { .. } => {}
+                            once::Ahead::Done { answer, fit: true, .. } => {
+                                let answer = serde_json::from_str::<Value>(answer.trim())
+                                    .unwrap_or_else(|_| Value::from(answer));
+                                let value = expr::conform_answer(&answer, &c.out_type, self.file)
+                                    .map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
+                                self.emit(&a, &p, "call.done", 0, json!({"output": value, "def": c.def, "once": true}));
+                                self.bind(&c.out_name, value);
+                                continue;
+                            }
+                            once::Ahead::Done { told, .. } | once::Ahead::Refused(told) => {
+                                return Err(Stop::Failed(format!("`call {}`: {told}", c.tool)));
+                            }
+                        }
                     }
                     self.emit(
                         &a,
@@ -2999,6 +3062,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(m) => (false, m.clone()),
                     };
                     let mut returned = json!({"tool": full, "ok": ok, "result": shown, "ms": ms});
+                    // What a tool that does its thing once answered is kept
+                    // whole: a run cut before its step was done reads it back.
+                    if let (Ok(v), true) = (&result, self.file.is_once(&full)) {
+                        let text = match v {
+                            Value::String(t) => t.clone(),
+                            other => other.to_string(),
+                        };
+                        returned["answer"] = json!(text.chars().take(20_000).collect::<String>());
+                    }
+                    if let Some((_, by, value)) = &once_key {
+                        let said = match &result {
+                            Ok(v) => {
+                                let text = match v {
+                                    Value::String(t) => t.clone(),
+                                    other => other.to_string(),
+                                };
+                                let fit = expr::conform_answer(v, &c.out_type, self.file).is_ok();
+                                self.once_settle(&full, value, Ok((&text, fit)))
+                            }
+                            Err(m) => self.once_settle(&full, value, Err(m)),
+                        };
+                        returned["once"] = json!({"input": by, "value": value, "version": said});
+                    }
                     if let (Err(m), false) = (&result, full.starts_with("leash.")) {
                         let f = Failure::of_tool(&full, m, &rules);
                         returned["kind"] = f.kind.name().into();
@@ -5683,7 +5769,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let Some(full) = self.file.full_tool(short) else {
                 continue;
             };
-            if !self.file.contract(&full).is_some_and(|c| c.once) {
+            if !self.file.is_once(&full) {
                 continue;
             }
             let (answer, doubt) = self.journal.with(|j| {
@@ -6037,7 +6123,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let done_once = t.requires.contains(&spec.name)
                         && answered_by.contains(&spec.name)
-                        && self.file.contract(&spec.name).is_some_and(|c| c.once);
+                        && self.file.is_once(&spec.name);
                     !done_once
                 })
                 .cloned()
@@ -6355,33 +6441,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         certain = true;
                         continue;
                     }
-                    // A tool that does a thing once: a model that loses its
-                    // place and asks for the same thing again is told it is
-                    // done. Nothing is sent, so nothing rests on the service
-                    // telling the two calls apart.
                     let again = format!("{full} {}", canonical(&call.args));
-                    // Required, done once, and done: whatever the
-                    // arguments, it is not done a second time.
-                    if c.once && t.requires.contains(&call.name) && answered_by.contains(&call.name)
-                    {
-                        self.emit(
-                            a,
-                            p,
-                            "tool.denied",
-                            attempt,
-                            json!({"tool": full, "once": true}),
-                        );
-                        results.push(ToolResult {
-                            id: call.id.clone(),
-                            name: call.name.clone(),
-                            content: format!(
-                                "`{}` has done its work for this task and is not called again. Hand in the result with `submit`.",
-                                call.name
-                            ),
-                            is_error: false,
-                        });
-                        continue;
-                    }
                     if let Some(told) = unfit_calls.get(&again) {
                         self.emit(
                             a,
@@ -6401,26 +6461,127 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         certain = true;
                         continue;
                     }
-                    if let Some((_, answer)) =
-                        last.get(&full).filter(|(args, _)| c.once && args == &again)
-                    {
+                }
+                // A tool that does a thing once (its contract says so, or
+                // its set's `once:`): a model that loses its
+                // place and asks for the same thing again is told it is
+                // done. Nothing is sent, so nothing rests on the service
+                // telling the two calls apart.
+                let once = self.file.is_once(&full);
+                let again = format!("{full} {}", canonical(&call.args));
+                // Required, done once, and done: whatever the
+                // arguments, it is not done a second time.
+                if once && t.requires.contains(&call.name) && answered_by.contains(&call.name)
+                {
+                    self.emit(
+                        a,
+                        p,
+                        "tool.denied",
+                        attempt,
+                        json!({"tool": full, "once": true}),
+                    );
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "`{}` has done its work for this task and is not called again. Hand in the result with `submit`.",
+                            call.name
+                        ),
+                        is_error: false,
+                    });
+                    continue;
+                }
+                if let Some((_, answer)) =
+                    last.get(&full).filter(|(args, _)| once && args == &again)
+                {
+                    self.emit(
+                        a,
+                        p,
+                        "tool.denied",
+                        attempt,
+                        json!({"tool": full, "once": true}),
+                    );
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "`{}` was just called with these arguments, and it worked: it is not called twice. It answered: {answer}\nIf the task is done, hand in the result with `submit`.",
+                            call.name
+                        ),
+                        is_error: false,
+                    });
+                    continue;
+                }
+                // Done in an earlier attempt of this task, with these
+                // arguments, and answered: not sent again. A tool done
+                // `once by` an input is the board's to say, below.
+                let once_by: Option<String> = self.file.once_of(&full).flatten().map(String::from);
+                if once && once_by.is_none() {
+                    if let Some((earlier, before, answer)) = self.done_before(a, &full, &again, attempt) {
                         self.emit(
                             a,
                             p,
-                            "tool.denied",
+                            "once.found",
                             attempt,
-                            json!({"tool": full, "once": true}),
+                            json!({"tool": full, "args": call.args, "key": before, "attempt": earlier,
+                                "answer": expr::short(&Value::from(answer.clone()), 400)}),
                         );
+                        if !answered_by.contains(&call.name) {
+                            answered_by.push(call.name.clone());
+                        }
+                        last.insert(full.clone(), (again.clone(), answer.clone()));
+                        self.worked.push(answer.clone());
                         results.push(ToolResult {
                             id: call.id.clone(),
                             name: call.name.clone(),
                             content: format!(
-                                "`{}` was just called with these arguments, and it worked: it is not called twice. It answered: {answer}\nIf the task is done, hand in the result with `submit`.",
+                                "`{}` was already called with these arguments in attempt {earlier} of this task, and it worked: it is not called again. It answered: {answer}\nIf the task is done, hand in the result with `submit`.",
                                 call.name
                             ),
                             is_error: false,
                         });
                         continue;
+                    }
+                }
+                // Done once by an input: whichever run did it, it is not
+                // done again, and nobody is asked about it.
+                let mut once_key: Option<(String, String, String)> = None;
+                if let Some(by) = &once_by {
+                    match self.once_ahead(a, p, attempt, &call.name, &full, by, &call.args) {
+                        once::Ahead::Send { key, by, value } => once_key = Some((key, by, value)),
+                        once::Ahead::Done { told, answer, fit } => {
+                            if fit {
+                                if !answered_by.contains(&call.name) {
+                                    answered_by.push(call.name.clone());
+                                }
+                                last.insert(full.clone(), (again.clone(), answer.clone()));
+                                self.worked.push(answer);
+                            }
+                            results.push(ToolResult {
+                                id: call.id.clone(),
+                                name: call.name.clone(),
+                                content: format!("{told}\nIf the task is done, hand in the result with `submit`."),
+                                is_error: !fit,
+                            });
+                            continue;
+                        }
+                        once::Ahead::Refused(why) => {
+                            self.emit(
+                                a,
+                                p,
+                                "tool.denied",
+                                attempt,
+                                json!({"tool": full, "once": true, "why": why}),
+                            );
+                            results.push(ToolResult {
+                                id: call.id.clone(),
+                                name: call.name.clone(),
+                                content: format!("{why}."),
+                                is_error: true,
+                            });
+                            certain = true;
+                            continue;
+                        }
                     }
                 }
                 // A tool that said it is not connected is not called again in
@@ -6480,7 +6641,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // whose answer was lost on the way, may have done its work, so
                 // asking again is the same call and carries the same key.
                 let nth = asked.get(&same).copied().unwrap_or(0);
-                let key = call_key(&self.run_id, a, &full, &call.args, nth);
+                // Done once by an input: the key of the thing, the same
+                // whichever run sends it.
+                let key = match &once_key {
+                    Some((k, _, _)) if !k.is_empty() => k.clone(),
+                    _ => call_key(&self.run_id, a, &full, &call.args, nth),
+                };
                 // The policy for this agent: a tool it may not use is not
                 // asked about, weighed or called.
                 if let Err(why) = self.agent_weigh(a, p, &key, &full, &agent.name) {
@@ -6613,6 +6779,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         });
                         continue;
                     }
+                    // Claimed for this run as it goes: a run beside this one
+                    // may have done it meanwhile.
+                    if let Some((k, by, value)) = &once_key {
+                        match self.once_take(a, p, attempt, &call.name, &full, by, value, k, &call.args) {
+                            once::Ahead::Send { .. } => {}
+                            once::Ahead::Done { told, answer, fit } => {
+                                if fit {
+                                    if !answered_by.contains(&call.name) {
+                                        answered_by.push(call.name.clone());
+                                    }
+                                    last.insert(full.clone(), (again.clone(), answer.clone()));
+                                    self.worked.push(answer);
+                                }
+                                results.push(ToolResult {
+                                    id: call.id.clone(),
+                                    name: call.name.clone(),
+                                    content: format!("{told}\nIf the task is done, hand in the result with `submit`."),
+                                    is_error: !fit,
+                                });
+                                continue;
+                            }
+                            once::Ahead::Refused(why) => {
+                                self.emit(a, p, "tool.denied", attempt, json!({"tool": full, "once": true, "why": why}));
+                                results.push(ToolResult {
+                                    id: call.id.clone(),
+                                    name: call.name.clone(),
+                                    content: format!("{why}."),
+                                    is_error: true,
+                                });
+                                certain = true;
+                                continue;
+                            }
+                        }
+                    }
                     let mut called = json!({"tool": full, "args": call.args, "key": key});
                     if self.scoped {
                         called["agent"] = json!(agent.name);
@@ -6705,7 +6905,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 let in_doubt = is_error
                     && t.requires.contains(&call.name)
-                    && self.file.contract(&full).is_some_and(|c| c.once);
+                    && self.file.is_once(&full);
                 if !is_error {
                     self.worked.push(content.clone());
                     if !answered_by.contains(&call.name) {
@@ -6727,7 +6927,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             "doubt": in_doubt}),
                         // What a tool that does its thing once answered is
                         // kept whole: no later attempt can ask it again.
-                        None if !is_error && self.file.contract(&full).is_some_and(|c| c.once) => {
+                        None if !is_error && self.file.is_once(&full) => {
                             let kept: String = content.chars().take(20_000).collect();
                             json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": kept, "ms": ms})
                         }
@@ -6739,6 +6939,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if let Some(st) = f.status {
                         returned["status"] = st.into();
                     }
+                }
+                // Kept for every run after this one: done, with its answer,
+                // or failed (and so sent again, under its key, when asked).
+                if let Some((_, by, value)) = &once_key {
+                    let said = if !is_error || answered_unfit {
+                        self.once_settle(&full, value, Ok((&content, !answered_unfit)))
+                    } else {
+                        self.once_settle(&full, value, Err(raw_err.as_deref().unwrap_or(&content)))
+                    };
+                    returned["once"] = json!({"input": by, "value": value, "version": said});
                 }
                 self.emit(a, p, "tool.returned", attempt, returned);
                 if let Some(mut f) = failure {

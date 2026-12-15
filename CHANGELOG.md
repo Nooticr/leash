@@ -53,6 +53,32 @@
   `reads:` written, the compiler no longer asks for a contract for each tool
   of the set in a program that marks something untrusted.
 
+### Retries do nothing twice
+
+- **`once` holds across the attempts of a task.** A call of a `once` tool
+  that an earlier attempt made with the same arguments, and that was
+  answered, is not sent again by a retry, a person's `retry` or an attempt
+  played again after a crash: the agent is told it was done and given the
+  answer (`once.found` in the journal). Before, it was sent again under the
+  same key, and only a service that honours `Idempotency-Key` did it once.
+  A `call` step cut by a crash after its answer came reads it back.
+- **`once by <input>`: once across runs.** `tool refund(order: Text, cents:
+  Int) -> Text once by order ...`: the call is made once for each order,
+  whichever run asks. What was done is kept on the board (run, key, answer,
+  state, version), claimed as the call goes (`once.claimed`), given back to
+  the next run that asks (`once.found`), and sent again under its first key
+  when it failed. `leash once <program> [tool]`, `leash once <program> clear
+  <tool> [value]`, `GET /once[/{tool}]` and `DELETE /once/{tool}[/{value}]`
+  show and clear it; `given refund("A-17") = "..."` sets it in a test.
+- **`once:` in a short contract:** `once: [refund_order by order,
+  send_reply]` beside `reads:` and `untrusted:`, for the tools of a set
+  without a contract.
+- **`leash check` warns of a retry that could act twice:** each task that
+  can be tried again (its `on fail`, its agent's, a workflow's, the engine's
+  own retries, a crash) and is offered a tool that acts and is not `once`,
+  with the retry it comes from and the line to write. `retries idempotent
+  only` in the policy makes it an error, and a tool nothing describes too.
+
 ## 2.1.0 (2026-12-15)
 
 Leash in every editor: the analyzer, `leash lsp`, now runs in VS Code, Vim,

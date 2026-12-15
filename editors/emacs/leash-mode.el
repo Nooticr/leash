@@ -191,7 +191,7 @@ punctuation."
     "repeat" "up" "to" "until" "return" "yield" "await" "fail" "abort"
     "retry" "wait"
     ;; modifiers
-    "verified" "only" "once" "untrusted" "acts" "reads" "require" "total"
+    "verified" "only" "once" "idempotent" "retries" "untrusted" "acts" "reads" "require" "total"
     "local" "within" "most" "per" "metric" "target"
     ;; actions and clauses
     "run" "call" "start" "spawn" "ask" "expose" "ensure" "forbid" "disclose"

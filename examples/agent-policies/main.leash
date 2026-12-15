@@ -38,7 +38,7 @@ api crm {
 
 api mail {
   url: MAIL_URL
-  tool draft(to: Text, text: Text) -> Text  post "/drafts"  "Write a draft. Nothing is sent."
+  tool draft(to: Text, text: Text) -> Text  once post "/drafts"  "Write a draft. Nothing is sent."
   tool send(to: Text, text: Text) -> Text  post "/mail"  "Send a message."
 }
 

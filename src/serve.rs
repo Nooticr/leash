@@ -1482,6 +1482,13 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             );
             respond(&stream, status, &body)
         }
+        (_, ["once", ..]) => {
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let (status, body) =
+                crate::once::route(&server.program.file, &board, &req.method, &segments);
+            respond(&stream, status, &body)
+        }
         (_, ["memory", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
