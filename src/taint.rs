@@ -565,6 +565,10 @@ impl<'f> Taint<'f> {
     }
 
     fn field_type(&self, t: &Type, name: &str) -> Option<Type> {
+        // What a vouched value holds is vouched for too, all the way down.
+        if t.is_hole() {
+            return Some(Type::hole());
+        }
         match t.solid() {
             Type::Named(n) => {
                 let d = self.f.type_decl(n)?;
@@ -578,6 +582,9 @@ impl<'f> Taint<'f> {
     }
 
     fn item_type(t: &Option<Type>) -> Option<Type> {
+        if t.as_ref().is_some_and(Type::is_hole) {
+            return Some(Type::hole());
+        }
         match t.as_ref()?.solid() {
             Type::List(i) => Some((**i).clone()),
             _ => None,

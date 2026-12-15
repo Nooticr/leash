@@ -619,6 +619,41 @@ pub fn parse_condition(src: &str) -> PResult<Expr> {
     }
 }
 
+thread_local! {
+    /// The queues and rules the other files of the program declare, by every
+    /// name they may be written with: a step in one file may take from a
+    /// queue declared in another (`for r in public_reviews.ready`).
+    static ELSEWHERE: std::cell::RefCell<(std::collections::HashSet<String>, std::collections::HashSet<String>)> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Says which queues and rules the program declares in all its files, for
+/// the files read next; cleared by giving empty sets.
+pub fn declared_elsewhere(
+    queues: std::collections::HashSet<String>,
+    rules: std::collections::HashSet<String>,
+) {
+    ELSEWHERE.with(|e| *e.borrow_mut() = (queues, rules));
+}
+
+/// The queues (`queue name:`) and rules (`rule name(`) a file declares.
+pub fn queues_and_rules(src: &str) -> (Vec<String>, Vec<String>) {
+    let Ok(toks) = lex(src) else { return (vec![], vec![]) };
+    let mut q = vec![];
+    let mut r = vec![];
+    for w in toks.windows(3) {
+        if let (Tok::Ident(k), Tok::Ident(n)) = (&w[0].tok, &w[1].tok) {
+            if k == "queue" && w[2].tok == Tok::Sym(":") {
+                q.push(n.clone());
+            }
+            if k == "rule" && w[2].tok == Tok::Sym("(") {
+                r.push(n.clone());
+            }
+        }
+    }
+    (q, r)
+}
+
 pub fn parse_file(src: &str) -> PResult<File> {
     parse_file_at(src, 0)
 }
@@ -7710,7 +7745,7 @@ impl<'s> Parser<'s> {
 
     /// Whether `name` is declared a queue anywhere in the file being read.
     fn is_queue(&self, name: &str) -> bool {
-        self.toks.windows(3).any(|w| {
+        ELSEWHERE.with(|e| e.borrow().0.contains(name)) || self.toks.windows(3).any(|w| {
             matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
                 && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                 && w[2].tok == Tok::Sym(":")
@@ -7719,7 +7754,7 @@ impl<'s> Parser<'s> {
 
     /// Whether `name` is declared a rule anywhere in the file being read.
     fn is_rule(&self, name: &str) -> bool {
-        self.toks.windows(3).any(|w| {
+        ELSEWHERE.with(|e| e.borrow().1.contains(name)) || self.toks.windows(3).any(|w| {
             matches!(&w[0].tok, Tok::Ident(k) if k == "rule")
                 && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                 && w[2].tok == Tok::Sym("(")

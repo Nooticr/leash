@@ -515,6 +515,38 @@ pub(crate) fn merge_with(
     let mut public: std::collections::HashSet<String> = Default::default();
     // Each tool of a set that is not public: its name, its module, its set.
     let mut private_tools: Vec<(String, String, String)> = vec![];
+    // The queues and rules of every file, before any is read: a step may
+    // name a queue another file declares.
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            parser::declared_elsewhere(Default::default(), Default::default());
+        }
+    }
+    let _forget = Forget;
+    {
+        let mut files = vec![entry.clone()];
+        if !alone {
+            leash_files(&root, &mut files);
+        }
+        let mut qs: std::collections::HashSet<String> = Default::default();
+        let mut rs: std::collections::HashSet<String> = Default::default();
+        for f in files {
+            let Ok(src) = read_source(&f) else { continue };
+            let canon = f.canonicalize().unwrap_or(f.clone());
+            let module = module_of(&root, &canon);
+            let (q, r) = parser::queues_and_rules(&src);
+            for (names, set) in [(q, &mut qs), (r, &mut rs)] {
+                for n in names {
+                    if !module.is_empty() {
+                        set.insert(format!("{module}::{n}"));
+                    }
+                    set.insert(n);
+                }
+            }
+        }
+        parser::declared_elsewhere(qs, rs);
+    }
     let mut queue = vec![(entry.clone(), String::new())];
     let mut walked = false;
     loop {

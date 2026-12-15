@@ -415,3 +415,29 @@ fn the_organization_view_shows_owners_shared_notes_and_urgent_paths() {
     assert_eq!(json["members"][0]["queues"][0]["owner"], "reputation");
     assert!(leash::org::mermaid(&ws).contains("owned by reputation"));
 }
+
+/// A queue declared in one file is taken, closed and looked up in another:
+/// the parser knows every file's queues before it reads any.
+#[test]
+fn a_queue_declared_in_one_file_is_used_in_another() {
+    let dir = std::env::temp_dir().join(format!("leash-queue-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("workflows")).unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        "use roles { owner }\nagent desk { provider: http  url: \"http://agent.invalid\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("work.leash"),
+        "public type Fix { store: Text, problem: Text }\nqueue fixes: Fix by store owned by desk\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("workflows").join("desk.leash"),
+        "public workflow tidy() -> Text {\n  agent: desk\n  add fixes Fix { store: \"a\", problem: \"x\" }\n  let s = fixes.status(\"a\")\n  for f in fixes.ready {\n    close fixes f done \"ok\"\n  }\n  return \"{s.state}\"\n}\n",
+    )
+    .unwrap();
+    let p = Program::load(dir.join("main.leash").to_str().unwrap());
+    assert!(p.is_ok(), "{:?}", p.err());
+}

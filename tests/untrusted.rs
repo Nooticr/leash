@@ -1036,3 +1036,23 @@ fn a_short_contract_names_only_the_sets_own_tools() {
         "`recall` has a contract of its own",
     );
 }
+
+/// A field read from an item of a vouched list is vouched for too, even when
+/// another type marks a field of the same name untrusted.
+#[test]
+fn a_vouched_list_s_items_stay_vouched_whatever_other_types_mark() {
+    let src = r#"
+use roles { owner }
+type Move { product: Text, price: Text }
+type Made { product: Text, date: Text }
+type Other { product: Text untrusted }
+workflow w(moves: List<Move> untrusted = []) -> Text {
+  notes { made: List<Made> = [] }
+  let ok = moves.vouch("checked")
+  note made += ok.map(m => Made { product: m.product, date: today })
+  return "ok"
+}
+"#;
+    let p = leash::Program::parse(src);
+    assert!(p.is_ok(), "{:?}", p.err());
+}

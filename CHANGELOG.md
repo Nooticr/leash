@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A queue or a rule declared in one file is used in another:** the parser
+  now knows every file's queues and rules before it reads any, so `for r in
+  public_reviews.ready`, `close`, `hand`, `mark` and `q.status(k)` work in a
+  file that does not declare the queue.
+- **A vouched list stays vouched in a lambda:** the items of `xs.vouch("…")`
+  read in `.map(m => m.field)` are no longer marked untrusted because some
+  other type marks a field of the same name.
+
 ### Several workflows, several employees
 
 - **Notes shared by several workflows:** `notes care { last_run: Text = ""
