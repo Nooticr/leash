@@ -204,7 +204,7 @@ pub fn check(f: &File) -> Vec<String> {
     for t in &f.types {
         if matches!(
             t.name.as_str(),
-            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Approval" | "List"
+            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Approval" | "List" | "Map"
         ) {
             c.err(
                 t.line,
@@ -1596,7 +1596,7 @@ impl<'a> Checker<'a> {
                 line,
                 "an Approval is a person's yes or no: there is always one".into(),
             ),
-            Type::List(inner) | Type::Optional(inner) => self.ty(inner, line),
+            Type::List(inner) | Type::Map(inner) | Type::Optional(inner) => self.ty(inner, line),
             Type::Tuple(parts) => {
                 for p in parts {
                     if crate::expr::holds_agent(p, self.f) {
@@ -1763,7 +1763,7 @@ impl<'a> Checker<'a> {
     fn recursive_types(&mut self) {
         fn ends(t: &Type, done: &HashSet<&str>) -> bool {
             match t {
-                Type::List(_) | Type::Optional(_) => true,
+                Type::List(_) | Type::Map(_) | Type::Optional(_) => true,
                 Type::Tuple(parts) => parts.iter().all(|p| ends(p, done)),
                 Type::Named(n) => done.contains(n.as_str()),
                 _ => true,
@@ -4464,6 +4464,8 @@ impl<'a> Checker<'a> {
         match t {
             Type::Bool => true,
             Type::Optional(x) | Type::List(x) => self.closed(x, depth + 1),
+            // Its keys are texts anyone may have written.
+            Type::Map(_) => false,
             Type::Named(n) => match self.f.type_decl(n) {
                 Some(d) if !d.choices.is_empty() => true,
                 Some(d) if d.params.is_empty() && !d.fields.is_empty() => {
@@ -5090,6 +5092,15 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    // A list made a map: `pairs.to_map`, `xs.to_map(x => key)`.
+                    "to_map" if lambda || args.is_empty() => {}
+                    "to_map" => self.err(line, "`.to_map` makes a map of a list of (key, value) pairs, `pairs.to_map`, or of each item under the key it gives, `xs.to_map(x => x.name)`".into()),
+                    "map_values" if lambda => {}
+                    "map_values" => self.err(line, "`.map_values` takes what each value becomes: `.map_values(v => ...)`".into()),
+                    // The methods of a map: whether this value is one, and
+                    // what they are given, is for the types to say.
+                    m if crate::maps::has_method(m)
+                        && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) => {}
                     // `s.len()`: written with brackets or without.
                     _ if args.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {}
                     // `.to_cents()`, `.clamp(0, 10)`: a member of the
@@ -5117,7 +5128,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist{}: a text has len, words, upper, lower, trim, lines, split, replace, contains, starts_with, ends_with; a list has len, first, last, at, sum, sort, reverse, unique, contains, all, any, count, filter, map, join, take, skip; any value has or; and there are the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...). Those that take nothing are written with `()` or without", crate::members::hint(None, method)),
+                        format!("`.{method}(...)` does not exist{}: a text has len, words, upper, lower, trim, lines, split, replace, contains, starts_with, ends_with; a list has len, first, last, at, sum, sort, reverse, unique, contains, all, any, count, filter, map, join, take, skip, to_map; a map has get, has, keys, values, entries, len, with, without, merge, map_values, filter; any value has or; and there are the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...). Those that take nothing are written with `()` or without", crate::members::hint(None, method)),
                     ),
                 }
                 self.names(o, scopes, locals, line);

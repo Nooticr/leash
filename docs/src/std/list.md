@@ -744,8 +744,8 @@ test "partition" {
 ### `group_by(self, f: T => K) -> List<(K, List<T>)>`
 
 The items grouped by what `f` gives: one pair for each key, with the items
-that gave it, in the order the keys first appear. This is Leash's way of
-building what other languages hold in a map; see [Map](map.md).
+that gave it, in the order the keys first appear. `.to_map` makes it a
+[map](map.md) from each key to its items.
 
 ```leash
 type Ticket { id: Text, kind: Text }
@@ -764,6 +764,28 @@ main {
 test "group_by keeps the order keys come in" {
   run main()
   expect ["ab", "ac", "b"].group_by(t => t.len) == [(2, ["ab", "ac"]), (1, ["b"])]
+}
+```
+
+### `to_map(self) -> Map<Text, T>`, `to_map(self, f: T => Text) -> Map<Text, T>`
+
+A [map](map.md). Of a list of `(Text, T)` pairs, each value under its key;
+of any list, with `f`, each item under the text `f` gives. Keys keep the
+order they first come in; a key that comes again takes the later value.
+
+```leash
+type Lead { company: Text, size: Int }
+
+main {
+  let leads = [Lead { company: "Nord", size: 40 }, Lead { company: "Sud", size: 3 }]
+  let by_company = leads.to_map(l => l.company)
+  say "{by_company.get("Sud")?.size ?? 0}"
+}
+
+test "to_map" {
+  run main()
+  expect [("a", 1), ("b", 2), ("a", 3)].to_map == Map { "a": 3, "b": 2 }
+  expect ["x", "yy"].to_map(t => "{t.len}").keys == ["1", "2"]
 }
 ```
 
@@ -838,5 +860,5 @@ A list also has `or` and `vouch`, described in
 
 - [Control flow](../ch03-05-control-flow.md) for `for`, `for … parallel`
   and loops that `yield` a list.
-- [Map](map.md) for looking items up by a key.
+- [Map](map.md) for looking items up by a key, and `.to_map`.
 - [Reference: Methods on lists](../appendix-01-reference.md#methods-on-lists).

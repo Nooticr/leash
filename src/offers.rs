@@ -375,6 +375,12 @@ fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
         ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
         ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
         (n, Type::Tuple(parts)) => n.parse::<usize>().ok().and_then(|i| parts.get(i)).cloned(),
+        ("keys", Type::Map(_)) => Some(Type::List(Box::new(Type::Text))),
+        ("values", Type::Map(inner)) => Some(Type::List(inner.clone())),
+        ("entries", Type::Map(inner)) => Some(Type::List(Box::new(Type::Tuple(vec![
+            Type::Text,
+            (**inner).clone(),
+        ])))),
         _ => match crate::members::typed(name, t, 0) {
             Some(Ok((_, gives))) => Some(gives),
             _ => None,
@@ -561,6 +567,21 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
         Type::Tuple(parts) => {
             for (i, p) in parts.iter().enumerate() {
                 out.add(&i.to_string(), FIELD, &type_name(p));
+            }
+        }
+        Type::Map(inner) => {
+            let item = type_name(inner);
+            for (name, gives, _) in crate::maps::METHODS {
+                let gives = if gives == "T?" {
+                    format!("{item}?")
+                } else {
+                    gives
+                        .replace(", T>", &format!(", {item}>"))
+                        .replace("<T>", &format!("<{item}>"))
+                        .replace(", T)", &format!(", {item})"))
+                };
+                let kind = if crate::maps::BARE.contains(&name) { FIELD } else { METHOD };
+                out.add(name, kind, &gives);
             }
         }
         _ => {}

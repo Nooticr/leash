@@ -43,6 +43,7 @@ pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lsp;
+pub mod maps;
 pub mod machine;
 pub mod mcp_stdio;
 pub mod math;

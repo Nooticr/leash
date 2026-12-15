@@ -5214,6 +5214,28 @@ impl<'s> Parser<'s> {
                 self.expect_sym(">")?;
                 Type::List(Box::new(inner))
             }
+            // `Map<Text, Int>`: values under texts. A key is a text, as it
+            // is in JSON, the form a map is written in outside the program.
+            "Map" => {
+                self.expect_sym("<")?;
+                let key = self.ty()?;
+                if !self.eat_sym(",") {
+                    return Err(format!(
+                        "line {line}: a map says what its keys and its values are: `Map<Text, {}>`",
+                        crate::expr::type_name(&key)
+                    ));
+                }
+                let value = self.ty()?;
+                self.expect_sym(">")?;
+                if key != Type::Text {
+                    return Err(format!(
+                        "line {line}: the keys of a map are texts, as JSON's are: `Map<Text, {}>`, not `{}`; a number is a key written as a text, `\"{{n}}\"`",
+                        crate::expr::type_name(&value),
+                        crate::expr::type_name(&key)
+                    ));
+                }
+                Type::Map(Box::new(value))
+            }
             // `Page<Lead>`: a declared type, given the types it takes.
             _ if self.is_sym("<") => {
                 self.bump();
@@ -9140,6 +9162,41 @@ impl<'s> Parser<'s> {
                     let text = self.expr()?;
                     self.expect_sym(")")?;
                     return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
+                }
+                // `Map { "nord": 3, "{name}": 4 }`: values under texts,
+                // in the order they are written. Read as the list of its
+                // pairs made a map: `[("nord", 3), (name, 4)].to_map`.
+                if name == "Map" && self.is_sym("{") {
+                    self.bump();
+                    let mut pairs = vec![];
+                    while !self.is_sym("}") {
+                        let at = self.line();
+                        let key = match self.peek().clone() {
+                            Tok::Str(s) => {
+                                self.bump();
+                                Expr::Str(self.parts(&s, at)?)
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "line {at}: a key of a map is a text in quotes: `Map {{ \"nord\": 3 }}`, or `Map {{ \"{{name}}\": 3 }}` for the value of a name"
+                                ))
+                            }
+                        };
+                        if !self.eat_sym(":") {
+                            return Err(format!(
+                                "line {at}: a key of a map is followed by `:` and its value: `Map {{ \"nord\": 3 }}`"
+                            ));
+                        }
+                        let value = self.expr()?;
+                        pairs.push(Expr::Tuple(vec![key, value]));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                    return Ok(Expr::Call(
+                        Box::new(Expr::List(pairs)),
+                        "to_map".into(),
+                        vec![],
+                    ));
                 }
                 if upper && self.is_sym("{") {
                     self.bump();

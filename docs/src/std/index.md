@@ -25,7 +25,7 @@ checked by `leash check` and played by `leash test`.
 | [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
-| [Map](map.md) | why there is no `Map`, and what to write instead |
+| [Map](map.md) | `Map<Text, T>`: values under texts, `get`, `with`, `to_map` and the rest; and when a record is better |
 | [Optional values](optional.md) | `T?`, `none`, `??`, `?.` and how the compiler keeps them apart |
 | [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and durations such as `3d` |
 | [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image` and tuples |

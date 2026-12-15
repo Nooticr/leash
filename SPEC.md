@@ -3400,7 +3400,8 @@ shorter), `.flatten` (a list of lists made one) and `.chunks(n)`; `.windows(n)`
 (every run of `n` items side by side), `.slice(from, n)` (from 1); as sets, as
 Python's are: `.intersect(other)` and `.union(other)` (each item once, in the
 order it first comes) and `.minus(other)`; and `.average` of a `List<Int>`
-(`Int?`, to the nearest, a half away from zero; none on an empty list).
+(`Int?`, to the nearest, a half away from zero; none on an empty list). A
+list becomes a map with `.to_map` (*Values under keys* below).
 
 A function given to a method may be a block, as a closure is in Rust:
 `lines.map(l => { let cents = l.qty * l.unit_cents  cents.to_money })`, its
@@ -3859,6 +3860,78 @@ is better a `type`, whose parts have names.
   and an endpoint's description say so.
 - An agent is not kept in a tuple: give it a field of a `type`, where it has
   a name the compiler can follow.
+
+### Values under keys: `Map<Text, T>`
+
+```
+type Tally { counts: Map<Text, Int>, note: Text }
+
+let prices: Map<Text, Int> = Map { "nord": 1200, "sud": 950 }
+let more  = prices.with("est", 700).without("sud")    // a new map; `prices` is as it was
+let price = prices.get(region) ?? 0                    // `.get` is an `Int?`
+let named = leads.to_map(l => l.company)               // each lead under its company
+for (region, cents) in prices { … }                    // each key with its value, in order
+```
+
+A map holds values of one type, each under a text of its own, as Python's
+`dict` and Rust's `HashMap` do: `Map<Text, Int>` is numbers under texts. It
+is for what is looked up by a name that the program does not know when it is
+written (a region, a team, a file); what has fields known beforehand is a
+`type`.
+
+- **The keys are texts.** A map goes out of the program and comes back in as
+  a JSON object, whose keys are texts: a number is a key written as one
+  (`"{n}"`), and `Map<Int, T>` is refused. So nothing is lost on the way out
+  and back, and a key is read the same in the journal, by a model and by a
+  caller.
+- **In the order the keys came.** A map keeps its keys in the order they were
+  put in (`Map { … }` as written, `.with` puts a new key last), so that a run,
+  its journal and what it hands out are the same each time it is played. Two
+  maps are equal when they hold the same keys with the same values, in
+  whatever order.
+- **Written** `Map { "nord": 3, "{name}": 4 }`: each key a text in quotes,
+  which may hold a value like any text; each value of one type. `{ "a": 1 }`
+  without `Map` is a record, whose fields the compiler knows. A key written
+  twice is refused, and so are values of two types. `Map {}` is an empty map,
+  of the type its place says (`let m: Map<Text, Int> = Map {}`).
+- **Made from a list**: `pairs.to_map` of a `List<(Text, T)>` (`.group_by`
+  gives one: `xs.group_by(x => x.team).to_map`), and `xs.to_map(x => key)`,
+  each item under the text it gives. A key that comes again takes the later
+  value, in the place of the first, as Python's `dict` does.
+- **A value is not changed**, as no value of the language is: `.with`,
+  `.without`, `.merge`, `.map_values` and `.filter` each give a new map.
+- **Read by its methods**, not by `.name` and not by `m["key"]`: a key is
+  not a field, and the language reads a list by `.at(n)`, not by brackets.
+
+| Method | Gives |
+|---|---|
+| `.get(key)` | `T?`: the value under the key, or none |
+| `.has(key)` | `Bool` |
+| `.keys`, `.values` | `List<Text>`, `List<T>`, in order |
+| `.entries` | `List<(Text, T)>`: each key with its value; `for (k, v) in m` goes through them |
+| `.len`, `.is_empty` | `Int`, `Bool` |
+| `.with(key, value)` | the map with the value under the key: in the place of the one there, or last |
+| `.without(key)` | the map without the key |
+| `.merge(other)` | the map with the other's keys: its values where both have a key, its new keys last |
+| `.map_values(v => …)` | `Map<Text, U>`: each value turned into another |
+| `.filter((k, v) => …)` | the map with the keys a condition keeps |
+
+The rest of what a list can do is done on `.entries`, `.keys` or `.values`
+(`m.values.sum`, `m.entries.sort_by((k, v) => v)`). A map is also any value:
+`.to_json`, `.to_text`, `.exists`, `==`; in a text it is written as JSON
+(`{"nord":3,"sud":4}`).
+
+**Outside the program**, a map is a JSON object of any keys, each holding a
+value of the type: the schema a model is given for a result with a
+`Map<Text, Int>` says `{"type": "object", "additionalProperties": {"type":
+"integer"}}`, and so does an endpoint's description of an input. What a
+model, a tool, a caller or `T.from_json` hands in is held to it, value by
+value: `{"nord": "three"}` is not a `Map<Text, Int>`, and the attempt or
+the call is refused, naming the key. The keys of a map from outside are
+text from outside, as its values are: a key read back out (`m.keys`, `for
+(k, v) in m`) is followed by the compiler up to a tool that acts (*Text from
+outside, and what acts*, §3), and a map is never taken to hold only the
+program's own choices.
 
 ### A type that takes a type: `Page<T>`
 
@@ -7287,6 +7360,9 @@ read.
 - two steps of the same name in a workflow; a type that contains itself;
 - a method that does not exist (`.size(…)`), an event that does not exist
   (`on event task.finished`), a `gate` that matches no declared tool;
+- a map whose keys are not texts (`Map<Int, T>`), a key written twice in a
+  `Map { … }`, a value or a key of the wrong type given to a map's method,
+  a key read as a field (`m.nord`: `m.get("nord")`);
 - a test that speaks of what does not exist, or expects nothing;
 - a `start` with no `await` in the same block, a result read before its
   `await`, an `await` out of turn;
@@ -8827,7 +8903,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
   runs under `--runs`, not out of copies of them made elsewhere, and not out
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every
-  field to have one (a text, a number, a list, an optional type).
+  field to have one (a text, a number, a list, a map, an optional type).
 - **Data in flight, egress and injection layers** (§3, §8). The detectors
   find what looks like an email, a phone number, a card, an IBAN or a social
   security number; a name, a street or a customer number they have no shape

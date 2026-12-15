@@ -572,6 +572,8 @@ impl<'f> Taint<'f> {
         match t {
             Type::Bool | Type::Approval | Type::Agent => true,
             Type::List(i) | Type::Optional(i) => self.closed(i, depth + 1),
+            // Its keys are texts: what came in may be one.
+            Type::Map(_) => false,
             Type::Tuple(parts) => parts.iter().all(|p| self.closed(p, depth + 1)),
             Type::Named(n) => match self.f.type_decl(n) {
                 Some(d) if !d.choices.is_empty() => true,
@@ -593,7 +595,7 @@ impl<'f> Taint<'f> {
             return None;
         }
         match t {
-            Type::List(i) | Type::Optional(i) => self.marks(i, depth + 1),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.marks(i, depth + 1),
             Type::Tuple(parts) => {
                 let mut found: Option<(String, u8, Option<Spot>)> = None;
                 for m in parts.iter().filter_map(|p| self.marks(p, depth + 1)) {
@@ -1097,6 +1099,8 @@ impl<'f> Taint<'f> {
                 | "is_empty"
                 | "exists"
                 | "is_blank"
+                | "has"
+                | "map:is_empty"
         ) || method.starts_with("is_");
         if boolean {
             return V::clean(Some(Type::Bool));
