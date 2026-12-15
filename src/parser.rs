@@ -1392,6 +1392,17 @@ impl<'s> Parser<'s> {
             } else if self.at_kept_decl() {
                 // `memory`, `knowledge`, `session`
                 self.kept_decl(&mut f)?;
+            } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
+                // `zone "Europe/Paris"`: the time zone of the run's day.
+                let line = self.line();
+                self.bump();
+                let z = self.string()?;
+                if let Some((first, _)) = &f.zone {
+                    return Err(format!(
+                        "line {line}: a program has one `zone`, and it already says `{first}`"
+                    ));
+                }
+                f.zone = Some((z, line));
             } else if (self.is_kw("tenant")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{")))

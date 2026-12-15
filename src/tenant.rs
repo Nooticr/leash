@@ -210,7 +210,13 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
             .map_err(|m| format!("{shown}: field `{}`: {m}", f.name))?;
         out.insert(f.name.clone(), v);
     }
-    Ok(Value::Object(out))
+    // The profile's `zone` is the time zone its runs read their day in: one
+    // that is no zone refuses the run, as a value of the wrong type does.
+    let out = Value::Object(out);
+    if let Some(z) = crate::zone::of_profile(file, &out) {
+        crate::zone::parse(&z).map_err(|m| format!("{shown}: field `zone`: {m}"))?;
+    }
+    Ok(out)
 }
 
 /// The profile of a tenant from its file, `tenants/<id>.json`, resolved.

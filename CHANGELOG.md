@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### The day in the client's time zone
+
+- **`zone "Europe/Paris"`:** at the top of a file, once per program, the
+  time zone a run reads its day in. `today` is the day the run began there
+  (a run at 00:30 in Paris on 2 January reads `"2027-01-02"`); `started` is
+  still the moment in UTC. A name that is not an IANA zone is refused with
+  the one most likely meant; a second `zone` is refused. A `schedule` that
+  names no zone counts its hours in the program's. Programs that say nothing
+  are unchanged: their day is UTC's.
+- **A tenant's own zone:** a field `zone: Text` of the `tenant` profile names
+  each tenant's zone, which wins over the program's; an empty one leaves the
+  program's, and one that is not a zone refuses the run like any profile that
+  does not hold (`leash check` says so of `tenants/*.json`).
+- **Recorded on the first line:** the zone a run uses is written on its first
+  line (`"zone"`, nothing when UTC), and every replay, resume, audit and
+  migration reads `today` in it, whatever the program or the profile say
+  later. Runs recorded before read UTC. A test's `clock` is read in the zone.
+
 ### Fixed
 
 - **A queue or a rule declared in one file is used in another:** the parser

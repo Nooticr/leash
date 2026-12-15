@@ -2907,7 +2907,8 @@ Expressions are pure and small. Anything heavier is a tool.
 
 Also: `range(1, 5)` (the numbers 1 to 5), `min(a, b)`, `max(a, b)`, `today`
 and `started` (the day and the moment the run began, the same however often it
-is played).
+is played: the day in the run's time zone, *Whose day it is: `zone`* in §6,
+the moment in UTC).
 
 **Math.** Numbers in a program are whole: an amount is held in cents (or
 any unit), so nothing is ever a float, and nothing is ever 0.1 short. The
@@ -3952,8 +3953,9 @@ workflow digest(topic: Text = "the week") -> Text {
 - `cron` takes the five usual fields (minute, hour, day of month, month, day
   of week), with lists, ranges, steps and names (`mon`, `jan`). `every` is
   counted from the round hour in UTC, not from when the server woke. `at`
-  happens once. `zone` is an IANA time zone, UTC if unset; an hour the clocks
-  skip does not happen, one they repeat happens once.
+  happens once. `zone` is an IANA time zone: the program's `zone` (below) if
+  unset, UTC if the program has none either; an hour the clocks skip does not
+  happen, one they repeat happens once.
 - A schedule belongs to a workflow of the file and starts a whole run as the
   role it names. Nobody is there to give it anything: `with (name: value)`
   says what the run is given, in values written out, and the compiler wants
@@ -3967,6 +3969,48 @@ workflow digest(topic: Text = "the week") -> Text {
   person), the next moment is skipped and the server says so. Add
   `overlap allow` to begin it anyway.
 - `leash schedule <program>` and `GET /schedules` give the next moments.
+
+### Whose day it is: `zone`
+
+```
+zone "Europe/Paris"
+
+workflow digest() -> Text {
+  schedule cron "0 0 * * *" as owner    // midnight in Paris
+  note last_run = today                 // the day in Paris: "2027-01-02" at 00:30
+  …
+}
+```
+
+`today` is the day the run began in the program's time zone. A program says
+which with one `zone "Europe/Paris"` at the top of a file (an IANA name);
+without one, the day is UTC's, as it always was. A run begun at 00:30 in
+Paris on 2 January reads `today == "2027-01-02"`; `started`, the moment, is
+still written in UTC (`"2027-01-01T23:30:00Z"`), so `started.starts_with(today)`
+holds only in UTC.
+
+- One `zone` per program, in whichever of its files: a second is refused, and
+  so is a name that is not a zone of the IANA database (`` `Europe/Pariss` is
+  not a time zone of the IANA database (did you mean `Europe/Paris`?) ``).
+- A program that serves tenants (§*One program, many client businesses*) and
+  declares a `zone: Text` field in its `tenant` profile reads each tenant's day
+  in the zone its profile names: the profile wins over the program, and a
+  profile whose `zone` is empty (or unset, with no default) takes the
+  program's. A profile whose `zone` is no zone is refused like any profile
+  that does not hold: the run is not begun, and `leash check` says so of the
+  file.
+- A `schedule` that names no zone of its own counts its hours in the
+  program's zone.
+- The zone a run reads its day in is written on its first line (`"zone":
+  "Europe/Paris"`, nothing when it is UTC), with its tenant's profile. A run
+  played again, resumed, audited, migrated or explained reads its `today` in
+  that zone, whatever the program or the profile say by then; a run recorded
+  before runs had a zone reads UTC's.
+- In a test, the moment a `clock` line sets is read the same way: with
+  `clock "2027-01-01T23:30:00Z"` in a program whose zone is `Europe/Paris`,
+  `today` is `"2027-01-02"`.
+- Only the day is the zone's. Windows of limits (`per day`, `per month`),
+  `wait 1d`, timeouts and the moments a journal keeps are UTC's, as before.
 
 ### Waiting for a signal: `wait for signal`
 
@@ -4820,7 +4864,7 @@ policy {
   uncounted.
 - *Tests* play windows on the clock a `clock "2026-03-02T10:00:00Z"` line sets
   (§9), the same for every run of the test; it is also the moment the run
-  began, `started`, and its day, `today`.
+  began, `started`, and its day, `today` (in the run's `zone`, §6).
 
 ### Separation of duties: who may say yes
 
@@ -5962,7 +6006,7 @@ tenant Shop {                        // what the program must know of each clien
   name:               Text
   voice:              Text
   refund_limit_cents: Int  = 5000    // a default: the profile may leave it out
-  zone:               Text = "Europe/Paris"
+  zone:               Text = "Europe/Paris"   // the day of its runs (§6, `zone`)
 }
 
 quota {                              // what one tenant may use of a server
@@ -6019,6 +6063,13 @@ workflow main(order: Text, cents: Int) -> Text {
   fails if one does not hold); `leash tenants <program> check` says the same
   for each. `default` is a tenant like another where a program declares a
   profile: it needs `tenants/default.json`.
+- *The tenant's day.* A field `zone: Text` of the profile is the tenant's time
+  zone: its runs read `today` there, in place of the program's `zone` (§6,
+  *Whose day it is*). An empty one leaves the program's; one that is not a
+  zone of the IANA database refuses the run (``tenant `acme`: field `zone`:
+  `Mars/Olympus` is not a time zone of the IANA database``), and `leash check`
+  says so of its file. The zone is written on the run's first line beside the
+  profile, and read from there whenever the run is played.
 - *Quotas and fairness.* `quota` names, for each tenant of a server, the runs
   it may begin in a window (`per hour`, `day`, `week`, `month`, `30d`: windows
   as in *Limits over time and by key*), how many of its runs are played at
@@ -6117,7 +6168,8 @@ test "a note that is too long goes up to the owner" {
 
 A team is tested the same way. `given` also sets one of the team's figures as
 it stands when the run begins; an expectation reads the figures as the run
-left them, and `today` and `started` as the run read them (the moment a
+left them, and `today` and `started` as the run read them (the day in the
+run's `zone`, §6; the moment a
 `clock` line sets, else when the test began it); `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
 its own); `expect emitted name` says the run said that signal, whoever listens

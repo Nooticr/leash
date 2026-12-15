@@ -43,8 +43,10 @@ schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 - **`every`** is counted from the round hour in UTC, not from the moment the
   server started: `every 6h` is midnight, six, noon and six.
 - **`at`** happens once.
-- **`zone`** is an IANA time zone, UTC if unset. An hour the clocks skip does
-  not happen; one they repeat happens once.
+- **`zone`** is an IANA time zone. Unset, it is the program's own `zone`
+  (see [the day the run began](std/time.md#the-day-the-run-began-today-and-started)),
+  else UTC. An hour the clocks skip does not happen; one they repeat happens
+  once.
 - **`as owner`**: a scheduled run is started by nobody, so it runs as the
   role named, which must be allowed to run the workflow.
 - **`with (topic: "yesterday")`** gives the run its inputs, written out. Every

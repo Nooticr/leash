@@ -1103,6 +1103,11 @@ impl<'a> Checker<'a> {
                 self.err(q.line, "`quota`: `runs` is 1 or more in a window".to_string());
             }
         }
+        if let Some((z, line)) = &self.f.zone {
+            if let Err(m) = crate::zone::parse(z) {
+                self.err(*line, format!("`zone`: {m}"));
+            }
+        }
         let Some(d) = &self.f.tenant else {
             return;
         };
@@ -1139,6 +1144,14 @@ impl<'a> Checker<'a> {
                     Ok(v) => {
                         if let Err(m) = crate::expr::conform(&v, &p.ty, self.f) {
                             self.err(d.line, format!("`tenant {}`: the default of `{}`: {m}", d.name, p.name));
+                        }
+                        // The profile's `zone` is the time zone of its runs' day.
+                        if p.name == crate::zone::FIELD && matches!(p.ty.solid(), Type::Text) {
+                            if let Some(z) = v.as_str().filter(|z| !z.trim().is_empty()) {
+                                if let Err(m) = crate::zone::parse(z.trim()) {
+                                    self.err(d.line, format!("`tenant {}`: the default of `zone`: {m}", d.name));
+                                }
+                            }
                         }
                     }
                     Err(m) => self.err(

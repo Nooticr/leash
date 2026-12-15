@@ -89,6 +89,7 @@ pub mod workspace;
 pub mod org;
 pub mod whatif;
 pub mod view;
+pub mod zone;
 
 pub use host::{Call, Host};
 
@@ -166,6 +167,15 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
+    // A schedule that names no zone keeps the program's clock: its
+    // `cron "0 9 * * *"` is nine where the program's day is.
+    if let Some((z, _)) = file.zone.clone().filter(|(z, _)| zone::parse(z).is_ok()) {
+        for w in &mut file.workflows {
+            for s in &mut w.body.schedules {
+                s.zone.get_or_insert_with(|| z.clone());
+            }
+        }
+    }
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
     // Types that take types, and the methods of each type, are in place
@@ -887,6 +897,14 @@ pub(crate) fn merge_with(
         }
         if f.quota.is_some() {
             merged.quota = f.quota;
+        }
+        if let Some((z, line)) = f.zone {
+            if let Some((first, _)) = &merged.zone {
+                return Err(vec![format!(
+                    "line {line}: a program has one `zone`: two of its files declare one (`{first}` and `{z}`)"
+                )]);
+            }
+            merged.zone = Some((z, line));
         }
         if f.team.is_some() {
             if merged.team.is_some() {

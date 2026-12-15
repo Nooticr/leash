@@ -214,6 +214,7 @@ What to notice:
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
 | `workflow` | a container of steps with a typed result | [workflow](#workflow) |
 | `yield` | the value a block hands out | [return and yield](#return-and-yield) |
+| `zone` | at the top: the time zone of the run's day (`today`); in a schedule, the zone of its clock | [zone](#zone), [schedule](#schedule) |
 
 ## How to read this page
 
@@ -752,7 +753,7 @@ main {
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
 | `Type.from_json(text)` | `Type`: a JSON text held to the type |
 | `previous(name)` | inside a loop: see [previous and round](#previous-and-round) |
-| `today`, `started` | the day (`YYYY-MM-DD`) and the moment the run began |
+| `today`, `started` | the day (`YYYY-MM-DD`, in the program's [zone](#zone)) and the moment (UTC) the run began |
 
 **Meaning.** A program's own `fn` of the same name comes first, except for
 `range`, `min` and `max`, which cannot be taken.
@@ -5135,8 +5136,8 @@ schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 
 **Meaning.** In a top-level workflow: `leash serve` begins a whole run on the
 clock, as the role named. `cron` takes the five usual fields. `every` counts
-from the round hour in UTC. `at` happens once. `zone` is an IANA time zone,
-UTC if unset. `with (…)` gives the run its inputs, written out; every other
+from the round hour in UTC. `at` happens once. `zone` is an IANA time zone:
+the program's [zone](#zone) if unset, else UTC. `with (…)` gives the run its inputs, written out; every other
 input needs a default. While the last scheduled run has not ended, the next
 moment is skipped, unless `overlap allow`. `leash schedule <program>` shows
 the next moments.
@@ -5156,6 +5157,40 @@ workflow digest(topic: Text = "the week") -> Text {
 ```
 
 [SPEC §6, Starting on its own](https://github.com/nooticr/leash/blob/main/SPEC.md#starting-on-its-own-schedule)
+
+### zone
+
+```leash,fragment
+zone "<IANA zone>"
+```
+
+**Meaning.** At the top of a file, once per program: the time zone a run
+reads its day in. `today` is the day the run began there; `started` stays the
+moment in UTC. Without it, UTC. A `tenant` profile with a field `zone: Text`
+names each tenant's own, which wins over the program's (an empty one leaves
+the program's). A schedule with no `zone` counts its hours in this one. The
+zone is written on the run's first line and read from there whenever the run
+is played. In a test, the moment a `clock` line sets is read in it. A name
+that is not a zone of the IANA database, or a second `zone`, is refused.
+
+**Example.**
+
+```leash
+zone "Europe/Paris"
+
+workflow stamp() -> Text {
+  return today
+}
+
+test "half past midnight in Paris is already the second" {
+  clock "2027-01-01T23:30:00Z"
+  run stamp()
+  expect result == "2027-01-02"
+  expect started == "2027-01-01T23:30:00Z"
+}
+```
+
+[SPEC §6, Whose day it is](https://github.com/nooticr/leash/blob/main/SPEC.md#whose-day-it-is-zone)
 
 ### watch
 
@@ -5617,7 +5652,9 @@ journal on replay). A tenant's state is a folder, `<runs>/tenants/<id>/`;
 a server and its weight in the fair queue (`leash serve --max-runs N`). In a
 test, `tenant acme` (profile from `tenants/acme.json`) or `tenant acme = Shop {
 ... }` says which tenant the run is for. A windowed `limit` may say `per
-tenant` (it is always counted on the tenant's board).
+tenant` (it is always counted on the tenant's board). A field `zone: Text`
+of the profile is the tenant's time zone: its runs read `today` there, in
+place of the program's [zone](#zone); one that is not a zone refuses the run.
 
 **Example.**
 

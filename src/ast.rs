@@ -3180,6 +3180,10 @@ pub struct File {
     /// `tenant Shop { name: Text  refund_limit_cents: Int = 5000 }`: what the
     /// program must know of each client business it serves.
     pub tenant: Option<TenantDecl>,
+    /// `zone "Europe/Paris"`, at the top of a file: the time zone a run reads
+    /// its day (`today`) in, unless its tenant's profile names one; UTC if
+    /// unsaid. With the line it is written on.
+    pub zone: Option<(String, usize)>,
     /// `quota { runs 60 per hour  concurrent 3  weight 2 }`: what one tenant
     /// may use of the server, and its share among them.
     pub quota: Option<QuotaDecl>,

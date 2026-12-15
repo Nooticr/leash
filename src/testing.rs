@@ -1338,7 +1338,10 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     None => journal.events.first().and_then(|e| e["ts"].as_i64()),
                 };
                 if let Some(t) = began.and_then(chrono::DateTime::from_timestamp_millis) {
-                    scope["today"] = json!(t.format("%Y-%m-%d").to_string());
+                    let zone = journal.events.first().and_then(crate::zone::recorded);
+                    if let Some(day) = crate::zone::day_at(t.timestamp_millis(), zone.as_deref()) {
+                        scope["today"] = json!(day);
+                    }
                     scope["started"] = json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string());
                 }
                 match eval_in(file, x, &scope) {

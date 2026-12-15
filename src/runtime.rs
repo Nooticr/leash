@@ -1321,6 +1321,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if self.file.tenant.is_some() {
                     data["profile"] = self.profile.clone();
                 }
+                // The time zone of the run's day: said here, so the run reads
+                // the same `today` whatever the program says when it is
+                // played again. Unsaid is UTC.
+                if let Some(z) = crate::zone::of_run(self.file, &self.profile) {
+                    data["zone"] = json!(z);
+                }
                 if let Some(who) = &self.who {
                     data["who"] = json!(who);
                 }
@@ -1384,18 +1390,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // The day and the moment the run began, read from its first line:
         // the same in whichever process, on whichever day, it is played on.
-        // A test's `clock` says when the run began.
+        // A test's `clock` says when the run began. The day is the one of
+        // the zone the first line names (UTC if it names none); the moment
+        // is in UTC.
         let began = match self.frozen {
             Some(at) => Some(at as i64),
             None => self
                 .journal
                 .with(|j| j.events.first().and_then(|e| e["ts"].as_i64())),
         };
+        let zone = self
+            .journal
+            .with(|j| j.events.first().and_then(crate::zone::recorded));
         if let Some(ts) = began {
             use chrono::TimeZone;
             if let Some(t) = chrono::Utc.timestamp_millis_opt(ts).single() {
-                self.globals
-                    .insert("today".into(), json!(t.format("%Y-%m-%d").to_string()));
+                if let Some(day) = crate::zone::day_at(ts, zone.as_deref()) {
+                    self.globals.insert("today".into(), json!(day));
+                }
                 self.globals.insert(
                     "started".into(),
                     json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
