@@ -1,56 +1,292 @@
-//! Code the model writes, run by the engine: `use tools { run_python }`.
+//! Code the model writes, run by the engine: `use tools { run_python,
+//! run_shell, run_js }`.
 //!
 //! A model that works a date out in its head, or a sum, or the gap between
 //! two prices, gets it wrong often enough to matter, and a check that
 //! refuses numbers no source gives refuses it whether it is right or not.
-//! With this tool it writes the few lines of Python that work it out, the
-//! engine runs them, and what they print is the answer the model reads. The
-//! task's values are there to read, under `inputs`, as they are.
+//! With these tools it writes the few lines that work it out, the engine
+//! runs them, and what they print is the answer the model reads. The task's
+//! values are there to read, as they are: `inputs` in Python and
+//! JavaScript, the file `$HOME/inputs.json` for a shell script.
 //!
-//! The code runs in a folder of its own that is removed afterwards, with no
-//! network (a network namespace of its own), none of the engine's
-//! environment, a time limit, and limits on memory, processor time, file
-//! size and open files. Where a namespace cannot be made (not Linux, or a
-//! machine that forbids them) the call is refused and says why: it does not
-//! run with less.
+//! Each piece of code runs in the sandbox: a folder of its own that is
+//! removed afterwards, no network (a user and network namespace of its own),
+//! none of the engine's environment, a time limit, and limits on memory,
+//! processor time, file size, open files and processes. Where the kernel
+//! has Landlock, it also reads nothing of the machine but its system
+//! folders, and writes nothing but its own folder. Where the namespaces
+//! cannot be made (not Linux, or a machine that forbids them) the call is
+//! refused and says why: it does not run with less.
+//!
+//! A program can give the code a folder of its own files to work on:
+//! `sandbox { root: "work" }`. The code then starts in that folder and may
+//! read and write it, and nothing else of the program's: this needs
+//! Landlock, and is refused without it.
 
+use crate::ast::{ApiTool, Sandbox, Type};
 use serde_json::Value;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Wall time for one run.
+/// Wall time for one run, unless the program's `sandbox` says another.
 pub const LIMIT: Duration = Duration::from_secs(15);
+/// The longest a `sandbox { timeout }` may give.
+pub const MOST_TIME: Duration = Duration::from_secs(600);
 /// What is read of what it prints, each stream.
 const MOST: usize = 64 * 1024;
 
-/// What is put before the model's code: `inputs` is what the task can read,
-/// and the code is compiled under its own name, so a traceback points at
-/// the model's own lines.
-const PRELUDE: &str = r#"import json, sys
-with open("inputs.json", encoding="utf-8") as f:
+/// The tools of this module, by name.
+pub const NAMES: [&str; 3] = ["run_python", "run_shell", "run_js"];
+
+/// The engine's tools a test may say the answer of (`tool run_shell returns
+/// "..."`): code that runs, the processes of the machine, and what the
+/// machine is. Unsaid, code runs for real in its sandbox; a process is not
+/// started, and the test fails saying so.
+pub const SCRIPTED: [&str; 9] = [
+    "run_python",
+    "run_shell",
+    "run_js",
+    "start_process",
+    "process_output",
+    "wait_process",
+    "stop_process",
+    "which",
+    "machine_info",
+];
+
+type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
+
+/// Name, what the agent is told, what it takes, what it answers.
+pub fn entries() -> Vec<Entry> {
+    vec![
+        (
+            "run_python",
+            "Run Python code you write and read what it prints. Use it to work out anything exact: a date from a date and a number of days, a sum, a difference, a percentage, a count. The values you can read are in the dictionary `inputs`, as they are given to you. Print the results you need with print(). The code has the standard library and no network; it runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown the error: mend the code and run it again.",
+            vec![("code", Type::Text)],
+            Type::Text,
+        ),
+        (
+            "run_shell",
+            "Run a bash script you write and read what it prints (its error output follows, if it wrote any). Use it for the programs of the machine: sort, awk, sed, jq, find, wc, date and the like. The values you can read are in the JSON file $HOME/inputs.json. The script has no network; it runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown how it ended and what it wrote: mend it and run it again.",
+            vec![("script", Type::Text)],
+            Type::Text,
+        ),
+        (
+            "run_js",
+            "Run JavaScript you write, with Node.js, and read what it prints. The values you can read are in the object `inputs`, as they are given to you. Print the results you need with console.log(). The code has Node's own modules and no network; it runs in a folder of its own (or in the folder of files the program gives it), with a time limit. If it fails you are shown the error: mend the code and run it again.",
+            vec![("code", Type::Text)],
+            Type::Text,
+        ),
+    ]
+}
+
+/// What the table cannot say of a tool of this module or of the processes:
+/// whether it acts, and which of its inputs may be left out.
+pub fn refine(c: &mut ApiTool) {
+    crate::process::refine(c);
+}
+
+/// Before a program is checked: code that works on the program's own files
+/// (`sandbox { root }`) changes them, so the code tools act there, and the
+/// taint rules and the policy treat them as such.
+pub fn settle(file: &mut crate::ast::File) -> Vec<String> {
+    let on_files = file.sandbox.as_ref().is_some_and(|s| s.root.is_some());
+    for e in file.tools.iter_mut().filter(|e| e.builtin) {
+        for c in &mut e.contracts {
+            if on_files && NAMES.contains(&c.name.as_str()) {
+                c.acts = true;
+            }
+        }
+    }
+    crate::process::settle(file)
+}
+
+/// The answer of one of the code tools, or None for a tool that is not one.
+/// `root` is the program's directory, `writes` false in a test.
+pub fn call(
+    name: &str,
+    args: &Value,
+    reads: &Value,
+    root: Option<&Path>,
+    writes: bool,
+    sandbox: Option<&Sandbox>,
+) -> Option<Result<Value, String>> {
+    let lang = match name {
+        "run_python" => Lang::Python,
+        "run_shell" => Lang::Shell,
+        "run_js" => Lang::Js,
+        _ => return None,
+    };
+    let code = args[lang.input()].as_str().unwrap_or("");
+    Some((|| {
+        let limit = sandbox
+            .and_then(|s| s.timeout.as_deref())
+            .and_then(crate::expr::duration_ms)
+            .map(|ms| Duration::from_millis(ms as u64).min(MOST_TIME))
+            .unwrap_or(LIMIT);
+        let folder = match sandbox.and_then(|s| s.root.as_deref()) {
+            None => None,
+            Some(_) if !writes => {
+                return Err(format!(
+                    "a test runs no code on the program's files: say what `{name}` answers (`tool {name} returns \"...\"`)"
+                ))
+            }
+            Some(r) => Some(folder_of(root, r)?),
+        };
+        run(lang, code, reads, folder.as_deref(), limit).map(Value::String)
+    })())
+}
+
+/// The folder `sandbox { root }` names, made if it is not there: inside the
+/// program's directory, reached through no link, and holding none of the
+/// files an agent never writes.
+fn folder_of(root: Option<&Path>, given: &str) -> Result<PathBuf, String> {
+    let base = root.ok_or("the code would run on the program's files, and there is no program's directory here")?;
+    if crate::machine::arguments_in(&serde_json::json!({ "args": [given] }), Some(base)).is_err() {
+        return Err(format!(
+            "`sandbox`: its `root` \"{given}\" goes through a link or out of the program's directory"
+        ));
+    }
+    let dir = base.join(given);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("`sandbox`: cannot make \"{given}\": {e}"))?;
+    let (dir_c, base_c) = (
+        dir.canonicalize().map_err(|e| e.to_string())?,
+        base.canonicalize().map_err(|e| e.to_string())?,
+    );
+    if dir_c == base_c || !dir_c.starts_with(&base_c) {
+        return Err(format!(
+            "`sandbox`: \"{given}\" is not a folder inside the program's directory"
+        ));
+    }
+    if let Some(kept) = holds_kept(&dir_c) {
+        return Err(format!(
+            "`sandbox`: \"{given}\" holds `{kept}`, which no code of a model reaches: the program, its lock, its keys, its journals and `.git` stay outside the folder the code works on"
+        ));
+    }
+    Ok(dir_c)
+}
+
+/// The first file under `dir` an agent never writes, if any. Looked for
+/// without following links, among the first entries only: a folder too
+/// large to look through is refused as if it held one.
+fn holds_kept(dir: &Path) -> Option<String> {
+    let mut left = 50_000usize;
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            if left == 0 {
+                return Some("more than 50000 entries".into());
+            }
+            left -= 1;
+            let p = e.path();
+            let rel = p.strip_prefix(dir).unwrap_or(&p);
+            if crate::files::kept(rel) {
+                return Some(rel.display().to_string());
+            }
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(p);
+            }
+        }
+    }
+    None
+}
+
+/// The languages the sandbox runs.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Lang {
+    Python,
+    Shell,
+    Js,
+}
+
+impl Lang {
+    fn input(self) -> &'static str {
+        match self {
+            Lang::Shell => "script",
+            _ => "code",
+        }
+    }
+    fn program(self) -> &'static str {
+        match self {
+            Lang::Python => "python3",
+            Lang::Shell => "bash",
+            Lang::Js => "node",
+        }
+    }
+    fn what(self) -> &'static str {
+        match self {
+            Lang::Shell => "the script",
+            _ => "the code",
+        }
+    }
+}
+
+/// What is put before the model's Python: `inputs` is what the task can
+/// read, and the code is compiled under its own name, so a traceback points
+/// at the model's own lines.
+const PRELUDE_PY: &str = r#"import json, os, sys
+_here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(_here, "inputs.json"), encoding="utf-8") as f:
     inputs = json.load(f)
-src = open("code.py", encoding="utf-8").read()
+src = open(os.path.join(_here, "code.py"), encoding="utf-8").read()
 g = {"__name__": "__main__", "inputs": inputs}
+del _here
 exec(compile(src, "code.py", "exec"), g)
+"#;
+
+/// The same for JavaScript: `inputs` is a global, and the code is a module
+/// of its own, so an error points at its own lines.
+const PRELUDE_JS: &str = r#"const path = require("path");
+globalThis.inputs = JSON.parse(require("fs").readFileSync(path.join(__dirname, "inputs.json"), "utf8"));
+require(path.join(__dirname, "code.js"));
 "#;
 
 /// Runs `code` with `inputs`, and answers what it printed. A run that ends
 /// badly is an error that holds the end of what it wrote on its error
 /// output (a traceback), for the model to read and mend.
 pub fn run_python(code: &str, inputs: &Value) -> Result<String, String> {
+    run(Lang::Python, code, inputs, None, LIMIT)
+}
+
+/// Runs a bash script in the sandbox.
+pub fn run_shell(script: &str, inputs: &Value) -> Result<String, String> {
+    run(Lang::Shell, script, inputs, None, LIMIT)
+}
+
+/// Runs JavaScript with Node.js in the sandbox.
+pub fn run_js(code: &str, inputs: &Value) -> Result<String, String> {
+    run(Lang::Js, code, inputs, None, LIMIT)
+}
+
+/// Runs a piece of code in the sandbox: in a folder of its own, or in
+/// `folder` (a folder of the program's, already checked) when one is given.
+pub fn run(
+    lang: Lang,
+    code: &str,
+    inputs: &Value,
+    folder: Option<&Path>,
+    limit: Duration,
+) -> Result<String, String> {
     if code.trim().is_empty() {
-        return Err("no code was given: write the Python to run in `code`".into());
+        return Err(format!(
+            "nothing was given: write {} to run in `{}`",
+            lang.what(),
+            lang.input()
+        ));
     }
-    let dir = std::env::temp_dir().join(format!(
+    let own = std::env::temp_dir().join(format!(
         "leash-code-{}-{}",
         std::process::id(),
-        crate::code::stamp()
+        stamp()
     ));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make a folder to run in: {e}"))?;
-    let out = run_in(&dir, code, inputs);
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&own).map_err(|e| format!("cannot make a folder to run in: {e}"))?;
+    let out = run_in(lang, &own, folder, code, inputs, limit);
+    let _ = std::fs::remove_dir_all(&own);
     out
 }
 
@@ -65,34 +301,93 @@ fn stamp() -> u128 {
     t ^ (n << 64)
 }
 
-fn run_in(dir: &Path, code: &str, inputs: &Value) -> Result<String, String> {
+/// Whether code can run here at all, and if not, why: what a refusal says.
+pub fn available() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        if namespaces_work() {
+            Ok(())
+        } else {
+            Err(NO_NAMESPACES.into())
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(NOT_LINUX.into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+const NO_NAMESPACES: &str = "this machine does not let the engine cut the code off from the network (no user and network namespaces): the code was not run";
+#[cfg(not(target_os = "linux"))]
+const NOT_LINUX: &str = "code runs only on Linux, where the engine can cut it off from the network: the code was not run";
+
+fn run_in(
+    lang: Lang,
+    own: &Path,
+    folder: Option<&Path>,
+    code: &str,
+    inputs: &Value,
+    limit: Duration,
+) -> Result<String, String> {
     let inputs = if inputs.is_object() {
         inputs.clone()
     } else {
         serde_json::json!({})
     };
-    std::fs::write(dir.join("inputs.json"), inputs.to_string())
-        .and_then(|_| std::fs::write(dir.join("code.py"), code))
-        .and_then(|_| std::fs::write(dir.join("run.py"), PRELUDE))
-        .map_err(|e| format!("cannot write the code to run: {e}"))?;
-    let python = which("python3").ok_or("python3 is not on this machine: the code cannot run")?;
-    let mut cmd = Command::new(&python);
-    cmd.arg("-I")
-        .arg("run.py")
-        .current_dir(dir)
+    let write = |name: &str, text: &str| {
+        std::fs::write(own.join(name), text).map_err(|e| format!("cannot write the code to run: {e}"))
+    };
+    write("inputs.json", &inputs.to_string())?;
+    let program = which(lang.program()).ok_or_else(|| {
+        format!(
+            "{} is not on this machine: {} cannot run",
+            lang.program(),
+            lang.what()
+        )
+    })?;
+    let mut cmd = Command::new(&program);
+    match lang {
+        Lang::Python => {
+            write("code.py", code)?;
+            write("run.py", PRELUDE_PY)?;
+            cmd.arg("-I").arg(own.join("run.py"));
+        }
+        Lang::Shell => {
+            write("script.sh", code)?;
+            cmd.args(["--noprofile", "--norc"]).arg(own.join("script.sh"));
+        }
+        Lang::Js => {
+            write("code.js", code)?;
+            write("run.js", PRELUDE_JS)?;
+            cmd.arg(own.join("run.js"));
+        }
+    }
+    let mark = format!("code-{}-{}", std::process::id(), stamp());
+    cmd.current_dir(folder.unwrap_or(own))
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("HOME", dir)
-        .env("TMPDIR", dir)
+        .env("HOME", own)
+        .env("TMPDIR", own)
         .env("LANG", "C.UTF-8")
         .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("LEASH_CALL", &mark)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    confine(&mut cmd)?;
+    // Node may live outside the usual folders: its own folder is on the
+    // path, so that `npx` and the like find it.
+    if let Some(dir) = program.parent().filter(|d| !d.starts_with("/usr") && !d.starts_with("/bin")) {
+        cmd.env("PATH", format!("{}:/usr/local/bin:/usr/bin:/bin", dir.display()));
+    }
+    let mut writable = vec![own.to_path_buf()];
+    writable.extend(folder.map(Path::to_path_buf));
+    let _rules = confine(&mut cmd, &writable, &program, folder.is_some(), limit)?;
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("the code could not be started: {e}"))?;
+        .map_err(|e| format!("{} could not be started: {e}", lang.what()))?;
+    let space = namespace_of(child.id());
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let ro = std::thread::spawn(move || read_most(&mut so));
@@ -101,39 +396,110 @@ fn run_in(dir: &Path, code: &str, inputs: &Value) -> Result<String, String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
-            Ok(None) if began.elapsed() >= LIMIT => {
-                kill_group(&mut child);
-                let _ = child.wait();
-                break None;
-            }
+            Ok(None) if began.elapsed() >= limit => break None,
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(format!("the code could not be followed: {e}")),
+            Err(e) => {
+                stop_all(&mut child, &mark, space.as_deref());
+                return Err(format!("{} could not be followed: {e}", lang.what()));
+            }
         }
     };
+    // What it left running goes with it, so that nothing it began outlives
+    // the call and its output pipes close.
+    stop_all(&mut child, &mark, space.as_deref());
     let out = ro.join().unwrap_or_default();
     let err = re.join().unwrap_or_default();
     let Some(status) = status else {
         return Err(format!(
-            "the code ran past its {} seconds and was stopped",
-            LIMIT.as_secs()
+            "{} ran past its {} seconds and was stopped",
+            lang.what(),
+            limit.as_secs()
         ));
     };
     if !status.success() {
-        let tail = tail_of(&err, 2000);
         let why = match status.code() {
-            Some(c) => format!("the code ended with {c}"),
-            None => "the code was stopped by a limit (time, memory or file size)".to_string(),
+            Some(c) => format!("{} ended with {c}", lang.what()),
+            None => format!(
+                "{} was stopped by a limit (time, memory or file size)",
+                lang.what()
+            ),
         };
-        return Err(if tail.trim().is_empty() {
-            why
-        } else {
-            format!("{why}:\n{tail}")
-        });
+        let mut said = why;
+        let tail = tail_of(&err, 2000);
+        if !tail.trim().is_empty() {
+            said.push_str(&format!(":\n{tail}"));
+        }
+        // A script's own output says how far it got.
+        if lang == Lang::Shell && !out.trim().is_empty() {
+            said.push_str(&format!("\n(what it printed)\n{}", tail_of(&out, 2000)));
+        }
+        return Err(said);
     }
-    if out.trim().is_empty() {
+    let mut answer = out;
+    if lang == Lang::Shell && !err.trim().is_empty() {
+        answer.push_str(&format!("\n(its error output)\n{}", tail_of(&err, 4000)));
+    }
+    if answer.trim().is_empty() {
         return Ok("(it printed nothing: print what you want to see)".into());
     }
-    Ok(out)
+    Ok(answer)
+}
+
+/// Everything the code began, stopped: its group, whatever still carries
+/// its mark, and whatever is still in its user namespace.
+fn stop_all(child: &mut std::process::Child, mark: &str, space: Option<&str>) {
+    kill_group(child);
+    let _ = child.wait();
+    crate::machine::stop_marked(mark);
+    #[cfg(target_os = "linux")]
+    if let Some(space) = space {
+        stop_namespace(space);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = space;
+}
+
+/// The user namespace a process is in, as the kernel names it.
+fn namespace_of(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mine = std::fs::read_link("/proc/self/ns/user").ok()?;
+        let its = std::fs::read_link(format!("/proc/{pid}/ns/user")).ok()?;
+        // Only one of its own: never the engine's.
+        (its != mine).then(|| its.to_string_lossy().into_owned())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stop_namespace(space: &str) {
+    for _ in 0..5 {
+        let mut found = 0;
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return;
+        };
+        for e in entries.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else {
+                continue;
+            };
+            if std::fs::read_link(e.path().join("ns/user"))
+                .is_ok_and(|l| l.to_string_lossy() == space)
+            {
+                found += 1;
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+        }
+        if found == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn read_most(r: &mut impl Read) -> String {
@@ -168,7 +534,9 @@ fn tail_of(s: &str, most: usize) -> String {
     format!("…{}", &s[i..])
 }
 
-fn which(name: &str) -> Option<std::path::PathBuf> {
+/// Where a program is, looked for in the system's folders first, then on
+/// the engine's own path.
+pub fn which(name: &str) -> Option<PathBuf> {
     for d in ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] {
         let p = Path::new(d).join(name);
         if p.is_file() {
@@ -181,19 +549,35 @@ fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Puts the code in its sandbox: its own group, its own user and network
+/// namespaces, limits, and, where the kernel has it, Landlock. Answers what
+/// must stay open until the code has started.
 #[cfg(target_os = "linux")]
-fn confine(cmd: &mut Command) -> Result<(), String> {
+fn confine(
+    cmd: &mut Command,
+    writable: &[PathBuf],
+    program: &Path,
+    must_hold_files: bool,
+    limit: Duration,
+) -> Result<Option<std::os::fd::OwnedFd>, String> {
+    use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
     // Checked here, before anything is started: a machine that forbids
     // namespaces is told so once, in words, not with a failed child.
     if !namespaces_work() {
-        return Err(
-            "this machine does not let the engine cut the code off from the network (no user and network namespaces): the code was not run"
-                .into(),
-        );
+        return Err(NO_NAMESPACES.into());
     }
+    let rules = landlock::rules(writable, program)?;
+    if must_hold_files && rules.is_none() {
+        return Err("this machine's kernel cannot keep the code to the folder it is given (no Landlock, Linux 5.13 or later): the code was not run on the program's files".into());
+    }
+    let fd = rules.as_ref().map(|r| r.as_raw_fd()).unwrap_or(-1);
+    let cpu = limit.as_secs().clamp(10, MOST_TIME.as_secs());
+    // Processes are counted for the user across the machine: as many again
+    // as it has now, and a few hundred more, stops a fork bomb and nothing else.
+    let procs = processes_of_user() + 256;
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             // A group of its own, so that the time limit stops all it began.
             if libc::setpgid(0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
@@ -208,15 +592,43 @@ fn confine(cmd: &mut Command) -> Result<(), String> {
                 };
                 libc::setrlimit(what, &r);
             };
-            limit(libc::RLIMIT_CPU, 10);
+            limit(libc::RLIMIT_CPU, cpu);
             limit(libc::RLIMIT_AS, 2 << 30);
             limit(libc::RLIMIT_FSIZE, 16 << 20);
             limit(libc::RLIMIT_NOFILE, 256);
             limit(libc::RLIMIT_CORE, 0);
+            limit(libc::RLIMIT_NPROC, procs);
+            if fd >= 0 {
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::syscall(libc::SYS_landlock_restrict_self, fd, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
             Ok(())
         });
     }
-    Ok(())
+    Ok(rules)
+}
+
+/// How many processes this user runs now.
+#[cfg(target_os = "linux")]
+fn processes_of_user() -> u64 {
+    let me = unsafe { libc::getuid() };
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return 4096;
+    };
+    let mut n = 0;
+    for e in entries.flatten() {
+        if e.file_name().to_str().is_some_and(|s| s.parse::<u32>().is_ok()) {
+            use std::os::unix::fs::MetadataExt;
+            if std::fs::metadata(e.path()).is_ok_and(|m| m.uid() == me) {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 #[cfg(target_os = "linux")]
@@ -242,8 +654,14 @@ fn namespaces_work() -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn confine(_cmd: &mut Command) -> Result<(), String> {
-    Err("the code tool runs only on Linux, where the engine can cut the code off from the network: the code was not run".into())
+fn confine(
+    _cmd: &mut Command,
+    _writable: &[PathBuf],
+    _program: &Path,
+    _must_hold_files: bool,
+    _limit: Duration,
+) -> Result<Option<()>, String> {
+    Err(NOT_LINUX.into())
 }
 
 #[cfg(unix)]
@@ -259,13 +677,200 @@ fn kill_group(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
+/// Landlock, by its system calls: what the code may read, run and write.
+/// The rules are made before the code is started; the child only applies
+/// them, so nothing is allocated between fork and exec.
+#[cfg(target_os = "linux")]
+mod landlock {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::path::{Path, PathBuf};
+
+    const EXECUTE: u64 = 1 << 0;
+    const WRITE_FILE: u64 = 1 << 1;
+    const READ_FILE: u64 = 1 << 2;
+    const READ_DIR: u64 = 1 << 3;
+    const REFER: u64 = 1 << 13;
+    const TRUNCATE: u64 = 1 << 14;
+    const IOCTL_DEV: u64 = 1 << 15;
+    /// The rights that apply to a file, not only to a folder.
+    const ON_FILES: u64 = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV;
+    const SCOPE_ABSTRACT_UNIX: u64 = 1 << 0;
+    const SCOPE_SIGNAL: u64 = 1 << 1;
+
+    #[repr(C)]
+    struct RulesetAttr {
+        fs: u64,
+        net: u64,
+        scoped: u64,
+    }
+
+    #[repr(C, packed)]
+    struct PathBeneath {
+        allowed: u64,
+        parent_fd: i32,
+    }
+
+    /// The version of Landlock the kernel speaks; 0 without it.
+    pub fn abi() -> i64 {
+        let v = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                std::ptr::null::<RulesetAttr>(),
+                0usize,
+                1u32,
+            )
+        };
+        v.max(0)
+    }
+
+    /// The folders of the system the code reads and runs from.
+    const SYSTEM: [&str; 11] = [
+        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/nix/store",
+        "/proc", "/sys/devices/system/cpu",
+    ];
+    /// What of `/etc` a program reads to start and to tell the time.
+    const ETC: [&str; 14] = [
+        "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/localtime",
+        "/etc/timezone", "/etc/zoneinfo", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf",
+        "/etc/locale.alias", "/etc/mime.types", "/etc/os-release", "/etc/alternatives",
+        "/etc/ssl/openssl.cnf",
+    ];
+    const DEVICES: [&str; 5] = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"];
+
+    /// The rules, made: None where the kernel has no Landlock.
+    pub fn rules(writable: &[PathBuf], program: &Path) -> Result<Option<OwnedFd>, String> {
+        let abi = abi();
+        if abi < 1 {
+            return Ok(None);
+        }
+        let mut handled = (1u64 << 13) - 1;
+        if abi >= 2 {
+            handled |= REFER;
+        }
+        if abi >= 3 {
+            handled |= TRUNCATE;
+        }
+        if abi >= 5 {
+            handled |= IOCTL_DEV;
+        }
+        let attr = RulesetAttr {
+            fs: handled,
+            net: 0,
+            scoped: if abi >= 6 { SCOPE_SIGNAL | SCOPE_ABSTRACT_UNIX } else { 0 },
+        };
+        let size = match abi {
+            1..=3 => 8,
+            4 | 5 => 16,
+            _ => 24,
+        };
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                &attr as *const RulesetAttr,
+                size as usize,
+                0u32,
+            )
+        };
+        if fd < 0 {
+            return Err(format!(
+                "the engine could not make the rules that keep the code to its folder: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let set = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        let read = EXECUTE | READ_FILE | READ_DIR;
+        let add = |path: &Path, allowed: u64, needed: bool| -> Result<(), String> {
+            let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+                return Ok(());
+            };
+            let pfd = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+            if pfd < 0 {
+                return if needed {
+                    Err(format!("cannot open {}: {}", path.display(), std::io::Error::last_os_error()))
+                } else {
+                    Ok(())
+                };
+            }
+            let pfd = unsafe { OwnedFd::from_raw_fd(pfd) };
+            let dir = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
+            let mut allowed = allowed & handled;
+            if !dir {
+                allowed &= ON_FILES;
+            }
+            let rule = PathBeneath {
+                allowed,
+                parent_fd: std::os::fd::AsRawFd::as_raw_fd(&pfd),
+            };
+            let r = unsafe {
+                libc::syscall(
+                    libc::SYS_landlock_add_rule,
+                    std::os::fd::AsRawFd::as_raw_fd(&set),
+                    1i32,
+                    &rule as *const PathBeneath,
+                    0u32,
+                )
+            };
+            if r != 0 && needed {
+                return Err(format!(
+                    "cannot let the code reach {}: {}",
+                    path.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
+            Ok(())
+        };
+        for p in SYSTEM.iter().chain(&ETC) {
+            add(Path::new(p), read, false)?;
+        }
+        for p in DEVICES {
+            add(Path::new(p), READ_FILE | WRITE_FILE | TRUNCATE | IOCTL_DEV, false)?;
+        }
+        // The program that runs the code, where it lives: node is often
+        // in a folder of its own (`~/.nvm/versions/node/v22/bin/node`).
+        if let Some(home) = program
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.parent().and_then(Path::parent).map(Path::to_path_buf))
+        {
+            if home != Path::new("/") {
+                add(&home, read, false)?;
+            }
+        }
+        for w in writable {
+            add(w, handled, true)?;
+        }
+        Ok(Some(set))
+    }
+}
+
+/// Whether the kernel can keep code to a folder (Landlock): what
+/// `machine_info` says.
+pub fn landlock_abi() -> i64 {
+    #[cfg(target_os = "linux")]
+    {
+        landlock::abi()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
+    fn here() -> bool {
+        available().is_ok()
+    }
+
     #[test]
     fn it_prints_what_the_code_works_out_from_the_inputs() {
+        if !here() {
+            assert!(run_python("print(1)", &json!({})).is_err());
+            return;
+        }
         let out = run_python(
             "from datetime import date, timedelta\nd = date.fromisoformat(inputs['order'])\nprint(d + timedelta(days=inputs['days']))",
             &json!({"order": "2027-01-10", "days": 30}),
@@ -276,6 +881,9 @@ mod tests {
 
     #[test]
     fn a_mistake_comes_back_with_its_traceback() {
+        if !here() {
+            return;
+        }
         let err = run_python("x = 1\nprint(y)", &json!({})).unwrap_err();
         assert!(err.contains("ended with 1"), "{err}");
         assert!(
@@ -286,8 +894,11 @@ mod tests {
 
     #[test]
     fn it_has_no_network_and_no_environment() {
+        if !here() {
+            return;
+        }
         let out = run_python(
-            "import os, socket\nprint(sorted(k for k in os.environ if k not in ('PATH','HOME','TMPDIR','LANG','PYTHONIOENCODING','LC_CTYPE')))\ntry:\n    socket.create_connection(('1.1.1.1', 80), timeout=2)\n    print('reached')\nexcept OSError as e:\n    print('no network')",
+            "import os, socket\nprint(sorted(k for k in os.environ if k not in ('PATH','HOME','TMPDIR','LANG','PYTHONIOENCODING','PYTHONDONTWRITEBYTECODE','LEASH_CALL','LC_CTYPE')))\ntry:\n    socket.create_connection(('1.1.1.1', 80), timeout=2)\n    print('reached')\nexcept OSError as e:\n    print('no network')",
             &json!({}),
         )
         .unwrap();
@@ -297,6 +908,9 @@ mod tests {
 
     #[test]
     fn it_is_stopped_at_its_limit_and_says_so_when_silent() {
+        if !here() {
+            return;
+        }
         assert!(run_python("print()", &json!({}))
             .unwrap()
             .contains("printed nothing"));

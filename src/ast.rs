@@ -1846,6 +1846,20 @@ impl RunLimit {
     }
 }
 
+/// `sandbox { root: "work"  timeout: 60s }`: the code a model writes
+/// (`run_python`, `run_shell`, `run_js`) works on the files of a folder of
+/// the program's, and has this long.
+#[derive(Debug, Clone, Default)]
+pub struct Sandbox {
+    /// A folder inside the program's directory, as written. None: the code
+    /// runs in a folder of its own, removed afterwards.
+    pub root: Option<String>,
+    /// How long one piece of code may run, as written (`60s`). 15 seconds
+    /// if unset.
+    pub timeout: Option<String>,
+    pub line: usize,
+}
+
 /// Whether a tool's full name (`set.tool`) is one a pattern speaks of.
 pub fn tool_matches(pattern: &str, full: &str) -> bool {
     match pattern.strip_suffix('*') {
@@ -3307,6 +3321,9 @@ pub struct File {
     /// `quota { runs 60 per hour  concurrent 3  weight 2 }`: what one tenant
     /// may use of the server, and its share among them.
     pub quota: Option<QuotaDecl>,
+    /// `sandbox { root: "work"  timeout: 60s }`: where the code a model
+    /// writes runs, and for how long.
+    pub sandbox: Option<Sandbox>,
     /// `memory customer: Profile by customer_id { ... }`.
     pub memories: Vec<MemoryDecl>,
     /// `knowledge policies { from: "kb/*.md" }`.

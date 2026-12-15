@@ -3,6 +3,7 @@ use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
 
 mod kept;
+mod sandbox;
 
 pub type PResult<T> = Result<T, String>;
 
@@ -1522,6 +1523,9 @@ impl<'s> Parser<'s> {
             } else if self.at_kept_decl() {
                 // `memory`, `knowledge`, `session`
                 self.kept_decl(&mut f)?;
+            } else if self.at_sandbox() {
+                // `sandbox { root: "work"  timeout: 60s }`
+                self.sandbox_decl(&mut f)?;
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 // `zone "Europe/Paris"`: the time zone of the run's day.
                 let line = self.line();

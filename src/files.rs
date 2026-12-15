@@ -22,7 +22,7 @@ pub const NAMES: [&str; 6] = [
 
 /// Files an agent does not write: the program itself, its lock, its keys,
 /// its journals, and git's own folder (whose hooks and settings run commands).
-fn kept(rel: &Path) -> bool {
+pub(crate) fn kept(rel: &Path) -> bool {
     // Compared as a case-insensitive system that drops trailing dots and
     // spaces (macOS, Windows) would see them: `.Git`, `MAIN.LEASH.`.
     let plain = |s: &str| s.trim_end_matches(['.', ' ']).to_lowercase();

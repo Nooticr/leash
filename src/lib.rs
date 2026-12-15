@@ -57,6 +57,7 @@ pub mod offers;
 pub mod once;
 pub mod parser;
 pub mod plan;
+pub mod process;
 pub mod policy_scope;
 pub mod private;
 pub mod redact;
@@ -168,6 +169,12 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
+    // The code a model writes acts where it works on the program's files;
+    // a process a program starts is held as its program is.
+    let errs = code::settle(file);
+    if !errs.is_empty() {
+        return errs;
+    }
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
     if let Some((z, _)) = file.zone.clone().filter(|(z, _)| zone::parse(z).is_ok()) {
@@ -898,6 +905,15 @@ pub(crate) fn merge_with(
         }
         if f.quota.is_some() {
             merged.quota = f.quota;
+        }
+        if let Some(sb) = f.sandbox {
+            if merged.sandbox.is_some() {
+                return Err(vec![format!(
+                    "line {}: a program has one `sandbox`: two of its files declare one",
+                    sb.line
+                )]);
+            }
+            merged.sandbox = Some(sb);
         }
         if let Some((z, line)) = f.zone {
             if let Some((first, _)) = &merged.zone {

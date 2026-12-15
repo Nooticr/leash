@@ -22,7 +22,7 @@ type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
 /// Name, what the agent is told, what it takes, what it answers.
 fn table() -> Vec<Entry> {
     let text = || Type::Text;
-    vec![
+    let mut all = vec![
         (
             "calc",
             "Work out any figure exactly: give the whole expression, like \"12 * 899\", \"(1340 - 26.80) * 1.17\" or \"round(2645.71 * 0.92, 2)\". It takes numbers, + - * / % and ^ (a power), brackets, round(x, decimals) (a half away from zero), floor, ceil, abs, min, max and sum(a, b, ...), and dates written YYYY-MM-DD: 2027-03-30 + 15 is a date, 2027-04-05 - 2027-03-30 a number of days, weekday(2027-04-05) a day's name. A number you can read may be written by its name, like \"order.quantity * order.unit_cents\". Every answer is exact. Use it for every figure you write that you were not given, never your own arithmetic.",
@@ -90,12 +90,6 @@ fn table() -> Vec<Entry> {
             Type::Bool,
         ),
         (
-            "run_python",
-            "Run Python code you write and read what it prints. Use it to work out anything exact: a date from a date and a number of days, a sum, a difference, a percentage, a count. The values you can read are in the dictionary `inputs`, as they are given to you. Print the results you need with print(). The code has the standard library, no network and no files of yours, and 15 seconds. If it fails you are shown the error: mend the code and run it again.",
-            vec![("code", text())],
-            Type::Text,
-        ),
-        (
             "moderate",
             "Screen a text with the moderation service the program names: answers \"ok\", or \"flagged\" and what the service found.",
             vec![("text", text())],
@@ -113,7 +107,11 @@ fn table() -> Vec<Entry> {
             vec![("text", text()), ("part", text())],
             Type::Bool,
         ),
-    ]
+    ];
+    // Running things: code in the sandbox, the processes of the machine.
+    all.extend(crate::code::entries());
+    all.extend(crate::process::entries());
+    all
 }
 
 /// `calc` as every model task is offered it, whether or not the program
@@ -152,7 +150,7 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             continue;
         }
         e.names.push(name.clone());
-        e.contracts.push(ApiTool {
+        let mut c = ApiTool {
             name: name.clone(),
             describe: describe.to_string(),
             inputs: inputs
@@ -164,7 +162,9 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             acts: name == "write_file",
             line,
             ..Default::default()
-        });
+        };
+        crate::code::refine(&mut c);
+        e.contracts.push(c);
     }
     Ok(e)
 }
@@ -172,7 +172,7 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
 /// The answer of one of these tools, or None for a tool that is not one.
 /// Arguments have been held to the contract before this is reached.
 pub fn call(full: &str, args: &Value) -> Option<Result<Value, String>> {
-    call_reading(full, args, &Value::Null, None, true)
+    call_reading(full, args, &Value::Null, None, true, None)
 }
 
 /// The same, for an agent in a task: `reads` is what the task can read, and
@@ -184,15 +184,21 @@ pub fn call_reading(
     reads: &Value,
     root: Option<&std::path::Path>,
     writes: bool,
+    sandbox: Option<&crate::ast::Sandbox>,
 ) -> Option<Result<Value, String>> {
     let name = full.strip_prefix(SET)?.strip_prefix('.')?;
     if let Some(answer) = crate::files::call(name, args, root, writes) {
         return Some(answer);
     }
+    if let Some(answer) = crate::code::call(name, args, reads, root, writes, sandbox) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::process::call(name, args) {
+        return Some(answer);
+    }
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some(match name {
         "calc" => calc(&text("expression"), reads).map(Value::String),
-        "run_python" => crate::code::run_python(&text("code"), reads).map(Value::String),
         "sum" => {
             let mut total: i64 = 0;
             let mut over = false;

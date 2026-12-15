@@ -2674,7 +2674,8 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _, _)
                         if self.f.full_tool(n).is_some_and(|f| f.starts_with("leash."))
                             && !crate::files::NAMES.contains(&n.as_str())
-                            && !crate::builtin::SCREENS.contains(&n.as_str()) =>
+                            && !crate::builtin::SCREENS.contains(&n.as_str())
+                            && !crate::code::SCRIPTED.contains(&n.as_str()) =>
                     {
                         self.err(
                             t.line,
@@ -3608,7 +3609,7 @@ impl<'a> Checker<'a> {
                     // when they are called.)
                     if let Some(t) = self.f.contract(&c.tool) {
                         for (name, _) in &t.inputs {
-                            if !c.args.iter().any(|(n, _)| n == name) {
+                            if !c.args.iter().any(|(n, _)| n == name) && !t.optional.contains(name) {
                                 self.err(c.line, format!("`call {}` needs `{name}`", c.tool));
                             }
                         }
@@ -4969,7 +4970,7 @@ impl<'a> Checker<'a> {
                 // Held to the tool's contract, like a `call`.
                 if let Some(t) = self.f.contract(tool) {
                     for (name, _) in &t.inputs {
-                        if !args.iter().any(|(n, _)| n == name) {
+                        if !args.iter().any(|(n, _)| n == name) && !t.optional.contains(name) {
                             self.err(line, format!("`check {tool}` needs `{name}`"));
                         }
                     }

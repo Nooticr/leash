@@ -246,6 +246,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &Value::Null,
                 self.file.root.as_deref(),
                 self.host.writes_files(),
+                self.file.sandbox.as_ref(),
             )
         };
         let result = match own {
