@@ -26,6 +26,7 @@ pub mod endpoint;
 pub mod evaluate;
 pub mod expr;
 pub mod failure;
+pub mod edits;
 pub mod files;
 pub mod events;
 pub mod flow;

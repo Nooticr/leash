@@ -1775,11 +1775,11 @@ use tools { read_file, write_file, list_files, find_files, grep, file_exists }
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `read_file` | `path` | the text of the file |
+| `read_file` | `path`; `from_line`, `lines` if wanted | the text of the file, or of the lines asked for |
 | `write_file` | `path`, `text` | what was written; the file is replaced whole, or not at all |
 | `list_files` | `path` | its names, a folder's ending with `/` |
-| `find_files` | `pattern` | the paths that match (`*.md`, `src/*.rs`) |
-| `grep` | `text`, `path` | `path:line: text`, for each line that holds the text |
+| `find_files` | `pattern` | the paths that match (`*.md`, `src/**/*.rs`, `*.{md,txt}`) |
+| `grep` | `text`, `path`; `regex`, `ignore_case`, `files`, `context` if wanted | `path:line: text`, for each line that holds the text |
 | `file_exists` | `path` | true or false |
 
 Every path is given from the program's directory, and stays inside it: an
@@ -1793,6 +1793,76 @@ never a folder; names are compared without case and without trailing dots
 or spaces, as macOS and Windows read them. In `leash test`, `write_file` writes nothing: a test says
 what it answers (`tool write_file returns "..."`), or the call fails.
 The policy speaks of them as any tool: `owner approves leash.write_file`.
+
+`read_file` gives a file of up to 200,000 characters whole, as it always
+has. `from_line` (the first line is 1) and `lines` read a part. A file
+longer than that is given in whole lines up to the limit, and its last line
+says where to read on: `… (lines 1-4123 of 9000: read on with from_line:
+4124)`.
+
+A `pattern` is a glob: `*` for any characters, a folder's `/` included (as
+it always was: `src/*.rs` finds `src/x/lib.rs` too), `**` for any folders,
+`?` for one character, `{a,b}` for either, `[abc]` for one of them. A
+pattern with no `/` names files in any folder; one with no wildcard names a
+path, or the end of one (`deep/c.md`). (In a Leash text, write a brace as
+`\{`: `files("*.\{md,txt\}")`.) A pattern that is not one is refused with
+the reason. The search keeps to its fixed list of folders, and does not read
+`.gitignore`: what it finds does not change with what git is told to leave
+out, and a report a program wrote and git ignores is still found.
+
+`grep` finds a text letter for letter, as it always has. With `regex:
+true` the text is a regular expression (the `regex` crate's: no
+look-around, and a search takes a time that grows with the file, never
+more, whatever the pattern); `ignore_case: true` ignores capitals; `files`
+is a pattern the paths must match (`"*.rs"`); `context: n` (0 to 20) shows
+`n` lines before and after each line found, as `path-line- text`, each line
+once, and `--` between groups that do not touch. It answers at most 500
+lines found.
+
+**Working on a project's files.** An agent that works on code or notes reads
+them by their lines, changes a part exactly, and checks what it changed:
+
+```
+use tools { read_lines, edit_file, append_file, make_dir, move_file, delete_file,
+            diff_files, diff_text, file_info }
+```
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `read_lines` | `path`; `from_line`, `lines` if wanted | the lines, each after its number and a tab (`    12\tfn main() {`); at most 2,000 lines a read, and a read that stops before the file's end says where to read on |
+| `edit_file` | `path`, `old_text`, `new_text`; `all` if wanted | `edited src/a.rs: 1 replacement, at line 12`; the file is written whole, or not at all |
+| `append_file` | `path`, `text` | what was added; the file is made if there is none |
+| `make_dir` | `path` | the folder made, with the folders on the way, or that it was already there |
+| `move_file` | `from`, `to` | what was moved where |
+| `delete_file` | `path` | what was deleted |
+| `diff_files` | `a`, `b` | a unified diff from file `a` to file `b`, three lines around each change; `""` when they are the same |
+| `diff_text` | `old`, `new` | the same, of two texts (`--- old`, `+++ new`); it reads no file |
+| `file_info` | `path` | `notes/a.md: a file, 1204 bytes, 41 lines, modified 2026-12-15 10:02:11 UTC`, or a folder's entries |
+
+`edit_file` replaces `old_text` only where it is in the file once. Not
+there, it is refused, and the agent is told to give it as the file holds
+it; there several times (finds that overlap counted, as `aa` is twice in
+`aaa`), it is refused with how many times and on which lines, so that the
+agent gives more of the text around it, or says `all: true` to replace every
+one. A file whose lines end in `\r\n` is edited by a text written with plain
+line breaks. Only a text file is edited, and it keeps what it may do (an
+executable script stays one). `append_file` refuses to make a file over 10
+MB, which no file tool would read back.
+
+`move_file` replaces nothing: where it goes must be free. It moves a file or
+a folder; a folder that holds anything an agent never writes (a `.git`, a
+program, a journal) is not moved. `delete_file` deletes a file, or a folder
+that is empty, and nothing else: a tree is not deleted in one call, so each
+file that goes is a call of its own, on the journal and under the policy
+(`owner approves leash.delete_file`). Neither moves, deletes or replaces
+what an agent never writes, nor the program's directory itself.
+
+The tools that change files (`write_file`, `edit_file`, `append_file`,
+`make_dir`, `move_file`, `delete_file`) are `acts`: text from outside the
+program does not drive them without a check, and in `leash test` none of
+them changes anything: a test says what each answers (`tool edit_file
+returns "edited"`), or the call fails. The others read, in a test as
+anywhere. An input marked "if wanted" may be left out of a `call`.
 
 **Programs of the machine**, only those listed:
 

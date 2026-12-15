@@ -493,7 +493,9 @@ any characters, `/` included: `files("data/*.csv")`. `*` reaches into
 folders, so `files("*.leash")` finds the program's files in every folder
 under it; the engine's own folders (`.leash`, and the `.versions` it keeps
 beside the journals) are not looked in, nor are `.git`, `target` and
-`node_modules`.
+`node_modules`. The pattern is a glob: `**` for any folders, `?` for one
+character, `{a,b}` for either (a brace written `\{` in a text:
+`files("*.\{md,txt\}")`), `[abc]` for one of them.
 
 ```leash
 main {

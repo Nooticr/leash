@@ -3608,7 +3608,9 @@ impl<'a> Checker<'a> {
                     // when they are called.)
                     if let Some(t) = self.f.contract(&c.tool) {
                         for (name, _) in &t.inputs {
-                            if !c.args.iter().any(|(n, _)| n == name) {
+                            if !c.args.iter().any(|(n, _)| n == name)
+                                && !t.optional.contains(name)
+                            {
                                 self.err(c.line, format!("`call {}` needs `{name}`", c.tool));
                             }
                         }
@@ -4969,7 +4971,7 @@ impl<'a> Checker<'a> {
                 // Held to the tool's contract, like a `call`.
                 if let Some(t) = self.f.contract(tool) {
                     for (name, _) in &t.inputs {
-                        if !args.iter().any(|(n, _)| n == name) {
+                        if !args.iter().any(|(n, _)| n == name) && !t.optional.contains(name) {
                             self.err(line, format!("`check {tool}` needs `{name}`"));
                         }
                     }

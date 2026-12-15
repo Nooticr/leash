@@ -22,6 +22,8 @@ type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
 /// Name, what the agent is told, what it takes, what it answers.
 fn table() -> Vec<Entry> {
     let text = || Type::Text;
+    // An input a call may leave out.
+    let opt = |t: Type| Type::Optional(Box::new(t));
     vec![
         (
             "calc",
@@ -55,8 +57,8 @@ fn table() -> Vec<Entry> {
         ),
         (
             "read_file",
-            "Read a text file inside the program's directory. Give its path from there, like \"notes/today.md\".",
-            vec![("path", text())],
+            "Read a text file inside the program's directory. Give its path from there, like \"notes/today.md\". Optional: from_line (the first is 1) and lines, to read a part; a file too long to read at once ends with the line to read on from.",
+            vec![("path", text()), ("from_line", opt(Type::Int)), ("lines", opt(Type::Int))],
             Type::Text,
         ),
         (
@@ -73,14 +75,21 @@ fn table() -> Vec<Entry> {
         ),
         (
             "find_files",
-            "Find the files inside the program's directory whose path matches a pattern: * for any characters, like \"src/*.rs\" or \"*.md\".",
+            "Find the files inside the program's directory whose path matches a pattern: * for any characters (a folder's / included), ** for any folders, ? for one character, {a,b} for either, like \"src/**/*.rs\", \"*.{md,txt}\" or \"notes/202?-*.md\". A pattern with no / names files in any folder.",
             vec![("pattern", text())],
             Type::List(Box::new(Type::Text)),
         ),
         (
             "grep",
-            "Find the lines that hold a text, letter for letter, in a file or in every file under a folder inside the program's directory. Answers path:line: text, one a line.",
-            vec![("text", text()), ("path", text())],
+            "Find the lines that hold a text, letter for letter, in a file or in every file under a folder inside the program's directory (\".\" for all of it). Answers path:line: text, one a line. Optional: regex: true to read the text as a regular expression; ignore_case: true; files: a pattern the paths must match, like \"*.rs\"; context: a number of lines to show before and after each line found (shown as path-line- text, groups apart by --).",
+            vec![
+                ("text", text()),
+                ("path", text()),
+                ("regex", opt(Type::Bool)),
+                ("ignore_case", opt(Type::Bool)),
+                ("files", opt(Type::Text)),
+                ("context", opt(Type::Int)),
+            ],
             Type::Text,
         ),
         (
@@ -88,6 +97,66 @@ fn table() -> Vec<Entry> {
             "Whether a file or folder exists inside the program's directory.",
             vec![("path", text())],
             Type::Bool,
+        ),
+        // Working on a project's files: `edits.rs`.
+        (
+            "read_lines",
+            "Read a text file inside the program's directory with each line's number before it (number, a tab, the line), to find what to edit. Optional: from_line (the first is 1) and lines; at most 2000 lines a read, and a read that stops short ends with the line to read on from. The numbers are not part of the file.",
+            vec![("path", text()), ("from_line", opt(Type::Int)), ("lines", opt(Type::Int))],
+            Type::Text,
+        ),
+        (
+            "edit_file",
+            "Change a text file inside the program's directory: old_text, exactly as the file holds it (spaces and line breaks included, no line numbers), is replaced by new_text. old_text must be in the file once: give enough of the text around it. Optional: all: true to replace every time it is there.",
+            vec![
+                ("path", text()),
+                ("old_text", text()),
+                ("new_text", text()),
+                ("all", opt(Type::Bool)),
+            ],
+            Type::Text,
+        ),
+        (
+            "append_file",
+            "Add a text at the end of a file inside the program's directory, making the file if there is none. Put a line break in the text where one is needed.",
+            vec![("path", text()), ("text", text())],
+            Type::Text,
+        ),
+        (
+            "make_dir",
+            "Make a folder inside the program's directory, and the folders on the way to it.",
+            vec![("path", text())],
+            Type::Text,
+        ),
+        (
+            "move_file",
+            "Move or rename a file or folder inside the program's directory. Nothing is replaced: the place it goes to must be free.",
+            vec![("from", text()), ("to", text())],
+            Type::Text,
+        ),
+        (
+            "delete_file",
+            "Delete a file, or an empty folder, inside the program's directory. A folder that holds anything is not deleted.",
+            vec![("path", text())],
+            Type::Text,
+        ),
+        (
+            "diff_files",
+            "What changes from file a to file b inside the program's directory, as a unified diff (lines with - are a's, lines with + are b's); empty when they are the same.",
+            vec![("a", text()), ("b", text())],
+            Type::Text,
+        ),
+        (
+            "diff_text",
+            "What changes from one text to another, as a unified diff (lines with - are old's, lines with + are new's); empty when they are the same.",
+            vec![("old", text()), ("new", text())],
+            Type::Text,
+        ),
+        (
+            "file_info",
+            "What a file or folder inside the program's directory is: a file's size in bytes, its lines and when it was last changed; a folder's entries.",
+            vec![("path", text())],
+            Type::Text,
         ),
         (
             "run_python",
@@ -152,6 +221,11 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             continue;
         }
         e.names.push(name.clone());
+        let optional = inputs
+            .iter()
+            .filter(|(_, t)| matches!(t, Type::Optional(_)))
+            .map(|(n, _)| n.to_string())
+            .collect();
         e.contracts.push(ApiTool {
             name: name.clone(),
             describe: describe.to_string(),
@@ -161,7 +235,8 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
                 .collect(),
             has_input: true,
             output: Some(output),
-            acts: name == "write_file",
+            optional,
+            acts: crate::files::WRITERS.contains(&name.as_str()),
             line,
             ..Default::default()
         });

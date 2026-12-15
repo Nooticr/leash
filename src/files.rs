@@ -1,5 +1,6 @@
 //! The machine's files, as the engine's own tools: `use tools { read_file,
-//! write_file, list_files, find_files, grep, file_exists }`.
+//! write_file, list_files, find_files, grep, file_exists }`, and the tools
+//! that edit them, in `edits.rs`.
 //!
 //! Written here, in the engine, rather than handed to the programs of the
 //! machine: they answer the same on every machine, need nothing installed,
@@ -11,18 +12,42 @@ use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 
 /// The engine's tools that touch the machine's files.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: &[&str] = &[
     "read_file",
     "write_file",
     "list_files",
     "find_files",
     "grep",
     "file_exists",
+    "read_lines",
+    "edit_file",
+    "append_file",
+    "make_dir",
+    "move_file",
+    "delete_file",
+    "diff_files",
+    "file_info",
 ];
+
+/// Those of them that change the machine's files: `acts` to the policy and
+/// to the taint pass, and in a test they write nothing the test did not say.
+pub const WRITERS: &[&str] = &[
+    "write_file",
+    "edit_file",
+    "append_file",
+    "make_dir",
+    "move_file",
+    "delete_file",
+];
+
+/// Whether a program asked for a tool that writes the machine's files.
+pub fn writes_any(names: &[String]) -> bool {
+    names.iter().any(|n| WRITERS.contains(&n.as_str()))
+}
 
 /// Files an agent does not write: the program itself, its lock, its keys,
 /// its journals, and git's own folder (whose hooks and settings run commands).
-fn kept(rel: &Path) -> bool {
+pub(crate) fn kept(rel: &Path) -> bool {
     // Compared as a case-insensitive system that drops trailing dots and
     // spaces (macOS, Windows) would see them: `.Git`, `MAIN.LEASH.`.
     let plain = |s: &str| s.trim_end_matches(['.', ' ']).to_lowercase();
@@ -38,15 +63,17 @@ fn kept(rel: &Path) -> bool {
 }
 
 /// What a file may weigh to be read whole.
-const MOST_BYTES: u64 = 10_000_000;
+pub(crate) const MOST_BYTES: u64 = 10_000_000;
 
 /// What is read or listed at most: an agent reads it all.
-const MOST_TEXT: usize = 200_000;
-const MOST_ITEMS: usize = 2_000;
+pub(crate) const MOST_TEXT: usize = 200_000;
+pub(crate) const MOST_ITEMS: usize = 2_000;
 const MOST_LINES: usize = 500;
+/// The lines of context `grep` shows at most around a line it found.
+const MOST_CONTEXT: i64 = 20;
 
 /// The place a path names, inside `root`, or why it is refused.
-fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
+pub(crate) fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     let rel = Path::new(given);
     if given.is_empty() {
         return Err("give a path from the program's directory, like \"notes/today.md\"".into());
@@ -185,7 +212,7 @@ fn unescape(t: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn relative(root: &Path, p: &Path) -> String {
+pub(crate) fn relative(root: &Path, p: &Path) -> String {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     p.strip_prefix(&root)
         .unwrap_or(p)
@@ -197,7 +224,7 @@ fn relative(root: &Path, p: &Path) -> String {
 /// themselves: git's, a build's, and the engine's own (`.leash`, where runs
 /// and evals are kept, and `.versions`, the copies of the program each
 /// version of it was, beside the journals).
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
@@ -223,6 +250,167 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A file written whole or not at all: beside it, under a name of its own,
+/// then put in its place. A file that was there keeps what it may do (an
+/// executable script stays one).
+pub(crate) fn put(p: &Path, given: &str, body: &str) -> Result<(), String> {
+    let mut part = p.to_path_buf().into_os_string();
+    part.push(format!(
+        ".leash-part-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let part = PathBuf::from(part);
+    std::fs::write(&part, body).map_err(|e| format!("`{given}`: {e}"))?;
+    if let Ok(was) = std::fs::metadata(p) {
+        let _ = std::fs::set_permissions(&part, was.permissions());
+    }
+    std::fs::rename(&part, p).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("`{given}`: {e}")
+    })
+}
+
+/// Why a path is not written by an agent, if it is one it never writes.
+pub(crate) fn refused_write(given: &str) -> Option<String> {
+    kept(Path::new(given)).then(|| format!(
+        "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
+    ))
+}
+
+/// What a test says when a tool that writes was not scripted.
+pub(crate) fn in_a_test(tool: &str) -> String {
+    format!("a test writes no file: say what `{tool}` answers (`tool {tool} returns \"...\"`)")
+}
+
+/// A whole number a call may give, or None when it was left out.
+pub(crate) fn number(args: &Value, k: &str) -> Option<i64> {
+    args.get(k).and_then(Value::as_i64)
+}
+
+/// A text file read whole, of a size a file tool reads.
+pub(crate) fn read_text(root: &Path, given: &str) -> Result<String, String> {
+    let p = inside(root, given)?;
+    let meta = std::fs::metadata(&p).map_err(|e| format!("`{given}`: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("`{given}` is not a file"));
+    }
+    if meta.len() > MOST_BYTES {
+        return Err(format!(
+            "`{given}` is {} bytes: more than a file tool reads ({MOST_BYTES})",
+            meta.len()
+        ));
+    }
+    let bytes = std::fs::read(&p).map_err(|e| format!("`{given}`: {e}"))?;
+    text_of(given, bytes)
+}
+
+/// The part of a text asked for, by its lines: from `from` (the first is
+/// 1), `count` of them (all to the end when None). Each line as `show`
+/// writes it, and the whole cut at `MOST_TEXT` characters on a line's end.
+/// What is left out of what was asked is said, with the line to read on
+/// from; with `tell_rest`, so is the rest of the file past it.
+pub(crate) fn lines_of(
+    given: &str,
+    t: &str,
+    from: Option<i64>,
+    count: Option<i64>,
+    most_lines: usize,
+    tell_rest: bool,
+    show: impl Fn(usize, &str) -> String,
+) -> Result<String, String> {
+    let all: Vec<&str> = t.lines().collect();
+    let total = all.len();
+    let from = from.unwrap_or(1);
+    if from < 1 {
+        return Err("`from_line` counts from 1, the first line".into());
+    }
+    if count.is_some_and(|n| n < 1) {
+        return Err("`lines` is how many lines to read: 1 or more".into());
+    }
+    let start = (from - 1) as usize;
+    if start > 0 && start >= total {
+        return Err(format!(
+            "`{given}` has {total} lines: from_line {from} is past its end"
+        ));
+    }
+    let want = count.map_or(total - start, |n| (n as usize).min(total - start));
+    let mut out = String::new();
+    let mut size = 0;
+    let mut shown = 0;
+    for (i, line) in all[start..start + want].iter().enumerate() {
+        if shown >= most_lines {
+            break;
+        }
+        let mut one = show(start + i + 1, line);
+        let mut n = one.chars().count();
+        if shown > 0 && size + n + 1 > MOST_TEXT {
+            break;
+        }
+        // One line longer than all a read gives (a minified file): its
+        // beginning.
+        if n > MOST_TEXT {
+            one = one.chars().take(MOST_TEXT).collect();
+            one.push_str(&format!(" … (line cut: more than {MOST_TEXT} characters)"));
+            n = MOST_TEXT;
+        }
+        if shown > 0 {
+            out.push('\n');
+            size += 1;
+        }
+        out.push_str(&one);
+        size += n;
+        shown += 1;
+    }
+    let last = start + shown;
+    if shown < want || (tell_rest && last < total) {
+        out.push_str(&format!(
+            "\n… (lines {from}-{last} of {total}: read on with from_line: {})",
+            last + 1
+        ));
+    }
+    Ok(out)
+}
+
+/// A path pattern, as `find_files` and `grep` read it: `*` for any
+/// characters, a folder's `/` included (as it always was), `**` for any
+/// folders, `?` for one character, `{a,b}` for either, `[abc]` for one of
+/// them. A pattern with no folder in it names files in any folder; a pattern
+/// with no wildcard names a path, or a path's end.
+pub(crate) struct Pattern {
+    plain: String,
+    glob: Option<globset::GlobMatcher>,
+}
+
+impl Pattern {
+    pub(crate) fn new(pattern: &str) -> Result<Pattern, String> {
+        let plain = pattern.trim_start_matches("./").to_string();
+        let glob = if plain.contains(['*', '?', '[', '{']) {
+            let g = globset::GlobBuilder::new(&plain)
+                .literal_separator(false)
+                .backslash_escape(true)
+                .empty_alternates(true)
+                .build()
+                .map_err(|e| format!("the pattern `{pattern}`: {}", e.kind()))?;
+            Some(g.compile_matcher())
+        } else {
+            None
+        };
+        Ok(Pattern { plain, glob })
+    }
+
+    pub(crate) fn matches(&self, path: &str) -> bool {
+        match &self.glob {
+            None => path == self.plain || path.ends_with(&format!("/{}", self.plain)),
+            Some(g) if self.plain.contains('/') => g.is_match(path),
+            Some(g) => g.is_match(path.rsplit('/').next().unwrap_or(path)),
+        }
+    }
+}
+
 /// The answer of a file tool, or None for a tool that is not one.
 pub fn call(
     name: &str,
@@ -230,6 +418,9 @@ pub fn call(
     root: Option<&Path>,
     writes: bool,
 ) -> Option<Result<Value, String>> {
+    if name == "diff_text" {
+        return Some(crate::edits::diff_text(args));
+    }
     if !NAMES.contains(&name) {
         return None;
     }
@@ -238,42 +429,27 @@ pub fn call(
             "files are read in a program's directory, and there is none here".into(),
         ));
     };
+    if WRITERS.contains(&name) && !writes {
+        return Some(Err(in_a_test(name)));
+    }
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some((|| match name {
         "read_file" => {
-            let p = inside(root, &text("path"))?;
-            let meta = std::fs::metadata(&p).map_err(|e| format!("`{}`: {e}", text("path")))?;
-            if !meta.is_file() {
-                return Err(format!("`{}` is not a file", text("path")));
+            let given = text("path");
+            let t = read_text(root, &given)?;
+            let (from, count) = (number(args, "from_line"), number(args, "lines"));
+            if from.is_none() && count.is_none() && t.chars().count() <= MOST_TEXT {
+                return Ok(json!(t));
             }
-            if meta.len() > MOST_BYTES {
-                return Err(format!(
-                    "`{}` is {} bytes: more than a file tool reads ({MOST_BYTES})",
-                    text("path"),
-                    meta.len()
-                ));
-            }
-            let bytes = std::fs::read(&p).map_err(|e| format!("`{}`: {e}", text("path")))?;
-            let t = text_of(&text("path"), bytes)?;
-            Ok(json!(if t.chars().count() > MOST_TEXT {
-                let kept: String = t.chars().take(MOST_TEXT).collect();
-                format!("{kept}\n… (cut: more than {MOST_TEXT} characters)")
-            } else {
-                t
-            }))
+            lines_of(&given, &t, from, count, usize::MAX, false, |_, l| {
+                l.to_string()
+            })
+            .map(Value::String)
         }
         "write_file" => {
-            if !writes {
-                return Err(
-                    "a test writes no file: say what `write_file` answers (`tool write_file returns \"...\"`)"
-                        .into(),
-                );
-            }
             let given = text("path");
-            if kept(Path::new(&given)) {
-                return Err(format!(
-                    "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
-                ));
+            if let Some(why) = refused_write(&given) {
+                return Err(why);
             }
             let p = inside(root, &given)?;
             if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
@@ -283,23 +459,7 @@ pub fn call(
                 std::fs::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
             }
             let body = text("text");
-            // Whole or not at all: written beside it, under a name of its
-            // own, then put in its place.
-            let mut part = p.clone().into_os_string();
-            part.push(format!(
-                ".leash-part-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0)
-            ));
-            let part = PathBuf::from(part);
-            std::fs::write(&part, &body).map_err(|e| format!("`{given}`: {e}"))?;
-            std::fs::rename(&part, &p).map_err(|e| {
-                let _ = std::fs::remove_file(&part);
-                format!("`{given}`: {e}")
-            })?;
+            put(&p, &given, &body)?;
             Ok(json!(format!(
                 "wrote {} ({} characters)",
                 text("path"),
@@ -325,94 +485,126 @@ pub fn call(
             Ok(json!(names))
         }
         "find_files" => {
-            let pattern = text("pattern");
+            let pattern = Pattern::new(&text("pattern"))?;
             let mut all = vec![];
             walk(&root.canonicalize().map_err(|e| e.to_string())?, &mut all);
             let found: Vec<String> = all
                 .iter()
                 .map(|p| relative(root, p))
-                .filter(|r| glob(&pattern, r))
+                .filter(|r| pattern.matches(r))
                 .take(MOST_ITEMS)
                 .collect();
             Ok(json!(found))
         }
-        "grep" => {
-            let needle = text("text");
-            if needle.is_empty() {
-                return Err("give the text to look for".into());
-            }
-            let p = inside(root, &text("path"))?;
-            let mut files = vec![];
-            if p.is_dir() {
-                walk(&p, &mut files);
-            } else {
-                files.push(p);
-            }
-            let mut lines = vec![];
-            'files: for f in &files {
-                // Text files of a reasonable size; a model's weights are not
-                // searched.
-                if std::fs::metadata(f)
-                    .map(|m| !m.is_file() || m.len() > MOST_BYTES)
-                    .unwrap_or(true)
-                {
-                    continue;
-                }
-                let Ok(body) = std::fs::read_to_string(f) else {
-                    continue;
-                };
-                for (i, line) in body.lines().enumerate() {
-                    if line.contains(&needle) {
-                        lines.push(format!(
-                            "{}:{}: {}",
-                            relative(root, f),
-                            i + 1,
-                            line.trim_end()
-                        ));
-                        if lines.len() >= MOST_LINES {
-                            lines.push(format!("… (more than {MOST_LINES} lines)"));
-                            break 'files;
-                        }
-                    }
-                }
-            }
-            Ok(json!(lines.join("\n")))
-        }
-        _ => {
+        "grep" => grep(root, args),
+        "file_exists" => {
             let p = inside(root, &text("path"));
             Ok(json!(p.is_ok_and(|p| p.exists())))
         }
+        _ => crate::edits::call(name, args, root),
     })())
 }
 
-/// `*` for any characters, a folder's `/` included; the whole path must match.
-fn glob(pattern: &str, path: &str) -> bool {
-    let pattern = pattern.trim_start_matches("./");
-    if !pattern.contains('*') {
-        return path == pattern || path.ends_with(&format!("/{pattern}"));
+/// The lines that hold a text, letter for letter, or that a regular
+/// expression finds (`regex: true`), with lines around them if asked.
+fn grep(root: &Path, args: &Value) -> Result<Value, String> {
+    let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    let needle = text("text");
+    if needle.is_empty() {
+        return Err("give the text to look for".into());
     }
-    // A pattern with no folder in it names files in any folder.
-    let whole = if pattern.contains('/') {
-        path.to_string()
-    } else {
-        path.rsplit('/').next().unwrap_or(path).to_string()
-    };
-    let parts: Vec<&str> = pattern.split('*').collect();
-    let mut rest = whole.as_str();
-    for (i, part) in parts.iter().enumerate() {
-        if i == 0 {
-            match rest.strip_prefix(part) {
-                Some(r) => rest = r,
-                None => return false,
-            }
-        } else if i == parts.len() - 1 {
-            return rest.ends_with(part);
+    let regex = args["regex"].as_bool().unwrap_or(false);
+    let no_case = args["ignore_case"].as_bool().unwrap_or(false);
+    let context = number(args, "context").unwrap_or(0);
+    if !(0..=MOST_CONTEXT).contains(&context) {
+        return Err(format!(
+            "`context` is the lines shown around each line found: 0 to {MOST_CONTEXT}"
+        ));
+    }
+    let context = context as usize;
+    // A regular expression of the `regex` crate: it runs in a time that
+    // grows with the text, never more, whatever the pattern.
+    let re = if regex || no_case {
+        let source = if regex {
+            needle.clone()
         } else {
-            match rest.find(part) {
-                Some(at) => rest = &rest[at + part.len()..],
-                None => return false,
+            regex::escape(&needle)
+        };
+        Some(
+            regex::RegexBuilder::new(&source)
+                .case_insensitive(no_case)
+                .size_limit(1 << 20)
+                .dfa_size_limit(1 << 20)
+                .build()
+                .map_err(|e| format!("the regular expression `{needle}`: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let found = |line: &str| match &re {
+        Some(re) => re.is_match(line),
+        None => line.contains(&needle),
+    };
+    let only = match args["files"].as_str().filter(|s| !s.is_empty()) {
+        Some(p) => Some(Pattern::new(p)?),
+        None => None,
+    };
+    let p = inside(root, &text("path"))?;
+    let mut files = vec![];
+    if p.is_dir() {
+        walk(&p, &mut files);
+    } else {
+        files.push(p);
+    }
+    let mut lines: Vec<String> = vec![];
+    let mut hits = 0;
+    'files: for f in &files {
+        let rel = relative(root, f);
+        if only.as_ref().is_some_and(|o| !o.matches(&rel)) {
+            continue;
+        }
+        // Text files of a reasonable size; a model's weights are not
+        // searched.
+        if std::fs::metadata(f)
+            .map(|m| !m.is_file() || m.len() > MOST_BYTES)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let Ok(body) = std::fs::read_to_string(f) else {
+            continue;
+        };
+        let all: Vec<&str> = body.lines().collect();
+        // The last line written of this file, so that lines shown around
+        // two lines found are written once.
+        let mut upto: Option<usize> = None;
+        for (i, line) in all.iter().enumerate() {
+            if !found(line) {
+                continue;
+            }
+            let from = i.saturating_sub(context);
+            let from = upto.map_or(from, |u| from.max(u + 1));
+            if context > 0 && !lines.is_empty() && upto.is_none_or(|u| from > u + 1) {
+                lines.push("--".into());
+            }
+            for (j, around) in all.iter().enumerate().take(i).skip(from) {
+                lines.push(format!("{rel}-{}- {}", j + 1, around.trim_end()));
+            }
+            lines.push(format!("{rel}:{}: {}", i + 1, line.trim_end()));
+            hits += 1;
+            upto = Some(i);
+            if hits >= MOST_LINES {
+                lines.push(format!("… (more than {MOST_LINES} lines)"));
+                break 'files;
+            }
+            // The lines after it, up to the next line found.
+            let mut j = i + 1;
+            while j < all.len() && j <= i + context && !found(all[j]) {
+                lines.push(format!("{rel}-{}- {}", j + 1, all[j].trim_end()));
+                upto = Some(j);
+                j += 1;
             }
         }
     }
-    rest.is_empty()
+    Ok(json!(lines.join("\n")))
 }

@@ -8,6 +8,33 @@
   `reads:` is shown to its model as the picture itself (`anthropic` and
   `openai` agents), so a model can look at what it made and mend it.
 
+### Working on a project's files
+
+- **New file tools** (`use tools { ... }`): `read_lines` (a file's lines,
+  each after its number, 2,000 at a time, saying where to read on),
+  `edit_file` (`old_text` replaced by `new_text` where it is in the file
+  once; refused, saying how many times and on which lines, when it is there
+  several times, unless `all: true`), `append_file`, `make_dir`,
+  `move_file` (replaces nothing; a folder holding a kept file is not
+  moved), `delete_file` (a file, or an empty folder; never a tree),
+  `diff_files` and `diff_text` (a unified diff), and `file_info` (size,
+  lines, when it was changed). They keep to the program's directory, follow
+  no link and never touch the files an agent never writes, as `read_file`
+  and `write_file` do. Those that change files are `acts`, and write
+  nothing in `leash test` unless the test says what they answer.
+- `read_file` takes `from_line` and `lines` to read a part; a file over
+  200,000 characters is given in whole lines, its last line saying where to
+  read on.
+- `find_files` (and `files(...)`) read globs: `**`, `?`, `{a,b}`, `[abc]`.
+  `*` still crosses folders, as before.
+- `grep` takes `regex: true` (a regular expression), `ignore_case`, `files`
+  (a pattern the paths must match) and `context` (lines around each line
+  found). Without them it answers as before.
+- An input of a tool's contract that may be left out is no longer asked for
+  by the checker in a `call` or a `check`.
+- `edit_file` and `write_file` keep a file's permissions (an executable
+  script stays one).
+
 ## 2.3.0 (2026-12-15)
 
 Each client chooses what its agents do alone: one rule for every action of a
