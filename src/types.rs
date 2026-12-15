@@ -54,6 +54,9 @@ struct Typer<'a> {
     /// A value a question settled is read once more as written, to say
     /// which `fn` its method calls are calls of.
     again: bool,
+    /// Where the call of a method being settled is (its address): a method
+    /// of a map that takes nothing is written again there.
+    site: usize,
 }
 
 /// What a loop's round or item reads of the one before (`previous(name)`):
@@ -290,7 +293,9 @@ fn unify(
         }
         (Type::Optional(w), Type::Optional(g)) => unify(w, g, open, found, clash),
         (Type::Optional(w), g) => unify(w, g, open, found, clash),
-        (Type::List(w), Type::List(g)) => unify(w, g, open, found, clash),
+        (Type::List(w), Type::List(g)) | (Type::Map(w), Type::Map(g)) => {
+            unify(w, g, open, found, clash)
+        }
         (Type::Tuple(ws), Type::Tuple(gs)) if ws.len() == gs.len() => {
             for (w, g) in ws.iter().zip(gs) {
                 unify(w, g, open, found, clash);
@@ -349,6 +354,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         queue: vec![],
         written_out: Default::default(),
         again: false,
+        site: 0,
     };
     let mut gates: Vec<(&Hook, usize)> = f
         .policy_gates
@@ -576,8 +582,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let read = |e: &Expr, line: usize, t: &mut Typer| {
             if holds_site(e) {
                 t.expr(e, &scopes, &mut vec![], line);
-            } else if recording() {
-                // For an editor, which asks what each field is read of.
+            } else if recording() || reads_bare(e) {
+                // For an editor, which asks what each field is read of;
+                // and for a map's methods that take nothing, which are
+                // written again once the types say they are a map's.
                 let said = t.errs.len();
                 t.expr(e, &scopes, &mut vec![], line);
                 t.errs.truncate(said);
@@ -614,6 +622,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     // The `fn`s written out for a type are read like any other: what they
     // call is settled in turn.
     while let Some(d) = t.queue.pop() {
+        // Read where it will stay: what is said of its expressions by
+        // their place (a map's methods) holds once it is put in the file.
+        let d = Box::new(d);
         t.func(&d);
         t.settled.fns.push(d);
         if t.settled.fns.len() > 500 {
@@ -631,6 +642,28 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
     }
     (t.errs, t.settled)
+}
+
+/// Whether an expression reads, somewhere in it, a name that is one of a
+/// map's methods that take nothing (`m.keys`): its types say whether it is.
+fn reads_bare(e: &Expr) -> bool {
+    let here = match e {
+        Expr::Field(_, n) => crate::maps::BARE.contains(&n.as_str()),
+        Expr::Call(_, n, args) => args.is_empty() && crate::maps::BARE.contains(&n.as_str()),
+        _ => false,
+    };
+    here || e.inner().into_iter().any(|(x, _)| reads_bare(x))
+}
+
+/// What a method of a map that takes nothing gives.
+fn map_bare(value: &Type, name: &str) -> Type {
+    match name {
+        "keys" => Type::List(Box::new(Type::Text)),
+        "values" => Type::List(Box::new(value.clone())),
+        "entries" => Type::List(Box::new(Type::Tuple(vec![Type::Text, value.clone()]))),
+        "len" => Type::Int,
+        _ => Type::Bool,
+    }
 }
 
 fn plain(t: &Type) -> &Type {
@@ -670,7 +703,7 @@ fn compatible(a: &Type, b: &Type) -> bool {
         // A file is known by its path, which is a text: a text may turn
         // out to be one. A recording is never a picture.
         (Type::Text, Type::Audio | Type::Image) | (Type::Audio | Type::Image, Type::Text) => true,
-        (Type::List(x), Type::List(y)) => compatible(x, y),
+        (Type::List(x), Type::List(y)) | (Type::Map(x), Type::Map(y)) => compatible(x, y),
         // `none` stands for any optional, and a value where it may be none.
         (Type::Optional(x), Type::Optional(y)) => {
             a.is_nothing() || b.is_nothing() || compatible(x, y)
@@ -874,6 +907,14 @@ impl<'a> Typer<'a> {
             );
             rest(self, locals);
             return None;
+        }
+        // A program's method of the name, asked of a map: the map's own.
+        if let (Type::Map(value), true) = (&t, crate::maps::has_method(m)) {
+            let given: Vec<Arg> = args.iter().skip(1).cloned().map(Arg::Expr).collect();
+            let at = self.site;
+            return self
+                .map_call(at, value, m, &given, scopes, locals, line)
+                .unwrap_or(None);
         }
         let what = format!("`.{m}`");
         // Of a type that is taken: only what the `fn` says it can do.
@@ -1701,6 +1742,245 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// `pairs.to_map`: a list of (key, value) pairs made a map.
+    fn pairs_to_map(&mut self, of: &Ty, line: usize) -> Ty {
+        match of {
+            Some(Type::List(inner)) => match &**inner {
+                Type::Tuple(parts) if parts.len() == 2 && compatible(&parts[0], &Type::Text) => {
+                    Some(Type::Map(Box::new(parts[1].clone())))
+                }
+                t if t.is_hole() => Some(Type::Map(Box::new(Type::hole()))),
+                other => {
+                    self.err(line, format!("`.to_map` makes a map of (key, value) pairs, a key being a text, and this is a list of {}: `xs.to_map(x => key)` puts each item under the key it gives", crate::expr::type_name(other)));
+                    None
+                }
+            },
+            Some(other) => {
+                self.err(line, format!("`.to_map` is asked of a list, and this is {}", article(other)));
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// `Map { "a": 1, "{name}": n }`: each key a text, each value of one
+    /// type, no key written twice.
+    fn map_literal(
+        &mut self,
+        pairs: &[Expr],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let mut value: Option<Type> = None;
+        let mut written: Vec<String> = vec![];
+        for p in pairs {
+            let Expr::Tuple(kv) = p else { continue };
+            let k = self.expr(&kv[0], scopes, locals, line);
+            self.fits(&k, &Type::Text, line, "a key of a map");
+            if let Some(s) = spelled(&kv[0]) {
+                if written.contains(&s) {
+                    self.err(line, format!("the key {s:?} is written twice in this map"));
+                }
+                written.push(s);
+            }
+            let v = self.expr(&kv[1], scopes, locals, line);
+            match (&value, v) {
+                (_, None) => {}
+                (None, Some(v)) => value = Some(v),
+                (Some(had), Some(v)) if v.is_nothing() => {
+                    if !matches!(had, Type::Optional(_)) {
+                        value = Some(Type::Optional(Box::new(had.clone())));
+                    }
+                }
+                (Some(had), Some(v)) if had.is_nothing() => {
+                    value = Some(match v {
+                        Type::Optional(_) => v,
+                        v => Type::Optional(Box::new(v)),
+                    })
+                }
+                (Some(had), Some(v)) => {
+                    if compatible(&v, had) {
+                    } else if compatible(had, &v) {
+                        value = Some(v);
+                    } else {
+                        self.err(
+                            line,
+                            format!(
+                                "a map holds one type of value, and this one holds {} and {}",
+                                article(had),
+                                article(&v)
+                            ),
+                        );
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(Type::Map(Box::new(value.unwrap_or_else(Type::hole))))
+    }
+
+    /// `m.keys`, `m.len`: a method of a map that takes nothing, read as a
+    /// field. None when it is not one (`.exists`, `.to_json`).
+    fn map_field(&mut self, e: &Expr, value: &Type, name: &str, line: usize) -> Option<Ty> {
+        if crate::maps::BARE.contains(&name) {
+            self.settled.maps.insert(e as *const Expr as usize);
+            return Some(Some(map_bare(value, name)));
+        }
+        if name == "exists" || matches!(name, "to_text" | "to_json") {
+            return None;
+        }
+        let lower = name.to_lowercase();
+        let how = if crate::maps::has_method(name) {
+            format!(": `.{name}` is given something, `.{name}(...)`")
+        } else if let Some((_, real)) = crate::maps::ALIASES.iter().find(|(a, _)| *a == lower) {
+            format!(": a map has `.{real}`")
+        } else {
+            format!(": the value under a key is read with `.get(\"{name}\")`")
+        };
+        self.err(
+            line,
+            format!("a map has no field `.{name}`{how}"),
+        );
+        Some(None)
+    }
+
+    /// A method of a map: what it is given, and what it gives. None when
+    /// it is one any value has (`.to_text`, `.or`), for the rest to say.
+    #[allow(clippy::too_many_arguments)]
+    fn map_call(
+        &mut self,
+        at: usize,
+        value: &Type,
+        method: &str,
+        args: &[Arg],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Option<Ty> {
+        let map = |t: Type| Type::Map(Box::new(t));
+        let exprs: Vec<&Expr> = args
+            .iter()
+            .filter_map(|a| match a {
+                Arg::Expr(x) => Some(x),
+                Arg::Lambda(..) => None,
+            })
+            .collect();
+        let lambda = match args {
+            [Arg::Lambda(p, body)] => Some((p, body)),
+            _ => None,
+        };
+        let given: Vec<Ty> = exprs
+            .iter()
+            .map(|x| self.expr(x, scopes, locals, line))
+            .collect();
+        let takes = |n: usize, how: &str, me: &mut Self| -> bool {
+            if lambda.is_none() && given.len() == n {
+                return true;
+            }
+            me.err(line, format!("`.{method}` of a map takes {how}"));
+            false
+        };
+        let t = match method {
+            m if crate::maps::BARE.contains(&m) => {
+                if !takes(0, "nothing", self) {
+                    return Some(None);
+                }
+                self.settled.maps.insert(at);
+                map_bare(value, m)
+            }
+            "get" | "has" | "without" => {
+                if !takes(1, "a key: `.get(\"nord\")`", self) {
+                    return Some(None);
+                }
+                self.fits(&given[0], &Type::Text, line, &format!("the key given to `.{method}`"));
+                match method {
+                    "get" => match value {
+                        Type::Optional(_) => value.clone(),
+                        v => Type::Optional(Box::new(v.clone())),
+                    },
+                    "has" => Type::Bool,
+                    _ => map(value.clone()),
+                }
+            }
+            "with" => {
+                if !takes(2, "a key and its value: `.with(\"nord\", 3)`", self) {
+                    return Some(None);
+                }
+                self.fits(&given[0], &Type::Text, line, "the key given to `.with`");
+                if value.is_hole() {
+                    map(given[1].clone().unwrap_or_else(Type::hole))
+                } else {
+                    self.fits(&given[1], value, line, "the value `.with` puts in the map");
+                    map(value.clone())
+                }
+            }
+            "merge" => {
+                if !takes(1, "another map: `.merge(other)`", self) {
+                    return Some(None);
+                }
+                match &given[0] {
+                    Some(Type::Map(other)) if value.is_hole() => map((**other).clone()),
+                    Some(Type::Map(other)) => {
+                        if !compatible(other, value) {
+                            self.err(line, format!("`.merge` takes a map of the same values, and this one is {}, the other {}", article(&map(value.clone())), article(&map((**other).clone()))));
+                        }
+                        map(value.clone())
+                    }
+                    Some(other) if !loose(other) => {
+                        self.err(line, format!("`.merge` takes another map, and this is {}", article(other)));
+                        map(value.clone())
+                    }
+                    _ => map(value.clone()),
+                }
+            }
+            "map_values" | "filter" => {
+                let Some((p, body)) = lambda else {
+                    let how = if method == "filter" {
+                        "a condition, given each key and its value: `.filter((k, v) => v > 0)`"
+                    } else {
+                        "what each value becomes: `.map_values(v => v * 2)`"
+                    };
+                    self.err(line, format!("`.{method}` of a map takes {how}"));
+                    return Some(None);
+                };
+                let item = if method == "filter" {
+                    Type::Tuple(vec![Type::Text, value.clone()])
+                } else {
+                    value.clone()
+                };
+                locals.push((p.clone(), (!value.is_hole()).then_some(item)));
+                let made = self.expr(body, scopes, locals, line);
+                locals.pop();
+                if method == "filter" {
+                    self.boolean(&made, line, "the condition of `.filter`");
+                    map(value.clone())
+                } else {
+                    map(made.unwrap_or_else(Type::hole))
+                }
+            }
+            "exists" | "to_text" | "to_json" | "or" | "vouch" => return None,
+            _ => {
+                self.err(
+                    line,
+                    format!(
+                        "{} has no `.{method}`{}",
+                        article(&map(value.clone())),
+                        crate::maps::hint(method)
+                    ),
+                );
+                // What it was given is still read.
+                if let Some((p, body)) = lambda {
+                    locals.push((p.clone(), None));
+                    self.expr(body, scopes, locals, line);
+                    locals.pop();
+                }
+                return Some(None);
+            }
+        };
+        Some(Some(t))
+    }
+
     fn field(&mut self, of: &Ty, name: &str, line: usize) -> Ty {
         note_read(of, name, line);
         let Some(t) = of else { return None };
@@ -1972,6 +2252,7 @@ impl<'a> Typer<'a> {
                 name, args, names, ..
             }) if site(name).is_some() => {
                 let (called, n) = site(name).unwrap_or((name, 0));
+                self.site = e as *const Expr as usize;
                 self.site_call(called, n, args, names, scopes, locals, line)
             }
             Expr::Agent(AgentRef {
@@ -1998,6 +2279,15 @@ impl<'a> Typer<'a> {
                     }
                 }
                 let of = self.expr(o, scopes, locals, line);
+                if let Some(Type::Map(value)) = &of {
+                    if let Some(t) = self.map_field(e, value, name, line) {
+                        return t;
+                    }
+                }
+                // `pairs.to_map`, written without brackets.
+                if name == "to_map" && matches!(of, Some(Type::List(_))) {
+                    return self.pairs_to_map(&of, line);
+                }
                 self.field(&of, name, line)
             }
             Expr::Not(x) => {
@@ -2601,9 +2891,22 @@ impl<'a> Typer<'a> {
                 }
             }
             Expr::Call(o, method, args) => {
+                // `Map { "a": 1 }`, read as `[("a", 1)].to_map`: said of
+                // as the map it is written as.
+                if let (Expr::List(pairs), "to_map", []) = (&**o, method.as_str(), args.as_slice()) {
+                    if pairs.iter().all(|p| matches!(p, Expr::Tuple(x) if x.len() == 2)) {
+                        return self.map_literal(pairs, scopes, locals, line);
+                    }
+                }
                 // One of a few texts has a text's methods; `.or` gives back
                 // one of the few when what stands in for it is one.
                 let whole = self.expr(o, scopes, locals, line);
+                if let Some(Type::Map(value)) = &whole {
+                    let at = e as *const Expr as usize;
+                    if let Some(t) = self.map_call(at, value, method, args, scopes, locals, line) {
+                        return t;
+                    }
+                }
                 if let Some(Type::Optional(inner)) = &whole {
                     if let ("or", [Arg::Expr(x)]) = (method.as_str(), args.as_slice()) {
                         let other = self.expr(x, scopes, locals, line);
@@ -2648,6 +2951,24 @@ impl<'a> Typer<'a> {
                     }
                 });
                 match (method.as_str(), args.as_slice()) {
+                    // A list made a map: its pairs, or each item under the
+                    // key it gives.
+                    ("to_map", []) => return self.pairs_to_map(&of, line),
+                    ("to_map", [Arg::Lambda(p, body)]) => {
+                        let item = match &of {
+                            Some(Type::List(inner)) => Some((**inner).clone()),
+                            Some(other) => {
+                                self.err(line, format!("`.to_map` goes through a list, and this is {}", article(other)));
+                                None
+                            }
+                            None => None,
+                        };
+                        locals.push((p.clone(), item.clone()));
+                        let k = self.expr(body, scopes, locals, line);
+                        locals.pop();
+                        self.fits(&k, &Type::Text, line, "the key `.to_map` gives an item");
+                        return item.map(|t| Type::Map(Box::new(t)));
+                    }
                     ("all" | "any", [Arg::Lambda(p, body)]) => {
                         let item = match &of {
                             Some(Type::List(inner)) => Some((**inner).clone()),
@@ -4240,6 +4561,8 @@ impl<'a> Typer<'a> {
                 Step::For(f) => {
                     let item = match self.expr(&f.iter, scopes, &mut vec![], f.line) {
                         Some(Type::List(inner)) => Some(*inner),
+                        // A map: each key with its value, `for (k, v) in m`.
+                        Some(Type::Map(inner)) => Some(Type::Tuple(vec![Type::Text, *inner])),
                         Some(other) => {
                             self.err(
                                 f.line,

@@ -317,7 +317,7 @@ pub fn result_problem(f: &File, ty: &Type) -> Option<String> {
         }
         match ty.solid() {
             Type::Bool | Type::Int | Type::Approval | Type::Agent => None,
-            Type::List(i) | Type::Optional(i) => open(f, i, depth + 1),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => open(f, i, depth + 1),
             Type::Tuple(parts) => parts.iter().find_map(|p| open(f, p, depth + 1)),
             Type::Named(n) => {
                 let d = f.type_decl(n)?;

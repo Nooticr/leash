@@ -34,6 +34,7 @@ fn spelled_in(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
 fn spelled_named(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
     match t {
         Type::List(inner) => format!("List<{}>", spelled_in(inner, file, inside)),
+        Type::Map(inner) => format!("Map<Text, {}>", spelled_in(inner, file, inside)),
         Type::Optional(inner) => format!("{}?", spelled_in(inner, file, inside)),
         Type::Named(n) => match file.type_decl(n) {
             Some(d) if !d.choices.is_empty() => format!("{n}={:?}", d.choices),

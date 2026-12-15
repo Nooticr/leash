@@ -884,6 +884,7 @@ Lists count from 1: `.at(1)` is the first item.
 | `.windows(n)`, `.slice(from, n)` | `List`: every run of `n` side by side; `n` items from a place |
 | `.intersect(other)`, `.union(other)`, `.minus(other)` | `List`: as sets, each item once, in order |
 | `.average` | of a `List<Int>`, `Int?`: to the nearest |
+| `.to_map`, `.to_map(x => key)` | `Map<Text, T>`: of a list of pairs; each item under its key (see [Maps](#maps)) |
 | `.join(sep)` | `Text` |
 | `a + b` | the two lists end to end |
 
@@ -977,6 +978,7 @@ main(doc: Text = "First part.\n\nSecond part.") {
 | `Url` | an address; reads as a text, `.host` gives its host |
 | `Audio`, `Image` | a recording, a picture: the path of a file (`.wav`, `.png` …) |
 | `List<T>` | a list of `T` |
+| `Map<Text, T>` | values of `T` under texts, in the order the keys came |
 | `Approval` | a person's yes or no, from an `ask` |
 | `Agent` | an agent with what it was given |
 | `T?` | a `T`, or `none` |
@@ -1086,6 +1088,64 @@ main {
 ```
 
 [SPEC §5, Several values side by side](https://github.com/nooticr/leash/blob/main/SPEC.md#several-values-side-by-side-a-tuple)
+
+### Maps
+
+```leash,fragment
+Map<Text, <type>>
+Map { "<key>": <value>, "{<name>}": <value>, ... }
+<list of pairs>.to_map
+<list>.to_map(x => <key>)
+for (<key>, <value>) in <map> { ... }
+```
+
+| Method | Gives |
+|---|---|
+| `.get(key)` | `T?`: the value under the key, or none |
+| `.has(key)` | `Bool` |
+| `.keys`, `.values` | `List<Text>`, `List<T>`, in order |
+| `.entries` | `List<(Text, T)>`: each key with its value |
+| `.len`, `.is_empty` | `Int`, `Bool` |
+| `.with(key, value)`, `.without(key)` | a new map with the key set, or gone |
+| `.merge(other)` | a new map with the other's keys too: its values where both have one |
+| `.map_values(v => …)` | a new map, each value turned into another |
+| `.filter((k, v) => …)` | a new map with the keys a condition keeps |
+
+**Meaning.** Values of one type, each under a text of its own, as Python's
+`dict` holds them: for what is looked up by a name the program does not know
+when it is written. The keys are texts, as JSON's are (`Map<Int, T>` is
+refused: write the number as a text); they stay in the order they came, and
+two maps are equal when they hold the same keys with the same values. A map
+is not changed: `.with` and the rest give a new one. A key is not a field:
+`m.nord` is refused, `m.get("nord")` reads it. A key written twice in a
+`Map { … }`, values of two types, a key that is not a text: each is refused.
+Outside the program a map is a JSON object; a model is told
+`additionalProperties` of the value's type, and what it hands in is held to
+it.
+
+**Example.**
+
+```leash
+type Lead { company: Text, region: Text, size: Int }
+
+main {
+  let leads = [
+    Lead { company: "Nord", region: "north", size: 40 },
+    Lead { company: "Sud", region: "south", size: 3 },
+    Lead { company: "Fjord", region: "north", size: 12 },
+  ]
+  let by_region = leads.group_by(l => l.region).to_map
+  let sizes = by_region.map_values(ls => ls.sum_by(l => l.size))
+  let goals: Map<Text, Int> = Map { "north": 50, "south": 10 }
+  for (region, size) in sizes.with("west", 0) {
+    say "{region}: {size} of {goals.get(region) ?? 0}"
+  }
+  let big = sizes.filter((r, n) => n > 10).keys
+  say "{big.join(", ")} {sizes.has("east")} {leads.to_map(l => l.company).len}"
+}
+```
+
+[SPEC §5, Values under keys](https://github.com/nooticr/leash/blob/main/SPEC.md#values-under-keys-maptext-t)
 
 ### enum
 

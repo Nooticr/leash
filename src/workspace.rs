@@ -230,7 +230,7 @@ impl Item {
         fn walk(t: &Type, out: &mut Vec<String>) {
             match t {
                 Type::Named(n) if !n.is_empty() => out.push(n.clone()),
-                Type::List(i) | Type::Optional(i) => walk(i, out),
+                Type::List(i) | Type::Map(i) | Type::Optional(i) => walk(i, out),
                 Type::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
                 _ => {}
             }
@@ -1159,7 +1159,7 @@ impl Workspace {
 fn collect_names(t: &Type, out: &mut Vec<String>) {
     match t {
         Type::Named(n) if !n.is_empty() => out.push(n.clone()),
-        Type::List(i) | Type::Optional(i) => collect_names(i, out),
+        Type::List(i) | Type::Map(i) | Type::Optional(i) => collect_names(i, out),
         Type::Tuple(ts) => ts.iter().for_each(|t| collect_names(t, out)),
         _ => {}
     }

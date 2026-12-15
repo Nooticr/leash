@@ -74,7 +74,7 @@ const DEEPEST: usize = 24;
 /// How many types deep this one is: `Page<List<Lead>>` is two.
 fn nest(t: &Type, applied: &Applied) -> usize {
     match t {
-        Type::List(x) | Type::Optional(x) => 1 + nest(x, applied),
+        Type::List(x) | Type::Map(x) | Type::Optional(x) => 1 + nest(x, applied),
         Type::Tuple(parts) => 1 + parts.iter().map(|p| nest(p, applied)).max().unwrap_or(0),
         Type::Named(n) => match applied.get(n) {
             Some((_, args)) => 1 + args.iter().map(|a| nest(a, applied)).max().unwrap_or(0),
@@ -592,13 +592,30 @@ fn unmark(e: &mut Expr) {
 #[derive(Default, Debug)]
 pub struct Settled {
     pub calls: BTreeMap<usize, String>,
-    pub fns: Vec<FnDecl>,
+    pub fns: Vec<Box<FnDecl>>,
+    /// Where a method of a map that takes nothing is read (`m.keys`,
+    /// `m.len()`), by the place of the expression: each is written again
+    /// as a call no record field can be (`crate::maps::MARK`).
+    pub maps: HashSet<usize>,
 }
 
 /// Puts in place what the types pass settled. After it, a method call is
 /// a call of an `fn`, and nothing is left numbered.
 pub fn settle(file: &mut File, mut settled: Settled) {
+    let maps = std::mem::take(&mut settled.maps);
     let place = |e: &mut Expr| {
+        if maps.contains(&(e as *const Expr as usize)) {
+            // A program's method of the same name was numbered: as written.
+            unmark(e);
+            let taken = std::mem::replace(e, Expr::Lit(serde_json::Value::Null));
+            *e = match taken {
+                Expr::Field(of, name) | Expr::Call(of, name, _) => {
+                    Expr::Call(of, format!("{}{name}", crate::maps::MARK), vec![])
+                }
+                other => other,
+            };
+            return;
+        }
         if let Expr::Agent(r) = e {
             if let Some(target) = site(&r.name).and_then(|(_, n)| settled.calls.get(&n)) {
                 r.name = target.clone();
@@ -612,5 +629,5 @@ pub fn settle(file: &mut File, mut settled: Settled) {
         fn_exprs(d, &mut place);
     }
     each_expr(file, &mut place);
-    file.fns.append(&mut settled.fns);
+    file.fns.extend(settled.fns.into_iter().map(|d| *d));
 }

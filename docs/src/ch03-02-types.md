@@ -218,17 +218,19 @@ more: [List](std/list.md) has them all.
 
 ### Keys and values
 
-Leash has no dictionary or map type. What another language would keep in a
-map is, in Leash, one of three things:
+What another language keeps in a dictionary is, in Leash, one of two things:
 
 - a **record type** when the keys are known in advance:
-  `type Prices { mug: Int, teapot: Int }`, read as `prices.mug`;
-- a **list of tuples** when they are not: `[("mug", 1250), ("teapot",
-  2400)]`, searched with `.find((name, _) => name == "mug")`;
-- a **list of records**, grouped by a field with `.group_by(l => l.item)`,
-  which gives a list of `(key, List<T>)` pairs.
+  `type Prices { mug: Int, teapot: Int }`, read as `prices.mug`, and a
+  misspelt key refused before anything runs;
+- a **map**, `Map<Text, T>`, when the keys are data: `Map { "mug": 1250,
+  "teapot": 2400 }`, read with `prices.get("mug")`, which is an `Int?`
+  since the key may not be there. Its keys are texts, kept in the order they
+  came; `.with` and `.without` give a new map, as nothing in Leash is
+  changed in place. A list becomes one with `.to_map`
+  (`leads.to_map(l => l.company)`, or `.group_by(l => l.item).to_map`).
 
-The [Map](std/map.md) page of the library shows each of them at work.
+The [Map](std/map.md) page of the library has every method.
 
 ## Optional values
 

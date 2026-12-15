@@ -18,6 +18,14 @@
   `.to_base64` / `.from_base64`, `.url_encoded` / `.url_decoded`.
 - **Lists as sets**: `.intersect`, `.union`, `.minus`; and `.windows(n)`,
   `.slice(from, n)`, `.average`.
+- **Maps**: `Map<Text, T>`, values under texts, in the order the keys came.
+  Written `Map { "nord": 3, "{name}": 4 }`, or made from a list
+  (`pairs.to_map`, `leads.to_map(l => l.company)`); read with `.get` (`T?`),
+  `.has`, `.keys`, `.values`, `.entries`, `.len`, `.is_empty` and `for (k, v)
+  in m`; made anew with `.with`, `.without`, `.merge`, `.map_values`,
+  `.filter`. Outside the program a map is a JSON object: a model is told
+  `additionalProperties` of the value's type, and what it hands in is held to
+  it. Keys are texts, as JSON's are; `Map` is now a name of the language.
 
 ## 2.3.0 (2026-12-15)
 

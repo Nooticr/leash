@@ -21,6 +21,9 @@ pub enum Type {
     /// and named where an agent works (`agent:`, `by:`, `escalate to`).
     Agent,
     List(Box<Type>),
+    /// `Map<Text, T>`: values of one type, each under a text of its own,
+    /// in the order the keys came. Held as a JSON object.
+    Map(Box<Type>),
     /// `Text?`: a value of that type, or none.
     Optional(Box<Type>),
     /// A declared type by its name. One made from a type that takes types
@@ -56,6 +59,7 @@ impl Type {
                 .map(|(_, t)| t.clone())
                 .unwrap_or_else(|| self.clone()),
             Type::List(i) => Type::List(Box::new(i.with(given, made))),
+            Type::Map(i) => Type::Map(Box::new(i.with(given, made))),
             // `T?` where `T` is itself a `Text?`: still one `?`.
             Type::Optional(i) => match i.with(given, made) {
                 inner @ Type::Optional(_) => inner,
@@ -76,7 +80,7 @@ impl Type {
     pub fn open(&self, made: &Applied) -> bool {
         match self {
             Type::Param(_) => true,
-            Type::List(i) | Type::Optional(i) => i.open(made),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => i.open(made),
             Type::Tuple(parts) => parts.iter().any(|t| t.open(made)),
             Type::Named(n) => made
                 .get(n)

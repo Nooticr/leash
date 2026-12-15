@@ -156,7 +156,7 @@ pub fn has_text(t: &Type, f: &File) -> bool {
     fn go(t: &Type, f: &File, seen: &mut Vec<String>) -> bool {
         match t {
             Type::Text => true,
-            Type::List(inner) | Type::Optional(inner) => go(inner, f, seen),
+            Type::List(inner) | Type::Map(inner) | Type::Optional(inner) => go(inner, f, seen),
             Type::Tuple(parts) => parts.iter().any(|p| go(p, f, seen)),
             Type::Named(name) => {
                 if seen.contains(name) {

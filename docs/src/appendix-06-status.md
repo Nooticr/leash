@@ -88,7 +88,7 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   runs under `--runs`, not out of copies of them made elsewhere, and not out
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every
-  field to have one (a text, a number, a list, an optional type).
+  field to have one (a text, a number, a list, a map, an optional type).
 - **Data in flight, egress and injection layers** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). The detectors
   find what looks like an email, a phone number, a card, an IBAN or a social
   security number; a name, a street or a customer number they have no shape

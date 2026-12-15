@@ -196,6 +196,8 @@ pub(crate) fn field(v: &Value, name: &str) -> Result<Value, String> {
             let host = authority.rsplit('@').next().unwrap_or("");
             Value::String(host.split(':').next().unwrap_or("").to_string())
         }
+        // A list of (key, value) pairs made a map.
+        ("to_map", Value::Array(a)) => crate::maps::from_pairs(a)?,
         // `.is_empty`, `.to_cents`, `.abs`: the language's own members.
         _ => match crate::members::call(name, v, &[]) {
             Some(Ok(x)) => x,
@@ -794,7 +796,69 @@ pub(crate) fn eval_native(
         }
         Expr::Call(o, method, args) => {
             let recv = eval(o, env, locals, host)?;
+            // `m.keys`, once the types said `m` is a map.
+            if let Some(bare) = method.strip_prefix(crate::maps::MARK) {
+                return match &recv {
+                    Value::Object(m) => crate::maps::call(bare, m, &[])
+                        .unwrap_or_else(|| Err(format!("a map has no `.{bare}`"))),
+                    Value::Null => Err(format!("`.{bare}` is asked of none")),
+                    other => Err(format!("`.{bare}` is asked of a map, and this is {}", short(other, 40))),
+                };
+            }
             match (method.as_str(), args.as_slice()) {
+                // A map with a value turned into another, or with only the
+                // keys a condition keeps (given each key with its value).
+                ("map_values" | "filter", [Arg::Lambda(p, body)]) if recv.is_object() => {
+                    let Value::Object(m) = recv else { unreachable!("an object") };
+                    let mut out = Map::new();
+                    for (k, v) in m {
+                        let given = if method == "filter" {
+                            Value::Array(vec![Value::String(k.clone()), v.clone()])
+                        } else {
+                            v.clone()
+                        };
+                        locals.push((p.clone(), given));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        if method == "filter" {
+                            if boolean(r?, "the condition")? {
+                                out.insert(k, v);
+                            }
+                        } else {
+                            out.insert(k, r?);
+                        }
+                    }
+                    Value::Object(out)
+                }
+                // A list made a map: of its pairs, or each item under the
+                // key it gives.
+                ("to_map", []) => match &recv {
+                    Value::Array(items) => crate::maps::from_pairs(items)?,
+                    other => return Err(format!("`.to_map` is asked of a list, and this is {}", short(other, 40))),
+                },
+                ("to_map", [Arg::Lambda(p, body)]) => {
+                    let Value::Array(items) = recv else {
+                        return Err("`.to_map` needs a list".into());
+                    };
+                    let mut out = Map::new();
+                    for it in items {
+                        locals.push((p.clone(), it.clone()));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        match r? {
+                            Value::String(k) => {
+                                out.insert(k, it);
+                            }
+                            other => {
+                                return Err(format!(
+                                    "`.to_map` takes a text for each item's key, and was given {}",
+                                    short(&other, 40)
+                                ))
+                            }
+                        }
+                    }
+                    Value::Object(out)
+                }
                 ("all" | "any", [Arg::Lambda(p, body)]) => {
                     let Value::Array(items) = recv else {
                         return Err(format!("`.{method}` needs a list"));
@@ -1111,7 +1175,13 @@ pub(crate) fn eval_native(
                             }
                         }
                     }
-                    match crate::members::call(method, &recv, &given) {
+                    // `m.get("a")`: a record has no method of the language
+                    // that is given a value, so an object asked one is a map.
+                    let map_call = match &recv {
+                        Value::Object(m) if !given.is_empty() => crate::maps::call(method, m, &given),
+                        _ => None,
+                    };
+                    match map_call.or_else(|| crate::members::call(method, &recv, &given)) {
                         Some(r) => r?,
                         // `x.len()` is `x.len`.
                         None if given.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {
@@ -1240,6 +1310,18 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 conform(v, inner, f)
             }
         }
+        Type::Map(inner) => {
+            let Value::Object(m) = v else {
+                return Err(format!(
+                    "expected a map (an object of keys and values), got {}",
+                    short(v, 40)
+                ));
+            };
+            for (k, x) in m {
+                conform(x, inner, f).map_err(|e| format!("key {k:?}: {e}"))?;
+            }
+            true
+        }
         // Whatever it stands for where it is used: held there.
         Type::Param(_) => true,
         Type::Tuple(parts) => {
@@ -1336,6 +1418,14 @@ pub fn texts(
             for (i, (it, ty)) in items.iter().zip(parts).enumerate() {
                 at.push(i.to_string());
                 texts(it, ty, f, at, out);
+                at.pop();
+            }
+        }
+        // Each value, where its key is.
+        (Type::Map(inner), Value::Object(m)) => {
+            for (k, x) in m {
+                at.push(k.clone());
+                texts(x, inner, f, at, out);
                 at.pop();
             }
         }
@@ -1547,6 +1637,11 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
                 .collect(),
         ),
         (Type::Optional(inner), v) if !v.is_null() => only_declared(v, inner, f),
+        (Type::Map(inner), Value::Object(m)) => Value::Object(
+            m.into_iter()
+                .map(|(k, x)| (k, only_declared(x, inner, f)))
+                .collect(),
+        ),
         (Type::Named(name), Value::Object(mut m))
             if f.type_decl(name).is_some_and(|d| !d.variants.is_empty()) =>
         {
@@ -1651,7 +1746,7 @@ pub fn holds_agent(t: &Type, f: &File) -> bool {
     fn go(t: &Type, f: &File, seen: &mut Vec<String>) -> bool {
         match t {
             Type::Agent => true,
-            Type::List(inner) | Type::Optional(inner) => go(inner, f, seen),
+            Type::List(inner) | Type::Map(inner) | Type::Optional(inner) => go(inner, f, seen),
             Type::Named(n) if !seen.contains(n) => {
                 seen.push(n.clone());
                 f.type_decl(n).is_some_and(|d| {
@@ -1684,6 +1779,7 @@ pub fn agents_in(v: &Value, t: &Type, f: &File, out: &mut Vec<String>) {
         (Type::List(inner), Value::Array(items)) => {
             items.iter().for_each(|x| agents_in(x, inner, f, out))
         }
+        (Type::Map(inner), Value::Object(m)) => m.values().for_each(|x| agents_in(x, inner, f, out)),
         (Type::Optional(inner), v) if !v.is_null() => agents_in(v, inner, f, out),
         (Type::Named(n), Value::Object(m)) => {
             let Some(decl) = f.type_decl(n) else {
@@ -1873,6 +1969,12 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
             json!({"type": "string", "description": "The path of a picture (.png, .jpg, ...)"})
         }
         Type::List(inner) => json!({"type": "array", "items": schema_in(inner, f, full, inside)}),
+        // Keys are texts, as JSON's are; each value of the one type.
+        Type::Map(inner) => json!({
+            "type": "object",
+            "description": "Any keys (texts), each holding a value of the same form",
+            "additionalProperties": schema_in(inner, f, full, inside),
+        }),
         Type::Optional(inner) => {
             json!({"anyOf": [schema_in(inner, f, full, inside), {"type": "null"}]})
         }
@@ -1946,6 +2048,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Approval => "Approval".into(),
         Type::Agent => "Agent".into(),
         Type::List(i) => format!("List<{}>", type_name(i)),
+        Type::Map(i) => format!("Map<Text, {}>", type_name(i)),
         Type::Optional(i) if t.is_nothing() => {
             let _ = i;
             "none".into()

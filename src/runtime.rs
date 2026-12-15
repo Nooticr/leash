@@ -3893,8 +3893,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 Step::For(f) => {
-                    let Value::Array(items) = self.ev(&f.iter)? else {
-                        return Err(Stop::Failed(format!("line {}: `for` needs a list", f.line)));
+                    // A map is gone through by its keys, each with its value.
+                    let items = match self.ev(&f.iter)? {
+                        Value::Array(items) => items,
+                        Value::Object(m) => crate::maps::entries(&m),
+                        _ => {
+                            return Err(Stop::Failed(format!(
+                                "line {}: `for` needs a list",
+                                f.line
+                            )))
+                        }
                     };
                     // From here the loop's steps exist in the plan, one set per item.
                     self.emit(

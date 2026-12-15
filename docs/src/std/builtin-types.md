@@ -13,6 +13,7 @@ language's types is:
 | `Int` | a whole number, 64 bits | [Int](numbers.md) |
 | `Bool` | `true` or `false` | [Bool](bool.md) |
 | `List<T>` | values of one type, in order | [List](list.md) |
+| `Map<Text, T>` | values of one type under texts, in the order the keys came | [Map](map.md) |
 | `T?` | a `T`, or `none` | [Optional values](optional.md) |
 | `Approval` | a person's yes, from an `ask` | [below](#approval) |
 | `Agent` | an agent, with what it was given | [below](#agent) |
@@ -22,12 +23,13 @@ language's types is:
 
 Every other type is declared by the program: a record (`type Lead { … }`), a
 choice of a few texts (`type Kind = "bug" | "billing"`), an `enum`. See
-[Custom types](../ch07-00-custom-types.md). There is no `Float`, no `Map`
-and no date or duration type: see [Int](numbers.md),
-[Map](map.md) and [Time and durations](time.md) for why, and what to use.
+[Custom types](../ch07-00-custom-types.md). There is no `Float` and no date
+or duration type: see [Int](numbers.md) and [Time and durations](time.md)
+for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be
-called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Approval` or `List`.
+called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Approval`, `List` or
+`Map`.
 
 ## Approval
 
@@ -188,8 +190,8 @@ A tuple holds a few values side by side, each of its own type:
 values or more. Tuples are what [`enumerate`](list.md#enumerateself---listint-t),
 [`zip`](list.md#zipself-other-listu---listt-u),
 [`partition`](list.md#partitionself-f-t--bool---listt-listt) and
-[`group_by`](list.md#group_byself-f-t--k---listk-listt) give, and how a small
-table is written (see [Map](map.md)).
+[`group_by`](list.md#group_byself-f-t--k---listk-listt) give, and what
+[`.to_map`](map.md#making-a-map) makes a map of.
 
 A tuple's parts are read by place with `.0`, `.1`, … **counting from 0**, as
 Rust does. (Lists count from 1; tuples do not.) More often a tuple is taken
