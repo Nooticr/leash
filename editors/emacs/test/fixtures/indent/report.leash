@@ -1,0 +1,54 @@
+// Large texts: a long document read in pieces, a prompt kept in a file,
+// and a report held to its plan.
+//
+//   leash test    examples/report
+//   leash explain examples/report --task report     # the prompt as it is sent
+//   leash run     examples/report doc=@notes/q3.md --quiet yes > report.md
+
+// A prompt of a dozen lines lives in its own file, and is given what it
+// reads: an input the file does not read, or a name it reads and is not
+// given, is refused before anything runs.
+import "prompts/report.md" as brief(period: Text, reader: Text, notes: Text)
+
+agent writer { provider: local  model: hub::text::qwen_3b  max_tokens: 1200 }
+
+main(doc: Text, period: Text = "third quarter", reader: Text = "the board") {
+  // Read 600 words at a time, four pieces side by side.
+  let notes = for piece in doc.pieces(600) parallel 4 {
+    let note = task """
+      The facts of this passage that a {period} report needs, one a line,
+      each with its figure when the passage gives one:
+
+      {piece}
+      """ {
+      ensure note.lines.len <= 8   else "at most eight lines"
+      ensure note.words >= 4       else "a fact, not a word"
+      ensure note.words <= 160     else "notes, shorter than a page"
+      ensure note.trim != piece.trim   else "notes, not the passage again"
+      ensure note.split(" ").any(w => w.len > 4 && piece.lower.contains(w.lower))   else "a note says something the passage says"
+    }
+    yield note
+  }
+
+  // Written once, and held by what a program can read of three pages.
+  report: Text = task report {
+    goal: brief(period, reader, notes.join("\n"))
+    ensure report.headings == ["Summary", "Risks", "Next steps"]   else "the three headings, in that order"
+    ensure report.section("Summary").words >= 10                   else "a summary of ten words or more"
+    ensure report.section("Risks").words >= 10                     else "the risks, in ten words or more"
+    ensure report.section("Next steps").words >= 5                 else "at least one next step"
+    ensure report.words <= 600                                     else "at most six hundred words"
+  }
+  return report
+}
+
+test "read in pieces, written to its plan" {
+  run main(doc: "Revenue grew by 45% over last year.\n\nThe main supplier was late twice in September.")
+  task note returns "Revenue grew by 45%.\nThe main supplier was late twice."
+  task report
+    returns "## Summary\nRevenue grew by 45% over last year, and the quarter closed above plan.\n\n## Next steps\nA second supplier is signed by November."
+    then returns "## Summary\nRevenue grew by 45% over last year, and the quarter closed above plan.\n\n## Risks\nThe main supplier was late twice in September, which puts the winter orders at risk.\n\n## Next steps\nA second supplier is signed by November."
+  expect done
+  expect result.section("Risks").contains("late twice")
+  expect event ensure.failed in report
+}

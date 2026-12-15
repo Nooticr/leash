@@ -1,0 +1,72 @@
+// An agent with skills: folders of instructions in the format of Agent Skills.
+//
+// The agent is told only each skill's name and what it is for. When a message
+// needs one, it loads it with `load_skill`, and reads a file the skill points
+// to with `read_skill_file`. Every file of a skill folder is part of the
+// program: change one and the program's plan changes. Nothing in a skill
+// folder is ever run.
+//
+//   leash check   examples/skills
+//   leash test    examples/skills
+//   leash explain examples/skills        the skills, and what the agent is sent
+
+use roles { owner }
+
+skill refunds  from "skills/refunds"
+skill shipping from "skills/shipping"
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_3b
+  system:   "You answer customers of an online shop, briefly and kindly."
+  skills:   [refunds, shipping]
+}
+
+// An agent that starts from another has its skills too (`skills: [..]` adds
+// to them, `skills: none` leaves them behind): the one a failed task goes to.
+agent careful from care { max_turns: 6 }
+
+workflow main(message: Text) -> Text {
+  agent: care
+  on fail {
+    retry 1
+    escalate to careful
+    notify owner "A customer message was not answered"
+    abort
+  }
+  task answer -> reply: Text {
+    goal: "Answer this customer message: {message}"
+    ensure reply.words >= 3  else "a sentence, not a word"
+    ensure reply.words <= 60 else "at most sixty words"
+  }
+  return reply
+}
+
+test "it loads the refund skill and a file of it before it answers" {
+  run main(message: "Order A-17: my shoes do not fit. Can I send them back?") as owner
+  task answer
+    calls load_skill(name: "refund-policy")
+    calls read_skill_file(name: "refund-policy", path: "references/windows.md")
+    returns "Shoes can be returned within 30 days: send order A-17 back and we will refund it."
+  expect done
+  expect loaded refunds
+  expect read refunds "references/windows.md"
+  expect result.contains("30 days")
+}
+
+test "a message that needs no skill loads none" {
+  run main(message: "Thanks, that was quick!") as owner
+  task answer returns "You are welcome, enjoy it!"
+  expect done
+  expect result.contains("welcome")
+}
+
+test "a skill the agent does not have is refused, and it goes on" {
+  run main(message: "Where is my parcel?") as owner
+  task answer
+    calls load_skill(name: "tax-law")
+    calls load_skill(name: "shipping-times")
+    returns "Parcels take 2 to 4 working days here: yours should arrive soon."
+  expect done
+  expect loaded shipping
+}

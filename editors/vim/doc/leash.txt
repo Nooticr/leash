@@ -1,0 +1,244 @@
+*leash.txt*  Leash, the workflow language for agents, in Vim and Neovim
+
+Author:  The Leash authors
+License: MIT or Apache-2.0
+URL:     https://github.com/Nooticr/leash/tree/main/editors/vim
+
+==============================================================================
+CONTENTS                                                      *leash-contents*
+
+  1. Introduction ............................ |leash-intro|
+  2. Install ................................. |leash-install|
+  3. What the plugin does .................... |leash-features|
+  4. Commands ................................ |leash-commands|
+  5. Options ................................. |leash-options|
+  6. The language server in Neovim ........... |leash-nvim-lsp|
+  7. The language server in Vim .............. |leash-vim-lsp|
+  8. Functions ............................... |leash-functions|
+
+==============================================================================
+1. INTRODUCTION                                                  *leash-intro*
+
+Leash is a language for writing workflows that LLM agents carry out: tasks,
+what "done" means, people in the loop, and tests that play them with no
+model. https://nooticr.github.io/leash/
+
+This plugin gives `.leash` files colours, indentation, comments, `:make`
+through `leash check`, and a configuration of the analyzer `leash lsp` for
+Neovim's built-in client and for the language-server plugins of Vim.
+
+The `leash` command is found in |g:leash_command|, then on the PATH, then in
+$LEASH_HOME/bin or ~/.leash/bin, where the installer puts it.
+
+==============================================================================
+2. INSTALL                                                     *leash-install*
+
+The plugin is the folder `editors/vim` of the Leash repository.
+
+vim-plug: >
+	Plug 'Nooticr/leash', { 'rtp': 'editors/vim' }
+<
+lazy.nvim: >
+	{
+	  "Nooticr/leash",
+	  config = function(plugin)
+	    vim.opt.rtp:append(plugin.dir .. "/editors/vim")
+	    require("leash").setup()
+	  end,
+	}
+<
+Vim's own packages (|packages|), from a clone of the repository: >
+	mkdir -p ~/.vim/pack/leash/start
+	ln -s /path/to/leash/editors/vim ~/.vim/pack/leash/start/leash
+<
+For Neovim, the same under ~/.local/share/nvim/site/pack/leash/start.
+
+Or copy the folders of `editors/vim` into ~/.vim (Neovim: ~/.config/nvim).
+
+Then `:helptags ALL` (or `:helptags ~/.vim/pack/leash/start/leash/doc`) makes
+this help reachable with `:help leash`.
+
+==============================================================================
+3. WHAT THE PLUGIN DOES                                       *leash-features*
+
+Filetype ~
+`*.leash` files have the filetype `leash` (ftdetect/leash.vim).
+
+Options ~
+'commentstring' is `// %s` and 'comments' knows `//` and `///`, so |gcc| in
+Neovim 0.10+ and comment plugins work, and `o` continues a comment.
+'shiftwidth' is 2 with 'expandtab', as `leash fmt` writes a program (see
+|g:leash_recommended_style|).
+
+Colours ~
+syntax/leash.vim colours keywords, declarations and the names they declare,
+types, the settings read from the environment (`ANTHROPIC_API_KEY`), strings
+and texts of several lines (`"""`), with the `{value}` inside them coloured
+as code, escapes (`\{`), comments and doc comments (`///`), numbers,
+amounts (`2.00`), durations (`30m`) and operators. Words in Leash are
+keywords by their place, not reserved: a task may be called `check`, and is
+then coloured as the keyword.
+
+Indentation ~
+indent/leash.vim indents as `leash fmt` does: one step a bracket left open,
+a closing bracket back, and in a test's script `calls`, `returns` and `then`
+one step under the line they continue. The inside of a text of several
+lines is left as it is. |=| re-indents; |:LeashFormat| lays out the whole
+file.
+
+:make ~
+The compiler `leash` (compiler/leash.vim) runs `leash check` on the program
+the file belongs to: the nearest folder upward that holds a `main.leash` or
+a `leash.toml`, or the file alone. Its errors go to the |quickfix| list.
+`leash check` gives the line of the declaration that holds the error (the
+task, the workflow); with |g:leash_make| set to `analyze`, `:make` runs
+`leash analyze`, which gives every error with its own line and column, and
+the warnings and hints.
+
+==============================================================================
+4. COMMANDS                                                    *leash-commands*
+
+These are defined in Leash buffers.
+
+                                                                *:LeashFormat*
+:LeashFormat		Lay the buffer out as `leash fmt` does. The cursor and
+			the undo history stay. A buffer that cannot be read is
+			left as it is, with the reason.
+
+                                                                 *:LeashCheck*
+:LeashCheck		Run `leash check` on the program, in a terminal.
+			|:make| does the same into the quickfix list.
+
+                                                                  *:LeashTest*
+:LeashTest [args]	Run `leash test` on the program, in a terminal, with
+			[args] after it (for instance `--holes off`).
+
+==============================================================================
+5. OPTIONS                                                      *leash-options*
+
+                                                             *g:leash_command*
+g:leash_command		The `leash` command: a full path, or a name on the
+			PATH. Default: `leash` on the PATH, then
+			$LEASH_HOME/bin/leash, then ~/.leash/bin/leash. >
+	let g:leash_command = '~/src/leash/target/release/leash'
+<
+                                                    *g:leash_recommended_style*
+g:leash_recommended_style
+			Set to 0 to keep your own 'shiftwidth', 'softtabstop'
+			and 'expandtab'. Default: 1 (two spaces, as `leash fmt`).
+
+                                                                *g:leash_make*
+g:leash_make		`check` (the default) or `analyze`: what |:make| runs.
+			Set it before the file is opened.
+
+                                                           *g:leash_no_compiler*
+g:leash_no_compiler	Set to 1 to keep the filetype plugin from setting
+			'makeprg' and 'errorformat'.
+
+                                                       *g:leash_format_on_save*
+g:leash_format_on_save	Set to 1 to run |:LeashFormat| before each write.
+			(With the language server in Neovim, see
+			`format_on_save` in |leash-nvim-lsp| instead.)
+
+==============================================================================
+6. THE LANGUAGE SERVER IN NEOVIM                              *leash-nvim-lsp*
+
+`leash lsp` is the analyzer as a language server: its remarks as you type,
+hover, go to definition, references, rename, document symbols, formatting,
+completion (after `.` and `:`) and a quick fix for "did you mean". Neovim's
+own client is set up with one line:
+
+Neovim 0.11 and later: >
+	vim.lsp.enable("leash")
+<
+This reads lsp/leash.lua of the plugin. Change it with |vim.lsp.config()|: >
+	vim.lsp.config("leash", { cmd = { "/opt/leash/bin/leash", "lsp" } })
+<
+                                                               *leash.setup()*
+Neovim 0.9 and later: >
+	require("leash").setup({
+	  cmd = nil,              -- { "leash", "lsp" }, leash found as above
+	  format_on_save = false, -- vim.lsp.buf.format() before each write
+	  on_attach = nil,        -- function(client, bufnr)
+	  capabilities = nil,
+	})
+<
+On 0.11 setup() registers the server with vim.lsp.config and enables it; on
+0.9 and 0.10 it starts it with |vim.lsp.start()| when a Leash buffer opens.
+Every file of a program shares one server, rooted at the program's folder.
+
+The features are Neovim's own: |vim.lsp.buf.hover()| (`K`),
+|vim.lsp.buf.definition()|, |vim.lsp.buf.references()|,
+|vim.lsp.buf.rename()|, |vim.lsp.buf.code_action()|,
+|vim.lsp.buf.format()|, and completion with CTRL-X CTRL-O ('omnifunc').
+
+nvim-lspconfig ~
+nvim-lspconfig has no entry for Leash; on Neovim 0.9 and 0.10 one can be
+added: >
+	local configs = require("lspconfig.configs")
+	if not configs.leash then
+	  configs.leash = {
+	    default_config = {
+	      cmd = { "leash", "lsp" },
+	      filetypes = { "leash" },
+	      root_dir = require("lspconfig.util").root_pattern("main.leash", "leash.toml"),
+	      single_file_support = true,
+	    },
+	  }
+	end
+	require("lspconfig").leash.setup({})
+<
+On 0.11 and later, use `vim.lsp.enable("leash")` above instead.
+
+==============================================================================
+7. THE LANGUAGE SERVER IN VIM                                  *leash-vim-lsp*
+
+ALE ~
+The plugin brings an ALE linter, `leash`, that runs `leash lsp`
+(ale_linters/leash/leash.vim): with ALE installed, diagnostics come as you
+type, and |:ALEHover|, |:ALEGoToDefinition|, |:ALEFindReferences|,
+|:ALERename| and |:ALECodeAction| work. To format with `leash fmt`: >
+	let g:ale_fixers = {'leash': ['leash#ale_fix']}
+<
+vim-lsp ~
+>
+	if executable('leash')
+	  autocmd User lsp_setup call lsp#register_server({
+	        \ 'name': 'leash',
+	        \ 'cmd': {server_info -> ['leash', 'lsp']},
+	        \ 'root_uri': {server_info -> lsp#utils#path_to_uri(leash#root())},
+	        \ 'allowlist': ['leash'],
+	        \ })
+	endif
+<
+coc.nvim ~
+In coc-settings.json (|:CocConfig|): >
+	{
+	  "languageserver": {
+	    "leash": {
+	      "command": "leash",
+	      "args": ["lsp"],
+	      "filetypes": ["leash"],
+	      "rootPatterns": ["main.leash", "leash.toml"]
+	    }
+	  }
+	}
+<
+==============================================================================
+8. FUNCTIONS                                                  *leash-functions*
+
+                                                             *leash#command()*
+leash#command()		The `leash` command found as |leash-intro| says, or
+			an empty string.
+
+                                                                *leash#root()*
+leash#root([{file}])	The folder of the program {file} (default: the
+			current buffer) belongs to: the nearest folder upward
+			that holds a `main.leash` or a `leash.toml`, or else
+			the file's own folder.
+
+                                                             *leash#program()*
+leash#program([{file}])	What `leash check` is given for {file}: the folder of
+			its program, or the file alone.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

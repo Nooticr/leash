@@ -1,0 +1,136 @@
+" Vim syntax file
+" Language:    Leash, the workflow language for agents
+" Maintainer:  The Leash authors
+" URL:         https://github.com/Nooticr/leash/tree/main/editors/vim
+"
+" Words in Leash are keywords by their place, not reserved: `check` is an
+" action and may also name a task. The lists below follow the VS Code
+" grammar (editors/vscode/syntaxes/leash.tmLanguage.json) so that both
+" editors colour a program alike.
+
+if exists('b:current_syntax')
+  finish
+endif
+
+let s:cpo_save = &cpo
+set cpo&vim
+
+" Names may use any alphabet's letters (`rédacteur`), digits and `_`.
+syn iskeyword @,48-57,_,192-255
+
+syn case match
+
+" Declarations: the word, then the name it declares.
+syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tenant eval nextgroup=leashFuncName skipwhite
+syn keyword leashStructure   agent tools api handlers skill workspace nextgroup=leashTypeName skipwhite
+syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
+syn keyword leashTypedef     impl
+syn keyword leashStructure   team policy
+syn keyword leashLet         let nextgroup=leashBinding skipwhite
+syn match   leashFuncName    contained "\k\+\%(::\k\+\)*"
+syn match   leashTypeName    contained "\k\+"
+syn match   leashBinding     contained "\k\+"
+syn match   leashMain        "^\s*\zsmain\>"
+
+syn keyword leashInclude     use import
+syn keyword leashStorage     public private
+syn keyword leashSelf        self Self
+
+" Control: the steps of a workflow.
+syn keyword leashConditional if else match then otherwise when
+syn keyword leashRepeat      for in parallel repeat up to until
+syn keyword leashStatement   return yield await fail abort retry wait
+
+" Modifiers.
+syn keyword leashModifier    verified only once untrusted acts reads require total local within most per metric target
+
+" Actions and clauses.
+syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns teaches told must should by emit post notify escalate backoff fails schedule cron every zone overlap on before after gate approve approves limit log expect cancel given returns calls called as allow deny quorum starter who clock mask egress spotlight quarantined pii secret datamark delimit cascade sample best picks trusted unsure with quota goal
+
+" Constants.
+syn keyword leashBoolean     true false
+syn keyword leashConstant    none auto done failed waiting refused reject anthropic openai http remote off low medium high xhigh max speech_to_text text_to_speech text_to_image
+
+" Built-in commands of the language.
+syn keyword leashMacro       say
+syn match   leashMacro       "\<huggingface\%(::download\)\?\>"
+
+" `name::rest`: a path.
+syn match   leashPath        "\<\k\+\ze::"
+" `name(`: a call.
+syn match   leashCall        "\<\k\+\ze("
+
+" Types start with a capital; a name all in capitals is a setting from the
+" environment (`ANTHROPIC_API_KEY`).
+syn match   leashType        "\<\u\k*\>"
+syn match   leashEnv         "\<\u[A-Z0-9_]\{2,}\>"
+
+" Numbers, amounts (`2.50`) and durations (`30m`, `48h`).
+syn match   leashNumber      "\<\d\+\>"
+syn match   leashFloat       "\<\d\+\.\d\+\>"
+syn match   leashDuration    "\<\d\+\a\+\>"
+
+" Operators.
+syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|+=\|[<>!+\-*/%=?|]"
+syn match   leashOperator    "::"
+
+" Strings, with `{value}` inside them read as code.
+syn match   leashEscape      contained +\\[nt"\\{}]+
+syn region  leashInterp      contained matchgroup=leashInterpDelim start="{" end="}" contains=@leashCode,leashInterpBrace
+syn region  leashInterpBrace contained transparent start="{" end="}" contains=@leashCode,leashInterpBrace
+syn region  leashString      start=+"+ skip=+\\\\\|\\"+ end=+"+ contains=leashEscape,leashInterp,@Spell
+" Three quotes open a text of several lines.
+syn region  leashBlockString start=+"""+ end=+"""+ contains=leashEscape,leashInterp,@Spell
+
+" Comments: `//`, and `///` for documentation. Defined after the
+" operators, so that `//` is a comment and not two slashes.
+syn keyword leashTodo        contained TODO FIXME XXX NOTE
+syn match   leashComment     "//.*$"  contains=leashTodo,@Spell
+syn match   leashDocComment  "///.*$" contains=leashTodo,@Spell
+
+syn cluster leashCode contains=leashString,leashNumber,leashFloat,leashDuration,leashOperator,leashType,leashEnv,leashCall,leashPath,leashBoolean,leashConstant,leashKeyword,leashConditional,leashSelf
+
+" A text of several lines may start far above: read from the top. Leash
+" files are small.
+syn sync fromstart
+
+hi def link leashInterp       Identifier
+hi def link leashTodo         Todo
+hi def link leashComment      Comment
+hi def link leashDocComment   SpecialComment
+hi def link leashDeclare      Keyword
+hi def link leashStructure    Structure
+hi def link leashTypedef      Typedef
+hi def link leashLet          Keyword
+hi def link leashFuncName     Function
+hi def link leashTypeName     Type
+hi def link leashBinding      Identifier
+hi def link leashMain         Function
+hi def link leashInclude      Include
+hi def link leashStorage      StorageClass
+hi def link leashSelf         Special
+hi def link leashConditional  Conditional
+hi def link leashRepeat       Repeat
+hi def link leashStatement    Statement
+hi def link leashModifier     StorageClass
+hi def link leashKeyword      Keyword
+hi def link leashBoolean      Boolean
+hi def link leashConstant     Constant
+hi def link leashMacro        Macro
+hi def link leashPath         Identifier
+hi def link leashCall         Function
+hi def link leashType         Type
+hi def link leashEnv          Constant
+hi def link leashNumber       Number
+hi def link leashFloat        Float
+hi def link leashDuration     Number
+hi def link leashOperator     Operator
+hi def link leashEscape       SpecialChar
+hi def link leashInterpDelim  Delimiter
+hi def link leashString       String
+hi def link leashBlockString  String
+
+let b:current_syntax = 'leash'
+
+let &cpo = s:cpo_save
+unlet s:cpo_save

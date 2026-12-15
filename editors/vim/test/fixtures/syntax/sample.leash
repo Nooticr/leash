@@ -1,0 +1,24 @@
+/// A doc comment.
+agent writer {
+  provider: anthropic
+  key:      ANTHROPIC_API_KEY
+}
+
+type Spike { day: Text, signups: Int }
+
+policy {
+  at most 2.00 USD
+}
+
+workflow watch(day: Text = "today", count: Int = 0) -> Text {
+  agent: writer
+  on fail { retry 1 then abort }
+  let total = count + 2
+  wait 30m
+  if count > 100 { emit spike(Spike { day: day, signups: count }) }
+  say "seen {count ?? "-"} and \{not this\}"
+  let long = """
+    {day} and more
+    """
+  return "{day}: {count} sign-ups" // a note
+}
