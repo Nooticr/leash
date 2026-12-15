@@ -52,8 +52,8 @@
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./icons/leash.png",
-          "dark": "./icons/leash.png"
+          "light": "./icons/leash.svg",
+          "dark": "./icons/leash.svg"
         }
       }
     ],
