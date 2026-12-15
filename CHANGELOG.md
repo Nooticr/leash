@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A file's path names its one workflow outside the program too:** `leash run
+  . workflows::refund_desk`, `leash plan --workflow` and `POST /runs` take the
+  short path a `run` step already took, for `workflows::refund_desk::refund_desk`.
+
 ## 2.1.0 (2026-12-15)
 
 Leash in every editor: the analyzer, `leash lsp`, now runs in VS Code, Vim,

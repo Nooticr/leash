@@ -2929,8 +2929,15 @@ impl File {
         self.pins.as_deref().or(self.root.as_deref())
     }
 
+    /// The workflow of that name, or, for a path that names a file whose
+    /// workflow has the file's own name, that workflow: `workflows::desk` is
+    /// `workflows::desk::desk`, on the command line and over HTTP as in a `run`.
     pub fn workflow(&self, name: &str) -> Option<&Workflow> {
-        self.workflows.iter().find(|w| w.name == name)
+        self.workflows.iter().find(|w| w.name == name).or_else(|| {
+            let (_, last) = name.rsplit_once("::")?;
+            let longer = format!("{name}::{last}");
+            self.workflows.iter().find(|w| w.name == longer)
+        })
     }
     pub fn skill(&self, name: &str) -> Option<&Skill> {
         self.skills.iter().find(|s| s.name == name)

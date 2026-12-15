@@ -280,6 +280,13 @@ fn the_modules_example_reaches_one_declaration_per_file_by_its_path() {
     for r in reports {
         assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
     }
+    // From outside the program too (`leash run`, `leash plan`, POST /runs):
+    // the file's path names its one workflow, and the long name still does.
+    for name in ["workflows::refund_desk", "workflows::refund_desk::refund_desk"] {
+        let wf = program.workflow(Some(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(wf.name, "workflows::refund_desk::refund_desk");
+    }
+    assert!(program.workflow(Some("workflows::nothing")).is_err());
     // The long path still works.
     let dir = std::env::temp_dir().join(format!("leash-modules-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
