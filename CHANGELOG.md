@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.3.0 (2026-12-15)
+
+Each client chooses what its agents do alone: one rule for every action of a
+program, set per client for a tool, an agent or a workflow, within bounds the
+code keeps. Agents start small workflows themselves, as tools, and every such
+call is easy to follow in traces, status and across runs. Turns over
+Anthropic read the whole conversation back from the cache.
+
+Nothing changes for a program that uses none of this.
+
 ### A workflow an agent starts itself
 
 - **A workflow offered as a tool:** a task's `tools:` may name a workflow of
