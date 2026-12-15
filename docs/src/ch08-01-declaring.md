@@ -701,8 +701,11 @@ it is an event, `handler.failed`, said at the end of the run.
 
 A tool need not live outside the program. A workflow of the program, named
 in a task's `tools:` by its path, is offered to the agent as a tool: its
-name, the words of its `///` lines, its inputs as arguments, its result as
-the answer. The engine plays it inside the run when the agent calls it.
+name after `workflow_` (`workflow_make_banner`, so the model can tell it
+from a tool that answers at once), the words of its `///` lines and a
+sentence saying it starts a workflow that may take a while and may wait for
+a person's approval, its inputs as arguments, its result as the answer. The
+engine plays it inside the run when the agent calls it.
 [Calling workflows](ch04-03-calling.md#a-workflow-an-agent-starts-itself)
 shows one; here is what it is to the rest of this chapter:
 

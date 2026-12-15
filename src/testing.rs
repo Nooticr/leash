@@ -25,6 +25,9 @@ pub struct TestReport {
     /// Each call the engine refused on its own (a policy, `egress`, a
     /// gate): where (`main/read`), the attempt, the tool, and why.
     pub denied: Vec<Denied>,
+    /// The workflows agents started as tools as the test played: where,
+    /// by whom, how each ended.
+    pub calls: Vec<crate::offered::Called>,
 }
 
 /// A call the engine refused, as the journal says it.
@@ -220,9 +223,10 @@ impl TestHost<'_> {
                 for (name, e) in args {
                     obj.insert(name.clone(), eval_in(self.file, e, req.scope)?);
                 }
+                // Called by the name the model is shown, as a model would.
                 calls.push(ToolCall {
                     id: format!("call_{i}"),
-                    name: tool.clone(),
+                    name: crate::offered::to_model(self.file, tool),
                     args: Value::Object(obj),
                 });
             }
@@ -778,6 +782,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         holes: vec![],
         said: vec![],
         denied: vec![],
+        calls: vec![],
     };
     let holes: Arc<Mutex<Vec<crate::runtime::Hole>>> = Arc::default();
     let fail = |report: &mut TestReport, m: String| report.failures.push(m);
@@ -1210,6 +1215,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     }
     let clock_now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
     report.events = journal.events.len();
+    report.calls = crate::offered::calls(&journal.events);
     report.holes = holes.lock().unwrap().clone();
     report.said = said.lock().unwrap().clone();
     report.denied = journal

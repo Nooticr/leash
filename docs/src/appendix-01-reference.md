@@ -2801,7 +2801,10 @@ task <task> { tools: [<path::of::name>, ...] ... }
 ```
 
 **Meaning.** A workflow named in a task's `tools:` is offered to its agent as
-a tool named after it, described by its `///` lines (or its `label:`), with
+a tool named after it with `workflow_` before it (`workflow_make_banner`),
+described by its `///` lines (or its `label:`) and one sentence saying that
+calling it starts a workflow of the program, which may take a while and may
+wait for a person's approval, with
 its inputs as arguments (one with a default may be left out; one that holds
 an `Agent` is not an argument and needs a default) and its result as the
 answer. A call plays it inside the run as `run` does, as the run's role; its
@@ -2812,7 +2815,11 @@ twice; a person asked inside it parks the task. Refused: a workflow offered
 to a task it starts itself, a task of its own offered, two offered under one
 name, an `access` narrower than who may start the task, `call` of it, and
 `tool <name> returns` in a test. Journal: `workflow.called`,
-`workflow.returned`, `workflow.waiting`.
+`workflow.returned`, `workflow.waiting`; every line of a call, and inside
+it, carries `call` (the workflow's path, the call's key, its place). Seen
+as a span `workflow <name>` under the call in `leash trace`, under the task
+in `leash status`, and across runs with `leash calls <program> --workflow
+<name>` (or `GET /runs?called=<name>`).
 
 **Example.**
 

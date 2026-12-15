@@ -2735,12 +2735,25 @@ plan: Plan = task produce {
 }
 ```
 
-- *What the agent sees.* A tool named after the workflow (`make_banner`,
-  the last part of its path), described by the `///` lines just above its
-  declaration (or its `label:`; a workflow offered with neither is
-  refused), whose arguments are the workflow's inputs, as a JSON schema of
-  their types (an input with a default may be left out), and whose answer is
-  the workflow's result, as JSON. An input that holds an `Agent` is not an
+- *What the agent sees.* A tool named after the workflow, with `workflow_`
+  before it (`workflow_make_banner`: the last part of its path), so that a
+  model can tell it from a tool that answers at once. It is described by the
+  `///` lines just above its declaration (or its `label:`; a workflow offered
+  with neither is refused), followed by one sentence: *Calling it starts a
+  workflow of this program: it may take a while, and may wait for a person's
+  approval.* Its arguments are the workflow's inputs, as a JSON schema of
+  their types (an input with a default may be left out), and its answer is
+  the workflow's result, as JSON:
+
+  ```
+  {"name": "workflow_make_banner",
+   "description": "Draws one banner for a campaign, at the size given (\"1200x628\"). Calling it starts a workflow of this program: it may take a while, and may wait for a person's approval.",
+   "input_schema": {"type": "object", "properties": {"theme": {"type": "string"}, "size": {"type": "string"}}, "required": ["theme"]}}
+  ```
+
+  The prefix is only what the model is shown, and a call by the bare name is
+  read the same: the program, the policy, the journal and the tests name the
+  workflow by its path or as `make_banner`. An input that holds an `Agent` is not an
   argument: it keeps its default, and a workflow whose such input has none
   cannot be offered (who works is the program's to say). Two workflows
   offered under one name, or one named as a tool of the program is, are
@@ -2791,14 +2804,36 @@ plan: Plan = task produce {
   a task it starts itself is refused by the compiler; a run never holds more
   than 8 such workflows inside one another.
 - *In a test* the agent's call is scripted like any (`task produce calls
-  workflows::design::make_banner(theme: "autumn") returns …`, the path or
-  the tool's name), the workflow's own tasks are scripted as usual, and
+  workflows::design::make_banner(theme: "autumn") returns …`, the path, the
+  tool's name or the name the model is shown, `workflow_make_banner`; the
+  scripted agent calls it as a model would, by the last), the workflow's own
+  tasks are scripted as usual, and
   `expect begun workflows::design::make_banner` says it was started. It is
   played, not stood in for: `tool make_banner returns …` is refused.
 - *Elsewhere.* `leash check`, the analyzer and the editor know the name in
   `tools:` as the workflow's (hover, go to definition, a name that is none
   is told the workflows it could be); `leash doctor` lists the set
   `workflow`; `leash org` says which agent can start which workflow.
+- *Finding and following a call.* Every line of the journal written for
+  the call, and inside the workflow it started, carries `call`: the
+  workflow's path, the call's key and the place it is played at
+  (`"call": {"workflow": "workflows::design::make_banner::make_banner",
+  "key": "96e3649d41f6c96ec5d16fe5", "at": "1.1.tool1"}`), so `grep
+  96e3649d` or `jq 'select(.call.key == "96e3649d41f6c96ec5d16fe5")'` finds
+  them all; `workflow.called` also says the task and the agent that started
+  it. In `leash trace` the workflow is a span of its own, `workflow
+  make_banner`, under the `execute_tool workflow.make_banner` span of the
+  task's attempt, with its own steps under it and the attributes
+  `leash.workflow`, `leash.call.key`, `leash.call.tool`, `leash.call.task`,
+  `gen_ai.agent.name`, `leash.call.outcome` (`done`, `failed`, `waiting`,
+  `running`) and `leash.call.waiting_on_person`. `leash status` and the tree
+  of a run draw it under the task that started it, with its state (running,
+  waiting on a person, done, failed) and its own steps; the task waits with
+  it. `leash audit` and `leash explain` list the calls a run or a test made.
+  Across runs, `leash calls <program> --workflow make_banner [--runs DIR]
+  [--since 7d] [--state waiting] [--json yes]` lists every call: run, when,
+  task, agent, state and what it gave; a server answers the same at `GET
+  /runs?called=make_banner`, each run with its calls.
 
 [`examples/toolbox`](examples/toolbox/main.leash) is a creative producer
 with three small design workflows: two that act on nothing and one that
@@ -7724,6 +7759,7 @@ Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
 |---|---|---|
 | `run <workflow>` | the whole run | `leash.run.id`, `leash.run.status` (`done`, `failed`, `cancelled`, `waiting`), `gen_ai.usage.input_tokens` and `output_tokens` summed |
 | `workflow <name>` | a workflow, nested under its parent | `leash.addr`; the events below |
+| `workflow <name>` started as a tool | a workflow an agent started (§4, *A workflow offered as a tool*), under the `execute_tool workflow.<name>` span of the call, its steps under it | `leash.offered`, `leash.workflow` (its path), `leash.call.key`, `leash.call.tool`, `leash.call.task`, `gen_ai.agent.name`, `leash.call.outcome` (`done`, `failed`, `waiting`, `running`), `leash.call.waiting_on_person`; an event `leash.workflow.waiting` when it parks on a person |
 | `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop) |
 | `attempt N` | each attempt of a task | the reason it was refused, as the span's error |
 | `chat <model>` | each model turn, a judge's too | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed` |
@@ -7785,7 +7821,8 @@ GET  /workflows                 what the program can start
 GET  /schedules                 the scheduled workflows and when each begins next
 GET  /team                      the team's goal, figures, targets, spending and runs
 POST /signals                   {signal, value, as}   -> the runs it began
-GET  /runs?as=role&state=       the runs this role may watch
+GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
+                                agent started that workflow as a tool, each with its calls (§4)
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
@@ -8013,6 +8050,7 @@ that holds the certificate.
 | `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused, and one proposed change for each group: a computed `ensure`, or a criterion; nothing applies until approved (§9) |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge, and each criterion, against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9) |
+| `leash calls <program> [--workflow NAME] [--runs DIR] [--since 7d] [--state STATE] [--json yes]` | every workflow an agent started as a tool, across the runs under DIR: run, when, task, agent, state (running, waiting on a person, done, failed) and what it gave; `--workflow` takes its path, its name or the name the model is shown (§4, *A workflow offered as a tool*) |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and a verdict on whether the small model holds it (§9) |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |

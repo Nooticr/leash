@@ -247,6 +247,10 @@ pub struct Journal {
     /// Tools that answered "not connected" or "unavailable": not called
     /// again in this run. By full name, with what they said.
     broken_tools: HashMap<String, String>,
+    /// Workflows an agent started as a tool: the place each is played at,
+    /// and what every line written there carries (`call`: the workflow's
+    /// path and the call's key), so that grep or jq finds them all.
+    offered_calls: Vec<(String, Value)>,
     pub events: Vec<Value>,
     pub loaded: usize,
     pub print: bool,
@@ -273,6 +277,7 @@ impl Journal {
             started: HashMap::new(),
             interrupted: HashMap::new(),
             resumed: HashMap::new(),
+            offered_calls: vec![],
             broken: None,
             cost: HashMap::new(),
             ms: HashMap::new(),
@@ -542,9 +547,32 @@ impl Journal {
             .map(String::from)
     }
 
+    /// What a line carries of the workflow started as a tool it is part of:
+    /// the innermost one whose place holds it, or the one it is about.
+    fn call_of(&self, addr: &str, kind: &str, data: &Value) -> Option<Value> {
+        if matches!(kind, "workflow.called" | "workflow.returned" | "workflow.waiting") {
+            return Some(json!({"workflow": data["workflow"], "key": data["key"], "at": data["child"]}));
+        }
+        self.offered_calls
+            .iter()
+            .filter(|(child, _)| crate::offered::under(addr, child))
+            .max_by_key(|(child, _)| child.len())
+            .map(|(_, tag)| tag.clone())
+    }
+
     fn apply(&mut self, ev: &Value) {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         let d = &ev["data"];
+        if ev["kind"] == "workflow.called" {
+            if let Some(child) = d["child"].as_str() {
+                if !self.offered_calls.iter().any(|(c, _)| c == child) {
+                    self.offered_calls.push((
+                        child.to_string(),
+                        json!({"workflow": d["workflow"], "key": d["key"], "at": child}),
+                    ));
+                }
+            }
+        }
         match ev["kind"].as_str().unwrap_or("") {
             "task.done" => {
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
@@ -625,10 +653,14 @@ impl Journal {
                 self.declared = Some((s.var.clone(), s.public.clone()));
             }
         }
+        let call = self.call_of(addr, kind, &data);
         let mut ev = json!({
             "ts": ts, "plan": self.plan,
             "addr": addr, "path": path, "kind": kind, "k": key, "data": data,
         });
+        if let Some(c) = call {
+            ev["call"] = c;
+        }
         if self.out.is_some() {
             if let Err(e) = self.write_line(&mut ev) {
                 self.broken = Some(e);

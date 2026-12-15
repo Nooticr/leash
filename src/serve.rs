@@ -8,7 +8,9 @@
 //!   POST /runs/{id}/answers    {ask, answer, value?, as, always?, when?}
 //!   GET  /rules                the rules the owner can adjust, as set now
 //!   POST /rules/{name}         {level, when?, as, reason?} or {reset: true, as}
-//!   GET  /runs?as=role&state=  the runs this role may watch
+//!   GET  /runs?as=role&state=  the runs this role may watch (`&called=NAME`:
+//!                              those where an agent started that workflow
+//!                              as a tool, with each call)
 //!   GET  /workflows            what this program can run
 //!
 //! A workflow that says `expose "/sdr" as visitor { ... }` is also reached
@@ -1444,6 +1446,9 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             // Every run this caller may watch, the newest last, optionally
             // only those in one state.
             let wanted = query_value(&req.query, "state");
+            // `?called=make_banner`: only the runs in which an agent started
+            // that workflow as a tool, each with its calls.
+            let called = query_value(&req.query, "called");
             let mut ids: Vec<String> = std::fs::read_dir(&server.runs)
                 .into_iter()
                 .flatten()
@@ -1467,11 +1472,25 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
                 if wanted.is_some_and(|w| s["state"] != w) {
                     continue;
                 }
-                list.push(json!({
+                let mut run = json!({
                     "id": id, "workflow": s["workflow"], "state": s["state"], "events": s["events"],
                     "plan": s["plan"], "newest": s["plan"] == server.program.plan,
                     "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
-                }));
+                });
+                if let Some(name) = &called {
+                    let calls: Vec<Value> = crate::trace::read(&path)
+                        .map(|evs| crate::offered::calls(&evs))
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|c| crate::offered::is_of(c, name))
+                        .map(|c| c.json())
+                        .collect();
+                    if calls.is_empty() {
+                        continue;
+                    }
+                    run["calls"] = json!(calls);
+                }
+                list.push(run);
             }
             respond(&stream, 200, &json!({"runs": list}))
         }

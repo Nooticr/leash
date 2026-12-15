@@ -354,9 +354,23 @@ test "the producer draws a banner itself" {
 }
 ```
 
-The agent sees a tool named `make_banner`, described by the `///` lines above
-the workflow, whose arguments are the workflow's inputs (`size` has a default,
-so it may be left out) and whose answer is its result. When it calls the
+The agent sees a tool named `workflow_make_banner`, described by the `///`
+lines above the workflow and one sentence more, whose arguments are the
+workflow's inputs (`size` has a default, so it may be left out) and whose
+answer is its result:
+
+```text
+workflow_make_banner: Draws one banner for a campaign, at the size given
+  ("1200x628"), and answers the path of the picture. Calling it starts a
+  workflow of this program: it may take a while, and may wait for a
+  person's approval.
+  {"theme": string, "size"?: string}
+```
+
+The `workflow_` before its name, and the last sentence, tell the model this
+is not a tool that answers at once. Only the model sees them: the program,
+the policy and the tests call it `make_banner`, and `leash explain` shows
+the tools as the model gets them. When it calls the
 tool, the engine plays the workflow inside the run, as `run` would, and hands
 its result back; a workflow that fails is a tool error the agent reads, and
 its attempt goes on. A workflow in a module is named by its path, as
@@ -369,10 +383,40 @@ is the run's. The journal holds `workflow.called` and `workflow.returned`
 under the task, and the workflow's own steps below it, so a run played again
 reads the result back instead of starting it twice. A person asked inside
 the workflow parks the task that started it until they answer. In a test the
-call is scripted like any (`task produce calls make_banner(...)`), the
-workflow's own tasks are scripted as usual, and `expect begun make_banner`
-says it ran. [Untrusted text and acting tools](ch08-02-untrusted.md) says
-which of these workflows *act*, and what that changes.
+call is scripted like any (`task produce calls make_banner(...)`, or
+`workflow_make_banner(...)`), the workflow's own tasks are scripted as
+usual, and `expect begun make_banner` says it ran. [Untrusted text and
+acting tools](ch08-02-untrusted.md) says which of these workflows *act*, and
+what that changes.
+
+A workflow an agent started is easy to find again. Every line the journal
+writes for the call, and for each step inside the workflow, carries `call`:
+the workflow's path, the call's key and its place (`1.1.tool1`), so one
+`grep` of the key, or `jq 'select(.call.key == "...")'`, gives all of it.
+`leash status` draws it under the task that started it, with its state:
+
+```text
+1              ● main  running
+1.1              ⏸ produce  waiting
+1.1.tool1          ⏸ make_banner  waiting on a person  (workflow make_banner, started as a tool by task produce, agent producer, call 39f9bcb85a61340753eccd98)
+1.1.tool1.1          ⏸ ok  waiting
+```
+
+`leash trace` makes it a span of its own, `workflow make_banner`, under the
+call in the task's attempt, with the call's key, the task, the agent and how
+it ended as attributes. And `leash calls` lists every call of it across the
+runs of a folder:
+
+```text
+$ leash calls shop --workflow make_banner --runs runs
+run                  when             workflow                       task           agent        state                result
+1a27ab536ba-494f-d   2026-12-15 17:17 make_banner                    produce        producer     done                 out/banner-1200x628.png
+1a27ab536bb-494f-f   2026-12-15 17:17 make_banner                    produce        producer     waiting on a person
+```
+
+`--state waiting` keeps those still waiting, `--since 7d` the recent ones,
+`--json yes` gives them to a script; a server answers the same at
+`GET /runs?called=make_banner`.
 
 A workflow cannot be offered to a task it starts itself, directly or through
 what it runs:

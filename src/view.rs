@@ -91,6 +91,26 @@ fn workflow_node(f: &File, w: &Workflow, addr: String, depth: usize) -> Node {
     n
 }
 
+/// The same steps at another place: the plan of a workflow an agent starts
+/// as a tool, drawn where the call put it (`1.1.tool1`).
+fn readdress(n: &Node, from: &str, to: &str) -> Node {
+    let mut n = n.clone();
+    fn walk(n: &mut Node, from: &str, to: &str) {
+        if let Some(rest) = n.addr.strip_prefix(from) {
+            n.addr = format!("{to}{rest}");
+        }
+        for c in &mut n.children {
+            walk(c, from, to);
+        }
+    }
+    walk(&mut n, from, to);
+    n
+}
+
+/// Where the plan of a workflow offered as a tool is drawn from, until a
+/// call says where it is played.
+const NOWHERE: &str = "\u{1}";
+
 fn letter(addr: &str, idx: &str) -> char {
     (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char
 }
@@ -271,6 +291,11 @@ pub struct View {
     explain: bool,
     /// The steps on screen, in order, as last drawn: what ↑↓ move through.
     rows: Vec<String>,
+    /// The plan of each workflow offered to agents as a tool, by its path.
+    offered: HashMap<String, Node>,
+    /// The workflows the agent of a task started as tools: by the task's
+    /// place, each one's plan at the place it is played.
+    called: HashMap<String, Vec<Node>>,
 }
 
 fn now_ms() -> u64 {
@@ -305,6 +330,12 @@ impl View {
             opened: None,
             explain: false,
             rows: vec![],
+            offered: crate::offered::offered(file)
+                .iter()
+                .filter_map(|(_, full)| file.workflow(full))
+                .map(|w| (w.name.clone(), workflow_node(file, w, NOWHERE.into(), 1)))
+                .collect(),
+            called: HashMap::new(),
         }
     }
 
@@ -388,7 +419,36 @@ impl View {
                 let st = self.steps.entry(addr).or_default();
                 st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
-            "task.attempt_interrupted" | "task.attempt_resumed" => {}
+            "task.attempt_interrupted" => {}
+            "task.attempt_resumed" => {
+                let st = self.steps.entry(addr).or_default();
+                if st.status == Status::Waiting {
+                    st.status = Status::Running;
+                }
+            }
+            // A workflow the task's agent started as a tool: drawn under
+            // the task, where it is played.
+            "workflow.called" => {
+                let child = s(&d["child"]);
+                let have = self.called.get(&addr).is_some_and(|k| k.iter().any(|n| n.addr == child));
+                if let (false, Some(plan)) = (have || child.is_empty(), self.offered.get(&s(&d["workflow"]))) {
+                    let mut n = readdress(plan, NOWHERE, &child);
+                    n.name = crate::offered::written(&n.name).to_string();
+                    n.note = match d["agent"].as_str().filter(|a| !a.is_empty()) {
+                        Some(a) => format!("started as a tool by {a}"),
+                        None => "started as a tool".into(),
+                    };
+                    self.called.entry(addr).or_default().push(n);
+                }
+            }
+            "workflow.waiting" => {
+                for at in [s(&d["child"]), addr] {
+                    let st = self.steps.entry(at).or_default();
+                    if matches!(st.status, Status::Running | Status::Pending) {
+                        st.status = Status::Waiting;
+                    }
+                }
+            }
             "task.done" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;
@@ -444,6 +504,20 @@ impl View {
                 st.ask = Some(d.clone());
             }
             "ask.answered" => {
+                // A workflow started as a tool that waited on it goes on.
+                let inside: Vec<String> = self
+                    .called
+                    .values()
+                    .flatten()
+                    .filter(|n| crate::offered::under(&addr, &n.addr))
+                    .map(|n| n.addr.clone())
+                    .collect();
+                for c in inside {
+                    let st = self.steps.entry(c).or_default();
+                    if st.status == Status::Waiting {
+                        st.status = Status::Running;
+                    }
+                }
                 let st = self.steps.entry(addr).or_default();
                 let (answer, by) = (s(&d["answer"]), s(&d["by"]));
                 st.answered = Some(format!("{by} said {answer}"));
@@ -825,6 +899,9 @@ impl<'v> Draw<'v> {
                 right.push((what, C::Dim));
             }
             Status::Waiting => {
+                if n.kind == Kind::Workflow || n.kind == Kind::Task {
+                    beside.push("waiting on a person".into());
+                }
                 right.push((format!("waiting {}", dur(elapsed.unwrap_or(0))), C::Violet))
             }
             Status::Done | Status::Failed | Status::Cancelled => {
@@ -915,6 +992,14 @@ impl<'v> Draw<'v> {
         }
         if self.v.opened.as_deref() == Some(addr.as_str()) {
             self.detail(n, &st, &inner);
+        }
+        // The workflows its agent started as tools, under it.
+        let v = self.v;
+        if let Some(kids) = v.called.get(&addr) {
+            for (i, c) in kids.iter().enumerate() {
+                let last = i + 1 == kids.len() && n.children.is_empty();
+                self.node(c, &inner, last, &[], &c.name);
+            }
         }
         // Its steps. A finished workflow folds away: its line says enough.
         let folded = n.kind == Kind::Workflow && st.status == Status::Done && !subst.is_empty();

@@ -16,8 +16,9 @@ test "the producer draws a banner and has it resized, by its own choice" {
 
 test "a banner that cannot be drawn is a failure the producer reads" {
   run main(collection: "autumn") as designer
+  // As the model calls it: by the name it is shown.
   task produce
-    calls workflows::design::make_banner(theme: "autumn", size: "1200x628")
+    calls workflow_make_banner(theme: "autumn", size: "1200x628")
     returns Plan { headline: "Autumn is here", banner: "out/old.png", sizes: ["out/old.png"] }
   task draw returns "not a picture"
   expect done

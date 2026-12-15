@@ -112,6 +112,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                          or `hand to the big model` (escalations >= 50% or first try
                                          < 30%); `too few runs` under --min-runs. Only runs of this
                                          version of the program count unless --all-versions yes
+  leash calls  <program> [--workflow NAME] [--runs DIR] [--since 7d] [--state STATE] [--json yes]
+                                         every workflow an agent started as a tool, across the runs
+                                         under DIR (journals are only read): run, when, task, agent,
+                                         state (running, waiting on a person, done, failed), and
+                                         what it gave. --workflow takes its path or its name
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N]
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -438,6 +443,7 @@ fn real_main() -> i32 {
                 | "score"
                 | "scores"
                 | "steps"
+                | "calls"
                 | "learn"
                 | "judges"
                 | "schedule"
@@ -570,6 +576,7 @@ fn real_main() -> i32 {
         Some("score") if pos.len() == 2 => cmd_score(&pos[1], &flags),
         Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
         Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
+        Some("calls") if pos.len() == 2 => cmd_calls(&pos[1], &flags),
         Some("learn") if (2..=4).contains(&pos.len()) => cmd_learn(&pos[1..], &flags),
         Some("judges") if pos.len() == 2 => cmd_judges(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
@@ -3052,6 +3059,15 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                 }
             }
         }
+        // The workflows the agents started as tools: their tasks are among
+        // the turns above, under the task that started them.
+        if !r.calls.is_empty() {
+            println!();
+            println!("workflows started as tools in this test:");
+            for c in &r.calls {
+                println!("  {}", c.said());
+            }
+        }
         println!();
     }
     if shown == 0 {
@@ -4448,8 +4464,27 @@ fn cmd_status(
             }
             _ => String::new(),
         };
+        // A workflow an agent started as a tool says so, and by whom.
+        let by = match &step["call"] {
+            c if c.is_object() => format!(
+                "  (workflow {}, started as a tool by task {}{}, call {})",
+                leash::offered::written(c["workflow"].as_str().unwrap_or("")),
+                c["task"].as_str().unwrap_or("").rsplit('/').next().unwrap_or(""),
+                match c["agent"].as_str().filter(|a| !a.is_empty()) {
+                    Some(a) => format!(", agent {a}"),
+                    None => String::new(),
+                },
+                c["key"].as_str().unwrap_or("")
+            ),
+            _ => String::new(),
+        };
+        let state = if state == "waiting" && step["call"].is_object() {
+            "waiting on a person"
+        } else {
+            state
+        };
         println!(
-            "{:<14} {}{mark} {}  {state}{why}",
+            "{:<14} {}{mark} {}  {state}{why}{by}",
             step["addr"].as_str().unwrap_or(""),
             "  ".repeat(path.matches('/').count()),
             path.rsplit('/').next().unwrap_or("")
@@ -4620,6 +4655,10 @@ fn cmd_audit(
             "planned": a.planned, "done": a.done, "problems": a.problems, "remaining": a.remaining,
             "chain": chain.json(),
         });
+        doc["calls"] = serde_json::json!(leash::offered::calls(&leash::trace::read(journal)?)
+            .iter()
+            .map(|c| c.json())
+            .collect::<Vec<_>>());
         doc["actions"] = serde_json::json!(program
             .actions(journal)?
             .iter()
@@ -4637,6 +4676,14 @@ fn cmd_audit(
         }
         for line in leash::audit::actions_said(&program.actions(journal)?) {
             println!("{line}");
+        }
+        // The workflows agents started as tools, each where it was played.
+        let calls = leash::offered::calls(&leash::trace::read(journal)?);
+        if !calls.is_empty() {
+            println!("workflows started as tools:");
+            for c in &calls {
+                println!("  {}", c.said());
+            }
         }
         for line in chain.said() {
             println!("{line}");
@@ -5009,6 +5056,97 @@ fn cmd_judges(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
 }
 
 /// Per task, across the finished runs: whether the agent holds it alone.
+/// `leash calls`: every workflow started as a tool across the runs of a
+/// folder, the newest last.
+fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let offered = leash::offered::offered(&program.file);
+    let name = flags.get("workflow").map(String::as_str);
+    if let Some(n) = name {
+        let bare = leash::offered::unshown(n).unwrap_or(n);
+        let bare = bare.strip_prefix("workflow.").unwrap_or(bare);
+        if !offered
+            .iter()
+            .any(|(short, full)| short == bare || full == bare || leash::offered::written(full) == bare)
+        {
+            let names: Vec<&str> = offered.iter().map(|(_, full)| leash::offered::written(full)).collect();
+            return Err(if names.is_empty() {
+                "no task of this program is offered a workflow as a tool".to_string()
+            } else {
+                format!(
+                    "--workflow {n}: no workflow of this program is offered as a tool by that name{} (offered: {})",
+                    leash::check::near(bare, offered.iter().map(|(s, _)| s.as_str())),
+                    names.join(", ")
+                )
+            });
+        }
+    }
+    let since = match flags.get("since") {
+        None => None,
+        Some(v) => {
+            let ms = leash::expr::duration_ms(v)
+                .filter(|m| *m >= 0)
+                .ok_or(format!("--since is a duration like `90m`, `12h` or `7d`, not `{v}`"))?
+                as u64;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            Some(now.saturating_sub(ms))
+        }
+    };
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let state = flags.get("state").map(String::as_str);
+    if let Some(s) = state.filter(|s| !matches!(*s, "running" | "waiting" | "done" | "failed" | "cancelled")) {
+        return Err(format!("--state {s}: running, waiting, done, failed or cancelled"));
+    }
+    let found: Vec<leash::offered::Found> = leash::offered::across(std::path::Path::new(runs), name, since)
+        .into_iter()
+        .filter(|f| state.is_none_or(|s| f.call.state == s))
+        .collect();
+    if matches!(flags.get("json").map(String::as_str), Some("yes" | "true"))
+        || flags.get("format").is_some_and(|f| f == "json")
+    {
+        let list: Vec<Value> = found.iter().map(|f| f.json()).collect();
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"calls": list})).map_err(|e| e.to_string())?);
+        return Ok(0);
+    }
+    if found.is_empty() {
+        println!(
+            "no workflow started as a tool{} in the runs under {runs}",
+            name.map(|n| format!(" named `{n}`")).unwrap_or_default()
+        );
+        return Ok(0);
+    }
+    let when = |ms: u64| {
+        chrono::DateTime::from_timestamp_millis(ms as i64)
+            .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default()
+    };
+    println!(
+        "{:<20} {:<16} {:<30} {:<14} {:<12} {:<20} result",
+        "run", "when", "workflow", "task", "agent", "state"
+    );
+    for f in &found {
+        let c = &f.call;
+        println!(
+            "{:<20} {:<16} {:<30} {:<14} {:<12} {:<20} {}",
+            f.run,
+            when(c.at),
+            leash::offered::written(&c.workflow),
+            c.task.rsplit('/').next().unwrap_or(&c.task),
+            c.agent,
+            c.state_said(),
+            c.result_said()
+        );
+    }
+    println!(
+        "\n{} call(s). `leash status <journal>` shows one where it stands; in the journal, every line of a call carries `call.key`",
+        found.len()
+    );
+    Ok(0)
+}
+
 fn cmd_steps(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let num = |name: &str, default: f64| -> Result<f64, String> {

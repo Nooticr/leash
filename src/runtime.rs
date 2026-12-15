@@ -5637,6 +5637,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // its server says of it never reaches the agent: a description
             // is text a model reads, and a server can change it any day.
             let spec = match self.file.contract(&full) {
+                // A workflow of the program: the model is told it is one,
+                // by its name and in a sentence after what it does.
+                Some(c) if self.file.offered_workflow(&full).is_some() => ToolSpec {
+                    name: crate::offered::shown(short),
+                    description: crate::offered::described(&expr::described(c)),
+                    schema: expr::contract_schema(c, self.file),
+                },
                 Some(c) if !c.describe.trim().is_empty() => ToolSpec {
                     name: short.clone(),
                     description: expr::described(c),
@@ -6406,19 +6413,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if !shaped {
                         return true;
                     }
+                    let own = crate::offered::own(self.file, &spec.name).to_string();
                     if spec.name == "submit" {
                         return owed.is_empty();
                     }
                     if self
                         .file
-                        .full_tool(&spec.name)
+                        .full_tool(&own)
                         .is_some_and(|f| self.journal.tool_broken(&f).is_some())
                     {
                         return false;
                     }
-                    let done_once = t.requires.contains(&spec.name)
-                        && answered_by.contains(&spec.name)
-                        && self.file.is_once(&spec.name);
+                    let done_once = t.requires.contains(&own)
+                        && answered_by.contains(&own)
+                        && self.file.is_once(&own);
                     !done_once
                 })
                 .cloned()
@@ -6560,7 +6568,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 messages.push(Msg::User(if owed.is_empty() {
                     "Call `submit` with the result, or a tool you need first.".into()
                 } else {
-                    format!("Call `{}` now: this task is done with it.", owed[0])
+                    format!(
+                        "Call `{}` now: this task is done with it.",
+                        crate::offered::to_model(self.file, &owed[0])
+                    )
                 }));
                 continue;
             }
@@ -6608,6 +6619,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } else {
                     call
                 };
+                // The name the model was shown for a workflow of the
+                // program (`workflow_make_banner`) is read as the tool's
+                // own (`make_banner`): the policy, the journal and the
+                // checks all speak of it so.
+                let renamed;
+                let call = match crate::offered::unshown(&call.name)
+                    .filter(|n| self.file.offered_workflow(n).is_some())
+                {
+                    Some(n) => {
+                        renamed = crate::host::ToolCall {
+                            id: call.id.clone(),
+                            name: n.to_string(),
+                            args: call.args.clone(),
+                        };
+                        &renamed
+                    }
+                    None => call,
+                };
                 // The engine's own tools for skills: read from the skills the
                 // program holds, never from the disk.
                 if !skills.is_empty() && (call.name == crate::skills::LOAD || call.name == crate::skills::READ) {
@@ -6648,7 +6677,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         name: call.name.clone(),
                         content: format!(
                             "Not yet: this task is done by calling {} first. Call it, then hand in the result.",
-                            owed.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(" and ")
+                            owed.iter()
+                                .map(|o| format!("`{}`", crate::offered::to_model(self.file, o)))
+                                .collect::<Vec<_>>()
+                                .join(" and ")
                         ),
                         is_error: true,
                     });
@@ -6668,13 +6700,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // attempt to step out of bounds: it is told so, with what it
                 // does have, and the attempt goes on.
                 if self.file.full_tool(&call.name).is_none() {
-                    let mut have: Vec<&str> = task_tools.iter().map(String::as_str).collect();
+                    let mut have: Vec<String> =
+                        task_tools.iter().map(|n| crate::offered::to_model(self.file, n)).collect();
                     if !skills.is_empty() {
-                        have.push(crate::skills::LOAD);
-                        have.push(crate::skills::READ);
+                        have.push(crate::skills::LOAD.to_string());
+                        have.push(crate::skills::READ.to_string());
                     }
                     if owed.is_empty() {
-                        have.push("submit");
+                        have.push("submit".to_string());
                     }
                     self.emit(
                         a,
@@ -7177,7 +7210,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     (Some(own), _) => own,
                     // A workflow offered as a tool is played here, not sent.
                     (None, Some(wf)) => {
-                        match self.workflow_tool(wf, &full, &call.args, a, p, &key, attempt) {
+                        match self.workflow_tool(wf, &full, &call.args, (a, p, &t.name, &agent.name), &key, attempt) {
                             Ok(v) => Ok(v),
                             Err(Stop::Failed(m)) => Err(m),
                             Err(Stop::Waiting) => return Err(Fault::Waiting),
@@ -7459,6 +7492,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     turns,
                 ));
             }
+            // Each answer under the name its call was made by.
+            for r in &mut results {
+                if !r.name.contains('.') && self.file.offered_workflow(&r.name).is_some() {
+                    let shown = crate::offered::shown(&r.name);
+                    r.content = r.content.replace(&format!("`{}`", r.name), &format!("`{shown}`"));
+                    r.name = shown;
+                }
+            }
             messages.push(Msg::ToolResults(results));
         }
         let never: Vec<String> = t
@@ -7495,8 +7536,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         wf: &'a Workflow,
         full: &str,
         args: &Value,
-        a: &str,
-        p: &str,
+        (a, p, task, agent): (&str, &str, &str, &str),
         key: &str,
         attempt: u32,
     ) -> R<Value> {
@@ -7548,7 +7588,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             p,
             "workflow.called",
             attempt,
-            json!({"workflow": wf.name, "tool": full, "key": key, "child": child, "args": args}),
+            json!({"workflow": wf.name, "tool": full, "key": key, "child": child, "args": args,
+                   "task": task, "agent": agent}),
         );
         // What it is given: the call's arguments, held to its inputs, and
         // the defaults of those the call leaves out, worked out in turn.

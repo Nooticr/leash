@@ -2208,6 +2208,10 @@ pub fn status(journal: &str) -> Result<Value, String> {
             "workflow.done" | "task.done" | "ask.done" => "done",
             "workflow.failed" | "task.failed" | "ask.rejected" => "failed",
             "ask.waiting" | "signal.waiting" => "waiting",
+            // A workflow it started as a tool waits on a person: so does
+            // the task, until the answer is in and it goes on.
+            "workflow.waiting" => "waiting",
+            "task.attempt_resumed" => "running",
             "signal.received" | "signal.timeout" | "follow.done" | "watch.done" => "done",
             _ => continue,
         };
@@ -2292,16 +2296,29 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "running" | "waiting" | "retrying" if run == "cancelled" => "cancelled",
         s => s,
     };
+    // The workflows agents started as tools: each one's line says so, by
+    // whom, and whether it waits on a person.
+    let calls = offered::calls(&j.events);
     let steps: Vec<Value> = order
         .iter()
         .map(|a| {
-            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(state[a].0)});
+            let call = calls.iter().find(|c| &c.child == a);
+            let now = match call.map(|c| c.state.as_str()) {
+                Some("waiting") if state[a].0 == "running" => "waiting",
+                _ => state[a].0,
+            };
+            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now)});
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
+            }
+            if let Some(c) = call {
+                step["call"] = json!({"workflow": c.workflow, "key": c.key, "task": c.task,
+                                      "task_addr": c.task_addr, "agent": c.agent, "tool": c.tool});
             }
             step
         })
         .collect();
+    let calls: Vec<Value> = calls.iter().map(|c| c.json()).collect();
     // What the run has cost so far, counted from its own record.
     let sum = |kind: &str, field: &str| -> u64 {
         j.events
@@ -2375,7 +2392,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for,
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
-        "unchecked": unchecked,
+        "unchecked": unchecked, "calls": calls,
     }))
 }
 

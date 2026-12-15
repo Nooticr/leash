@@ -25,6 +25,26 @@
   `workflow.waiting` under the task; a call that ended is read back, never
   begun twice, after a crash or in a later attempt; a person asked inside the
   workflow parks the task, which goes on as the same attempt.
+- **The model can tell it from a tool:** it is shown as
+  `workflow_make_banner`, and its description ends with a sentence saying
+  that calling it starts a workflow of the program, which may take a while
+  and may wait for a person's approval. Only the model sees the prefix (a
+  call by the bare name is read the same); the policy keeps
+  `workflow.make_banner`, and tests name it by its path, its name or
+  `workflow_make_banner`.
+- **Easy to find and follow:** every journal line of a call, and inside the
+  workflow it started, carries `call` (the workflow's path, the call's key,
+  its place), and `workflow.called` says the task and the agent. `leash
+  trace` makes the workflow a span of its own, `workflow make_banner`, under
+  the call in the task's attempt (attributes `leash.workflow`,
+  `leash.call.key`, `leash.call.task`, `gen_ai.agent.name`,
+  `leash.call.outcome`, `leash.call.waiting_on_person`), with its steps under
+  it. `leash status` and the tree of a run draw it under the task with its
+  state (running, waiting on a person, done, failed), and the task waits with
+  it; `leash audit` and `leash explain` list the calls. **`leash calls
+  <program> --workflow make_banner`** lists every call across the runs of a
+  folder (run, when, task, agent, state, result; `--since`, `--state`,
+  `--json`), and `GET /runs?called=make_banner` does the same on a server.
 - **In tests, the editor and `leash org`:** `task t calls
   workflows::design::make_banner(...)` scripts the call and the workflow's own
   tasks are scripted as usual; `expect begun` says it was started. Hover and

@@ -102,6 +102,10 @@ struct Tracer {
     waits: HashMap<String, usize>,
     /// address -> the model it was told to use
     models: HashMap<String, String>,
+    /// The place a workflow started as a tool is played at -> its
+    /// `workflow.called` line, and once begun, its span.
+    called: HashMap<String, Value>,
+    offered: HashMap<String, usize>,
     last_ts: u64,
 }
 
@@ -212,6 +216,8 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
         ask_addrs: HashMap::new(),
         waits: HashMap::new(),
         models: HashMap::new(),
+        called: HashMap::new(),
+        offered: HashMap::new(),
         last_ts: t0,
     };
     let root = t.span(&["run"], None, format!("run {workflow}"), 1, t0);
@@ -232,8 +238,18 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
         t.last_ts = t.last_ts.max(ts);
         match kind {
             "workflow.started" => {
+                // A workflow an agent started as a tool is a child of the
+                // call that started it, inside the task's attempt.
+                let call = t.called.get(addr).cloned();
                 let parent = if addr == "1" {
                     t.run
+                } else if let Some(c) = &call {
+                    let task = c["addr"].as_str().unwrap_or("");
+                    let tool = c["data"]["tool"].as_str().unwrap_or("");
+                    t.calls
+                        .get(&(task.to_string(), tool.to_string()))
+                        .and_then(|open| open.last().copied())
+                        .unwrap_or_else(|| t.owner(task))
                 } else {
                     t.workflow_above(&parent_addr(addr).unwrap_or_default())
                 };
@@ -247,7 +263,40 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 );
                 t.attr(s, "leash.addr", addr);
                 t.attr(s, "leash.label", d["label"].clone());
+                if let Some(c) = call {
+                    let cd = &c["data"];
+                    t.attr(s, "leash.workflow", cd["workflow"].clone());
+                    t.attr(s, "leash.offered", true);
+                    t.attr(s, "leash.call.key", cd["key"].clone());
+                    t.attr(s, "leash.call.tool", cd["tool"].clone());
+                    t.attr(s, "leash.call.task", name_of(c["path"].as_str().unwrap_or("")));
+                    t.attr(s, "leash.call.task_addr", c["addr"].clone());
+                    t.attr(s, "gen_ai.agent.name", cd["agent"].clone());
+                    t.offered.insert(addr.to_string(), s);
+                }
                 t.workflows.insert(addr.to_string(), s);
+            }
+            "workflow.called" => {
+                if let Some(child) = d["child"].as_str() {
+                    t.called.entry(child.to_string()).or_insert_with(|| ev.clone());
+                }
+            }
+            "workflow.waiting" => {
+                if let Some(&s) = d["child"].as_str().and_then(|c| t.offered.get(c)) {
+                    t.event(s, ts, "leash.workflow.waiting", vec![("leash.waiting_on", json!("a person"))]);
+                    t.spans[s].attrs.retain(|(k, _)| k != "leash.call.waiting_on_person");
+                    t.attr(s, "leash.call.waiting_on_person", true);
+                }
+            }
+            "workflow.returned" => {
+                if let Some(&s) = d["child"].as_str().and_then(|c| t.offered.get(c)) {
+                    t.close(s, ts);
+                    t.spans[s].attrs.retain(|(k, _)| k != "leash.call.waiting_on_person");
+                    t.attr(s, "leash.call.outcome", if d["ok"] == true { "done" } else { "failed" });
+                    if d["ok"] != true && t.spans[s].error.is_none() {
+                        t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                    }
+                }
             }
             "workflow.done" | "workflow.failed" | "workflow.cancelled" => {
                 if let Some(&s) = t.workflows.get(addr) {
@@ -481,6 +530,17 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 t.ask_addrs.insert(s, addr.to_string());
             }
             "ask.answered" => {
+                // A workflow started as a tool that waited on this answer
+                // goes on.
+                let went_on: Vec<usize> = t
+                    .offered
+                    .iter()
+                    .filter(|(child, _)| crate::offered::under(addr, child))
+                    .map(|(_, s)| *s)
+                    .collect();
+                for s in went_on {
+                    t.spans[s].attrs.retain(|(k, _)| k != "leash.call.waiting_on_person");
+                }
                 if let Some(&s) = d["id"].as_str().and_then(|i| t.asks.get(i)) {
                     t.close(s, ts);
                     t.attr(s, "leash.ask.answer", d["answer"].clone());
@@ -549,6 +609,24 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
     }
     if t.spans[root].end.is_none() {
         t.attr(root, "leash.run.status", "waiting");
+    }
+    // A workflow started as a tool that has not handed anything back: it
+    // waits on a person, runs still, or ended with the run.
+    let still: Vec<usize> = t.offered.values().copied().collect();
+    for s in still {
+        if t.spans[s].attrs.iter().any(|(k, _)| k == "leash.call.outcome") {
+            continue;
+        }
+        let waiting = t.spans[s]
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "leash.call.waiting_on_person" && *v == json!(true));
+        let outcome = match (&t.spans[s].error, waiting) {
+            (Some(_), _) => "failed",
+            (None, true) => "waiting",
+            _ => "running",
+        };
+        t.attr(s, "leash.call.outcome", outcome);
     }
     t.attr(root, "leash.turns", turns);
     t.attr(root, "gen_ai.usage.input_tokens", tokens_in);

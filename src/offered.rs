@@ -25,10 +25,59 @@ pub const SET: &str = "workflow";
 /// this holds a program whose ring the compiler could not see.
 pub const DEPTH: usize = 8;
 
+/// A workflow's path as the program writes it: the one workflow of a file
+/// is named by the file's path (`workflows::design::make_banner`, not
+/// `...::make_banner::make_banner`).
+pub fn written(full: &str) -> &str {
+    match full.rsplit_once("::") {
+        Some((up, last)) if up.rsplit("::").next() == Some(last) => up,
+        _ => full,
+    }
+}
+
 /// The tool's own name: the last part of the workflow's path.
 pub fn short(full: &str) -> &str {
     full.rsplit("::").next().unwrap_or(full)
 }
+
+/// What a model is told a workflow offered as a tool is called: its own
+/// name after `workflow_`, so that it can tell one from a tool that answers
+/// at once (`workflow_make_banner`). The program, the policy, the journal
+/// and the tests speak of it as before (`make_banner`,
+/// `workflow.make_banner`).
+pub const SHOWN: &str = "workflow_";
+
+/// The name the model sees for a workflow offered as a tool.
+pub fn shown(name: &str) -> String {
+    format!("{SHOWN}{name}")
+}
+
+/// The name a model wrote, read back: `workflow_make_banner` is
+/// `make_banner`. Any other name is itself.
+pub fn unshown(name: &str) -> Option<&str> {
+    name.strip_prefix(SHOWN).filter(|n| !n.is_empty())
+}
+
+/// A tool's own name, from the name the model was shown.
+pub fn own<'n>(file: &File, name: &'n str) -> &'n str {
+    unshown(name)
+        .filter(|n| file.offered_workflow(n).is_some())
+        .unwrap_or(name)
+}
+
+/// The name the model is shown for a tool of a task: `workflow_` before a
+/// workflow of the program, any other as it is.
+pub fn to_model(file: &File, name: &str) -> String {
+    if !name.contains('.') && file.offered_workflow(name).is_some() {
+        shown(name)
+    } else {
+        name.to_string()
+    }
+}
+
+/// Said to the model after the `///` words of a workflow offered as a tool.
+pub const STARTS: &str =
+    "Calling it starts a workflow of this program: it may take a while, and may wait for a person's approval.";
 
 fn each_task(steps: &mut [Step], f: &mut dyn FnMut(&mut Task)) {
     for s in steps {
@@ -125,17 +174,20 @@ pub fn link(file: &mut File) -> Vec<String> {
             }
         }
     }
-    // The tests name the workflow by its path, as the program does: the
-    // tool is called by its own name.
+    // The tests name the workflow by its path, as the program does, or by
+    // the name the model is shown: the tool is called by its own name.
     let paths: HashMap<String, String> = map
         .iter()
         .map(|(n, full)| (full.clone(), n.clone()))
         .collect();
+    // The name the model is shown (`workflow_make_banner`) will do too.
     let rename = |n: &mut String| {
         if let Some(s) = paths.get(n.as_str()) {
             *n = s.clone();
         } else if let Some(s) = paths.get(&format!("{n}::{}", short(n))) {
             *n = s.clone();
+        } else if let Some(s) = unshown(n).filter(|s| map.iter().any(|(m, _)| m == s)) {
+            *n = s.to_string();
         }
     };
     for t in &mut file.tests {
@@ -407,5 +459,244 @@ pub fn offers<'a>(file: &'a File) -> Vec<(&'a Workflow, &'a Task, &'a Workflow)>
             }
         });
     }
+    out
+}
+
+/// What the model is told of a workflow offered as a tool: its `///` words,
+/// then that calling it starts a workflow.
+pub fn described(words: &str) -> String {
+    let words = words.trim_end();
+    if words.is_empty() {
+        return STARTS.to_string();
+    }
+    let stop = if words.ends_with(['.', '!', '?']) { "" } else { "." };
+    format!("{words}{stop} {STARTS}")
+}
+
+/// Whether a step's address is inside the workflow played at `child`
+/// (`1.1.tool1`): the place itself, or anything below it.
+pub fn under(addr: &str, child: &str) -> bool {
+    addr == child
+        || addr
+            .strip_prefix(child)
+            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
+}
+
+/// One workflow an agent started as a tool, as a run's journal says it.
+#[derive(Debug, Clone)]
+pub struct Called {
+    /// The place the workflow's own steps are played at (`1.1.tool1`).
+    pub child: String,
+    /// The workflow's path (`workflows::design::make_banner`).
+    pub workflow: String,
+    /// The tool, as the policy names it (`workflow.make_banner`).
+    pub tool: String,
+    /// The call's key: every line of the journal for it carries it.
+    pub key: String,
+    /// The task whose agent started it: its path and its place.
+    pub task: String,
+    pub task_addr: String,
+    pub agent: String,
+    /// When it was started (ms since the epoch).
+    pub at: u64,
+    /// `running`, `waiting` (on a person), `done`, `failed`, `cancelled`.
+    pub state: String,
+    /// What it handed back, or why it failed.
+    pub result: serde_json::Value,
+    pub args: serde_json::Value,
+}
+
+impl Called {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "workflow": self.workflow, "tool": self.tool, "key": self.key,
+            "addr": self.child, "task": self.task, "task_addr": self.task_addr,
+            "agent": self.agent, "started": self.at, "state": self.state,
+            "result": self.result, "args": self.args,
+        })
+    }
+    /// The state, as a person reads it: `waiting on a person`.
+    pub fn state_said(&self) -> String {
+        match self.state.as_str() {
+            "waiting" => "waiting on a person".into(),
+            s => s.to_string(),
+        }
+    }
+    /// The call on one line: which workflow, where, started by whom, how
+    /// it stands and what it gave.
+    pub fn said(&self) -> String {
+        let task = self.task.rsplit('/').next().unwrap_or(&self.task);
+        let agent = if self.agent.is_empty() {
+            String::new()
+        } else {
+            format!(", agent {}", self.agent)
+        };
+        let result = match (self.state.as_str(), self.result_said()) {
+            (_, r) if r.is_empty() => String::new(),
+            ("done", r) => format!(": {r}"),
+            (_, r) => format!(" ({r})"),
+        };
+        format!(
+            "workflow {} at {}, started as a tool by task {task}{agent}, call {}: {}{result}",
+            written(&self.workflow),
+            self.child,
+            self.key,
+            self.state_said()
+        )
+    }
+    /// What it gave, or why not, on one line and short.
+    pub fn result_said(&self) -> String {
+        let text = match &self.result {
+            serde_json::Value::Null => return String::new(),
+            serde_json::Value::String(s) => s.clone(),
+            v => v.to_string(),
+        };
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.chars().count() > 80 {
+            format!("{}...", line.chars().take(80).collect::<String>())
+        } else {
+            line
+        }
+    }
+}
+
+/// Every workflow started as a tool in a run, in the order they were
+/// started, each with where it stands.
+pub fn calls(events: &[serde_json::Value]) -> Vec<Called> {
+    let mut out: Vec<Called> = vec![];
+    let run_end = events.iter().rev().find_map(|e| match e["kind"].as_str() {
+        Some("run.failed") => Some("failed"),
+        Some("run.cancelled") => Some("cancelled"),
+        _ => None,
+    });
+    for (i, ev) in events.iter().enumerate() {
+        let d = &ev["data"];
+        let child = d["child"].as_str().unwrap_or("");
+        match ev["kind"].as_str().unwrap_or("") {
+            "workflow.called" => {
+                if child.is_empty() || out.iter().any(|c| c.child == child) {
+                    continue;
+                }
+                let task_addr = ev["addr"].as_str().unwrap_or("").to_string();
+                // The agent: said on the line, or by the task's attempt.
+                let agent = d["agent"].as_str().map(String::from).unwrap_or_else(|| {
+                    events[..i]
+                        .iter()
+                        .rev()
+                        .find(|e| e["kind"] == "task.started" && e["addr"] == task_addr.as_str())
+                        .and_then(|e| e["data"]["agent"].as_str())
+                        .unwrap_or("")
+                        .to_string()
+                });
+                let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+                out.push(Called {
+                    child: child.to_string(),
+                    workflow: s(&d["workflow"]),
+                    tool: s(&d["tool"]),
+                    key: s(&d["key"]),
+                    task: s(&ev["path"]),
+                    task_addr,
+                    agent,
+                    at: ev["ts"].as_u64().unwrap_or(0),
+                    state: "running".into(),
+                    result: serde_json::Value::Null,
+                    args: d["args"].clone(),
+                });
+            }
+            "workflow.returned" => {
+                if let Some(c) = out.iter_mut().find(|c| c.child == child) {
+                    if d["ok"] == true {
+                        c.state = "done".into();
+                        c.result = d["output"].clone();
+                    } else {
+                        c.state = "failed".into();
+                        c.result = d["reason"].clone();
+                    }
+                }
+            }
+            "workflow.waiting" => {
+                if let Some(c) = out.iter_mut().find(|c| c.child == child && c.state == "running") {
+                    c.state = "waiting".into();
+                }
+            }
+            // An answer inside it: it goes on.
+            "ask.answered" | "ask.timeout" | "ask.rejected" | "task.attempt_resumed" => {
+                let addr = ev["addr"].as_str().unwrap_or("");
+                for c in out.iter_mut().filter(|c| c.state == "waiting") {
+                    if under(addr, &c.child) || addr == c.task_addr {
+                        c.state = "running".into();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // A run that ended with one still open ended it as it ended.
+    if let Some(end) = run_end {
+        for c in out.iter_mut().filter(|c| matches!(c.state.as_str(), "running" | "waiting")) {
+            c.state = end.into();
+        }
+    }
+    out
+}
+
+/// Whether a call is of the workflow named: by its path, its last part, the
+/// tool's name for the policy, or the name the model is shown.
+pub fn is_of(c: &Called, name: &str) -> bool {
+    let name = name.trim();
+    let bare = unshown(name).unwrap_or(name);
+    let bare = bare.strip_prefix(&format!("{SET}.")).unwrap_or(bare);
+    c.workflow == bare || written(&c.workflow) == bare || short(&c.workflow) == bare
+}
+
+/// One call found across runs: the run's id and journal, and the call.
+pub struct Found {
+    pub run: String,
+    pub journal: String,
+    pub call: Called,
+}
+
+impl Found {
+    pub fn json(&self) -> serde_json::Value {
+        let mut v = self.call.json();
+        v["run"] = serde_json::json!(self.run);
+        v["journal"] = serde_json::json!(self.journal);
+        v
+    }
+}
+
+/// Every call of a workflow offered as a tool in the runs of a folder (all
+/// of them, with no name), oldest first; `since` drops those started
+/// before that moment (ms since the epoch).
+pub fn across(runs: &std::path::Path, name: Option<&str>, since: Option<u64>) -> Vec<Found> {
+    let mut out = vec![];
+    for f in crate::steps::files(runs) {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let events: Vec<serde_json::Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|e| e.is_object() && e["kind"].is_string())
+            .collect();
+        if !events.iter().any(|e| e["kind"] == "workflow.called") {
+            continue;
+        }
+        let run = events
+            .iter()
+            .find(|e| e["kind"] == "run.started")
+            .and_then(|e| e["data"]["id"].as_str())
+            .map(String::from)
+            .unwrap_or_else(|| f.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string());
+        for c in calls(&events) {
+            if name.is_some_and(|n| !is_of(&c, n)) || since.is_some_and(|s| c.at < s) {
+                continue;
+            }
+            out.push(Found {
+                run: run.clone(),
+                journal: f.to_string_lossy().to_string(),
+                call: c,
+            });
+        }
+    }
+    out.sort_by_key(|f| f.call.at);
     out
 }
