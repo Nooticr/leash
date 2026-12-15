@@ -172,3 +172,41 @@ test "pad" {
 "#,
     );
 }
+
+#[test]
+fn lists_as_sets_windows_slices_and_averages() {
+    plays(
+        r#"
+use roles { owner }
+workflow main() -> Text {
+  let a = ["a", "b", "c", "b"]
+  let b = ["b", "c", "d"]
+  ensure a.intersect(b) == ["b", "c"]
+  ensure a.minus(b) == ["a"]
+  ensure a.union(b) == ["a", "b", "c", "d"]
+  ensure [1, 2, 3].windows(2) == [[1, 2], [2, 3]]
+  ensure [1].windows(2) == []
+  ensure [10, 20, 30, 40].slice(2, 2) == [20, 30]
+  ensure ([1, 2].average ?? 0) == 2
+  ensure ([1, 2, 4].average ?? 0) == 2
+  ensure ([-1, -2].average ?? 0) == -2
+  let none_yet: List<Int> = []
+  ensure none_yet.average == none
+  return "ok"
+}
+test "sets" {
+  run main() as owner
+  expect result == "ok"
+}
+"#,
+    );
+    refused(
+        r#"
+use roles { owner }
+workflow main() -> Bool {
+  return ["a"].intersect([1]).is_empty
+}
+"#,
+        "",
+    );
+}

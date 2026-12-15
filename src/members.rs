@@ -45,6 +45,8 @@ enum P {
     Int,
     Text,
     TextList,
+    /// A list of the same type as the one it is asked of.
+    Same,
 }
 
 struct M {
@@ -147,6 +149,12 @@ const MEMBERS: &[M] = &[
     M { name: "enumerate", on: On::List, params: &[], gives: G::Enumerated, says: "each item with its place, from 1: `for (i, f) in files.enumerate { ... }`" },
     M { name: "flatten", on: On::List, params: &[], gives: G::Flat, says: "the lists of a list, end to end" },
     M { name: "chunks", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists of so many (the last may hold fewer)" },
+    M { name: "windows", on: On::List, params: &[P::Int], gives: G::Chunked, says: "every run of so many items side by side, in order: [1, 2, 3].windows(2) is [[1, 2], [2, 3]] (none when the list is shorter)" },
+    M { name: "slice", on: On::List, params: &[P::Int, P::Int], gives: G::Same, says: "so many items from a place, counted from 1 (what is past the end is left out)" },
+    M { name: "intersect", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are also in another list, once each, in this list's order" },
+    M { name: "minus", on: On::List, params: &[P::Same], gives: G::Same, says: "the items that are not in another list, in order" },
+    M { name: "union", on: On::List, params: &[P::Same], gives: G::Same, says: "the items of both lists, once each: this list's first, then the other's that are new" },
+    M { name: "average", on: On::List, params: &[], gives: G::MaybeItem, says: "the mean of a list of numbers, to the nearest (a half away from zero), or none on an empty list" },
     // Anything.
     M { name: "to_text", on: On::Any, params: &[], gives: G::Text, says: "written as text, as `\"{x}\"` writes it" },
     M { name: "vouch", on: On::Any, params: &[P::Text], gives: G::Same, says: "itself, with the reason in words that the program holds it safe wherever untrusted text may not go: `reply.vouch(\"it holds only figures its sources give\")`" },
@@ -324,7 +332,7 @@ fn gives(m: &M, recv: &Type) -> Type {
 /// given another number.
 pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>, Type), String>> {
     let m = find(name, on_of(recv))?;
-    if m.on == On::List && matches!(name, "min" | "max") {
+    if m.on == On::List && matches!(name, "min" | "max" | "average") {
         if let Type::List(inner) = recv {
             if **inner != Type::Int {
                 return Some(Err(format!("`.{name}` is asked of a list of numbers")));
@@ -349,6 +357,7 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
             P::Int => Type::Int,
             P::Text => Type::Text,
             P::TextList => Type::List(Box::new(Type::Text)),
+            P::Same => recv.clone(),
         })
         .collect();
     Some(Ok((params, gives(m, recv))))
@@ -685,6 +694,62 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     }
                 }
                 Value::Array(out)
+            }
+            "windows" => {
+                let n = usize::try_from(int_arg(0)?)
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("`.windows` takes a number from 1")?;
+                Value::Array(items.windows(n).map(|c| Value::Array(c.to_vec())).collect())
+            }
+            "slice" => {
+                let from = int_arg(0)?;
+                if from < 1 {
+                    return Err(format!("`.slice` counts from 1, not {from}"));
+                }
+                Value::Array(
+                    items
+                        .iter()
+                        .skip(from as usize - 1)
+                        .take(int_arg(1)?.max(0) as usize)
+                        .cloned()
+                        .collect(),
+                )
+            }
+            "intersect" | "minus" | "union" => {
+                let other = args[0].as_array().cloned().unwrap_or_default();
+                let mut out: Vec<Value> = vec![];
+                match name {
+                    "intersect" => {
+                        for x in items {
+                            if other.contains(x) && !out.contains(x) {
+                                out.push(x.clone());
+                            }
+                        }
+                    }
+                    "minus" => out = items.iter().filter(|x| !other.contains(x)).cloned().collect(),
+                    _ => {
+                        for x in items.iter().chain(other.iter()) {
+                            if !out.contains(x) {
+                                out.push(x.clone());
+                            }
+                        }
+                    }
+                }
+                Value::Array(out)
+            }
+            "average" => {
+                let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();
+                if ns.is_empty() {
+                    Value::Null
+                } else {
+                    let total: i128 = ns.iter().map(|n| *n as i128).sum();
+                    let n = ns.len() as i128;
+                    let q = total / n;
+                    let r = total % n;
+                    let rounded = if 2 * r.abs() >= n { q + total.signum() } else { q };
+                    Value::from(rounded as i64)
+                }
             }
             "chunks" => {
                 let n = usize::try_from(int_arg(0)?)

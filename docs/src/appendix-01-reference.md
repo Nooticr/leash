@@ -881,6 +881,9 @@ Lists count from 1: `.at(1)` is the first item.
 | `.partition(x => …)` | `(kept, left)` |
 | `.enumerate` | `List<(Int, T)>`, counted from 1 |
 | `.zip(other)`, `.flatten`, `.chunks(n)` | `List` |
+| `.windows(n)`, `.slice(from, n)` | `List`: every run of `n` side by side; `n` items from a place |
+| `.intersect(other)`, `.union(other)`, `.minus(other)` | `List`: as sets, each item once, in order |
+| `.average` | of a `List<Int>`, `Int?`: to the nearest |
 | `.join(sep)` | `Text` |
 | `a + b` | the two lists end to end |
 

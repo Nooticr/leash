@@ -3102,7 +3102,11 @@ each key), `.group_by(x => key)` (`List<(K, List<T>)>`, in the order keys come)
 and `.partition(x => …)` (`(kept, left)`: `let (paid, open) = xs.partition(…)`);
 and without a function: `.enumerate` (`List<(Int, T)>`, counted from 1, as
 lists are: `for (i, f) in files.enumerate`), `.zip(other)` (pairs, as long as the
-shorter), `.flatten` (a list of lists made one) and `.chunks(n)`.
+shorter), `.flatten` (a list of lists made one) and `.chunks(n)`; `.windows(n)`
+(every run of `n` items side by side), `.slice(from, n)` (from 1); as sets, as
+Python's are: `.intersect(other)` and `.union(other)` (each item once, in the
+order it first comes) and `.minus(other)`; and `.average` of a `List<Int>`
+(`Int?`, to the nearest, a half away from zero; none on an empty list).
 
 A function given to a method may be a block, as a closure is in Rust:
 `lines.map(l => { let cents = l.qty * l.unit_cents  cents.to_money })`, its

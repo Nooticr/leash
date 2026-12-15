@@ -16,6 +16,8 @@
 - **More on texts**: `.slice`, `.first_chars`, `.last_chars`, `.pad_start`,
   `.pad_end`, `.shortened`, `.capitalized`, `.line_count`, `.sha256`,
   `.to_base64` / `.from_base64`, `.url_encoded` / `.url_decoded`.
+- **Lists as sets**: `.intersect`, `.union`, `.minus`; and `.windows(n)`,
+  `.slice(from, n)`, `.average`.
 
 ## 2.3.0 (2026-12-15)
 
