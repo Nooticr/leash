@@ -660,6 +660,7 @@ impl Step {
                     item,
                     until,
                     reason,
+                    work,
                     ..
                 } => {
                     out.push(item);
@@ -669,14 +670,40 @@ impl Step {
                         _ => {}
                     }
                     out.extend(reason.iter_mut());
+                    out.extend(work.exprs_mut());
                 }
-                KeepOp::Close { item, reason, .. } => {
+                KeepOp::Close {
+                    item, reason, work, ..
+                } => {
                     out.push(item);
                     out.extend(reason.iter_mut());
+                    out.extend(work.exprs_mut());
+                }
+                KeepOp::Mark { item, work, .. } => {
+                    out.push(item);
+                    out.extend(work.exprs_mut());
+                }
+                KeepOp::Hand {
+                    item,
+                    notify,
+                    reason,
+                    work,
+                    ..
+                } => {
+                    out.push(item);
+                    if let Some((_, m)) = notify {
+                        out.push(m);
+                    }
+                    out.extend(reason.iter_mut());
+                    out.extend(work.exprs_mut());
+                }
+                KeepOp::Refuse { item, reason, .. } => {
+                    out.push(item);
+                    out.push(reason);
                 }
                 KeepOp::Propose { because, .. } => out.push(because),
                 KeepOp::Look { key, .. } => out.push(key),
-                KeepOp::Take { .. } => {}
+                KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
             Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
         }
@@ -947,6 +974,9 @@ impl Expose {
 pub struct SignalDecl {
     pub name: String,
     pub ty: Type,
+    /// `signal site_down: Alert priority urgent`: what `received.priority`
+    /// reads for a signal of this name (`normal` if not said).
+    pub priority: Option<String>,
     pub line: usize,
 }
 
@@ -1158,6 +1188,14 @@ pub struct QueueDecl {
     /// `owned by reviews`: only the workflows this agent works in take or
     /// close its items; any workflow may hand work over (`add`, `defer`).
     pub owner: Option<String>,
+    /// `helped by care, social`: agents whose workflows may add evidence
+    /// and comments to its items (`mark q f evidence ...`) and hand items
+    /// in, but not take, close, refuse or otherwise mark them.
+    pub helpers: Vec<String>,
+    /// `at most 3 taken`: how many of its items may be held by runs at once.
+    pub wip: Option<i64>,
+    /// `evidence Receipt`: what an item is closed with, when it is not text.
+    pub evidence: Option<Type>,
     pub line: usize,
 }
 
@@ -1174,6 +1212,83 @@ pub const ITEM_STATUS: &str = "Carried";
 pub const ITEM_STATE: &str = "CarriedState";
 /// The states an item can be in, `none` for an item the queue never had.
 pub const ITEM_STATES: [&str; 6] = ["none", "ready", "deferred", "taken", "done", "blocked"];
+
+/// What an item is as work, said where it is carried, marked or closed:
+/// `priority high due in 2d assign "ana" stage "..." next "..." evidence e
+/// comment "..."`. Each is optional; what is not said is left as it was.
+#[derive(Debug, Clone, Default)]
+pub struct Work {
+    pub priority: Option<Expr>,
+    pub due: Option<Due>,
+    pub assign: Option<Expr>,
+    pub stage: Option<Expr>,
+    pub next: Option<Expr>,
+    pub evidence: Option<Expr>,
+    pub comment: Option<Expr>,
+}
+
+impl Work {
+    pub fn is_empty(&self) -> bool {
+        self.priority.is_none()
+            && self.due.is_none()
+            && self.assign.is_none()
+            && self.stage.is_none()
+            && self.next.is_none()
+            && self.evidence.is_none()
+            && self.comment.is_none()
+    }
+    /// Whether it says only what a helper may add: evidence and comments.
+    pub fn helps_only(&self) -> bool {
+        self.priority.is_none()
+            && self.due.is_none()
+            && self.assign.is_none()
+            && self.stage.is_none()
+            && self.next.is_none()
+    }
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out: Vec<&mut Expr> = vec![];
+        out.extend(self.priority.iter_mut());
+        if let Some(Due::At(e)) = &mut self.due {
+            out.push(e);
+        }
+        out.extend(self.assign.iter_mut());
+        out.extend(self.stage.iter_mut());
+        out.extend(self.next.iter_mut());
+        out.extend(self.evidence.iter_mut());
+        out.extend(self.comment.iter_mut());
+        out
+    }
+    pub fn exprs(&self) -> Vec<&Expr> {
+        let mut out: Vec<&Expr> = vec![];
+        out.extend(self.priority.iter());
+        if let Some(Due::At(e)) = &self.due {
+            out.push(e);
+        }
+        out.extend(self.assign.iter());
+        out.extend(self.stage.iter());
+        out.extend(self.next.iter());
+        out.extend(self.evidence.iter());
+        out.extend(self.comment.iter());
+        out
+    }
+}
+
+/// `due 2026-12-20` (or any text that is a date or a moment), `due in 2d`.
+#[derive(Debug, Clone)]
+pub enum Due {
+    At(Expr),
+    In(String),
+}
+
+/// The priorities of an item, the most pressing first: what `.ready`
+/// takes first. `normal` if none is said.
+pub const PRIORITIES: [&str; 4] = ["urgent", "high", "normal", "low"];
+/// The type of an item's priority, and of a signal's.
+pub const PRIORITY: &str = "Priority";
+/// What `q.figures()` answers.
+pub const FIGURES: &str = "CarriedFigures";
+/// What `received` holds of each signal that began a run.
+pub const RECEIVED: &str = "Received";
 
 /// `on ready fixes as ops`, in a workflow.
 #[derive(Debug, Clone)]
@@ -1209,20 +1324,55 @@ pub enum KeepOp {
         anyway: bool,
         value: Expr,
     },
-    /// `add fixes fix`, `defer fixes fix until ...`, `defer fixes f for 1d`.
+    /// `add fixes fix`, `defer fixes fix until ...`, `defer fixes f for 1d`,
+    /// with what the item is as work (`priority high due in 2d ...`).
     Put {
         queue: String,
         item: Expr,
         until: Option<Until>,
         reason: Option<Expr>,
+        work: Work,
     },
-    /// `close fixes f done`, `close fixes f blocked "why"`.
+    /// `close fixes f done`, `close fixes f blocked "why"`, `close fixes f
+    /// done evidence receipt`.
     Close {
         queue: String,
         item: Expr,
         done: bool,
         reason: Option<Expr>,
+        work: Work,
     },
+    /// `mark fixes f stage "waiting for approval" next "ask finance"`: what
+    /// an open item is as work changes, and it is not taken.
+    Mark {
+        queue: String,
+        item: Expr,
+        work: Work,
+    },
+    /// `hand fixes f to pricing within 1d done within 3d else notify owner
+    /// "..."`: the item is carried in another employee's queue, with a time
+    /// to take it and a time to finish it; the item of `from`, if said, is
+    /// closed there as handed.
+    Hand {
+        from: Option<String>,
+        queue: String,
+        item: Expr,
+        accept: Option<String>,
+        finish: Option<String>,
+        /// `else notify owner "..."`: who is told when a time passes.
+        notify: Option<(String, Expr)>,
+        reason: Option<Expr>,
+        work: Work,
+    },
+    /// `refuse pricing p "not a price question"`: an item handed in is
+    /// not taken on; it goes back to the queue it came from, if any.
+    Refuse {
+        queue: String,
+        item: Expr,
+        reason: Expr,
+    },
+    /// `let w = fixes.figures()`: the queue's work figures, from its history.
+    Count { queue: String, bind: String },
     /// `for f in fixes.ready`: takes what is ready and binds the list.
     Take {
         queue: String,
@@ -1253,6 +1403,20 @@ pub struct Keep {
 }
 
 impl Keep {
+    /// What the step says of the item as work, if it says anything.
+    pub fn work(&self) -> Option<&Work> {
+        match &self.op {
+            KeepOp::Put { work, .. }
+            | KeepOp::Close { work, .. }
+            | KeepOp::Mark { work, .. }
+            | KeepOp::Hand { work, .. } => Some(work),
+            _ => None,
+        }
+    }
+    /// The expressions of what it says of the item as work.
+    pub fn op_work_exprs(&self) -> Vec<&Expr> {
+        self.work().map(|w| w.exprs()).unwrap_or_default()
+    }
     /// The event the journal holds when the step has been played.
     pub fn event(&self) -> &'static str {
         match self.op {
@@ -1261,6 +1425,10 @@ impl Keep {
             KeepOp::Close { .. } => "queue.closed",
             KeepOp::Take { .. } => "queue.taken",
             KeepOp::Look { .. } => "queue.looked",
+            KeepOp::Mark { .. } => "queue.marked",
+            KeepOp::Hand { .. } => "queue.handed",
+            KeepOp::Refuse { .. } => "queue.refused",
+            KeepOp::Count { .. } => "queue.counted",
             KeepOp::Propose { .. } => "rule.proposed",
         }
     }
@@ -1276,6 +1444,10 @@ impl Keep {
             KeepOp::Close { queue, .. } => format!("close {queue}"),
             KeepOp::Take { queue, .. } => format!("take {queue}"),
             KeepOp::Look { queue, .. } => format!("look {queue}"),
+            KeepOp::Mark { queue, .. } => format!("mark {queue}"),
+            KeepOp::Hand { queue, .. } => format!("hand {queue}"),
+            KeepOp::Refuse { queue, .. } => format!("refuse {queue}"),
+            KeepOp::Count { queue, .. } => format!("count {queue}"),
             KeepOp::Propose { rule, .. } => format!("propose {rule}"),
         }
     }
@@ -1287,6 +1459,10 @@ impl Keep {
             KeepOp::Close { .. } => "closes an item, done or blocked",
             KeepOp::Take { .. } => "takes the items that are ready",
             KeepOp::Look { .. } => "reads the state of an item, without taking it",
+            KeepOp::Mark { .. } => "says what an open item is as work",
+            KeepOp::Hand { .. } => "hands an item to another queue, with times to take and finish it",
+            KeepOp::Refuse { .. } => "refuses an item handed in, back to where it came from",
+            KeepOp::Count { .. } => "reads a queue's work figures, from its history",
             KeepOp::Propose { .. } => "proposes a change to a rule; a person decides",
         }
     }
@@ -1404,6 +1580,13 @@ pub struct Duty {
     /// `quorum 2 of [finance, owner]`: this many different people, each of
     /// one of these roles.
     pub quorum: Option<(usize, Vec<String>)>,
+    /// `else admin after 4h`: a question nobody of the role answered in
+    /// that time is put to this role as well, on record, once.
+    pub backup: Option<(String, String)>,
+    /// `timeout 24h skip "nobody was there"`: past the timeout the call is
+    /// not made and the agent goes on without it, told why; without `skip`
+    /// a timeout is a no.
+    pub skip: Option<String>,
     pub line: usize,
 }
 
@@ -2074,6 +2257,9 @@ pub struct AskStep {
     pub label: Option<String>,
     pub show: Option<Expr>,
     pub timeout: Option<(String, Vec<Action>)>,
+    /// `else admin after 4h`: unanswered that long, the question is put to
+    /// this role as well, on record, once.
+    pub backup: Option<(String, String)>,
     /// `teaches: describe`: what the person says of `show` is kept as an
     /// example for the task of that name (its `learns` store).
     pub teaches: Option<(String, usize)>,
@@ -2785,8 +2971,16 @@ pub enum TestStep {
     /// business the run is for, with its profile from `tenants/acme.json` or
     /// as written here.
     Tenant(String, Option<Expr>, usize),
-    /// `later 49h`: when nobody answers, this much time goes by.
+    /// `later 49h`: when nobody answers, this much time goes by; written
+    /// after the run has ended, time goes by after it (and a handoff whose
+    /// time passes escalates).
     Later(String),
+    /// `given queue fixes has [Fix { ... }, { store: "b", priority: "high",
+    /// state: "taken" }]`: what a queue holds before the run. A record's
+    /// fields beside those of the queue's type are what the queue knows of
+    /// the item (`state`, `priority`, `due`, `assignee`, `stage`, `next`,
+    /// `evidence`, `reopened`, `attempts`, `reason`, `until`, `handoff`).
+    GivenQueue(String, Expr, usize),
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
     Signal(String, Expr, usize),

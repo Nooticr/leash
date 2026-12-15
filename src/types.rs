@@ -522,6 +522,12 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         for set in &f.shared_notes {
             globals.insert(set.name.clone(), Some(Type::Named(set.type_name())));
         }
+        if !w.body.listens.is_empty() {
+            globals.insert(
+                "received".into(),
+                Some(Type::List(Box::new(Type::Named(crate::ast::RECEIVED.into())))),
+            );
+        }
         let mut scopes: Scopes = vec![globals, HashMap::new()];
         for n in &w.body.notes {
             t.member(&n.default, &Some(n.ty.clone()), n.line);
@@ -1150,6 +1156,50 @@ impl<'a> Typer<'a> {
         let e = format!("line {line}: {msg}");
         if !self.errs.contains(&e) {
             self.errs.push(e);
+        }
+    }
+
+    /// An item given to a step of a queue: of its type, or taken from a
+    /// queue of the same type.
+    fn item_fits(&mut self, q: &crate::ast::QueueDecl, item: &Expr, scopes: &Scopes, line: usize, label: &str) {
+        self.member(item, &Some(q.ty.clone()), line);
+        let got = self.expr(item, scopes, &mut vec![], line);
+        let same = match &got {
+            Some(Type::Named(n)) => n
+                .strip_suffix(".item")
+                .and_then(|qn| self.f.queue(qn))
+                .is_some_and(|o| o.ty == q.ty),
+            _ => false,
+        };
+        if !same {
+            self.fits(&got, &q.ty, line, &format!("what `{label}` is given"));
+        }
+    }
+
+    /// What an item is said to be as work: a `Priority`, a date or a
+    /// moment, texts, and evidence of the queue's kind.
+    fn work_types(&mut self, w: &crate::ast::Work, q: &crate::ast::QueueDecl, scopes: &Scopes, line: usize) {
+        if let Some(p) = &w.priority {
+            let want = Type::Named(crate::ast::PRIORITY.into());
+            self.member(p, &Some(want.clone()), line);
+            let got = self.expr(p, scopes, &mut vec![], line);
+            self.fits(&got, &want, line, "`priority`, one of urgent, high, normal, low,");
+        }
+        if let Some(crate::ast::Due::At(e)) = &w.due {
+            let got = self.expr(e, scopes, &mut vec![], line);
+            self.fits(&got, &Type::Text, line, "`due`, a date or a moment written as a text,");
+        }
+        for (what, e) in [("assign", &w.assign), ("stage", &w.stage), ("next", &w.next), ("comment", &w.comment)] {
+            if let Some(e) = e {
+                let got = self.expr(e, scopes, &mut vec![], line);
+                self.fits(&got, &Type::Text, line, &format!("`{what}`"));
+            }
+        }
+        if let Some(e) = &w.evidence {
+            let want = q.evidence.clone().unwrap_or(Type::Text);
+            self.member(e, &Some(want.clone()), line);
+            let got = self.expr(e, scopes, &mut vec![], line);
+            self.fits(&got, &want, line, &format!("the evidence of an item of `{}`", q.name));
         }
     }
 
@@ -4535,12 +4585,29 @@ impl<'a> Typer<'a> {
                             item,
                             reason,
                             ..
+                        }
+                        | KeepOp::Hand {
+                            queue,
+                            item,
+                            reason,
+                            ..
                         } => {
                             if let Some(q) = self.f.queue(queue) {
                                 self.member(item, &Some(q.ty.clone()), k.line);
                                 let got = self.expr(item, scopes, &mut vec![], k.line);
-                                // An item taken from the queue is an item.
-                                if got != Some(Type::Named(q.item_type())) {
+                                // An item taken from the queue is an item, and
+                                // so is one taken from a queue of the same type.
+                                let item_of_same = |g: &Option<Type>| match g {
+                                    Some(Type::Named(n)) => n
+                                        .strip_suffix(".item")
+                                        .and_then(|qn| self.f.queue(qn))
+                                        .is_some_and(|o| o.ty == q.ty),
+                                    _ => false,
+                                };
+                                if let Some(w) = k.work() {
+                                    self.work_types(w, q, scopes, k.line);
+                                }
+                                if !item_of_same(&got) {
                                     self.fits(
                                         &got,
                                         &q.ty,
@@ -4552,6 +4619,10 @@ impl<'a> Typer<'a> {
                             if let Some(r) = reason {
                                 let got = self.expr(r, scopes, &mut vec![], k.line);
                                 self.fits(&got, &Type::Text, k.line, "a reason");
+                            }
+                            if let KeepOp::Hand { notify: Some((_, m)), .. } = &k.op {
+                                let got = self.expr(m, scopes, &mut vec![], k.line);
+                                self.fits(&got, &Type::Text, k.line, "what `else notify` says");
                             }
                             match until_of(&k.op) {
                                 Some(Until::At(e)) => {
@@ -4570,6 +4641,22 @@ impl<'a> Typer<'a> {
                                 _ => {}
                             }
                             let _ = &text;
+                        }
+                        KeepOp::Mark { queue, item, work } => {
+                            if let Some(q) = self.f.queue(queue) {
+                                self.item_fits(q, item, scopes, k.line, &k.label());
+                                self.work_types(work, q, scopes, k.line);
+                            }
+                        }
+                        KeepOp::Refuse { queue, item, reason } => {
+                            if let Some(q) = self.f.queue(queue) {
+                                self.item_fits(q, item, scopes, k.line, &k.label());
+                            }
+                            let got = self.expr(reason, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "a reason");
+                        }
+                        KeepOp::Count { bind: name, .. } => {
+                            bind(scopes, name, Some(Type::Named(crate::ast::FIGURES.into())), None);
                         }
                         KeepOp::Propose { because, .. } => {
                             let got = self.expr(because, scopes, &mut vec![], k.line);

@@ -488,6 +488,45 @@ watch_site: 1 signal(s) of site_event waiting for their window or for the hour's
 `urgent` needs `gather`: without it, every signal begins its run at once
 already.
 
+### What began the run: `received`
+
+A workflow that listens for a signal reads `received`: one `Received` for
+each signal of its batch, in the same order, with the signal's `id`, the
+moment it arrived (`at`), who said it (`by`), its `priority` and whether it
+came `urgent`. The priority is the declaration's:
+
+*Listing 11-18: each signal by its id (main.leash)*
+
+```leash
+use roles { owner }
+
+type Alert { kind: Text }
+
+signal alert: Alert priority high
+
+workflow on_alert(batch: List<Alert>) -> Text {
+  on signal alert as owner gather 2m urgent a when a.kind == "down"
+  let r = received.first
+  return "{received.len}: {r?.id ?? ""} {r?.priority ?? ""} {r?.at ?? ""}"
+}
+
+test "each signal is read with its id" {
+  clock "2026-12-15T10:00:00Z"
+  run on_alert(batch: [Alert { kind: "slow" }, Alert { kind: "late" }]) as owner
+  expect result == "2: alert-test-1 high 2026-12-15T10:00:00Z"
+}
+```
+
+It is read from the run's first line, so a run played again reads the same.
+The same delivery twice, with the same id (a webhook that retried), is one
+event: kept once, its moment the first's, its run begun once:
+
+```bash
+$ leash emit . alert --as owner --value '{"kind":"down"}' --id evt-9 --runs runs
+$ leash emit . alert --as owner --value '{"kind":"down"}' --id evt-9 --runs runs
+signal alert (evt-9): already received at 2026-12-15 10:00:00Z: the same event, nothing is begun twice
+```
+
 ## Summary
 
 - `wait 3d` parks a run until a moment; up to an hour, the process sleeps.
@@ -495,7 +534,8 @@ already.
   comes, or the time runs out, and takes the signal exactly once.
 - `gather`, `at most` and `skip` let a listener turn many signals into few
   runs, with no model asked for those it skips; `urgent` lets the few that
-  cannot wait begin their run at once, alone.
+  cannot wait begin their run at once, alone; `received` says which
+  signals began a run, by their ids.
 
 The next section, [Watchers and follow-ups](ch11-03-watchers.md), begins
 runs on the clock, and looks at the outside world without a model.

@@ -193,9 +193,10 @@ leash: a workflow language for agents
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
-  leash carried <program> [queue [state]] [--runs DIR]
+  leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [until DATE]`,
-                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
+                                         `--figures`: time to take and close, reopened, overdue, approvals
   leash once   <program> [tool] [--runs DIR]
                                          what was done once by an input (`once by`), by which run, and
                                          what it answered; `clear TOOL [VALUE]`: the next run does it again

@@ -141,6 +141,7 @@ pub fn declare(file: &mut File, sources: &[String]) {
     file.signals.push(SignalDecl {
         name: SIGNAL.to_string(),
         ty: Type::Named(TYPE.to_string()),
+        priority: None,
         line: 0,
     });
 }

@@ -211,6 +211,12 @@ impl FileInbox {
         FileInbox(dir.join("signals"))
     }
 
+    /// The signal kept under this id, if one is.
+    pub fn kept(&self, id: &str) -> Option<Signal> {
+        let text = std::fs::read_to_string(self.file_of(id)).ok()?;
+        Signal::from_json(&serde_json::from_str(&text).ok()?)
+    }
+
     fn file_of(&self, id: &str) -> PathBuf {
         use sha2::{Digest, Sha256};
         let hash: String = Sha256::digest(id.as_bytes())

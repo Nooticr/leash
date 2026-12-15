@@ -202,7 +202,8 @@ punctuation."
     "called" "as" "allow" "deny" "quorum" "starter" "who" "clock" "mask"
     "egress" "spotlight" "quarantined" "pii" "secret" "datamark" "delimit"
     "cascade" "sample" "best" "picks" "trusted" "unsure" "with" "quota"
-    "goal")
+    "goal" "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage"
+    "evidence" "comment" "received")
   "The other keywords.  Leash keywords are keywords by their place.")
 
 (defconst leash--constants

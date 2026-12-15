@@ -1138,6 +1138,12 @@ fn start_member(server: &Arc<Server>, addr: &str) {
 fn begin_ready(server: &Arc<Server>) {
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    // A handoff whose time has passed escalates, once, at the first look.
+    if !server.program.file.queues.is_empty() {
+        for e in crate::keep::escalate_now(&board, now).unwrap_or_default() {
+            eprintln!("{}", crate::keep::escalation_line(&e));
+        }
+    }
     for (wf, role, queue) in crate::keep::ready_listeners(&server.program.file, &board, now) {
         let name: String = wf
             .chars()
@@ -1475,6 +1481,7 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             let (status, body) = crate::keep_admin::route(
                 &server.program.file,
                 &board,
+                Some(std::path::Path::new(&server.runs)),
                 &req.method,
                 &segments,
                 &req.query,
@@ -1855,7 +1862,7 @@ fn post_signal(
             }
             (
                 if received.duplicate { 200 } else { 201 },
-                json!({"signal": signal, "id": received.signal.id,
+                json!({"signal": signal, "id": received.signal.id, "at": crate::keep::stamp(received.signal.at),
                         "duplicate": received.duplicate, "begun": begun, "woke": woke,
                         "skipped": received.skipped, "gathered": received.gathered, "urgent": received.urgent}),
             )

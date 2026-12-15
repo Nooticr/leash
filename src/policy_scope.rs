@@ -113,6 +113,10 @@ pub struct Need {
     pub people: usize,
     pub not_starter: bool,
     pub timeout: Option<String>,
+    /// `else admin after 4h`: the role asked as well once that time passed.
+    pub backup: Option<(String, String)>,
+    /// `timeout 24h skip "..."`: past the timeout, the call is let go.
+    pub skip: Option<String>,
     pub line: usize,
 }
 
@@ -140,10 +144,21 @@ fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
             people,
             not_starter: duty.is_some_and(|d| d.not_starter),
             timeout: timeout.clone(),
+            backup: duty.and_then(|d| d.backup.clone()),
+            skip: duty.and_then(|d| d.skip.clone()),
             line: *line,
         });
     }
     out
+}
+
+/// Whether a question about a call to `full` that nobody answered in time
+/// lets the call go (`timeout 24h skip "..."`), in the program's policy or
+/// an agent's.
+pub fn skips(file: &File, full: &str) -> bool {
+    std::iter::once(&file.policy[..])
+        .chain(file.agent_policies.iter().map(|a| &a.lines[..]))
+        .any(|lines| need_of(lines, full, "").into_iter().take(1).any(|n| n.skip.is_some()))
 }
 
 /// Who must say yes to a call to `full` by an agent. The program's `approve`
@@ -736,6 +751,12 @@ pub fn show(file: &File) -> Vec<String> {
                         }
                         said.push_str(&format!("{n} people of [{}]", roles.join(", ")));
                     }
+                    if let Some((b, after)) = &d.backup {
+                        said.push_str(&format!(" else {b} after {after}"));
+                    }
+                    if let Some(why) = &d.skip {
+                        said.push_str(&format!(" (unanswered: skipped, {why:?})"));
+                    }
                     out.push(said);
                 }
                 Policy::LimitCalls(p, n, _) => out.push(format!("  limit tool_call {p} to {n}")),
@@ -786,6 +807,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         Policy::Duty(d) if d.pattern == *pattern => Some(d),
                         _ => None,
                     });
+                    if let Some((b, _)) = duty.and_then(|d| d.backup.as_ref()) {
+                        if !role_ok(b) {
+                            out.push((*line, format!("{scope}: `else {b}`: role `{b}` is not declared{}", hint(b))));
+                        } else if b == role {
+                            out.push((*line, format!("{scope}: `else {b}`: the backup is another role than `{role}`, who is asked first")));
+                        }
+                    }
                     if let Some((n, roles)) = duty.and_then(|d| d.quorum.as_ref()) {
                         for r in roles {
                             if !role_ok(r) {

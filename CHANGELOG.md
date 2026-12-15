@@ -33,6 +33,56 @@
 - `examples/shared-work`: two employees, one owned queue, a routine in three
   workflows over one set of shared notes, and an urgent path.
 
+### Work items, handoffs and the figures of the work
+
+- **What a work item says:** `add`, `defer` and `close` take, on the same
+  line, `priority urgent|high|normal|low`, `due "2026-12-20"` or `due in 2d`,
+  `assign <agent>`, `stage "..."`, `next "..."`, `evidence <value>` and
+  `comment "..."`; `mark q f ...` changes them without taking the item. A
+  taken item reads `f.priority`, `f.due`, `f.assignee`, `f.stage`, `f.next`,
+  `f.evidence`, `f.reopened`, `f.overdue`. `q.ready` takes the urgent first,
+  then the earliest due, then the oldest. An item put again after it was
+  closed counts `reopened`. `evidence Photo` after a queue gives the
+  evidence a type. `leash carried` writes each item's priority, due date
+  (`OVERDUE`), who has it, stage, next and evidence.
+- **Handing over with terms:** `hand fixes f to pricing within 1d done within
+  3d else notify owner "..."` closes the item where it was and puts it in
+  the other queue; it is accepted when a workflow of the receiver takes it.
+  Not taken (or not done) in time, it is escalated once: made `urgent`, with
+  the role to tell named on it. `leash serve`, `leash tick` and the next take
+  look at the terms. `refuse pricing p "why"` says no: the item is blocked
+  there and open again where it came from, `reopened`. `q.status(key)` adds
+  `responsible`, `handed_by`, `accepted`, `accept_by`, `done_by`,
+  `escalated`, `refused`. New journal events `queue.marked`, `queue.handed`,
+  `queue.refused`, `queue.counted`.
+- **Helpers, and how much is taken at once:** `queue fixes: Fix by store
+  owned by ops helped by care, sales at most 2 taken`. Helpers may add
+  evidence and comments with `mark` and hand items in; the compiler refuses
+  a helper's take, close or change of priority. No more than two items are
+  held at once.
+- **Work figures:** `let w = fixes.figures()` (a `CarriedFigures`: open,
+  ready, taken, done, blocked, overdue, reopened, escalated, handed_in, and
+  mean minutes to take, to close, to accept). `leash carried <program>
+  --figures` and `GET /carried/figures` give them per queue and per owner,
+  with how long approvals waited (by agent and role, sent to a backup,
+  unanswered).
+- **When an approver is away:** `approve tool_call shop.refund by finance,
+  else admin after 4h, timeout 24h`: a question nobody answered in four
+  hours may be answered by `admin` too (`ask.escalated`, once). `timeout 24h
+  skip "why"` lets an agent's call go unmade and the agent go on
+  (`approval.skipped`); `fail` (the default) is a no. An `ask` step takes
+  `else admin after 4h` too.
+- **Events say what they are:** `signal site_down: Alert priority urgent`; a
+  workflow begun by signals reads `received` (`id`, `at`, `by`, `priority`
+  of each). A signal delivered again under its id says `already received
+  at ...: the same event`, and the server's answer gives the moment it first
+  came.
+- **In a test:** `given queue fixes has [{ store: "a", problem: "x",
+  priority: "urgent" }]` fills a queue before the run (with `state`, `due`,
+  `stage`, `handoff` ...); `later 2d` after the run lets the board look at
+  its terms again; `expect` reads `history`, `accepted`, `escalated`,
+  `refused`, `reopened`.
+
 ### Commands
 
 - **A file's path names its one workflow outside the program too:** `leash run

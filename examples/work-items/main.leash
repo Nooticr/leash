@@ -1,0 +1,116 @@
+// Work items: who has what, by when, with what proof, and what happens when
+// nobody does it.
+//
+// The operations employee owns the fixes of a chain of stores. Each fix has
+// a priority, a date it is due, and the next thing to do; the urgent ones
+// are taken first, then the ones due first, then the oldest. It takes at
+// most two at a time. A fix it closes says what proves it is done.
+//
+// A price problem is not its work: it hands it to the pricing employee, who
+// has a day to take it and three to finish it. If it is not taken in a day,
+// the board says so once, makes it urgent and names the owner to tell. The
+// pricing employee may refuse it, with a reason: it goes back to the fixes,
+// reopened.
+//
+// The care employee helps: it adds what customers say to a fix (a comment,
+// a piece of evidence), and reads where it stands. It may not take a fix
+// nor close it.
+//
+//   leash check   examples/work-items
+//   leash test    examples/work-items
+//   leash carried examples/work-items --runs runs            # each fix: priority, due, who has it
+//   leash carried examples/work-items --runs runs --figures  # time to take, to close, reopened, overdue
+
+agent ops {
+  provider:   openai
+  url:        "http://127.0.0.1:11434/v1"
+  model:      "qwen2.5:0.5b"
+}
+agent pricer from ops {}
+agent care from ops {}
+
+use roles { owner }
+
+type Fix { store: Text, problem: Text }
+
+queue fixes: Fix by store owned by ops helped by care at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found on the morning scan" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "open {w.open}, overdue {w.overdue}, reopened {w.reopened}"
+}
+
+workflow price() -> Text {
+  agent: pricer
+  for p in pricing.ready {
+    if p.store == "outlet" {
+      refuse pricing p "the outlet sets its own prices"
+    } else {
+      close pricing p done evidence "price list sent to {p.store}"
+    }
+  }
+  return "priced"
+}
+
+workflow helper(f: Fix = Fix { store: "a", problem: "x" }) -> Text {
+  agent: care
+  mark fixes f comment "the customer called again" evidence "call log 12"
+  let s = fixes.status(f.store)
+  return "{s.state} {s.priority}, {s.responsible} has it"
+}
+
+test "urgent first, at most two taken, a price handed on" {
+  run desk() as owner
+  clock "2026-12-15T10:00:00Z"
+  given queue fixes has [
+    { store: "a", problem: "x" },
+    { store: "b", problem: "price", priority: "urgent" },
+    { store: "c", problem: "y", due: "2026-12-14" },
+  ]
+  expect done
+  expect fixes.filter(x => x.store == "a").first.state == "ready"
+  expect fixes.filter(x => x.store == "b").first.stage == "handed to pricing"
+  expect fixes.filter(x => x.store == "c").first.evidence == ["repaired c"]
+  expect pricing.first.handed_by == "desk"
+  expect pricing.first.accepted == false
+}
+
+test "a handoff not taken in a day escalates, once" {
+  run desk(scan: [Fix { store: "z", problem: "price" }]) as owner
+  clock "2026-12-15T10:00:00Z"
+  later 2d
+  expect done
+  expect pricing.first.escalated == true
+  expect pricing.first.priority == "urgent"
+  expect pricing.first.history == ["handed in", "escalated"]
+}
+
+test "a refusal goes back, reopened" {
+  run price() as owner
+  given queue fixes has [{ store: "outlet", problem: "price", state: "done" }]
+  given queue pricing has [{ store: "outlet", problem: "price", handoff: { from: "fixes", by: "desk" } }]
+  expect done
+  expect pricing.first.refused == true
+  expect fixes.first.state == "ready"
+  expect fixes.first.reopened == 1
+}
+
+test "a helper adds evidence, and reads where the fix stands" {
+  run helper() as owner
+  given queue fixes has [{ store: "a", problem: "x" }]
+  expect done
+  expect result == "ready normal, ops has it"
+  expect fixes.first.evidence == ["call log 12"]
+}

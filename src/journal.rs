@@ -1117,6 +1117,25 @@ impl Journal {
                     >= self.answer_count(d["id"].as_str().unwrap_or(""))
             })
             .cloned()
+            .map(|mut e| {
+                // Gone to a backup (`else admin after 4h`): that role may
+                // answer it too, and the question says so.
+                let id = e["data"]["id"].clone();
+                for b in self
+                    .events
+                    .iter()
+                    .filter(|x| x["kind"] == "ask.escalated" && x["data"]["id"] == id)
+                {
+                    let to = b["data"]["to"].clone();
+                    if let Some(roles) = e["data"]["roles"].as_array_mut() {
+                        if !roles.contains(&to) {
+                            roles.push(to.clone());
+                        }
+                    }
+                    e["data"]["backup"] = to;
+                }
+                e
+            })
             .collect()
     }
 }
@@ -1334,6 +1353,16 @@ pub fn fmt_event(ev: &Value) -> String {
             d["items"].as_array().map(|i| i.len()).unwrap_or(0),
             d["waiting"]
         ),
+        "queue.marked" => format!("{} {}: marked {}", s(&d["queue"]), s(&d["id"]), short(&d["work"], 80)),
+        "queue.handed" => format!(
+            "{} {}: handed to {}{}",
+            s(&d["from"]),
+            s(&d["id"]),
+            s(&d["queue"]),
+            if d["handed"] == true { "" } else { " (it had it already)" }
+        ),
+        "queue.refused" => format!("{} {}: refused ({})", s(&d["queue"]), s(&d["id"]), short(&d["reason"], 60)),
+        "queue.counted" => format!("{}: {}", s(&d["queue"]), short(&d["figures"], 100)),
         "queue.looked" => format!(
             "{} {}: {}{}",
             s(&d["queue"]),
@@ -1441,6 +1470,8 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "ask.timeout" => format!("no answer after {}", s(&d["after"])),
+        "ask.escalated" => format!("no answer after {}: asked of {} as well", s(&d["after"]), s(&d["to"])),
+        "approval.skipped" => format!("{} not called: nobody approved it in time ({})", s(&d["tool"]), s(&d["why"])),
         "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
         "tool.denied" if d["broken"] == true => {
             format!("{} is not connected in this run", s(&d["tool"]))

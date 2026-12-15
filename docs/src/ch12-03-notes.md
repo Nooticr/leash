@@ -683,6 +683,179 @@ Each look is a step, a line `queue.looked` with what it answered: a run
 played again reads that line and decides as it did. It is written with `let`
 and nothing else on the right, so that each look is one line on record.
 
+### Work items: priority, due, next, evidence
+
+An item is more than a value waiting. `add` and `defer` may say, on the same
+line, how urgent it is, when it is due, who has it, at what stage it is and
+what is to be done next; `close` may say what proves it is done:
+
+```leash,fragment
+add fixes f "found" priority high due in 2d assign ops next "repair it"
+close fixes f done evidence "repaired {f.store}"
+mark fixes f stage "waiting for parts" next "call the supplier"
+```
+
+`priority` is one of `urgent`, `high`, `normal` (the default) and `low`.
+`due` is a date (`due "2026-12-20"`), or a time from now (`due in 2d`).
+`mark` changes them later, without taking the item. `evidence` is a text, or,
+with `evidence Photo` on the queue (`queue fixes: Fix by store evidence
+Photo`), a value of that type, checked as any other. Each is on record: the
+history of the item says who set it, in which run.
+
+A workflow reads them on the item it took: `f.priority`, `f.due`,
+`f.assignee`, `f.stage`, `f.next`, `f.evidence`, `f.reopened`, `f.overdue`.
+`q.ready` gives the items in the order they are to be done: the urgent first,
+then the ones due first, then the oldest. An item past its date is
+`overdue` (`leash carried` writes `OVERDUE`); an item closed and then put
+again counts `reopened`.
+
+### Handing over, with terms: `hand`
+
+`hand` gives an item to another queue, and says by when it is to be taken and
+by when done:
+
+```leash,fragment
+hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+```
+
+The item is closed in `fixes` (its stage is `handed to pricing`) and put in
+`pricing`, with the terms. It is accepted when a workflow of the receiver
+takes it, not before. If a day passes and nobody has, the board says so,
+once: the item is `escalated`, made `urgent`, and the role to tell is named
+on it. `leash serve`, `leash tick` and the next `take` look at the terms; a
+run that plays again reads what its take saw. The receiver may also say no:
+
+```leash,fragment
+refuse pricing p "the outlet sets its own prices"
+```
+
+The item is `blocked` in `pricing`, and the one it came from is open again in
+`fixes`, `reopened`, with the reason as its stage. The sender reads where its
+work stands with `let s = pricing.status(f.store)`: `s.handed_by`,
+`s.accepted`, `s.accept_by`, `s.done_by`, `s.escalated`, `s.refused`.
+
+### Several hands: `helped by`, and `at most N taken`
+
+An owner is one agent; others may help. `helped by care, sales` lets their
+workflows add evidence and a comment to an item with `mark`, and read where
+it stands, and hand items in with `add`; they may not take an item, close it,
+or change its priority, its date or who has it. `at most 2 taken` lets no
+more than two items of the queue be taken at once: a `take` over the limit
+takes what is left of it, and the rest stay ready.
+
+*Listing 12-20: fixes with a priority, a date and a proof; a handoff with terms; a helper (main.leash)*
+
+```leash
+use roles { owner }
+
+agent ops { provider: http  url: "http://agent.invalid" }
+agent pricer { provider: http  url: "http://agent.invalid" }
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Fix { store: Text, problem: Text }
+
+queue fixes: Fix by store owned by ops helped by care at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found on the morning scan" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "open {w.open}, overdue {w.overdue}, reopened {w.reopened}"
+}
+
+workflow price() -> Text {
+  agent: pricer
+  for p in pricing.ready {
+    if p.store == "outlet" {
+      refuse pricing p "the outlet sets its own prices"
+    } else {
+      close pricing p done evidence "price list sent to {p.store}"
+    }
+  }
+  return "priced"
+}
+
+workflow helper(f: Fix) -> Text {
+  agent: care
+  mark fixes f comment "the customer called again" evidence "call log 12"
+  let s = fixes.status(f.store)
+  return "{s.state} {s.priority}, {s.responsible} has it"
+}
+
+test "urgent first, at most two taken, a price handed on" {
+  run desk() as owner
+  clock "2026-12-15T10:00:00Z"
+  given queue fixes has [
+    { store: "a", problem: "x" },
+    { store: "b", problem: "price", priority: "urgent" },
+    { store: "c", problem: "y", due: "2026-12-14" },
+  ]
+  expect done
+  expect fixes.filter(x => x.store == "a").first.state == "ready"
+  expect fixes.filter(x => x.store == "b").first.stage == "handed to pricing"
+  expect pricing.first.accepted == false
+}
+
+test "a handoff not taken in a day escalates, once" {
+  run desk(scan: [Fix { store: "z", problem: "price" }]) as owner
+  clock "2026-12-15T10:00:00Z"
+  later 2d
+  expect done
+  expect pricing.first.escalated == true
+  expect pricing.first.history == ["handed in", "escalated"]
+}
+
+test "a refusal goes back, reopened" {
+  run price() as owner
+  given queue fixes has [{ store: "outlet", problem: "price", state: "done" }]
+  given queue pricing has [{ store: "outlet", problem: "price", handoff: { from: "fixes", by: "desk" } }]
+  expect done
+  expect fixes.first.state == "ready"
+  expect fixes.first.reopened == 1
+}
+```
+
+`given queue fixes has [...]` puts items in a queue before the run: the
+fields of the type, and those of the board (`state`, `priority`, `due`,
+`assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff`). A `later`
+after the run moves the clock on and lets the board look at its terms again:
+that is how a test sees an escalation. `expect` reads the items with what the
+board keeps on them: `history` is the list of what happened to each, by name.
+
+A desk that found two fixes, and a helper that added a call to one:
+
+```bash
+$ leash run . desk scan='[{"store":"north","problem":"price"},{"store":"south","problem":"fridge"}]' --journal runs/r1.jsonl
+$ leash run . helper f='{"store":"north","problem":"price"}' --journal runs/r2.jsonl
+$ leash carried . pricing --runs runs
+owned by pricer: only the workflows it works in take or close these
+north            ready     normal  (pricer) attempts 0  by desk    last: handed by desk
+    handed by desk from fixes, to take by 2026-12-16 11:28:41Z, to finish by 2026-12-18 11:28:41Z
+    2026-12-15 11:28:41Z handed in 1a279763c7f-7a90-0: handed by desk
+```
+
+### Work figures: `figures()`
+
+The history of the items says how the work goes. `let w = fixes.figures()`
+gives a `CarriedFigures`: how many items are `open`, `ready`, `taken`,
+`done`, `blocked`, `overdue`, `reopened`, `escalated` and `handed_in`, and
+the mean minutes from put to taken (`take_minutes`), to closed
+(`close_minutes`) and from handed to accepted (`accept_minutes`). It is a
+step: the run plays again with the figures it read. `leash carried <program>
+--figures` and `GET /carried/figures` give them per queue and per owner, and
+how long approvals waited (by agent and by role, how many went to a backup,
+how many were not answered in time), read from the journals.
+
 ## How long it is all kept
 
 The `policy` says how long notes and closed items are kept, as it does for

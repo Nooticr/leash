@@ -280,7 +280,8 @@ pub fn tick(
                     "ids": [s.id], "at": now, "urgent": true,
                     "inputs": {w.params[0].name.clone(): [s.value]},
                     "origin": {"signal": l.signal, "from": "urgent", "gathered": 1,
-                               "first": s.at, "last": s.at, "urgent": src},
+                               "first": s.at, "last": s.at, "urgent": src,
+                               "signals": [{"id": s.id, "at": s.at, "by": s.by}]},
                 });
                 create_once(&batches_dir(runs).join(format!("{id}.json")), &batch.to_string())?;
             }
@@ -299,7 +300,8 @@ pub fn tick(
                     "ids": ids, "at": now,
                     "inputs": {w.params[0].name.clone(): values},
                     "origin": {"signal": l.signal, "from": "gather", "gathered": pending.len(),
-                               "first": first.at, "last": pending.last().map(|s| s.at)},
+                               "first": first.at, "last": pending.last().map(|s| s.at),
+                               "signals": pending.iter().map(|s| json!({"id": s.id, "at": s.at, "by": s.by})).collect::<Vec<_>>()},
                 });
                 create_once(&batches_dir(runs).join(format!("{id}.json")), &batch.to_string())?;
             }

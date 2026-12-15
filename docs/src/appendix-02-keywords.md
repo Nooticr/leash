@@ -191,6 +191,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `gate` | a condition every matching tool call must meet | [Approvals and gates](ch09-02-approvals.md) |
 | `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
 | `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
+| `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |
+| `skip`, `fail` | after `timeout`: an unanswered call is let go with a reason, or is a no | [Approvals and gates](ch09-02-approvals.md) |
 | `keep`, `redact`, `after` | how long journals and notes are kept; what is scrubbed | [Approvals and gates](ch09-02-approvals.md) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [Autonomy rules](ch09-03-autonomy.md) |
 | `auto` | acts alone | [Autonomy rules](ch09-03-autonomy.md) |
@@ -215,6 +217,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
 | `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
 | `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
+| `helped by`, `at most N taken`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
+| `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
+| `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals
@@ -224,6 +229,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `expect` | what a test checks at the end | [Tests](ch14-01-tests.md) |
 | `returns` | what a scripted task, tool or judge answers | [Tests](ch14-01-tests.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
+| `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
@@ -243,6 +249,7 @@ the places listed.
 | `worked_out` | what a task's tools answered | in a task's checks |
 | `failure`, `source`, `failed_tool`, `failure_status`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
+| `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
 The functions of the language (`range`, `min`, `max`, `json_at`…) are not
 keywords either; they are listed in [Built-in functions](std/functions.md).

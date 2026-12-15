@@ -191,9 +191,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
-  leash carried <program> [queue [state]] [--runs DIR]
+  leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [until DATE]`,
-                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
+                                         `--figures`: time to take and close, reopened, overdue, approvals
   leash once   <program> [tool] [--runs DIR]
                                          what was done once by an input (`once by`), by which run, and
                                          what it answered; `clear TOOL [VALUE]`: the next run does it again
@@ -286,7 +287,7 @@ fn known_flag(name: &str) -> bool {
 }
 
 /// Flags that say yes by being there, and never take the word after them.
-const SWITCHES: [&str; 1] = ["verify"];
+const SWITCHES: [&str; 2] = ["verify", "figures"];
 
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -618,7 +619,11 @@ fn real_main() -> i32 {
                 if c == "notes" {
                     leash::keep_admin::notes_command(&program.file, &board, &pos[2..])
                 } else {
-                    leash::keep_admin::carried_command(&program.file, &board, &pos[2..])
+                    let mut args = pos[2..].to_vec();
+                    if flags.contains_key("figures") {
+                        args = vec!["--figures".to_string()];
+                    }
+                    leash::keep_admin::carried_command(&program.file, &board, std::path::Path::new(dir), &args)
                 }
             })
         }
@@ -1943,7 +1948,11 @@ fn emit_into(
     let dir = std::path::Path::new(runs);
     let got = leash::receive_signal(program, dir, signal, value, by, id)?;
     if got.duplicate {
-        println!("signal {signal} ({}): already received", got.signal.id);
+        println!(
+            "signal {signal} ({}): already received at {}: the same event, nothing is begun twice",
+            got.signal.id,
+            leash::keep::show(got.signal.at)
+        );
     }
     for waiting in &got.waiting {
         wake(waiting, path, env_file)?;
@@ -1999,6 +2008,13 @@ fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     let begun = tick_now(&program, path, dir, flags.get("env-file"))?;
     if begun.is_empty() {
         println!("nothing to begin");
+    }
+    // The handoffs whose time has passed: each escalates once.
+    if !program.file.queues.is_empty() {
+        let board = leash::board::FileBoard(dir.join("board.json"));
+        for e in leash::keep::escalate_now(&board, leash::inbox::now_ms())? {
+            println!("{}", leash::keep::escalation_line(&e));
+        }
     }
     for held in leash::events::held(&program, dir, leash::inbox::now_ms()) {
         if held["waiting"].as_u64().unwrap_or(0) > 0 {

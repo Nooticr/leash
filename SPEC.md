@@ -4057,6 +4057,22 @@ workflow triage(batch: List<Review>) -> Text {
   ```
   on signal employee_event as owner gather 2m at most 6 per hour urgent e when e.kind == "site.down"
   ```
+- **What began the run: `received`.** A workflow that listens for a signal
+  reads `received`, a `List<Received>`: one for each signal its run was
+  begun with, in the order of its batch (one for a run that does not
+  gather; none for a run begun otherwise). Each has `id` (the sender's own
+  id, or the one made when it arrived), `signal`, `at` (the moment it
+  arrived, `2026-12-15T10:00:00Z`), `by`, `priority` (what the signal's
+  declaration says, `signal site_down: Alert priority urgent`, else
+  `normal`) and `urgent` (begun by `urgent`). It is read from the run's
+  first line (`origin`, under `signals`), so a run played again reads the
+  same. The same delivery twice (a webhook that retried, with the same id)
+  is the same event: kept once, its moment the first's, its runs named by
+  its id and begun once; `leash emit` says `already received at ...: the
+  same event`, and `POST /signals` answers `200` with `"duplicate":
+  true`, the id and the first moment. In a test, a workflow begun by a
+  signal reads `received` as if each signal it is given had come as the
+  run began (`alert-test-1`, ...).
 - **Who looks**: `leash serve` every five seconds, `leash tick <program>`
   when asked, and `leash emit` after it kept the signal. `GET /follows` lists
   what each gathering workflow holds (and, with `urgent`, the urgent runs of
@@ -4839,6 +4855,18 @@ policy {
   engine reads it again from the journal when it goes on, and a yes that
   should not have been taken ends the task. `timeout` is for each question.
   The compiler refuses a role that is not declared.
+- *When nobody answers.* `approve tool_call shop.refund by finance, else
+  admin after 4h, timeout 24h`: a question nobody of `finance` answered in
+  four hours is put to `admin` as well (a line `ask.escalated`, once; the
+  question now names both roles, and either may answer); one nobody
+  answered in a day is a no, said in the engine's name, and the task fails
+  there. `timeout 24h skip "nobody was there to approve it"` ends it the
+  other way: the call is not made, the agent is told so (and why) and goes
+  on without it, and the run says so (`approval.skipped`). A `call` step
+  needs what its tool answers, so the compiler refuses one whose tool the
+  policy would skip. An `ask` step has the same backup: `ask finance -> ok:
+  Approval { label: "Go?"  else admin after 2h  timeout 1d then abort }`.
+  How long approvals waited is in `leash carried <program> --figures`.
 - *The clock.* `business_hours("Europe/Berlin")` in a gate's `require` (the
   program's or an agent's) is true on a weekday, in that IANA time zone, from
   09:00 up to 17:00; `business_hours("Europe/Berlin", "08:00", "18:00")` says
@@ -5494,6 +5522,107 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   someone else's and leave it, or hand it over when it is nobody's, and a
   replay decides as the run did.
 
+**Work items: priority, due, who, what next, evidence.** What a queue
+carries is work, and work has more to it than being ready or taken. Where
+an item is carried, closed or marked, the step may say what it is as work,
+on the same line, in any order:
+
+```
+add fixes f "found by the scan" priority high due in 2d next "call the store"
+defer fixes f for 1d assign "ana" stage "waiting for the store"
+mark fixes f stage "waiting for approval" next "ask finance"
+mark fixes f comment "the customer called again" evidence "call log 12"
+close fixes f done "repaired" evidence receipt
+```
+
+| Clause | What it sets | Read as |
+|---|---|---|
+| `priority urgent\|high\|normal\|low` (or a `Priority` value) | how pressing it is; `normal` if never said | `f.priority` |
+| `due 2026-12-20`, `due "2026-12-20T09:00:00Z"`, `due in 2d` | when it should be done, a date or a moment | `f.due` (a moment as text, `""` for none), `f.overdue` |
+| `assign "ana"`, `assign ops` | who is responsible, when it is not the owner: a text, or a name as a word | `f.assignee`, `f.responsible` (the assignee, else the queue's owner) |
+| `stage "waiting for approval"` | where it stands beyond its state, in words | `f.stage` |
+| `next "ask finance"` | the next action | `f.next` |
+| `evidence e` | added to what shows it was done: a text, or a value of the queue's `evidence` type | `f.evidence` (a list) |
+| `comment "..."` | a line of its history, nothing else | `leash carried` |
+
+`mark q f ...` changes what an open (or closed) item is as work without
+taking it, a line `queue.marked`. `f.reopened` counts the times it was
+closed and opened again. `queue fixes: Fix by store evidence Receipt` says
+what evidence is (`Text` if not said), and the compiler holds `evidence ...`
+to it. A field of the item's own type with one of these names is the
+item's, and the queue does not write over it (`q.status(key)` still says
+the queue's). What a step says of an item as work is the program's own
+words to the next run, so untrusted text in it is refused as in a field.
+
+- *The order of `.ready`.* The most pressing first (`urgent`, `high`,
+  `normal`, `low`), then the soonest due (none last), then the oldest.
+- *Overdue.* An open item past its `due` is overdue: `f.overdue`,
+  `s.overdue`, `leash carried` (`OVERDUE since ...`, and `leash carried
+  <program> <queue> overdue` lists them), the count of each queue in
+  `leash carried` and `GET /carried`.
+- *Where it stands.* `q.status(key)` answers all of it too: `s.priority`,
+  `s.due`, `s.overdue`, `s.assignee`, `s.responsible`, `s.stage`,
+  `s.next`, `s.reopened`, and where a handoff stands (below).
+
+**Handing work over, with a time to take it and a time to finish it.**
+
+```
+hand fixes f to pricing within 1d done within 3d else notify owner "pricing has not taken {f.store}"
+hand f to pricing within 4h                          // an item of no queue of the sender's
+refuse pricing p "not a price question"              // the receiver says no
+```
+
+`hand` carries the item to another queue (the receiver's, usually owned by
+another employee), ready at once, with the handoff on it: who handed it,
+when, by when it is to be taken (`within`), by when it is to be done
+(`done within`), and who is told when a time passes (`else notify <role>
+"..."`). With a queue after `hand` (`hand fixes f ...`), the item is the
+sender's, of the same type: it is closed there, `done`, with the stage
+`handed to pricing`. It is one transaction, a line `queue.handed`.
+
+- *Accepted* is taken: the handoff counts as accepted when a run of the
+  receiver takes the item (`for p in pricing.ready`), and not before.
+- *Refused.* `refuse pricing p "why"` (the receiver's, as `close` is)
+  closes the item `blocked` and sends it back: the sender's item, when it
+  came from a queue, is open again, ready, with the stage `refused by
+  pricing` and the reason, its `reopened` one more. A line `queue.refused`.
+- *Late.* When a time passes (not taken within, or not done within), the
+  handoff escalates, once for each: the item becomes `urgent`, its history
+  says `escalated` (with who was told, and what), and the escalation is on
+  the board for `leash carried`, `GET /carried` and the figures. `leash
+  serve` looks at each of its looks (every ten seconds), `leash tick` when
+  asked, and a run before it takes work (the `queue.taken` line then holds
+  what escalated). A time that passes is the board's to see, not a run's:
+  nobody need be running for it to be said.
+- *The sender reads where it stands* with `let s = pricing.status(f.store)`:
+  `s.handed_by` (the workflow that handed it), `s.accepted`, `s.accept_by`
+  and `s.done_by` (moments as text), `s.escalated`, `s.refused`.
+
+**Who helps.** `queue reviews: Review by id owned by reputation helped by
+care, social` names agents that help the owner: their workflows may add
+evidence and comments to its items (`mark reviews r evidence ... comment
+...`) and hand items in (`add`, `defer`, `hand`), as anyone may; they may
+not take, close, refuse, or mark what is to be done (priority, due,
+assignee, stage, next). The compiler holds each workflow to it by the
+agents it is run by. A queue helped by agents has an owner.
+
+**Work in progress.** `queue fixes: Fix by store owned by ops at most 3
+taken`: at most three of its items are held by runs at once, all runs
+together; `.ready` takes what is left of the three, the rest stays ready
+for the next run. One transaction, as taking always is.
+
+**Work figures.** `let w = fixes.figures()` reads, from the queue's items
+and their history, a `CarriedFigures`: `w.open`, `w.ready`, `w.taken`,
+`w.done`, `w.blocked`, `w.overdue`, `w.reopened`, `w.escalated`,
+`w.handed_in`, and the mean minutes from carried to taken
+(`w.take_minutes`), to closed (`w.close_minutes`) and from handed to
+accepted (`w.accept_minutes`). A step, a line `queue.counted`, read back
+on replay. `leash carried <program> --figures` and `GET /carried/figures`
+show them for each queue and each owner (over the queues it owns), and,
+from the journals of the runs folder, how long approvals waited: by the
+agent whose run asked, by the role that answered, how many went to a
+backup and how many nobody answered.
+
 **Same-day continuation.** `on ready fixes as ops` in a workflow (every input
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
 is ready by `add`, by a `defer` whose moment has come, or by a person or the
@@ -5515,8 +5644,9 @@ board is `--runs DIR`'s `board.json`.
 | notes of every workflow, or one | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
 | write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
-| queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
-| the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
+| the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue]` | `GET /carried/{queue}[?state=]` |
+| work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
 
@@ -5540,11 +5670,22 @@ workflow and the shared notes it uses, and `redact` scrubs it like the rest
 of the journal.
 
 **In a test.** `given last_run = "2026-12-13"` (or `given care.last_run =
-…` for a shared note) sets a note as an earlier run left it; an `expect`
+…` for a shared note) sets a note as an earlier run left it; `given queue
+fixes has [Fix { ... }, { store: "b", problem: "x", priority: "urgent",
+state: "taken" }]` puts items in a queue as earlier runs left them (a field
+the item's type does not have is what the queue knows of it: `state`,
+`priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`,
+`attempts`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
+accept_by: "...", done_by: "...", accepted: true }`); a `later 2d` the
+run never waited for is time that goes by after it ends, and a handoff
+whose time passes escalates; an `expect`
 reads each note as the run left it, each set of shared notes as a record of
 its notes, and each queue as a
-list of its items (their fields, with `id`, `state`, `attempts`, `reason`):
-`expect fixes.first.state == "done"`. A test plays one run, on a board of its
+list of its items (their fields, with `id`, `state`, `attempts`, `reason`,
+what each is as work, `accepted`, `escalated`, `refused`, `handed_by`, and
+`history`, the list of what it went through):
+`expect fixes.first.state == "done"`, `expect pricing.first.history ==
+["handed in", "escalated"]`. A test plays one run, on a board of its
 own; a second run of the same workflow is tested by a Rust test over
 `Engine::board`, with a `FileBoard` (`tests/carried.rs`). `Engine::clock_skew`
 moves the clock a run reads, for a deferral of days.

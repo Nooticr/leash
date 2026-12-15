@@ -230,6 +230,88 @@ which `dana` starts the run and then approves it fails with:
 answer `pay`: `dana` began this run and may not approve its call (the policy says `not starter`): someone else must say yes
 ```
 
+## When nobody answers: a backup, and how it ends
+
+A question waits for a person, and people are away. `else <role> after
+<duration>` puts a question nobody answered to a second role, and
+`timeout` says when waiting is over: unanswered, the call is a no; with
+`skip "why"`, the call is let go and the agent goes on without it.
+
+*Listing 9-13: a backup for refunds, and notes that may be skipped (main.leash)*
+
+```leash
+use roles { owner, finance, admin }
+
+agent billing { provider: http  url: "http://agent.invalid" }
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -> Text  post "/orders/{order}/refund"  "Refund an order, in cents."
+  tool note(order: Text, text: Text) -> Text  post "/orders/{order}/notes"  "Note on an order."
+}
+
+policy {
+  approve tool_call shop.refund by finance, else admin after 4h, timeout 24h
+  approve tool_call shop.note by finance, timeout 24h skip "nobody was there to approve the note"
+}
+
+workflow settle(order: Text) -> Text {
+  agent: billing
+  access { run: [owner]  decide: [owner] }
+  task pay -> said: Text {
+    goal:  "Refund order {order}, then say what was done."
+    tools: [refund]
+    ensure said.contains(order)
+    on fail { notify owner "{order} was not settled" }
+  }
+  return said
+}
+
+workflow annotate(order: Text) -> Text {
+  agent: billing
+  access { run: [owner]  decide: [owner] }
+  task jot -> said: Text {
+    goal:  "Note order {order}, then say what was done."
+    tools: [note]
+    ensure said.contains(order)
+    on fail { notify owner "{order} was not settled" }
+  }
+  return said
+}
+
+test "nobody of finance answers in four hours: admin does" {
+  run settle(order: "A-1") as owner
+  task pay calls refund(order: "A-1", cents: 300) returns "refunded A-1"
+  tool refund returns "ok"
+  later 5h
+  answer pay with approve as admin
+  expect done
+  expect event ask.escalated in pay
+}
+
+test "nobody answers the note in a day: it is not made" {
+  run annotate(order: "A-2") as owner
+  task jot calls note(order: "A-2", text: "called") returns "nothing noted on A-2"
+  later 25h
+  expect done
+  expect event approval.skipped in jot
+}
+```
+
+- The backup is asked once the time has passed, at the next look at the
+  run (`leash serve` looks every thirty seconds): a line `ask.escalated`,
+  once, and the question now names both roles. Before then, `admin` may not
+  answer it.
+- `timeout 24h` alone is a no in the engine's name; `skip "why"` lets the
+  call go: the agent is told it was not made and why, and the run says so
+  (`approval.skipped`). A `call` step needs what its tool answers, so the
+  compiler refuses one whose approval may be skipped.
+- An `ask` step takes the same backup: `ask finance -> ok: Approval {
+  label: "Go?"  else admin after 2h  timeout 1d then abort }`.
+- `leash carried <program> --figures` says how long approvals waited, by the
+  agent whose run asked and by the role that answered, and how many went to
+  a backup.
+
 ## A condition on every call: `gate`
 
 A gate holds every matching call to a condition, with no person:

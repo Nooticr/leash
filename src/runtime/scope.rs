@@ -517,7 +517,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         context: &Value,
         note: &str,
         need: &ps::Need,
-    ) -> Result<(), Held> {
+    ) -> Result<Option<String>, Held> {
         let short = &key[..8.min(key.len())];
         let base = if need.tag.is_empty() {
             format!("{a}!{short}")
@@ -538,6 +538,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ctx["tool"] = json!(full);
             ctx["args"] = args.clone();
             ctx["timeout_ms"] = json!(limit);
+            // `else admin after 4h`: who is asked as well, and when.
+            if let Some((to, after)) = &need.backup {
+                ctx["backup"] = json!({"to": to, "after": after});
+            }
             if duty {
                 ctx["duty"] = json!({"group": base, "seat": seat, "of": need.people,
                     "not_starter": need.not_starter, "starter": starter});
@@ -558,7 +562,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !need.tag.is_empty() {
                 message.push_str(&format!(" (the policy for {})", need.tag));
             }
-            match self.ask(
+            let asked = self.ask(
                 &id,
                 a,
                 p,
@@ -567,7 +571,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &message,
                 &["approve", "reject"],
                 ctx,
-            ) {
+            );
+            match asked {
                 Ok(ans) if ans["answer"] == "approve" => {
                     let who = ans["who"]
                         .as_str()
@@ -589,6 +594,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     said_yes.push(who);
                 }
                 Ok(ans) => {
+                    if ans["by"] == "timeout" {
+                        if let Some(why) = &need.skip {
+                            return Ok(Some(why.clone()));
+                        }
+                    }
                     if ans["by"] != "timeout" {
                         self.heard();
                     }
@@ -601,6 +611,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(stop) => return Err(Held::Stop(stop)),
             }
         }
-        Ok(())
+        Ok(None)
     }
 }

@@ -106,11 +106,127 @@ pub fn note_clear(board: &dyn Board, workflow: &str, name: Option<&str>) -> Resu
     )
 }
 
-fn item_json(i: &Value) -> Value {
+fn item_json(i: &Value, owner: &str) -> Value {
+    let assignee = i["assignee"].as_str().unwrap_or("");
+    let handoff = match i["handoff"].as_object() {
+        Some(h) => {
+            let at = |k: &str| h.get(k).and_then(|v| v.as_u64()).map(show);
+            json!({"from": h.get("from"), "by": h.get("by"), "at": at("at"),
+                "accept_by": at("accept_by"), "done_by": at("done_by"), "accepted": at("accepted_at"),
+                "notify": h.get("notify"), "escalated": h.get("escalated"), "refused": h.get("refused")})
+        }
+        None => Value::Null,
+    };
     json!({"id": i["id"], "state": i["state"], "value": i["value"], "attempts": i["attempts"],
         "reason": i["reason"], "until": until_text(&i["until"]), "taken_by": i["taken_by"], "by": i["by"],
+        "priority": i["priority"].as_str().unwrap_or("normal"),
+        "due": i["due"].as_u64().map(show), "overdue": crate::keep::overdue(i, now()),
+        "assignee": assignee, "responsible": if assignee.is_empty() { owner } else { assignee },
+        "stage": i["stage"].as_str().unwrap_or(""), "next": i["next"].as_str().unwrap_or(""),
+        "evidence": i.get("evidence").cloned().unwrap_or(json!([])),
+        "reopened": i["reopened"].as_u64().unwrap_or(0), "handoff": handoff,
         "created": i["created"].as_u64().map(show), "updated": i["updated"].as_u64().map(show),
         "history": i["history"]})
+}
+
+/// The work figures of each queue, and of each owner over the queues it
+/// owns (`leash carried <program> --figures`, `GET /carried/figures`); with
+/// `runs`, how long approvals waited, by the agent whose run asked and by
+/// the role that answered.
+pub fn figures(file: &File, board: &dyn Board, runs: Option<&std::path::Path>) -> Result<Value, String> {
+    let now = now();
+    let mut queues = serde_json::Map::new();
+    let mut owned: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+    for q in &file.queues {
+        let items = kept(board, "", &Op::Items { queue: q.name.clone() }, now)?;
+        let list = items.as_array().cloned().unwrap_or_default();
+        let mut f = crate::keep::figures(&list, now);
+        if let Some(o) = &q.owner {
+            f["owner"] = json!(o);
+            owned.entry(o.clone()).or_default().extend(list);
+        }
+        queues.insert(q.name.clone(), f);
+    }
+    let owners: serde_json::Map<String, Value> = owned
+        .into_iter()
+        .map(|(o, l)| (o, crate::keep::figures(&l, now)))
+        .collect();
+    let mut out = json!({"queues": queues, "owners": owners});
+    if let Some(dir) = runs {
+        out["approvals"] = approval_delays(file, dir);
+    }
+    Ok(out)
+}
+
+/// How long the questions of the policy (a person says yes to a call) and
+/// of `ask` steps waited for an answer, over the journals of a folder: the
+/// count, the mean and the longest, in minutes, by the agent whose workflow
+/// asked and by the role that answered; and how many went to a backup.
+pub fn approval_delays(file: &File, dir: &std::path::Path) -> Value {
+    use std::collections::BTreeMap;
+    let mut by_agent: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut by_role: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let (mut open, mut backup, mut unanswered) = (0u64, 0u64, 0u64);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return json!({});
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "jsonl") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let lines: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let wf = lines
+            .first()
+            .and_then(|l| l["data"]["workflow"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let agents: Vec<String> = file
+            .workflow(&wf)
+            .map(|w| w.body.agents.iter().filter(|a| !a.handed).map(|a| a.name.clone()).collect())
+            .unwrap_or_default();
+        let agent = agents.first().cloned().unwrap_or_else(|| format!("({wf})"));
+        let mut asked: std::collections::HashMap<String, u64> = Default::default();
+        for l in &lines {
+            let d = &l["data"];
+            match l["kind"].as_str() {
+                Some("ask.waiting") => {
+                    let at = d["at"].as_u64().or(l["ts"].as_u64()).unwrap_or(0);
+                    asked.insert(d["id"].as_str().unwrap_or("").to_string(), at);
+                }
+                Some("ask.escalated") => backup += 1,
+                Some("ask.answered") => {
+                    let id = d["id"].as_str().unwrap_or("");
+                    let Some(at) = asked.remove(id) else { continue };
+                    if d["by"] == "timeout" {
+                        unanswered += 1;
+                        continue;
+                    }
+                    let when = l["ts"].as_u64().unwrap_or(at);
+                    let waited = when.saturating_sub(at);
+                    by_agent.entry(agent.clone()).or_default().push(waited);
+                    by_role
+                        .entry(d["by"].as_str().unwrap_or("").to_string())
+                        .or_default()
+                        .push(waited);
+                }
+                _ => {}
+            }
+        }
+        open += asked.len() as u64;
+    }
+    let sum = |m: BTreeMap<String, Vec<u64>>| -> serde_json::Map<String, Value> {
+        m.into_iter()
+            .map(|(k, v)| {
+                let mean = v.iter().sum::<u64>() / v.len().max(1) as u64 / 60_000;
+                let most = v.iter().max().copied().unwrap_or(0) / 60_000;
+                (k, json!({"answered": v.len(), "mean_minutes": mean, "longest_minutes": most}))
+            })
+            .collect()
+    };
+    json!({"by_agent": sum(by_agent), "by_role": sum(by_role), "open": open,
+        "to_backup": backup, "unanswered": unanswered})
 }
 
 /// What an item waits for, in words.
@@ -147,6 +263,21 @@ pub fn counts(file: &File, board: &dyn Board) -> Result<Value, String> {
         if let Some(o) = &q.owner {
             c.insert("owner".into(), json!(o));
         }
+        if !q.helpers.is_empty() {
+            c.insert("helpers".into(), json!(q.helpers));
+        }
+        if let Some(w) = q.wip {
+            c.insert("at_most_taken".into(), json!(w));
+        }
+        let list = items.as_array().cloned().unwrap_or_default();
+        let late = list.iter().filter(|i| crate::keep::overdue(i, now())).count();
+        c.insert("overdue".into(), json!(late));
+        let escalated = list
+            .iter()
+            .filter(|i| !matches!(i["state"].as_str(), Some("done" | "blocked")))
+            .filter(|i| i["handoff"]["escalated"].as_array().is_some_and(|e| !e.is_empty()))
+            .count();
+        c.insert("escalated".into(), json!(escalated));
         out.insert(q.name.clone(), Value::Object(c));
     }
     Ok(Value::Object(out))
@@ -158,17 +289,22 @@ pub fn items(
     queue: &str,
     state: Option<&str>,
 ) -> Result<Value, String> {
-    if file.queue(queue).is_none() {
+    let Some(q) = file.queue(queue) else {
         return Err(format!("no queue `{queue}`"));
-    }
+    };
+    let owner = q.owner.clone().unwrap_or_default();
     let items = kept(board, "", &Op::Items { queue: queue.into() }, now())?;
     Ok(Value::Array(
         items
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|i| state.is_none_or(|s| i["state"] == s))
-            .map(item_json)
+            .filter(|i| match state {
+                None => true,
+                Some("overdue") => crate::keep::overdue(i, now()),
+                Some(s) => i["state"] == s,
+            })
+            .map(|i| item_json(i, &owner))
             .collect(),
     ))
 }
@@ -234,6 +370,7 @@ pub fn add(
             reason: reason.into(),
             run: "a person".into(),
             by: "a person".into(),
+            work: json!({}),
         },
         now(),
     )
@@ -249,9 +386,11 @@ fn failed(m: String) -> (u16, Value) {
 /// /carried/{queue}` `{"item": ..., "until"?, "reason"?}`, `POST
 /// /carried/{queue}/{id}/release|ready|close` (`{"outcome": "done"|"blocked",
 /// "reason"}`), `DELETE /carried/{queue}/{id}`.
+#[allow(clippy::too_many_arguments)]
 pub fn route(
     file: &File,
     board: &dyn Board,
+    runs: Option<&std::path::Path>,
     method: &str,
     segments: &[&str],
     query: &str,
@@ -271,6 +410,7 @@ pub fn route(
         ("DELETE", ["notes", wf]) => ok(note_clear(board, wf, None)),
         ("DELETE", ["notes", wf, name]) => ok(note_clear(board, wf, Some(name))),
         ("GET", ["carried"]) => ok(counts(file, board).map(|c| json!({"queues": c}))),
+        ("GET", ["carried", "figures"]) if file.queue("figures").is_none() => ok(figures(file, board, runs)),
         ("GET", ["carried", q]) => {
             let state = crate::serve::query_value(query, "state");
             ok(items(file, board, q, state).map(|i| json!({"items": i})))
@@ -378,22 +518,37 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
 
 /// `leash carried <program> [queue [state] | queue add JSON [until DATE] |
 /// queue release|ready|drop ID | queue close ID done|blocked [reason]]`
-pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, String> {
+pub fn carried_command(
+    file: &File,
+    board: &dyn Board,
+    runs: &std::path::Path,
+    args: &[String],
+) -> Result<i32, String> {
     match args {
+        [f] if f == "--figures" || f == "figures" && file.queue("figures").is_none() => {
+            print_figures(&figures(file, board, Some(runs))?);
+        }
         [] => {
             for (q, c) in counts(file, board)?.as_object().into_iter().flatten() {
                 let line: Vec<String> = c
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .filter(|(_, n)| n.as_u64().is_some_and(|n| n != 0))
+                    .filter(|(s, n)| s.as_str() != "at_most_taken" && n.as_u64().is_some_and(|n| n != 0))
                     .map(|(s, n)| format!("{n} {s}"))
                     .collect();
                 println!(
-                    "{q:<16} {}{}",
+                    "{q:<16} {}{}{}",
                     if line.is_empty() { "empty".into() } else { line.join(", ") },
                     match c["owner"].as_str() {
                         Some(o) => format!("   (owned by {o})"),
+                        None => String::new(),
+                    },
+                    match c["helpers"].as_array() {
+                        Some(h) => format!(
+                            " (helped by {})",
+                            h.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")
+                        ),
                         None => String::new(),
                     }
                 );
@@ -404,11 +559,24 @@ pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Resul
             if let Some(o) = file.queue(q).and_then(|d| d.owner.as_ref()) {
                 println!("owned by {o}: only the workflows it works in take or close these");
             }
+            if let Some(h) = file.queue(q).filter(|d| !d.helpers.is_empty()) {
+                println!("helped by {}: they may add evidence and comments, and hand items in", h.helpers.join(", "));
+            }
             for i in items(file, board, q, state)?.as_array().into_iter().flatten() {
                 println!(
-                    "{:<16} {:<9} attempts {}  {}{}{}",
+                    "{:<16} {:<9} {:<7}{}{} attempts {}  {}{}{}",
                     i["id"].as_str().unwrap_or(""),
                     i["state"].as_str().unwrap_or(""),
+                    i["priority"].as_str().unwrap_or("normal"),
+                    match i["due"].as_str() {
+                        Some(d) if i["overdue"] == true => format!(" OVERDUE since {d}"),
+                        Some(d) => format!(" due {d}"),
+                        None => String::new(),
+                    },
+                    match i["responsible"].as_str() {
+                        Some(r) if !r.is_empty() => format!(" ({r})"),
+                        _ => String::new(),
+                    },
                     i["attempts"],
                     match i["by"].as_str() {
                         Some(b) if !b.is_empty() => format!("by {b}  "),
@@ -420,6 +588,38 @@ pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Resul
                         _ => String::new(),
                     }
                 );
+                for (k, label) in [("stage", "stage"), ("next", "next")] {
+                    if let Some(v) = i[k].as_str().filter(|v| !v.is_empty()) {
+                        println!("    {label}: {v}");
+                    }
+                }
+                if let Some(ev) = i["evidence"].as_array().filter(|e| !e.is_empty()) {
+                    let ev: Vec<String> = ev.iter().map(crate::expr::text).collect();
+                    println!("    evidence: {}", ev.join("; "));
+                }
+                if let Some(h) = i["handoff"].as_object() {
+                    println!(
+                        "    handed by {} from {}{}{}{}{}",
+                        h["by"].as_str().unwrap_or("?"),
+                        h["from"].as_str().unwrap_or("outside a queue"),
+                        match h["accepted"].as_str() {
+                            Some(a) => format!(", accepted {a}"),
+                            None => match h["accept_by"].as_str() {
+                                Some(t) => format!(", to take by {t}"),
+                                None => ", not taken yet".into(),
+                            },
+                        },
+                        match h["done_by"].as_str() {
+                            Some(t) => format!(", to finish by {t}"),
+                            None => String::new(),
+                        },
+                        match h["escalated"].as_array().filter(|e| !e.is_empty()) {
+                            Some(e) => format!(", ESCALATED ({})", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")),
+                            None => String::new(),
+                        },
+                        if h["refused"].is_object() { ", refused" } else { "" }
+                    );
+                }
                 for h in i["history"].as_array().into_iter().flatten().rev().take(3).collect::<Vec<_>>().into_iter().rev() {
                     println!(
                         "    {} {} {}{}",
@@ -456,7 +656,7 @@ pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Resul
             act(file, board, q, id, "close", how == "done", &reason)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [queue [state] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
     }
     Ok(0)
 }
@@ -469,4 +669,41 @@ fn add_item(
     until: Option<&str>,
 ) -> Result<Value, String> {
     add(file, board, q, item, until, "added by a person")
+}
+
+fn print_figures(f: &Value) {
+    let line = |name: &str, x: &Value| {
+        println!(
+            "{name:<16} open {:<3} overdue {:<3} reopened {:<3} escalated {:<3} take {}m  close {}m  accept {}m{}",
+            x["open"], x["overdue"], x["reopened"], x["escalated"],
+            x["take_minutes"], x["close_minutes"], x["accept_minutes"],
+            match x["owner"].as_str() {
+                Some(o) => format!("   (owned by {o})"),
+                None => String::new(),
+            }
+        );
+    };
+    println!("queues (mean minutes from carried to taken, to closed, and from handed to accepted)");
+    for (q, x) in f["queues"].as_object().into_iter().flatten() {
+        line(q, x);
+    }
+    if f["owners"].as_object().is_some_and(|o| !o.is_empty()) {
+        println!("owners");
+        for (o, x) in f["owners"].as_object().into_iter().flatten() {
+            line(o, x);
+        }
+    }
+    let a = &f["approvals"];
+    if a.is_object() {
+        println!(
+            "approvals: {} open, {} went to a backup, {} unanswered in time",
+            a["open"], a["to_backup"], a["unanswered"]
+        );
+        for (k, x) in a["by_agent"].as_object().into_iter().flatten() {
+            println!("  asked by {k:<14} {} answered, mean {}m, longest {}m", x["answered"], x["mean_minutes"], x["longest_minutes"]);
+        }
+        for (k, x) in a["by_role"].as_object().into_iter().flatten() {
+            println!("  answered by {k:<11} {} answered, mean {}m, longest {}m", x["answered"], x["mean_minutes"], x["longest_minutes"]);
+        }
+    }
 }

@@ -113,6 +113,7 @@ What to notice:
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
 | `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
 | `emit` | say that a signal happened | [emit](#emit) |
+| `evidence` | what proves a work item done; after a queue, its type | [Work items](#work-items-mark-hand-refuse) |
 | `ensure` | a condition the result must meet | [ensure](#ensure) |
 | `enum` | a type that is one of several shapes | [enum](#enum) |
 | `escalate to` | hand a failed task to another agent | [escalate to](#escalate-to) |
@@ -129,6 +130,8 @@ What to notice:
 | `gate` | a condition every matching tool call must meet | [gate](#gate) |
 | `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
 | `handlers` | the application's own hooks, reached by POST | [handlers](#handlers) |
+| `hand` | give a work item to another queue, with terms to take and finish it | [Work items](#work-items-mark-hand-refuse) |
+| `helped by` | after a queue: agents that add evidence and comments to its items | [queue](#queue) |
 | `deny` | in a `policy for` an agent: tools it may not use; in a policy, data a model or a tool may not have | [Policy for one agent](#policy-for-one-agent), [Data in flight](#data-in-flight) |
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
@@ -144,6 +147,7 @@ What to notice:
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
+| `mark` | change what a work item says (priority, due, stage, next, evidence…) without taking it | [Work items](#work-items-mark-hand-refuse) |
 | `memory` | what the program remembers of each subject | [memory](#memory) |
 | `metric` | a figure the team reads and moves | [team](#team) |
 | `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
@@ -165,13 +169,17 @@ What to notice:
 | `policy` | what holds for every run; `policy for <agent>` for one agent | [policy](#policy), [Policy for one agent](#policy-for-one-agent) |
 | `quarantined` | an agent that reads untrusted text and can only answer in the program's words | [quarantined](#quarantined) |
 | `quorum` | in an `approve`: this many different people must say yes | [Separation of duties](#separation-of-duties) |
+| `priority`, `due`, `assign`, `stage`, `next`, `comment` | on `add`, `defer`, `close` or `mark`: what a work item says | [Work items](#work-items-mark-hand-refuse) |
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `owned by` | after a queue: the agent whose workflows take and close its items | [queue](#queue) |
+| `at most N taken` | after a queue: how many of its items may be held at once | [queue](#queue) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
+| `refuse` | the receiver of a handed item says no: it goes back, reopened | [Work items](#work-items-mark-hand-refuse) |
+| `received` | in a workflow begun by signals: the id, moment and priority of each | [on signal](#on-signal) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
@@ -3816,6 +3824,72 @@ workflow desk(scan: List<Fix> = []) -> Text {
 
 [SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
 
+### Work items: mark, hand, refuse
+
+```leash,fragment
+add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration>]
+    [assign <agent>] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
+close <queue> <item> done ["<reason>"] [evidence <value>] [...]
+mark <queue> <item> [priority ...] [due ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
+hand [<queue>] <item> to <queue> [within <duration>] [done within <duration>] [else notify <role> "<message>"]
+refuse <queue> <item> "<why>"
+let <name> = <queue>.figures()
+```
+
+**Meaning.** What a work item says besides its value, and how it changes
+hands. The clauses go on the same line as the step, in any order.
+
+| Clause or step | What it does |
+|---|---|
+| `priority high` | `q.ready` takes the urgent first, then the earliest due, then the oldest |
+| `due in 2d`, `due "2026-12-20"` | the date it is due; past it, the item is `overdue` |
+| `assign ops`, `stage "…"`, `next "…"` | who has it, where it is, what is to be done next |
+| `evidence "…"` | what proves it; added to the item's list |
+| `comment "…"` | a line in the item's history |
+| `mark q f …` | changes them without taking the item; a helper may only add `evidence` and `comment` |
+| `hand q f to r within 1d done within 3d` | closes `f` in `q` (stage `handed to r`), puts it in `r` with the terms; accepted when a workflow of `r` takes it. Not taken in time: once, `escalated`, made `urgent`, and the role of `else notify` named on it |
+| `refuse r f "why"` | the receiver says no: blocked in `r`, and open again where it came from, `reopened` |
+| `q.figures()` | a `CarriedFigures`: `open`, `ready`, `taken`, `done`, `blocked`, `overdue`, `reopened`, `escalated`, `handed_in`, `take_minutes`, `close_minutes`, `accept_minutes` |
+
+A taken item reads `f.priority`, `f.due`, `f.assignee`, `f.stage`, `f.next`,
+`f.evidence`, `f.reopened` and `f.overdue`; `q.status(key)` adds
+`responsible`, `handed_by`, `accepted`, `accept_by`, `done_by`, `escalated`
+and `refused`. Each is a line of the journal (`queue.marked`,
+`queue.handed`, `queue.refused`, `queue.counted`), read back when the run is
+played again. `leash carried <program> --figures` and `GET /carried/figures`
+give the figures per queue and per owner, and how long approvals waited.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent ops { provider: http  url: "http://agent.invalid" }
+agent pricer { provider: http  url: "http://agent.invalid" }
+
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store owned by ops at most 2 taken
+queue pricing: Fix by store owned by pricer
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  agent: ops
+  for f in scan {
+    add fixes f "found" priority high due in 2d next "repair it"
+  }
+  for f in fixes.ready {
+    if f.problem == "price" {
+      hand fixes f to pricing within 1d done within 3d else notify owner "pricing did not take {f.store}"
+    } else {
+      close fixes f done evidence "repaired {f.store}"
+    }
+  }
+  let w = fixes.figures()
+  return "{w.open} open"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
 ### fail
 
 ```leash,fragment
@@ -4669,7 +4743,7 @@ main(order: Text = "A-17") {
 
 ```leash,fragment
 policy {
-  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [timeout <duration>]
+  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, else <role> after <duration>] [timeout <duration> [skip "<why>" | fail]]
   gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"]) }
 }
 ```
@@ -4680,6 +4754,8 @@ policy {
 |---|---|
 | `by finance, not starter` | the person who started the run cannot say yes to its calls |
 | `quorum 2 of [finance, owner]` | two different people, each of one of those roles, must say yes; the engine asks one question for each |
+| `else admin after 4h` | a question nobody answered in 4 hours may be answered by `admin` too; the journal says so once (`ask.escalated`). An `ask` step takes it as well: `ask ... else admin after 4h` |
+| `timeout 24h skip "why"` | unanswered in time, an agent's call is not made and the agent goes on (`approval.skipped`, with the reason); `fail` (the default) is a no. A `call` step cannot be skipped |
 | `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. No holidays |
 
 A person is named with `--who NAME` when a run is started
@@ -4818,7 +4894,7 @@ test "the model reads a placeholder and the file gets the address" {
 ### signal
 
 ```leash,fragment
-signal <name>: <type>
+signal <name>: <type> [priority <urgent|high|normal|low>]
 ```
 
 **Meaning.** Something that can happen, and the type of what is known when it
@@ -4826,7 +4902,7 @@ does. A signal is emitted by [emit](#emit), by
 `leash emit <program> <signal> --as <role> --value '{…}'`, or by `POST /signals`. It begins the workflows
 that listen ([on signal](#on-signal)) and wakes runs that
 [wait for it](#wait-for-signal). A signal nobody listens to is still on
-record.
+record. `priority urgent` is what the runs it begins read in `received`.
 
 **Example.**
 
@@ -4864,6 +4940,12 @@ have the signal's type). The other inputs need defaults.
   begins a run of its own at once (a list of one), with no window, neither
   held back nor counted by `at most`, and on record as urgent. It needs
   `gather`.
+
+The run reads `received`, a `List<Received>`: for each signal that began
+it, its `id`, the moment it `at` arrived, who emitted it (`by`) and the
+`priority` its declaration gives (`signal site_down: Alert priority urgent`,
+else `normal`). A signal delivered again under the same id is the same
+event, with the moment it first came, and begins nothing twice.
 
 **Example.**
 
@@ -5171,7 +5253,7 @@ workflow weekly() -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field> [owned by <agent>]
+queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [evidence <type>]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
@@ -5180,8 +5262,11 @@ text or a number): the same key is the same item, whichever run finds it.
 Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-close).
 `owned by reviews`: only the workflows run by that agent take, close or begin
 on its items; any workflow hands work over with `add` and `defer`, and reads
-where an item stands with `q.status(key)`. `leash carried <program>` shows
-them, and the owner.
+where an item stands with `q.status(key)`. `helped by care`: workflows of
+`care` may add evidence and a comment with `mark`. `at most 2 taken`: no more
+than two items held at once. `evidence Photo`: what `evidence` says on the
+items is a `Photo`, not a text. `leash carried <program>` shows them, and the
+owner; see [Work items](#work-items-mark-hand-refuse).
 
 **Example.**
 
@@ -5658,6 +5743,7 @@ never asked for.
 | `run wf(a: v) [as role]` | the run to play (required) |
 | `given name = value` | a context value, a team metric or a note, as the run begins |
 | `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
+| `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
@@ -5670,7 +5756,7 @@ never asked for.
 | `trusted t [since N]` | before the run: the sampled checks of task `t` have their record, and `N` runs have gone by without a judge |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
-| `later <duration>` | time goes by: a timeout or a wait comes |
+| `later <duration>` | time goes by: a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `signal s(<value>)` | a signal arrives while the run waits |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |
@@ -6514,7 +6600,7 @@ no program, `leash run` uses the current directory.
 | `leash emit <program-or-workspace> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened (to every member that hears it, for a workspace) |
 | `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
 | `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
-| `leash carried <program> [queue [state]]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close` |
+| `leash carried <program> [queue [state]] [--figures]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close`; `--figures`: work figures |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers |
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |

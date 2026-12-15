@@ -49,8 +49,31 @@ pub fn item_types(file: &mut File) {
         made.push(item_of(q, t));
     }
     // What `q.status(key)` answers, where the program carries work.
-    if !file.queues.is_empty() && file.type_decl(crate::ast::ITEM_STATUS).is_none() {
+    if !file.queues.is_empty() {
         made.extend(status_types());
+    }
+    // What `received` holds of each signal that began a run.
+    if file.workflows.iter().any(|w| !w.body.listens.is_empty()) {
+        use crate::ast::Type;
+        made.push(TypeDecl {
+            name: crate::ast::RECEIVED.into(),
+            params: vec![],
+            origin: None,
+            fields: vec![
+                ("id".into(), Type::Text),
+                ("signal".into(), Type::Text),
+                ("at".into(), Type::Text),
+                ("by".into(), Type::Text),
+                ("priority".into(), Type::Text),
+                ("urgent".into(), Type::Bool),
+            ],
+            docs: vec![],
+            choices: vec![],
+            untrusted: vec![],
+            labels: vec![],
+            variants: vec![],
+            line: 0,
+        });
     }
     // What the name of shared notes reads as: a record of its notes.
     for s in &file.shared_notes {
@@ -92,6 +115,8 @@ fn status_types() -> Vec<TypeDecl> {
     };
     let mut state = blank(crate::ast::ITEM_STATE);
     state.choices = crate::ast::ITEM_STATES.iter().map(|s| s.to_string()).collect();
+    let mut priority = blank(crate::ast::PRIORITY);
+    priority.choices = crate::ast::PRIORITIES.iter().map(|s| s.to_string()).collect();
     let mut status = blank(crate::ast::ITEM_STATUS);
     status.fields = vec![
         ("state".into(), Type::Named(crate::ast::ITEM_STATE.into())),
@@ -99,8 +124,24 @@ fn status_types() -> Vec<TypeDecl> {
         ("owner".into(), Type::Text),
         ("reason".into(), Type::Text),
         ("attempts".into(), Type::Int),
+        ("priority".into(), Type::Named(crate::ast::PRIORITY.into())),
+        ("due".into(), Type::Text),
+        ("overdue".into(), Type::Bool),
+        ("assignee".into(), Type::Text),
+        ("responsible".into(), Type::Text),
+        ("stage".into(), Type::Text),
+        ("next".into(), Type::Text),
+        ("reopened".into(), Type::Int),
+        ("handed_by".into(), Type::Text),
+        ("accepted".into(), Type::Bool),
+        ("accept_by".into(), Type::Text),
+        ("done_by".into(), Type::Text),
+        ("escalated".into(), Type::Bool),
+        ("refused".into(), Type::Bool),
     ];
-    vec![state, status]
+    let mut figures = blank(crate::ast::FIGURES);
+    figures.fields = FIGURE_FIELDS.iter().map(|(n, _)| (n.to_string(), Type::Int)).collect();
+    vec![state, priority, status, figures]
 }
 
 /// Which shared notes each workflow reads or writes: the sets whose name it
@@ -161,12 +202,27 @@ fn shared_uses(file: &mut File) {
     }
 }
 
+/// The fields the queue adds to an item, with their types.
+pub fn engine_types(q: &QueueDecl) -> Vec<(&'static str, crate::ast::Type)> {
+    use crate::ast::Type;
+    vec![
+        ("attempts", Type::Int),
+        ("reason", Type::Text),
+        ("priority", Type::Named(crate::ast::PRIORITY.into())),
+        ("due", Type::Text),
+        ("overdue", Type::Bool),
+        ("assignee", Type::Text),
+        ("responsible", Type::Text),
+        ("stage", Type::Text),
+        ("next", Type::Text),
+        ("evidence", Type::List(Box::new(q.evidence.clone().unwrap_or(Type::Text)))),
+        ("reopened", Type::Int),
+    ]
+}
+
 fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
     let mut fields = t.fields.clone();
-    for (name, ty) in [
-        ("attempts", crate::ast::Type::Int),
-        ("reason", crate::ast::Type::Text),
-    ] {
+    for (name, ty) in engine_types(q) {
         if !fields.iter().any(|(n, _)| n == name) {
             fields.push((name.to_string(), ty));
         }
@@ -255,6 +311,9 @@ pub enum Op {
         /// The workflow of the run, or `a person`: who the item was last
         /// handled by, which `q.status(key)` tells.
         by: String,
+        /// What the item is as work, where the step says it: `{priority,
+        /// due (ms), assignee, stage, next, evidence, comment}`.
+        work: Value,
     },
     /// What a run takes: these items, if they are still as the run saw
     /// them (`(id, until)`), the first `limit` of them.
@@ -262,8 +321,14 @@ pub enum Op {
         queue: String,
         ids: Vec<(String, Value)>,
         limit: Option<usize>,
+        /// `at most 3 taken`: how many may be held at once, all runs together.
+        wip: Option<usize>,
         run: String,
         by: String,
+        /// The queue's owner, responsible for an item nobody is assigned;
+        /// and the fields the item's type declares itself.
+        owner: String,
+        own: Vec<String>,
     },
     Close {
         queue: String,
@@ -272,7 +337,42 @@ pub enum Op {
         reason: String,
         run: String,
         by: String,
+        work: Value,
     },
+    /// `mark q f ...`: what an item is as work, changed; it is not taken.
+    Mark {
+        queue: String,
+        id: String,
+        work: Value,
+        run: String,
+        by: String,
+    },
+    /// `hand [from] f to queue within ... done within ... else notify ...`.
+    Hand {
+        from: Option<String>,
+        queue: String,
+        id: String,
+        value: Value,
+        reason: String,
+        run: String,
+        by: String,
+        /// `{"accept_by": ms|null, "done_by": ms|null, "notify": role|null,
+        /// "message": text}`.
+        terms: Value,
+        work: Value,
+    },
+    /// `refuse q f "why"`: an item handed in goes back where it came from.
+    Refuse {
+        queue: String,
+        id: String,
+        reason: String,
+        run: String,
+        by: String,
+    },
+    /// The times of handoffs that have passed: each escalates, once.
+    Escalate,
+    /// The work figures of a queue, from its items' history.
+    Figures { queue: String },
     /// What state the item of that id is in, without taking it: `{state,
     /// by, reason, attempts}`, `none` for an item the queue does not hold.
     Status { queue: String, id: String },
@@ -298,6 +398,8 @@ pub enum Op {
         reason: String,
     },
     ItemDrop { queue: String, id: String },
+    /// An item as a test says an earlier run left it: put as it is.
+    Load { queue: String, item: Value },
     /// `keep notes`, `keep carried` and `redact`, carried out; and what each
     /// memory and session says of how long it is kept.
     Sweep {
@@ -314,7 +416,7 @@ impl Op {
     fn changes(&self) -> bool {
         match self {
             Op::Memory(m) => m.changes(),
-            Op::Notes { .. } | Op::Items { .. } | Op::Status { .. } => false,
+            Op::Notes { .. } | Op::Items { .. } | Op::Status { .. } | Op::Figures { .. } => false,
             _ => true,
         }
     }
@@ -391,14 +493,184 @@ fn log(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
     }
 }
 
-/// What a run is given of an item.
-pub fn view(item: &Value) -> Value {
+/// What the queue adds to an item, beside its own fields: how many times it
+/// was taken and why last, and what it is as work.
+pub const ENGINE_FIELDS: [&str; 11] = [
+    "attempts",
+    "reason",
+    "priority",
+    "due",
+    "overdue",
+    "assignee",
+    "responsible",
+    "stage",
+    "next",
+    "evidence",
+    "reopened",
+];
+
+/// A moment as a program reads it: `2026-12-20T09:00:00Z`.
+pub fn stamp(ms: u64) -> String {
+    use chrono::TimeZone;
+    chrono::Utc
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .unwrap_or_default()
+}
+
+/// Whether an open item is past its due moment.
+pub fn overdue(item: &Value, now: u64) -> bool {
+    !closed(item) && item["due"].as_u64().is_some_and(|d| d <= now)
+}
+
+/// What a run is given of an item: its fields, and what the queue knows of
+/// it (`own` are the fields its type declares itself, which the queue does
+/// not write over). `owner` is the queue's owner, responsible when nobody is
+/// assigned.
+pub fn view_as(item: &Value, now: u64, owner: &str, own: &[String]) -> Value {
     let mut v = item["value"].clone();
     if let Some(o) = v.as_object_mut() {
-        o.insert("attempts".into(), item["attempts"].clone());
-        o.insert("reason".into(), item["reason"].clone());
+        let assignee = item["assignee"].as_str().unwrap_or("").to_string();
+        let fields = [
+            ("attempts", item["attempts"].clone()),
+            ("reason", item["reason"].clone()),
+            ("priority", json!(item["priority"].as_str().unwrap_or("normal"))),
+            ("due", json!(item["due"].as_u64().map(stamp).unwrap_or_default())),
+            ("overdue", json!(overdue(item, now))),
+            ("responsible", json!(if assignee.is_empty() { owner.to_string() } else { assignee.clone() })),
+            ("assignee", json!(assignee)),
+            ("stage", json!(item["stage"].as_str().unwrap_or(""))),
+            ("next", json!(item["next"].as_str().unwrap_or(""))),
+            ("evidence", item.get("evidence").filter(|e| e.is_array()).cloned().unwrap_or_else(|| json!([]))),
+            ("reopened", json!(item["reopened"].as_u64().unwrap_or(0))),
+        ];
+        for (k, val) in fields {
+            if !own.iter().any(|f| f == k) || matches!(k, "attempts" | "reason") {
+                o.insert(k.into(), val);
+            }
+        }
     }
     v
+}
+
+/// What a run is given of an item, where nothing else is known.
+pub fn view(item: &Value) -> Value {
+    view_as(item, 0, "", &[])
+}
+
+/// Sets what a step says of an item as work; a comment and evidence are
+/// added, the rest replaced.
+fn set_work(item: &mut Value, work: &Value, now: u64, run: &str) {
+    let Some(w) = work.as_object() else { return };
+    for k in ["priority", "due", "assignee", "stage", "next"] {
+        if let Some(v) = w.get(k) {
+            item[k] = v.clone();
+        }
+    }
+    if let Some(e) = w.get("evidence") {
+        if !item["evidence"].is_array() {
+            item["evidence"] = json!([]);
+        }
+        item["evidence"].as_array_mut().unwrap().push(e.clone());
+        history(item, now, run, "evidence", &crate::expr::text(e));
+    }
+    if let Some(c) = w.get("comment").and_then(|c| c.as_str()) {
+        history(item, now, run, "comment", c);
+    }
+}
+
+/// A line of an item's history that does not change why it last moved.
+fn history(item: &mut Value, now: u64, run: &str, event: &str, reason: &str) {
+    if !item["history"].is_array() {
+        item["history"] = json!([]);
+    }
+    let h = item["history"].as_array_mut().unwrap();
+    h.push(json!({"at": now, "run": run, "event": event, "reason": reason}));
+    if h.len() > HISTORY {
+        let extra = h.len() - HISTORY;
+        h.drain(..extra);
+    }
+}
+
+/// Where a handoff stands, for the one who handed it: in `q.status`.
+fn handoff_status(item: &Value) -> Value {
+    let h = &item["handoff"];
+    let at = |k: &str| h[k].as_u64().map(stamp).unwrap_or_default();
+    json!({
+        "handed_by": h["by"].as_str().unwrap_or(""),
+        "accepted": h["accepted_at"].is_u64(),
+        "accept_by": at("accept_by"),
+        "done_by": at("done_by"),
+        "escalated": h["escalated"].as_array().is_some_and(|e| !e.is_empty()),
+        "refused": h["refused"].is_object(),
+    })
+}
+
+/// The work figures of a queue's items: how many in each state, overdue,
+/// reopened, escalated, and the mean minutes to take, to close and to
+/// accept a handoff, from their history.
+pub fn figures(items: &[Value], now: u64) -> Value {
+    let count = |st: &str| items.iter().filter(|i| i["state"] == st).count();
+    let (ready, deferred, taken, done, blocked) = (
+        count("ready"),
+        count("deferred"),
+        count("taken"),
+        count("done"),
+        count("blocked"),
+    );
+    let (mut take, mut close, mut accept) = (vec![], vec![], vec![]);
+    let (mut reopened, mut escalated, mut handed) = (0u64, 0u64, 0u64);
+    for it in items {
+        reopened += it["reopened"].as_u64().unwrap_or(0);
+        if let Some(h) = it["handoff"].as_object() {
+            handed += 1;
+            escalated += h.get("escalated").and_then(|e| e.as_array()).map_or(0, |e| e.len() as u64);
+            if let (Some(a), Some(b)) = (h.get("at").and_then(|v| v.as_u64()), h.get("accepted_at").and_then(|v| v.as_u64())) {
+                accept.push(b.saturating_sub(a));
+            }
+        }
+        let mut opened: Option<u64> = None;
+        let mut counted = false;
+        for e in it["history"].as_array().into_iter().flatten() {
+            let at = e["at"].as_u64().unwrap_or(0);
+            match e["event"].as_str().unwrap_or("") {
+                "added" | "deferred" | "reopened" | "handed in" => {
+                    if opened.is_none() || e["event"] == "reopened" {
+                        opened = Some(at);
+                        counted = false;
+                    }
+                }
+                "taken" => {
+                    if let (Some(o), false) = (opened, counted) {
+                        take.push(at.saturating_sub(o));
+                        counted = true;
+                    }
+                }
+                "done" | "blocked" | "refused" | "handed" => {
+                    if let Some(o) = opened.take() {
+                        close.push(at.saturating_sub(o));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mean = |v: &[u64]| -> u64 {
+        if v.is_empty() {
+            0
+        } else {
+            v.iter().sum::<u64>() / v.len() as u64 / 60_000
+        }
+    };
+    json!({
+        "open": ready + deferred + taken, "ready": ready, "deferred": deferred, "taken": taken,
+        "done": done, "blocked": blocked,
+        "overdue": items.iter().filter(|i| overdue(i, now)).count(),
+        "reopened": reopened, "escalated": escalated, "handed_in": handed,
+        "take_minutes": mean(&take), "close_minutes": mean(&close), "accept_minutes": mean(&accept),
+        "taken_samples": take.len(), "closed_samples": close.len(),
+    })
 }
 
 fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
@@ -464,60 +736,143 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             reason,
             run,
             by,
+            work,
+        } => put(m, queue, id, value, until, reason, run, by, work, now),
+        Op::Hand {
+            from,
+            queue,
+            id,
+            value,
+            reason,
+            run,
+            by,
+            terms,
+            work,
         } => {
-            let state = if until.is_null() { "ready" } else { "deferred" };
-            let event = if until.is_null() { "added" } else { "deferred" };
-            let held = items(m, queue).get(id).cloned();
-            match held {
-                Some(mut it) => {
-                    let st = it["state"].as_str().unwrap_or("").to_string();
-                    let mine = it["taken_by"] == run.as_str();
-                    let reopens = st == "done" || st == "blocked";
-                    if st == "taken" && !mine {
-                        return Ok(json!({"id": id, "state": st, "created": false, "changed": false}));
+            // The source first: an item held by another run is not handed.
+            if let Some(src) = from {
+                if let Some(it) = items(m, src).get(id) {
+                    if it["state"] == "taken" && it["taken_by"] != run.as_str() {
+                        return Err(format!(
+                            "item `{id}` of `{src}` is held by another run ({}): it is not this run's to hand",
+                            it["taken_by"].as_str().unwrap_or("")
+                        ));
                     }
-                    if !(mine || reopens) {
-                        // Found again, not carried twice.
-                        return Ok(json!({"id": id, "state": st, "created": false, "changed": false}));
-                    }
-                    it["value"] = value.clone();
-                    it["state"] = json!(state);
-                    it["until"] = until.clone();
-                    it["taken_by"] = Value::Null;
-                    it["by"] = json!(by);
-                    let what = if reopens {
-                        it["attempts"] = json!(0);
-                        "reopened"
-                    } else {
-                        event
-                    };
-                    log(&mut it, now, run, what, reason);
-                    items(m, queue).insert(id.clone(), it);
-                    Ok(json!({"id": id, "state": state, "created": false, "changed": true}))
-                }
-                None => {
-                    let seq = next_seq(m, queue);
-                    let mut it = json!({
-                        "id": id, "seq": seq, "value": value, "state": state, "until": until,
-                        "attempts": 0, "reason": "", "taken_by": null, "by": by, "created": now,
-                        "updated": now, "history": []
-                    });
-                    log(&mut it, now, run, event, reason);
-                    items(m, queue).insert(id.clone(), it);
-                    Ok(json!({"id": id, "state": state, "created": true, "changed": true}))
                 }
             }
+            let why = if reason.is_empty() {
+                format!("handed by {by}")
+            } else {
+                reason.clone()
+            };
+            let mut out = put(m, queue, id, value, &Value::Null, &why, run, by, work, now)?;
+            let handed = out["changed"] == true;
+            if handed {
+                let it = items(m, queue).get_mut(id).unwrap();
+                it["handoff"] = json!({
+                    "from": from, "by": by, "run": run, "at": now,
+                    "accept_by": terms["accept_by"], "done_by": terms["done_by"],
+                    "notify": terms["notify"], "message": terms["message"],
+                    "accepted_at": null, "refused": null, "escalated": [],
+                });
+                if let Some(last) = it["history"].as_array_mut().and_then(|h| h.last_mut()) {
+                    last["event"] = json!("handed in");
+                }
+            }
+            if let Some(src) = from {
+                if let Some(it) = items(m, src).get_mut(id) {
+                    if !closed(it) {
+                        it["state"] = json!("done");
+                        it["taken_by"] = Value::Null;
+                        it["until"] = Value::Null;
+                        it["by"] = json!(by);
+                        it["stage"] = json!(format!("handed to {queue}"));
+                        log(it, now, run, "handed", &format!("handed to {queue}"));
+                    }
+                }
+            }
+            out["handed"] = json!(handed);
+            Ok(out)
+        }
+        Op::Refuse {
+            queue,
+            id,
+            reason,
+            run,
+            by,
+        } => {
+            let Some(it) = items(m, queue).get_mut(id) else {
+                return Err(format!("`{queue}` has no item `{id}` to refuse"));
+            };
+            if it["state"] == "taken" && it["taken_by"] != run.as_str() {
+                return Err(format!(
+                    "item `{id}` of `{queue}` is held by another run ({}): it is not this run's to refuse",
+                    it["taken_by"].as_str().unwrap_or("")
+                ));
+            }
+            it["state"] = json!("blocked");
+            it["taken_by"] = Value::Null;
+            it["until"] = Value::Null;
+            it["by"] = json!(by);
+            log(it, now, run, "refused", reason);
+            let from = it["handoff"]["from"].as_str().map(String::from);
+            if it["handoff"].is_object() {
+                it["handoff"]["refused"] = json!({"at": now, "by": by, "reason": reason});
+            }
+            // Back where it came from, open again, with the reason.
+            let mut back = Value::Null;
+            if let Some(src) = from {
+                if let Some(o) = items(m, &src).get_mut(id) {
+                    o["state"] = json!("ready");
+                    o["attempts"] = json!(0);
+                    o["taken_by"] = Value::Null;
+                    o["until"] = Value::Null;
+                    o["stage"] = json!(format!("refused by {queue}"));
+                    o["reopened"] = json!(o["reopened"].as_u64().unwrap_or(0) + 1);
+                    log(o, now, run, "reopened", &format!("refused by {queue}: {reason}"));
+                    back = json!(src);
+                }
+            }
+            Ok(json!({"id": id, "state": "blocked", "back_to": back}))
+        }
+        Op::Mark {
+            queue,
+            id,
+            work,
+            run,
+            by,
+        } => {
+            let Some(it) = items(m, queue).get_mut(id) else {
+                return Err(format!("`{queue}` has no item `{id}` to mark"));
+            };
+            set_work(it, work, now, run);
+            it["by"] = json!(by);
+            it["updated"] = json!(now);
+            let changed: Vec<String> = work.as_object().map(|w| w.keys().cloned().collect()).unwrap_or_default();
+            history(it, now, run, "marked", &changed.join(", "));
+            Ok(json!({"id": id, "state": it["state"]}))
+        }
+        Op::Escalate => Ok(Value::Array(escalate(m, now))),
+        Op::Figures { queue } => {
+            let all: Vec<Value> = items(m, queue).values().cloned().collect();
+            Ok(figures(&all, now))
         }
         Op::Take {
             queue,
             ids,
             limit,
+            wip,
             run,
             by,
+            owner,
+            own,
         } => {
             let mut out = vec![];
+            // Work in progress: what runs hold already counts.
+            let held = items(m, queue).values().filter(|i| i["state"] == "taken").count();
+            let room = wip.map(|w| w.saturating_sub(held));
             for (id, until) in ids {
-                if limit.is_some_and(|l| out.len() >= l) {
+                if limit.is_some_and(|l| out.len() >= l) || room.is_some_and(|r| out.len() >= r) {
                     break;
                 }
                 let Some(it) = items(m, queue).get_mut(id) else {
@@ -532,14 +887,36 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 it["by"] = json!(by);
                 it["attempts"] = json!(it["attempts"].as_u64().unwrap_or(0) + 1);
                 log(it, now, run, "taken", "");
-                out.push(json!({"id": id, "value": view(it), "attempts": it["attempts"], "reason": it["reason"]}));
+                // Handed in: taken is accepted.
+                if it["handoff"].is_object() && it["handoff"]["accepted_at"].is_null() {
+                    it["handoff"]["accepted_at"] = json!(now);
+                    history(it, now, run, "accepted", by);
+                }
+                out.push(json!({"id": id, "value": view_as(it, now, owner, own), "attempts": it["attempts"], "reason": it["reason"]}));
             }
             Ok(Value::Array(out))
         }
         Op::Status { queue, id } => Ok(match items(m, queue).get(id) {
-            None => json!({"state": "none", "by": "", "reason": "", "attempts": 0}),
-            Some(it) => json!({"state": it["state"], "by": it["by"].as_str().unwrap_or(""),
-                "reason": it["reason"].as_str().unwrap_or(""), "attempts": it["attempts"].as_u64().unwrap_or(0)}),
+            None => {
+                let mut v = json!({"state": "none", "by": "", "reason": "", "attempts": 0,
+                    "priority": "normal", "due": "", "overdue": false, "assignee": "", "stage": "",
+                    "next": "", "reopened": 0});
+                merge(&mut v, handoff_status(&Value::Null));
+                v
+            }
+            Some(it) => {
+                let mut v = json!({"state": it["state"], "by": it["by"].as_str().unwrap_or(""),
+                    "reason": it["reason"].as_str().unwrap_or(""), "attempts": it["attempts"].as_u64().unwrap_or(0),
+                    "priority": it["priority"].as_str().unwrap_or("normal"),
+                    "due": it["due"].as_u64().map(stamp).unwrap_or_default(),
+                    "overdue": overdue(it, now),
+                    "assignee": it["assignee"].as_str().unwrap_or(""),
+                    "stage": it["stage"].as_str().unwrap_or(""),
+                    "next": it["next"].as_str().unwrap_or(""),
+                    "reopened": it["reopened"].as_u64().unwrap_or(0)});
+                merge(&mut v, handoff_status(it));
+                v
+            }
         }),
         Op::Close {
             queue,
@@ -548,10 +925,12 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             reason,
             run,
             by,
+            work,
         } => {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}` to close"));
             };
+            set_work(it, work, now, run);
             let st = it["state"].as_str().unwrap_or("").to_string();
             if st == "taken" && it["taken_by"] != run.as_str() {
                 return Err(format!(
@@ -652,6 +1031,14 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             log(it, now, "a person", to, reason);
             Ok(json!({"id": id, "state": to}))
         }
+        Op::Load { queue, item } => {
+            let seq = next_seq(m, queue);
+            let mut it = item.clone();
+            it["seq"] = json!(seq);
+            let id = it["id"].as_str().unwrap_or("").to_string();
+            items(m, queue).insert(id.clone(), it);
+            Ok(json!({"id": id}))
+        }
         Op::ItemDrop { queue, id } => {
             let had = items(m, queue).remove(id).is_some();
             Ok(json!({"dropped": had as usize}))
@@ -728,6 +1115,128 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             }
             Ok(json!({"dropped": dropped, "scrubbed": scrubbed}))
         }
+    }
+}
+
+/// `add` and `defer` (and the queue a `hand` carries to): a new item, one
+/// found again while open (nothing changes), or one closed and opened again.
+#[allow(clippy::too_many_arguments)]
+fn put(
+    m: &mut Map<String, Value>,
+    queue: &str,
+    id: &str,
+    value: &Value,
+    until: &Value,
+    reason: &str,
+    run: &str,
+    by: &str,
+    work: &Value,
+    now: u64,
+) -> Result<Value, String> {
+    {
+        {
+            let state = if until.is_null() { "ready" } else { "deferred" };
+            let event = if until.is_null() { "added" } else { "deferred" };
+            let held = items(m, queue).get(id).cloned();
+            match held {
+                Some(mut it) => {
+                    let st = it["state"].as_str().unwrap_or("").to_string();
+                    let mine = it["taken_by"] == run;
+                    let reopens = st == "done" || st == "blocked";
+                    if st == "taken" && !mine {
+                        return Ok(json!({"id": id, "state": st, "created": false, "changed": false}));
+                    }
+                    if !(mine || reopens) {
+                        // Found again, not carried twice.
+                        return Ok(json!({"id": id, "state": st, "created": false, "changed": false}));
+                    }
+                    it["value"] = value.clone();
+                    it["state"] = json!(state);
+                    it["until"] = until.clone();
+                    it["taken_by"] = Value::Null;
+                    it["by"] = json!(by);
+                    let what = if reopens {
+                        it["attempts"] = json!(0);
+                        it["reopened"] = json!(it["reopened"].as_u64().unwrap_or(0) + 1);
+                        // A new piece of work: what the last handoff said
+                        // of it is over.
+                        it.as_object_mut().unwrap().remove("handoff");
+                        "reopened"
+                    } else {
+                        event
+                    };
+                    log(&mut it, now, run, what, reason);
+                    set_work(&mut it, work, now, run);
+                    items(m, queue).insert(id.to_string(), it);
+                    Ok(json!({"id": id, "state": state, "created": false, "changed": true}))
+                }
+                None => {
+                    let seq = next_seq(m, queue);
+                    let mut it = json!({
+                        "id": id, "seq": seq, "value": value, "state": state, "until": until,
+                        "attempts": 0, "reason": "", "taken_by": null, "by": by, "created": now,
+                        "updated": now, "history": [], "priority": "normal", "due": null,
+                        "assignee": "", "stage": "", "next": "", "evidence": [], "reopened": 0
+                    });
+                    log(&mut it, now, run, event, reason);
+                    set_work(&mut it, work, now, run);
+                    items(m, queue).insert(id.to_string(), it);
+                    Ok(json!({"id": id, "state": state, "created": true, "changed": true}))
+                }
+            }
+        }
+    }
+}
+
+/// The handoffs whose time has passed and that have not yet said so: each
+/// escalates once, on the item's history, and the item becomes urgent.
+fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
+    let mut out = vec![];
+    let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
+    for q in queues {
+        for it in items(m, &q).values_mut() {
+            if !it["handoff"].is_object() || it["handoff"]["refused"].is_object() || closed(it) {
+                continue;
+            }
+            let h = it["handoff"].clone();
+            let said: Vec<String> = h["escalated"]
+                .as_array()
+                .map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let mut late = vec![];
+            if h["accepted_at"].is_null()
+                && h["accept_by"].as_u64().is_some_and(|t| t <= now)
+                && !said.iter().any(|x| x == "accept")
+            {
+                late.push(("accept", "not taken in time"));
+            }
+            if h["done_by"].as_u64().is_some_and(|t| t <= now) && !said.iter().any(|x| x == "done") {
+                late.push(("done", "not done in time"));
+            }
+            for (what, words) in late {
+                it["handoff"]["escalated"].as_array_mut().unwrap().push(json!(what));
+                it["priority"] = json!("urgent");
+                let to = h["notify"].as_str().unwrap_or("");
+                let msg = h["message"].as_str().unwrap_or("");
+                let line = if to.is_empty() {
+                    words.to_string()
+                } else {
+                    format!("{words}; {to} told: {msg}")
+                };
+                history(it, now, "the engine", "escalated", &line);
+                it["updated"] = json!(now);
+                out.push(json!({"queue": q, "id": it["id"], "late": what, "notify": to,
+                    "message": msg, "by": h["by"], "at": now}));
+            }
+        }
+    }
+    out
+}
+
+
+fn merge(into: &mut Value, from: Value) {
+    if let (Some(a), Value::Object(b)) = (into.as_object_mut(), from) {
+        a.extend(b);
     }
 }
 
@@ -843,15 +1352,41 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 let (queue, what) = match &k.op {
                     KeepOp::Take { queue, .. } => (Some(queue), "takes"),
                     KeepOp::Close { queue, .. } => (Some(queue), "closes"),
+                    KeepOp::Refuse { queue, .. } => (Some(queue), "refuses"),
+                    KeepOp::Hand { from: Some(queue), .. } => (Some(queue), "closes, as handed,"),
+                    KeepOp::Mark { queue, work, .. } if !work.helps_only() => (Some(queue), "says what is to be done with"),
                     _ => (None, ""),
                 };
+                // A helper adds evidence and comments; nobody else does.
+                if let KeepOp::Mark { queue, work, .. } = &k.op {
+                    if work.helps_only() {
+                        if let Some(d) = f.queue(queue) {
+                            if let Some(owner) = &d.owner {
+                                let may = agents.contains(owner) || d.helpers.iter().any(|h| agents.contains(h));
+                                if !may && f.agent(owner).is_some() {
+                                    out.push((
+                                        k.line,
+                                        format!(
+                                            "`{}` adds to the items of `{queue}`, which `{owner}` owns, and workflow `{w}` is {}: its owner and its helpers (`helped by ...`) add evidence and comments; anyone may hand work in with `add`, `defer` or `hand`",
+                                            k.label(),
+                                            if agents.is_empty() { "run by no agent".to_string() } else { format!("run by {}", agents.join(", ")) }
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some(owner) = queue.and_then(|q| f.queue(q)).and_then(|q| q.owner.as_ref()) {
                     if !agents.contains(owner) && f.agent(owner).is_some() {
                         out.push((
                             k.line,
                             format!(
                                 "`{}` {what} the items of `{}`, which `{owner}` owns, and workflow `{w}` is {}: hand the work over with `add` or `defer`, and let `{owner}` take it, or read where it stands with `let s = {}.status(key)`",
-                                k.label(),
+                                match &k.op {
+                                    KeepOp::Hand { from: Some(from), queue: to, .. } => format!("hand {from} ... to {to}"),
+                                    _ => k.label(),
+                                },
                                 queue.unwrap(),
                                 if agents.is_empty() {
                                     "run by no agent".to_string()
@@ -898,6 +1433,37 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         k.line,
                         format!("`{queue}.status(...)`: no queue of that name"),
                     )),
+                    KeepOp::Count { queue, .. } if f.queue(queue).is_none() => out.push((
+                        k.line,
+                        format!("`{queue}.figures()`: no queue of that name"),
+                    )),
+                    KeepOp::Mark { queue, .. } | KeepOp::Refuse { queue, .. } | KeepOp::Hand { queue, .. }
+                        if f.queue(queue).is_none() =>
+                    {
+                        out.push((
+                            k.line,
+                            format!(
+                                "`{}`: no queue `{queue}`{}",
+                                k.label(),
+                                crate::check::near(queue, f.queues.iter().map(|q| q.name.as_str()))
+                            ),
+                        ))
+                    }
+                    KeepOp::Hand { from: Some(src), queue, .. } => match (f.queue(src), f.queue(queue)) {
+                        (Some(a), Some(b)) if a.ty != b.ty => out.push((
+                            k.line,
+                            format!(
+                                "`hand {src} ... to {queue}`: an item of `{src}` is a {}, and `{queue}` carries {}: a handoff carries the same work",
+                                crate::expr::type_name(&a.ty),
+                                crate::expr::type_name(&b.ty)
+                            ),
+                        )),
+                        (_, Some(b)) if src == queue => out.push((
+                            k.line,
+                            format!("`hand {src} ... to {}`: an item is handed to another queue than its own", b.name),
+                        )),
+                        _ => {}
+                    },
                     KeepOp::Note { name, add, .. } => {
                         if !notes.contains(name) {
                             out.push((
@@ -1003,6 +1569,31 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         b.agents.iter().filter(|a| !a.handed).map(|a| a.name.clone()).collect()
     }
     for q in &f.queues {
+        for h in &q.helpers {
+            if f.agent(h).is_none() {
+                out.push((
+                    q.line,
+                    format!(
+                        "queue `{}` is `helped by {h}`, and there is no agent of that name{}",
+                        q.name,
+                        crate::check::near(h, f.agents.iter().map(|a| a.name.as_str()))
+                    ),
+                ));
+            }
+            if q.owner.as_ref() == Some(h) {
+                out.push((q.line, format!("queue `{}`: `{h}` owns it, and does not also help with it", q.name)));
+            }
+        }
+        if !q.helpers.is_empty() && q.owner.is_none() {
+            out.push((
+                q.line,
+                format!(
+                    "queue `{}` is helped by {}, and owned by nobody: helpers help an owner (`owned by ... helped by ...`)",
+                    q.name,
+                    q.helpers.join(", ")
+                ),
+            ));
+        }
         if let Some(owner) = &q.owner {
             if f.agent(owner).is_none() {
                 out.push((
@@ -1016,14 +1607,30 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             }
         }
     }
-    if f.type_decl(crate::ast::ITEM_STATUS).is_some_and(|t| t.line != 0) && !f.queues.is_empty() {
+    if f.type_decl(crate::ast::RECEIVED).is_some_and(|t| t.line != 0)
+        && f.workflows.iter().any(|w| !w.body.listens.is_empty())
+    {
         out.push((
-            f.type_decl(crate::ast::ITEM_STATUS).map_or(0, |t| t.line),
+            f.type_decl(crate::ast::RECEIVED).map_or(0, |t| t.line),
             format!(
-                "type `{}` is the language's own where a program carries work: what `queue.status(key)` answers. Choose another name",
-                crate::ast::ITEM_STATUS
+                "type `{}` is the language's own where a workflow listens for signals: what `received` holds. Choose another name",
+                crate::ast::RECEIVED
             ),
         ));
+    }
+    for (own, what) in [
+        (crate::ast::ITEM_STATUS, "what `queue.status(key)` answers"),
+        (crate::ast::PRIORITY, "an item's priority"),
+        (crate::ast::FIGURES, "what `queue.figures()` answers"),
+    ] {
+        if f.type_decl(own).is_some_and(|t| t.line != 0) && !f.queues.is_empty() {
+            out.push((
+                f.type_decl(own).map_or(0, |t| t.line),
+                format!(
+                    "type `{own}` is the language's own where a program carries work: {what}. Choose another name"
+                ),
+            ));
+        }
     }
     // Shared notes: one name for one thing.
     let mut sets = std::collections::HashSet::new();
@@ -1126,6 +1733,63 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+/// The handoffs whose time has passed, escalated now (each once): what
+/// `leash serve` does at each look, `leash tick` when asked, and a run
+/// before it takes work.
+pub fn escalate_now(board: &dyn crate::board::Board, now: u64) -> Result<Vec<Value>, String> {
+    let got = crate::board::kept(board, "", &Op::Escalate, now)?;
+    Ok(got.as_array().cloned().unwrap_or_default())
+}
+
+/// Where an item stands in the order `.ready` takes: its priority, its due
+/// moment (none last), the order it was first carried in.
+pub fn order(item: &Value) -> (usize, u64, u64) {
+    let p = item["priority"].as_str().unwrap_or("normal");
+    let rank = crate::ast::PRIORITIES.iter().position(|x| *x == p).unwrap_or(2);
+    (rank, item["due"].as_u64().unwrap_or(u64::MAX), item["seq"].as_u64().unwrap_or(0))
+}
+
+/// What a program reads of a queue's figures (`q.figures()`): the type
+/// `CarriedFigures`.
+pub fn program_figures(f: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for (k, _) in FIGURE_FIELDS {
+        out.insert(k.into(), json!(f[k].as_u64().unwrap_or(0)));
+    }
+    Value::Object(out)
+}
+
+/// The fields of `CarriedFigures`, each a whole number.
+pub const FIGURE_FIELDS: [(&str, &str); 12] = [
+    ("open", "items ready, deferred or taken"),
+    ("ready", "items ready"),
+    ("taken", "items held by runs"),
+    ("done", "items closed done"),
+    ("blocked", "items closed blocked"),
+    ("overdue", "open items past their due moment"),
+    ("reopened", "times items were opened again after being closed"),
+    ("escalated", "times a handoff's time passed"),
+    ("handed_in", "items handed in by another queue or workflow"),
+    ("take_minutes", "mean minutes from carried to first taken"),
+    ("close_minutes", "mean minutes from carried to closed"),
+    ("accept_minutes", "mean minutes from handed to taken"),
+];
+
+/// An escalation, in words.
+pub fn escalation_line(e: &Value) -> String {
+    format!(
+        "escalated: `{}` of `{}`, handed by {}, {}{}",
+        e["id"].as_str().unwrap_or(""),
+        e["queue"].as_str().unwrap_or(""),
+        e["by"].as_str().unwrap_or("?"),
+        if e["late"] == "accept" { "not taken in time" } else { "not done in time" },
+        match e["notify"].as_str().filter(|n| !n.is_empty()) {
+            Some(n) => format!("; {n} told: {}", e["message"].as_str().unwrap_or("")),
+            None => String::new(),
+        }
+    )
 }
 
 /// The rules some `defer ... until rule(...)` of the program asks.

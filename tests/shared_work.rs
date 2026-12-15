@@ -292,10 +292,10 @@ fn a_person_reads_and_edits_shared_notes_as_a_workflows_own() {
     assert!(leash::keep_admin::note_set(f, &b, "rep", "week_low", &json!("x")).is_err());
     assert!(leash::keep_admin::note_set(f, &b, "rep", "nope", &json!(1)).is_err());
     assert_eq!(done(o.go(&Shop::default(), &o.journal(), "weekly", json!({}))), "9");
-    let (s, body) = leash::keep_admin::route(f, &b, "GET", &["notes", "rep"], "", &Value::Null);
+    let (s, body) = leash::keep_admin::route(f, &b, None, "GET", &["notes", "rep"], "", &Value::Null);
     assert_eq!(s, 200);
     assert_eq!(body["notes"]["rep"]["week_low"]["value"], 0);
-    let (s, _) = leash::keep_admin::route(f, &b, "DELETE", &["notes", "rep"], "", &Value::Null);
+    let (s, _) = leash::keep_admin::route(f, &b, None, "DELETE", &["notes", "rep"], "", &Value::Null);
     assert_eq!(s, 200);
     assert!(o.rep().as_object().unwrap().is_empty());
 }

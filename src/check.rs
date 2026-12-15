@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 77] = [
+pub const EVENT_KINDS: [&str; 83] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -114,10 +114,16 @@ pub const EVENT_KINDS: [&str; 77] = [
     "queue.put",
     "queue.taken",
     "queue.looked",
+    "queue.marked",
+    "queue.handed",
+    "queue.refused",
+    "queue.counted",
     "queue.closed",
     "branch.taken",
     "repeat.round",
     "ask.timeout",
+    "ask.escalated",
+    "approval.skipped",
     "run.started",
     "run.done",
     "run.failed",
@@ -303,6 +309,8 @@ pub fn check(f: &File) -> Vec<String> {
             .chain(w.body.notes.iter().map(|n| n.name.clone()))
             // The shared notes, each read by its name (`care.last_run`).
             .chain(f.shared_notes.iter().map(|s| s.name.clone()))
+            // The signals that began the run, for a workflow that listens.
+            .chain((!w.body.listens.is_empty()).then(|| "received".to_string()))
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
         let mut params = HashSet::new();
@@ -2068,7 +2076,10 @@ impl<'a> Checker<'a> {
                     out.insert(c.out_name.clone());
                 }
                 Step::Keep(k) => {
-                    if let crate::ast::KeepOp::Take { bind, .. } | crate::ast::KeepOp::Look { bind, .. } = &k.op {
+                    if let crate::ast::KeepOp::Take { bind, .. }
+                    | crate::ast::KeepOp::Look { bind, .. }
+                    | crate::ast::KeepOp::Count { bind, .. } = &k.op
+                    {
                         out.insert(bind.clone());
                     }
                 }
@@ -2700,6 +2711,14 @@ impl<'a> Checker<'a> {
                             ),
                         )
                     }
+                    TestStep::GivenQueue(q, _, line) if self.f.queue(q).is_none() => self.err(
+                        *line,
+                        format!(
+                            "test \"{}\": `given queue {q} has ...`: no queue of that name{}",
+                            t.name,
+                            near(q, self.f.queues.iter().map(|x| x.name.as_str()))
+                        ),
+                    ),
                     TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
                         self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
                     }
@@ -3420,6 +3439,12 @@ impl<'a> Checker<'a> {
                 }
                 Step::Ask(a) => {
                     self.role(&a.role, a.line);
+                    if let Some((b, _)) = &a.backup {
+                        self.role(b, a.line);
+                        if b == &a.role {
+                            self.err(a.line, format!("`ask {} ... else {b}`: the backup is another role than the one asked first", a.role));
+                        }
+                    }
                     self.ty(&a.out_type, a.line);
                     if let Some(e) = &a.show {
                         self.names(e, scopes, &mut vec![], a.line);
@@ -3518,6 +3543,19 @@ impl<'a> Checker<'a> {
                 }
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
+                    // A `call` step needs its answer: a call the policy lets
+                    // go unanswered (`timeout ... skip`) is for agents.
+                    if let Some(full) = self.f.full_tool(&c.tool) {
+                        if crate::policy_scope::needs(self.f, None, &full).iter().any(|n| n.skip.is_some()) {
+                            self.err(
+                                c.line,
+                                format!(
+                                    "`call {}`: the policy lets an unanswered approval of `{full}` skip the call (`timeout ... skip`), and a `call` step needs what the tool answers: write `timeout ...` without `skip` (unanswered is a no), or let an agent make the call",
+                                    c.tool
+                                ),
+                            );
+                        }
+                    }
                     if !self.tools.contains(c.tool.as_str()) {
                         let hint = near(&c.tool, self.tools.iter().copied());
                         self.err(
@@ -3588,13 +3626,49 @@ impl<'a> Checker<'a> {
                             if let Some(r) = reason {
                                 self.names(r, scopes, &mut vec![], k.line);
                             }
+                            for e in k.op_work_exprs() {
+                                self.names(e, scopes, &mut vec![], k.line);
+                            }
                         }
                         KeepOp::Close { item, reason, .. } => {
                             self.names(item, scopes, &mut vec![], k.line);
                             if let Some(r) = reason {
                                 self.names(r, scopes, &mut vec![], k.line);
                             }
+                            for e in k.op_work_exprs() {
+                                self.names(e, scopes, &mut vec![], k.line);
+                            }
                         }
+                        KeepOp::Mark { item, .. } | KeepOp::Refuse { item, .. } => {
+                            self.names(item, scopes, &mut vec![], k.line);
+                            if let KeepOp::Refuse { reason, .. } = &k.op {
+                                self.names(reason, scopes, &mut vec![], k.line);
+                            }
+                            for e in k.op_work_exprs() {
+                                self.names(e, scopes, &mut vec![], k.line);
+                            }
+                        }
+                        KeepOp::Hand {
+                            item,
+                            notify,
+                            reason,
+                            ..
+                        } => {
+                            self.names(item, scopes, &mut vec![], k.line);
+                            if let Some((role, m)) = notify {
+                                if !self.f.roles.contains(role) {
+                                    self.err(k.line, format!("`hand ... else notify {role}`: role `{role}` is not declared"));
+                                }
+                                self.names(m, scopes, &mut vec![], k.line);
+                            }
+                            if let Some(r) = reason {
+                                self.names(r, scopes, &mut vec![], k.line);
+                            }
+                            for e in k.op_work_exprs() {
+                                self.names(e, scopes, &mut vec![], k.line);
+                            }
+                        }
+                        KeepOp::Count { bind, .. } => self.bind(scopes, bind, k.line),
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
                         KeepOp::Look { key, bind, .. } => {
                             self.names(key, scopes, &mut vec![], k.line);

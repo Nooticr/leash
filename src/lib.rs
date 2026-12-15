@@ -2762,7 +2762,8 @@ pub fn signal_from_outside(
             workflow: w.name.clone(),
             inputs: serde_json::json!({w.params[0].name.clone(): value}),
             role: listen.role.clone(),
-            origin: serde_json::json!({"signal": signal, "from": "outside", "by": by}),
+            origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
+                "signals": [{"id": format!("{}-{stamp:x}{unique}", plain(signal)), "at": stamp as u64, "by": by}]}),
         })
         .collect())
 }
@@ -2835,9 +2836,16 @@ pub fn receive_signal_at(
         Some(i) => i.to_string(),
         None => inbox::fresh_id(signal),
     };
-    let sig = inbox::signal_for(&program.file, signal, value, &id, by, at)?;
+    let mut sig = inbox::signal_for(&program.file, signal, value, &id, by, at)?;
     use inbox::Inbox;
     let kept = inbox::FileInbox(runs.join("signals")).put(&sig)?;
+    // The same delivery again is the same event: its moment is the first's.
+    if !kept {
+        if let Some(first) = inbox::FileInbox(runs.join("signals")).kept(&id) {
+            sig.at = first.at;
+            sig.by = first.by;
+        }
+    }
     let plain = |t: &str| -> String {
         t.chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -2866,7 +2874,8 @@ pub fn receive_signal_at(
             workflow: w.name.clone(),
             inputs: serde_json::json!({w.params[0].name.clone(): value}),
             role: listen.role.clone(),
-            origin: serde_json::json!({"signal": signal, "from": "outside", "by": by}),
+            origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
+                "signals": [{"id": sig.id, "at": sig.at, "by": by}]}),
         });
     }
     Ok(Received {

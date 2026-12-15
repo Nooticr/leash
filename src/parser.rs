@@ -1380,23 +1380,58 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 let by = self.ident()?;
-                // `owned by reviews`: the agent whose workflows take its items.
-                let owner = if self.is_kw("owned") {
-                    self.bump();
-                    if !self.eat_kw("by") {
-                        return Err(format!(
-                            "line {line}: a queue names the agent that owns it: `queue {name}: Item by id owned by reviews`"
-                        ));
+                // `owned by reviews`: the agent whose workflows take its
+                // items; `helped by care, social`: agents that may add to
+                // them; `at most 3 taken`; `evidence Receipt`. In any order.
+                let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
+                loop {
+                    if self.is_kw("owned") && owner.is_none() {
+                        self.bump();
+                        if !self.eat_kw("by") {
+                            return Err(format!(
+                                "line {line}: a queue names the agent that owns it: `queue {name}: Item by id owned by reviews`"
+                            ));
+                        }
+                        owner = Some(self.ident()?);
+                    } else if self.is_kw("helped") && helpers.is_empty() {
+                        self.bump();
+                        if !self.eat_kw("by") {
+                            return Err(format!(
+                                "line {line}: a queue names the agents that help with it: `queue {name}: Item by id owned by reviews helped by care, social`"
+                            ));
+                        }
+                        helpers.push(self.ident()?);
+                        while self.eat_sym(",") {
+                            helpers.push(self.ident()?);
+                        }
+                    } else if self.is_kw("at")
+                        && wip.is_none()
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
+                    {
+                        self.bump();
+                        self.bump();
+                        let n = self.int()?;
+                        if !self.eat_kw("taken") || n < 1 {
+                            return Err(format!(
+                                "line {line}: a queue limits the work in progress: `queue {name}: Item by id at most 3 taken`"
+                            ));
+                        }
+                        wip = Some(n);
+                    } else if self.is_kw("evidence") && evidence.is_none() {
+                        self.bump();
+                        evidence = Some(self.ty()?);
+                    } else {
+                        break;
                     }
-                    Some(self.ident()?)
-                } else {
-                    None
-                };
+                }
                 f.queues.push(QueueDecl {
                     name,
                     ty,
                     by,
                     owner,
+                    helpers,
+                    wip,
+                    evidence,
                     line,
                 });
             } else if self.is_kw("notes")
@@ -1415,9 +1450,21 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let name = self.ident()?;
                 self.expect_sym(":")?;
+                let ty = self.ty()?;
+                // `priority high`: what a run reads of each signal of this
+                // name as `received.priority`.
+                let priority = if self.is_kw("priority")
+                    && matches!(self.peek_n(1), Tok::Ident(w) if crate::ast::PRIORITIES.contains(&w.as_str()))
+                {
+                    self.bump();
+                    Some(self.ident()?)
+                } else {
+                    None
+                };
                 f.signals.push(SignalDecl {
                     name,
-                    ty: self.ty()?,
+                    ty,
+                    priority,
                     line,
                 });
             } else if self.is_kw("team") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -3131,6 +3178,19 @@ impl<'s> Parser<'s> {
                     t.who = Some(self.person()?);
                 }
             } else if self.eat_kw("given") {
+                // `given queue fixes has [Fix { ... }, ...]`: what a queue
+                // holds before the run, as earlier runs left it.
+                if self.is_kw("queue")
+                    && matches!(self.peek_n(1), Tok::Ident(_))
+                    && matches!(self.peek_n(2), Tok::Ident(w) if w == "has")
+                {
+                    let line = self.line();
+                    self.bump();
+                    let q = self.ident()?;
+                    self.bump();
+                    t.steps.push(TestStep::GivenQueue(q, self.expr()?, line));
+                    continue;
+                }
                 let mut n = self.ident()?;
                 // `given care.last_run = "..."`: a shared note.
                 if self.is_sym(".") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -5991,9 +6051,28 @@ impl<'s> Parser<'s> {
             role = Some(self.ident()?);
         }
         let (mut not_starter, mut quorum, mut limit) = (false, None, None);
+        let (mut backup, mut skip) = (None, None);
         loop {
             let comma = self.eat_sym(",");
-            if self.eat_kw("not") {
+            if self.is_kw("else") && backup.is_none() {
+                // `else admin after 4h`: the backup, and when it is asked.
+                self.bump();
+                let role = self.ident()?;
+                if !self.eat_kw("after") {
+                    return Err(format!(
+                        "line {line}: a backup says after how long it is asked: `else {role} after 4h`"
+                    ));
+                }
+                let after = match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `after` takes a duration of a minute or more: 30m, 4h, 1d"
+                        ))
+                    }
+                };
+                backup = Some((role, after));
+            } else if self.eat_kw("not") {
                 if !self.eat_kw("starter") {
                     return Err(format!(
                         "line {line}: `not` is followed by `starter`: the person who started the run may not say yes"
@@ -6025,6 +6104,22 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 });
+                // `skip "why"`: past the timeout the call is let go, not refused.
+                if self.eat_kw("skip") {
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return Err(format!(
+                            "line {line}: a call skipped says why, for the agent and the record: `timeout 24h skip \"nobody was there to approve it\"`"
+                        ));
+                    }
+                    skip = Some(plain(&self.raw_string()?));
+                } else {
+                    // `timeout 24h fail`: what it is without a word, said.
+                    let _ = self.eat_kw("fail");
+                }
+            } else if self.is_kw("skip") {
+                return Err(format!(
+                    "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
+                ));
             } else {
                 let _ = comma;
                 break;
@@ -6039,12 +6134,19 @@ impl<'s> Parser<'s> {
                 ))
             }
         };
-        let mut out = vec![Policy::Approve(pattern.clone(), role, limit, line)];
-        if not_starter || quorum.is_some() {
+        let mut out = vec![Policy::Approve(pattern.clone(), role, limit.clone(), line)];
+        if skip.is_some() && limit.is_none() {
+            return Err(format!(
+                "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
+            ));
+        }
+        if not_starter || quorum.is_some() || backup.is_some() || skip.is_some() {
             out.push(Policy::Duty(Box::new(Duty {
                 pattern,
                 not_starter,
                 quorum,
+                backup,
+                skip,
                 line,
             })));
         }
@@ -6659,6 +6761,25 @@ impl<'s> Parser<'s> {
                     def: self.fingerprint(start),
                 }));
             }
+            // `let w = fixes.figures()`: the work figures of a queue.
+            if ty.is_none()
+                && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
+                && matches!(self.peek_n(1), Tok::Sym("."))
+                && matches!(self.peek_n(2), Tok::Ident(m) if m == "figures")
+                && matches!(self.peek_n(3), Tok::Sym("("))
+                && matches!(self.peek_n(4), Tok::Sym(")"))
+            {
+                let queue = self.ident()?;
+                for _ in 0..4 {
+                    self.bump();
+                }
+                return Ok(Step::Keep(Keep {
+                    op: KeepOp::Count { queue, bind: name },
+                    line,
+                    num: next_num(n),
+                    def: self.fingerprint(start),
+                }));
+            }
             // `let s = reviews.status(key)`: the state of an item, on record.
             if ty.is_none()
                 && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
@@ -6975,6 +7096,120 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 def: self.fingerprint(start),
             }))
+        } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "mark" | "refuse"))
+            && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
+        {
+            // `mark fixes f stage "..." next "..."`, `refuse pricing p "why"`.
+            let start = self.pos;
+            let Tok::Ident(verb) = self.bump() else {
+                unreachable!()
+            };
+            let queue = self.ident()?;
+            let item = self.expr()?;
+            let op = if verb == "mark" {
+                let (_, work) = self.work(line, false)?;
+                if work.is_empty() {
+                    return Err(format!(
+                        "line {line}: `mark {queue} ...` says what changes: `priority high`, `due in 2d`, `assign \"ana\"`, `stage \"waiting for approval\"`, `next \"...\"`, `evidence ...` or `comment \"...\"`"
+                    ));
+                }
+                KeepOp::Mark { queue, item, work }
+            } else {
+                if !matches!(self.peek(), Tok::Str(_)) {
+                    return Err(format!(
+                        "line {line}: an item refused says why, for whoever handed it: `refuse {queue} item \"not a price question\"`"
+                    ));
+                }
+                KeepOp::Refuse {
+                    queue,
+                    item,
+                    reason: self.expr()?,
+                }
+            };
+            Ok(Step::Keep(Keep {
+                op,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("hand")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && !matches!(self.peek_n(2), Tok::Sym("=" | "(" | ":"))
+        {
+            // `hand fixes f to pricing within 1d done within 3d else notify
+            // owner "..."`, or `hand f to pricing ...` for an item that is in
+            // no queue of the sender's.
+            let start = self.pos;
+            self.bump();
+            let from = match (self.peek().clone(), self.peek_n(1).clone()) {
+                (Tok::Ident(q), Tok::Ident(t)) if self.is_queue(&q) && t != "to" => {
+                    self.bump();
+                    Some(q)
+                }
+                _ => None,
+            };
+            let item = self.expr()?;
+            if !self.eat_kw("to") {
+                return Err(format!(
+                    "line {line}: `hand` says to which queue: `hand fixes f to pricing within 1d`"
+                ));
+            }
+            let queue = self.ident()?;
+            let dur = |p: &mut Self, what: &str| -> PResult<String> {
+                match p.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => Ok(d),
+                    _ => Err(format!(
+                        "line {line}: `{what}` takes a duration: `hand fixes f to {queue} within 1d done within 3d`"
+                    )),
+                }
+            };
+            let (mut accept, mut finish, mut notify) = (None, None, None);
+            loop {
+                if self.is_kw("within") && accept.is_none() {
+                    self.bump();
+                    accept = Some(dur(self, "within")?);
+                } else if self.is_kw("done")
+                    && finish.is_none()
+                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "within")
+                {
+                    self.bump();
+                    self.bump();
+                    finish = Some(dur(self, "done within")?);
+                } else if self.is_kw("else") && notify.is_none() {
+                    self.bump();
+                    if !self.eat_kw("notify") {
+                        return Err(format!(
+                            "line {line}: when a time passes, someone is told: `else notify owner \"pricing has not taken it\"`"
+                        ));
+                    }
+                    let role = self.ident()?;
+                    let msg = self.expr()?;
+                    notify = Some((role, msg));
+                } else {
+                    break;
+                }
+            }
+            if accept.is_none() && finish.is_none() && notify.is_some() {
+                return Err(format!(
+                    "line {line}: `else notify` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
+                ));
+            }
+            let (reason, work) = self.work(line, true)?;
+            Ok(Step::Keep(Keep {
+                op: KeepOp::Hand {
+                    from,
+                    queue,
+                    item,
+                    accept,
+                    finish,
+                    notify,
+                    reason,
+                    work,
+                },
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "add" | "defer" | "close"))
             && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
         {
@@ -6985,19 +7220,25 @@ impl<'s> Parser<'s> {
             let queue = self.ident()?;
             let item = self.expr()?;
             let op = match verb.as_str() {
-                "add" => KeepOp::Put {
-                    queue,
-                    item,
-                    until: None,
-                    reason: self.keep_reason()?,
-                },
+                "add" => {
+                    let (reason, work) = self.work(line, true)?;
+                    KeepOp::Put {
+                        queue,
+                        item,
+                        until: None,
+                        reason,
+                        work,
+                    }
+                }
                 "defer" => {
                     let until = self.until(line)?;
+                    let (reason, work) = self.work(line, true)?;
                     KeepOp::Put {
                         queue,
                         item,
                         until: Some(until),
-                        reason: self.keep_reason()?,
+                        reason,
+                        work,
                     }
                 }
                 _ => {
@@ -7010,7 +7251,7 @@ impl<'s> Parser<'s> {
                             "line {line}: `close {queue} ...` says how: `done` or `blocked \"why\"`"
                         ));
                     };
-                    let reason = self.keep_reason()?;
+                    let (reason, work) = self.work(line, true)?;
                     if !done && reason.is_none() {
                         return Err(format!(
                             "line {line}: an item closed `blocked` says why, for whoever looks at it: `close {queue} item blocked \"the store never connected\"`"
@@ -7021,6 +7262,7 @@ impl<'s> Parser<'s> {
                         item,
                         done,
                         reason,
+                        work,
                     }
                 }
             };
@@ -7485,12 +7727,107 @@ impl<'s> Parser<'s> {
     }
 
     /// A reason written after a step that keeps something: a text.
-    fn keep_reason(&mut self) -> PResult<Option<Expr>> {
-        if matches!(self.peek(), Tok::Str(_)) {
-            Ok(Some(self.expr()?))
-        } else {
-            Ok(None)
+    /// What follows an item where it is carried, marked or closed, on the
+    /// same line, in any order: its reason (a text, where `reason`), and
+    /// what it is as work (`priority high`, `due in 2d`, `due 2026-12-20`,
+    /// `assign "ana"`, `stage "..."`, `next "..."`, `evidence e`, `comment
+    /// "..."`).
+    fn work(&mut self, line: usize, reason: bool) -> PResult<(Option<Expr>, Work)> {
+        let mut why = None;
+        let mut w = Work::default();
+        loop {
+            // A clause is on the line of the step: the next line is a step
+            // of its own, whatever word it begins with.
+            let here = self.pos > 0 && self.toks[self.pos].line == self.toks[self.pos - 1].line;
+            if !here {
+                break;
+            }
+            let not_clause = matches!(self.peek_n(1), Tok::Sym("=" | "(" | "." | "+="));
+            match self.peek().clone() {
+                Tok::Str(_) if reason && why.is_none() => why = Some(self.expr()?),
+                Tok::Ident(k) if !not_clause => match k.as_str() {
+                    "priority" if w.priority.is_none() => {
+                        self.bump();
+                        w.priority = Some(match self.peek().clone() {
+                            Tok::Ident(p) if crate::ast::PRIORITIES.contains(&p.as_str()) => {
+                                self.bump();
+                                Expr::Lit(serde_json::json!(p))
+                            }
+                            _ => self.expr()?,
+                        });
+                    }
+                    "due" if w.due.is_none() => {
+                        self.bump();
+                        if self.eat_kw("in") {
+                            w.due = Some(match self.bump() {
+                                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => Due::In(d),
+                                _ => {
+                                    return Err(format!(
+                                        "line {line}: `due in` takes a duration: `due in 2d`"
+                                    ))
+                                }
+                            });
+                        } else if let Some(date) = self.date_lit() {
+                            w.due = Some(Due::At(Expr::Lit(serde_json::json!(date))));
+                        } else {
+                            w.due = Some(Due::At(self.expr()?));
+                        }
+                    }
+                    "assign" if w.assign.is_none() => {
+                        self.bump();
+                        // `assign ops`: an agent's (or a person's) name, as
+                        // a word; a text says it otherwise (`assign "{who}"`).
+                        let word = !matches!(self.peek_n(1), Tok::Sym("." | "(" | "[" | "?." | "??" | "+"));
+                        w.assign = Some(match self.peek().clone() {
+                            Tok::Ident(n) if word => {
+                                self.bump();
+                                Expr::Lit(serde_json::json!(n))
+                            }
+                            _ => self.expr()?,
+                        });
+                    }
+                    "stage" if w.stage.is_none() => {
+                        self.bump();
+                        w.stage = Some(self.expr()?);
+                    }
+                    "next" if w.next.is_none() => {
+                        self.bump();
+                        w.next = Some(self.expr()?);
+                    }
+                    "evidence" if w.evidence.is_none() => {
+                        self.bump();
+                        w.evidence = Some(self.expr()?);
+                    }
+                    "comment" if w.comment.is_none() => {
+                        self.bump();
+                        w.comment = Some(self.expr()?);
+                    }
+                    _ => break,
+                },
+                _ => break,
+            }
         }
+        Ok((why, w))
+    }
+
+    /// A date written as one, `2027-01-04`, as its text; nothing is read
+    /// if what follows is not one.
+    fn date_lit(&mut self) -> Option<String> {
+        if let (Tok::Int(y), Tok::Sym("-"), Tok::Int(m), Tok::Sym("-"), Tok::Int(d)) = (
+            self.peek().clone(),
+            self.peek_n(1).clone(),
+            self.peek_n(2).clone(),
+            self.peek_n(3).clone(),
+            self.peek_n(4).clone(),
+        ) {
+            if (1970..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d) {
+                for _ in 0..5 {
+                    self.bump();
+                }
+                return Some(format!("{y:04}-{m:02}-{d:02}"));
+            }
+        }
+        None
     }
 
     /// `until 2027-01-04`, `until connected(store)`, `until when`, `for 1d`.
@@ -7953,6 +8290,7 @@ impl<'s> Parser<'s> {
             label: None,
             show: None,
             timeout: None,
+            backup: None,
             teaches: None,
             line,
             num: 0,
@@ -7972,8 +8310,18 @@ impl<'s> Parser<'s> {
                     _ => return self.err("expected a duration after `timeout`"),
                 };
                 a.timeout = Some((d, self.actions()?));
+            } else if self.is_kw("else") && a.backup.is_none() {
+                // `else admin after 4h`: who else is asked, once that time passed.
+                self.bump();
+                let role = self.ident()?;
+                self.expect_kw("after")?;
+                let d = match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
+                    _ => return self.err("`after` takes a duration of a minute or more: 30m, 4h, 1d"),
+                };
+                a.backup = Some((role, d));
             } else {
-                return self.err("an ask takes `label`, `show`, `teaches` and `timeout`");
+                return self.err("an ask takes `label`, `show`, `teaches`, `timeout` and `else <role> after <duration>`");
             }
         }
         self.expect_sym("}")?;

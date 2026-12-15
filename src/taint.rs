@@ -1657,7 +1657,8 @@ impl<'f> Taint<'f> {
                     }
                 }
             }
-            KeepOp::Put { queue, item, .. } => {
+            KeepOp::Put { queue, item, .. } | KeepOp::Hand { queue, item, .. } => {
+                self.work_texts(k);
                 let v = self.ev(item, &mut vec![]);
                 let Some(q) = self.f.queue(queue) else { return };
                 let Type::Named(base) = &q.ty else { return };
@@ -1717,7 +1718,44 @@ impl<'f> Taint<'f> {
                     },
                 );
             }
-            KeepOp::Close { .. } | KeepOp::Propose { .. } => {}
+            KeepOp::Count { bind, .. } => {
+                self.bind(
+                    bind,
+                    V {
+                        t: T::default(),
+                        ty: Some(Type::Named(crate::ast::FIGURES.into())),
+                    },
+                );
+            }
+            KeepOp::Close { .. } | KeepOp::Mark { .. } => self.work_texts(k),
+            KeepOp::Refuse { .. } | KeepOp::Propose { .. } => {}
+        }
+    }
+
+    /// What an item is as work (its stage, next action, assignee, evidence,
+    /// comments) is read by a later run as the program's own words.
+    fn work_texts(&mut self, k: &Keep) {
+        let Some(w) = k.work() else { return };
+        let named = [
+            ("assign", &w.assign),
+            ("stage", &w.stage),
+            ("next", &w.next),
+            ("evidence", &w.evidence),
+            ("comment", &w.comment),
+            ("priority", &w.priority),
+        ];
+        for (what, e) in named {
+            let Some(e) = e else { continue };
+            let v = self.ev(e, &mut vec![]);
+            if let Some(o) = self.whole(&v).origin() {
+                self.err(
+                    k.line,
+                    format!(
+                        "`{} ... {what}` is given untrusted text ({o}), and a later run reads what an item is as work as the program's own: narrow the text, or say why it is safe with `.vouch(\"...\")`",
+                        k.label()
+                    ),
+                );
+            }
         }
     }
 

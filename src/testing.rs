@@ -477,8 +477,125 @@ fn given_kept(
     Ok(())
 }
 
+/// `given queue fixes has [...]`: each item put on the test's board as an
+/// earlier run would have left it. A field the queue's type does not have
+/// is what the queue knows of the item.
+fn given_queue(
+    file: &File,
+    board: &dyn crate::board::Board,
+    queue: &str,
+    list: &Expr,
+    now: u64,
+) -> Result<(), String> {
+    let q = file.queue(queue).ok_or_else(|| format!("no queue `{queue}`"))?;
+    let v = eval_in(file, list, &Value::Null)?;
+    let items = match v {
+        Value::Array(a) => a,
+        one @ Value::Object(_) => vec![one],
+        other => return Err(format!("a list of items, and got {other}")),
+    };
+    let own: Vec<String> = match &q.ty {
+        crate::ast::Type::Named(b) => file
+            .type_decl(b)
+            .map(|t| t.fields.iter().map(|(n, _)| n.clone()).collect())
+            .unwrap_or_default(),
+        _ => vec![],
+    };
+    let moment = |v: &Value, what: &str| -> Result<Value, String> {
+        match v {
+            Value::Null => Ok(Value::Null),
+            Value::String(t) if t.is_empty() => Ok(Value::Null),
+            Value::String(t) => crate::keep::moment(t)
+                .map(|ms| json!(ms))
+                .ok_or_else(|| format!("`{what}` is a date or a moment, and got {t:?}")),
+            other => Err(format!("`{what}` is a date or a moment, and got {other}")),
+        }
+    };
+    for raw in items {
+        let Value::Object(mut o) = raw else {
+            return Err("an item is a record".into());
+        };
+        let mut engine = Map::new();
+        for k in [
+            "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened", "attempts",
+            "reason", "until", "handoff",
+        ] {
+            if !own.iter().any(|f| f == k) {
+                if let Some(x) = o.remove(k) {
+                    engine.insert(k.into(), x);
+                }
+            }
+        }
+        let value = Value::Object(o);
+        crate::expr::conform(&value, &q.ty, file)
+            .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&q.ty)))?;
+        let id = crate::keep::identity(&value, &q.by)?;
+        let state = engine.get("state").and_then(|s| s.as_str()).unwrap_or("ready").to_string();
+        if !["ready", "deferred", "taken", "done", "blocked"].contains(&state.as_str()) {
+            return Err(format!("`state` is ready, deferred, taken, done or blocked, and got {state:?}"));
+        }
+        let priority = engine.get("priority").and_then(|s| s.as_str()).unwrap_or("normal").to_string();
+        if !crate::ast::PRIORITIES.contains(&priority.as_str()) {
+            return Err(format!("`priority` is urgent, high, normal or low, and got {priority:?}"));
+        }
+        let until = match moment(engine.get("until").unwrap_or(&Value::Null), "until")? {
+            Value::Null => Value::Null,
+            at => json!({"at": at}),
+        };
+        let handoff = match engine.get("handoff") {
+            None | Some(Value::Null) => Value::Null,
+            Some(h) => {
+                let at = match moment(&h["at"], "handoff.at")? {
+                    Value::Null => json!(now),
+                    t => t,
+                };
+                json!({
+                    "from": h["from"], "by": h["by"].as_str().unwrap_or("a test"), "run": "a test", "at": at,
+                    "accept_by": moment(&h["accept_by"], "handoff.accept_by")?,
+                    "done_by": moment(&h["done_by"], "handoff.done_by")?,
+                    "notify": h["notify"], "message": h["message"].as_str().unwrap_or(""),
+                    "accepted_at": if h["accepted"] == true { json!(at) } else { Value::Null },
+                    "refused": null, "escalated": [],
+                })
+            }
+        };
+        let event = match state.as_str() {
+            "deferred" => "deferred",
+            "taken" => "taken",
+            "done" => "done",
+            "blocked" => "blocked",
+            _ => "added",
+        };
+        let item = json!({
+            "id": id, "value": value, "state": state, "until": until,
+            "attempts": engine.get("attempts").cloned().unwrap_or(json!(if state == "taken" { 1 } else { 0 })),
+            "reason": engine.get("reason").cloned().unwrap_or(json!("")),
+            "taken_by": if state == "taken" { json!("an earlier run") } else { Value::Null },
+            "by": "a test", "created": now, "updated": now,
+            "history": [{"at": now, "run": "a test", "event": if handoff.is_null() { event } else { "handed in" }, "reason": ""}],
+            "priority": priority, "due": moment(engine.get("due").unwrap_or(&Value::Null), "due")?,
+            "assignee": engine.get("assignee").cloned().unwrap_or(json!("")),
+            "stage": engine.get("stage").cloned().unwrap_or(json!("")),
+            "next": engine.get("next").cloned().unwrap_or(json!("")),
+            "evidence": engine.get("evidence").cloned().unwrap_or(json!([])),
+            "reopened": engine.get("reopened").cloned().unwrap_or(json!(0)),
+            "handoff": handoff,
+        });
+        crate::board::kept(
+            board,
+            "",
+            &crate::keep::Op::Load {
+                queue: queue.to_string(),
+                item,
+            },
+            now,
+        )?;
+    }
+    Ok(())
+}
+
 /// What an expectation can read: the run's result and the team's figures.
-fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::Board) -> Value {
+fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::Board, now: u64) -> Value {
     use crate::keep::Op;
     let mut scope = Map::new();
     scope.insert("result".into(), result.clone());
@@ -511,15 +628,36 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
     for q in &file.queues {
         let items = crate::board::kept(board, "", &Op::Items { queue: q.name.clone() }, 0)
             .unwrap_or_default();
+        let own: Vec<String> = match &q.ty {
+            crate::ast::Type::Named(b) => file
+                .type_decl(b)
+                .map(|t| t.fields.iter().map(|(n, _)| n.clone()).collect())
+                .unwrap_or_default(),
+            _ => vec![],
+        };
+        let owner = q.owner.clone().unwrap_or_default();
         let list: Vec<Value> = items
             .as_array()
             .into_iter()
             .flatten()
             .map(|i| {
-                let mut v = crate::keep::view(i);
+                let mut v = crate::keep::view_as(i, now, &owner, &own);
                 if let Some(o) = v.as_object_mut() {
                     o.insert("id".into(), i["id"].clone());
                     o.insert("state".into(), i["state"].clone());
+                    // Where its handoff stands, and what it went through.
+                    let h = &i["handoff"];
+                    o.insert("accepted".into(), json!(h["accepted_at"].is_u64()));
+                    o.insert("escalated".into(), json!(h["escalated"].as_array().is_some_and(|e| !e.is_empty())));
+                    o.insert("refused".into(), json!(h["refused"].is_object()));
+                    o.insert("handed_by".into(), json!(h["by"].as_str().unwrap_or("")));
+                    let events: Vec<Value> = i["history"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|e| e["event"].clone())
+                        .collect();
+                    o.insert("history".into(), Value::Array(events));
                 }
                 v
             })
@@ -783,10 +921,37 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             .map(|t| t.timestamp_millis() as u64),
         _ => None,
     });
+    // What each queue holds before the run, as earlier runs left it.
+    let start = frozen.unwrap_or_else(crate::inbox::now_ms);
+    for s in &test.steps {
+        if let TestStep::GivenQueue(q, e, line) = s {
+            if let Err(m) = given_queue(file, &*board, q, e, start) {
+                fail(&mut report, format!("line {line}: given queue {q}: {m}"));
+            }
+        }
+    }
     if !report.failures.is_empty() {
         return report;
     }
     let (inputs, context) = (Value::Object(inputs), Value::Object(context));
+    // A workflow begun by a signal, played by a test, reads `received` as
+    // if each signal it is given had come in as the run began: `<signal>-test-1`, ...
+    let test_origin = match wf.body.listens.first() {
+        Some(l) => {
+            let first = wf.params.first().and_then(|p| inputs.get(&p.name)).cloned().unwrap_or(Value::Null);
+            let n = match (&first, &l.gather) {
+                (Value::Array(a), Some(_)) => a.len(),
+                (Value::Null, _) => 0,
+                _ => 1,
+            };
+            let at = frozen.unwrap_or_else(crate::inbox::now_ms);
+            let signals: Vec<Value> = (1..=n)
+                .map(|i| json!({"id": format!("{}-test-{i}", l.signal), "at": at, "by": test.role}))
+                .collect();
+            json!({"signal": l.signal, "from": "test", "signals": signals})
+        }
+        None => Value::Null,
+    };
 
     // A launch the runtime refuses (role, inputs, context) is its own outcome:
     // it must not pass for a run that started and failed.
@@ -830,6 +995,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         rt.tenant = tenant_id.clone();
         rt.profile = profile.clone();
         rt.frozen = frozen;
+        rt.origin = test_origin.clone();
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
@@ -1019,6 +1185,21 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         }
         journal.rewind();
     }
+    // Time that goes by after the run has ended (`later` lines the run
+    // never waited for): a handoff whose time passes escalates.
+    for (i, s) in test.steps.iter().enumerate() {
+        if let (TestStep::Later(d), false) = (s, used[i]) {
+            used[i] = true;
+            skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
+            if !file.queues.is_empty() {
+                let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                if let Err(m) = crate::keep::escalate_now(&*board, now) {
+                    fail(&mut report, format!("later {d}: {m}"));
+                }
+            }
+        }
+    }
+    let clock_now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
     report.events = journal.events.len();
     report.holes = holes.lock().unwrap().clone();
     report.said = said.lock().unwrap().clone();
@@ -1149,7 +1330,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             }
             Expectation::Emitted(sig) => Some(format!("`{sig}` was never emitted")),
             Expectation::Expr(x, src) => {
-                let mut scope = scope_after(file, &test.workflow, &result, &*board);
+                let mut scope = scope_after(file, &test.workflow, &result, &*board, clock_now);
                 // The day and the moment the run began, as its steps read
                 // them (a test's `clock` sets them).
                 let began = match frozen {

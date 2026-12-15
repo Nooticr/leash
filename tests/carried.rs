@@ -489,6 +489,7 @@ fn two_runs_never_take_the_same_item() {
                 reason: String::new(),
                 run: "x".into(),
                 by: "desk".into(),
+                work: serde_json::json!({}),
             },
             0,
         )
@@ -503,8 +504,11 @@ fn two_runs_never_take_the_same_item() {
                 queue: "fixes".into(),
                 ids: ids.clone(),
                 limit,
+                wip: None,
                 run: run.into(),
                 by: "desk".into(),
+                owner: String::new(),
+                own: vec![],
             },
             1,
         )
@@ -607,15 +611,15 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     assert_eq!(d.item("moon")["state"], "blocked");
     assert!(leash::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "").is_err());
     // The same through the server's routes.
-    let (s, body) = leash::keep_admin::route(f, &b, "GET", &["carried", "fixes"], "state=blocked", &Value::Null);
+    let (s, body) = leash::keep_admin::route(f, &b, None, "GET", &["carried", "fixes"], "state=blocked", &Value::Null);
     assert_eq!(s, 200);
     assert_eq!(body["items"][0]["reason"], "nobody home");
-    let (s, _) = leash::keep_admin::route(f, &b, "DELETE", &["carried", "fixes", "moon"], "", &Value::Null);
+    let (s, _) = leash::keep_admin::route(f, &b, None, "DELETE", &["carried", "fixes", "moon"], "", &Value::Null);
     assert_eq!(s, 200);
     assert!(d.items().iter().all(|i| i["id"] != "moon"));
-    let (s, _) = leash::keep_admin::route(f, &b, "PUT", &["notes", "desk", "runs"], "", &json!({"value": 3}));
+    let (s, _) = leash::keep_admin::route(f, &b, None, "PUT", &["notes", "desk", "runs"], "", &json!({"value": 3}));
     assert_eq!(s, 200);
-    let (s, _) = leash::keep_admin::route(f, &b, "PUT", &["notes", "desk", "runs"], "", &json!({"value": "x"}));
+    let (s, _) = leash::keep_admin::route(f, &b, None, "PUT", &["notes", "desk", "runs"], "", &json!({"value": "x"}));
     assert_eq!(s, 400);
 }
 

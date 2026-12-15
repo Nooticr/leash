@@ -6292,10 +6292,14 @@ fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
         begun[0].inputs,
         json!({"what": {"day": "Friday", "errors": 99}})
     );
-    assert_eq!(
-        begun[0].origin,
-        json!({"signal": "incident", "from": "outside", "by": "owner"})
-    );
+    let mut origin = begun[0].origin.clone();
+    // Each signal that began the run: its id, the moment it came, and who
+    // said it (what the run reads as `received`).
+    let signals = origin.as_object_mut().unwrap().remove("signals").unwrap();
+    assert_eq!(signals[0]["by"], "owner");
+    assert!(signals[0]["id"].as_str().unwrap().starts_with("incident-"));
+    assert!(signals[0]["at"].as_u64().is_some());
+    assert_eq!(origin, json!({"signal": "incident", "from": "outside", "by": "owner"}));
     assert!(leash::serve::safe_id(&begun[0].id));
     let outside = path(&format!("{}.jsonl", begun[0].id));
     assert!(matches!(

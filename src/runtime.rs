@@ -237,6 +237,27 @@ enum Held {
     Stop(Stop),
 }
 
+/// `received`: what a run's first line says of the signals that began it.
+fn received_of(file: &File, origin: &Value) -> Value {
+    let name = origin["signal"].as_str().unwrap_or("");
+    let priority = file
+        .signal(name)
+        .and_then(|s| s.priority.clone())
+        .unwrap_or_else(|| "normal".into());
+    let urgent = origin["from"] == "urgent";
+    let list: Vec<Value> = origin["signals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            json!({"id": s["id"].as_str().unwrap_or(""), "signal": name,
+                "at": s["at"].as_u64().map(crate::keep::stamp).unwrap_or_default(),
+                "by": s["by"].as_str().unwrap_or(""), "priority": priority, "urgent": urgent})
+        })
+        .collect();
+    Value::Array(list)
+}
+
 /// The host as an `ensure` sees it: tools only, behind the gates, on record.
 struct Guard<'g> {
     inner: &'g mut dyn Host,
@@ -992,9 +1013,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Some(note)
     }
 
+    /// A question nobody answered for as long as its `else <role> after`
+    /// says is put to that role as well: on record (`ask.escalated`), once.
+    fn escalate_asks(&mut self) {
+        let now = now_ms() + self.skew_ms;
+        for ask in self.journal.pending() {
+            let d = &ask["data"];
+            let b = &d["context"]["backup"];
+            let (Some(to), Some(after)) = (b["to"].as_str(), b["after"].as_str()) else {
+                continue;
+            };
+            if d["backup"].is_string() {
+                continue;
+            }
+            let since = d["at"].as_u64().or(ask["ts"].as_u64()).unwrap_or(u64::MAX);
+            let limit = expr::duration_ms(after).unwrap_or(i64::MAX).max(0) as u64;
+            if now.saturating_sub(since) < limit {
+                continue;
+            }
+            let id = d["id"].as_str().unwrap_or("").to_string();
+            let (addr, path) = (
+                ask["addr"].as_str().unwrap_or("").to_string(),
+                ask["path"].as_str().unwrap_or("").to_string(),
+            );
+            self.emit_new(
+                &addr,
+                &path,
+                "ask.escalated",
+                key_of(&[&id, "backup"]),
+                json!({"id": id, "to": to, "after": after, "from": d["roles"]}),
+            );
+        }
+    }
+
     /// A question of the policy left unanswered past its `timeout` is a no:
     /// a run does not wait on a person for ever.
     fn expire_approvals(&mut self, a: &str) {
+        self.escalate_asks();
         for ap in self.journal.approvals(a) {
             // The same rule that named who is asked: the first that speaks
             // of this tool, with a time limit or without one.
@@ -1283,6 +1338,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.globals.insert(name.clone(), n["value"].clone());
                 seen.insert(name, n["version"].as_u64().unwrap_or(0));
             }
+        }
+        // What began the run, read by a workflow that listens for signals:
+        // each signal, by its id, the moment it came, who said it and how
+        // pressing it is. From the run's first line: the same when played again.
+        if !wf.body.listens.is_empty() {
+            let origin = self
+                .journal
+                .with(|j| j.events.first().map(|e| e["data"]["origin"].clone()))
+                .unwrap_or(Value::Null);
+            self.globals.insert("received".into(), received_of(self.file, &origin));
         }
         // Each shared set reads as a record of its notes (`care.last_run`);
         // its versions are kept by the note's full name.
@@ -1707,6 +1772,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 KeepOp::Look { bind, .. } => {
                     self.bind(bind, ev["data"]["status"].clone());
                 }
+                KeepOp::Count { bind, .. } => {
+                    self.bind(bind, ev["data"]["figures"].clone());
+                }
                 KeepOp::Take { bind, .. } => {
                     let items: Vec<Value> = ev["data"]["items"]
                         .as_array()
@@ -1805,6 +1873,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map_err(&fail)?;
                 let mut status = res;
                 status["owner"] = json!(q.owner.clone().unwrap_or_default());
+                let assignee = status["assignee"].as_str().unwrap_or("").to_string();
+                status["responsible"] = if assignee.is_empty() { status["owner"].clone() } else { json!(assignee) };
                 self.emit(
                     &a,
                     &p,
@@ -1819,9 +1889,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 item,
                 until,
                 reason,
+                work,
             } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, value) = self.item(q, item).map_err(&fail)?;
+                let work_v = self.work_value(q, work)?;
                 let until_v = match until {
                     None => Value::Null,
                     Some(Until::After(d)) => {
@@ -1857,26 +1929,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     reason: why.clone(),
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
+                    work: work_v.clone(),
                 };
                 let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
-                self.emit(
-                    &a,
-                    &p,
-                    event,
-                    0,
-                    json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
-                        "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def}),
-                );
+                let mut data = json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
+                    "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def});
+                if !work.is_empty() {
+                    data["work"] = work_v;
+                }
+                self.emit(&a, &p, event, 0, data);
             }
             KeepOp::Close {
                 queue,
                 item,
                 done,
                 reason,
+                work,
             } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, _) = self.item(q, item).map_err(&fail)?;
                 let why = self.reason_of(reason.as_ref())?;
+                let work_v = self.work_value(q, work)?;
                 let op = Op::Close {
                     queue: queue.clone(),
                     id: id.clone(),
@@ -1884,15 +1957,123 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     reason: why.clone(),
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
+                    work: work_v.clone(),
                 };
                 let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let mut data = json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def});
+                if !work.is_empty() {
+                    data["work"] = work_v;
+                }
+                self.emit(&a, &p, event, 0, data);
+            }
+            KeepOp::Mark { queue, item, work } => {
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let (id, _) = self.item(q, item).map_err(&fail)?;
+                let work_v = self.work_value(q, work)?;
+                let op = Op::Mark {
+                    queue: queue.clone(),
+                    id: id.clone(),
+                    work: work_v.clone(),
+                    run: self.run_id.clone(),
+                    by: self.kept_wf.clone(),
+                };
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
                 self.emit(
                     &a,
                     &p,
                     event,
                     0,
-                    json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def}),
+                    json!({"queue": queue, "id": id, "state": res["state"], "work": work_v, "def": k.def}),
                 );
+            }
+            KeepOp::Refuse { queue, item, reason } => {
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let (id, _) = self.item(q, item).map_err(&fail)?;
+                let why = expr::text(&self.ev(reason)?);
+                let op = Op::Refuse {
+                    queue: queue.clone(),
+                    id: id.clone(),
+                    reason: why.clone(),
+                    run: self.run_id.clone(),
+                    by: self.kept_wf.clone(),
+                };
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "id": id, "state": res["state"], "reason": why,
+                        "back_to": res["back_to"], "def": k.def}),
+                );
+            }
+            KeepOp::Hand {
+                from,
+                queue,
+                item,
+                accept,
+                finish,
+                notify,
+                reason,
+                work,
+            } => {
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let (id, value) = self.item(q, item).map_err(&fail)?;
+                let work_v = self.work_value(q, work)?;
+                let why = self.reason_of(reason.as_ref())?;
+                let now = self.clock();
+                let after = |d: &Option<String>| {
+                    d.as_deref()
+                        .and_then(expr::duration_ms)
+                        .map(|ms| now + ms.max(0) as u64)
+                };
+                let (to, message) = match notify {
+                    Some((role, m)) => (json!(role), json!(expr::text(&self.ev(m)?))),
+                    None => (Value::Null, json!("")),
+                };
+                let terms = json!({"accept_by": after(accept), "done_by": after(finish),
+                    "notify": to, "message": message});
+                let op = Op::Hand {
+                    from: from.clone(),
+                    queue: queue.clone(),
+                    id: id.clone(),
+                    value: value.clone(),
+                    reason: why.clone(),
+                    run: self.run_id.clone(),
+                    by: self.kept_wf.clone(),
+                    terms: terms.clone(),
+                    work: work_v.clone(),
+                };
+                let res = crate::board::kept(&*board, &key, &op, now).map_err(&fail)?;
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "from": from, "id": id, "state": res["state"], "handed": res["handed"],
+                        "created": res["created"], "terms": terms, "reason": why, "value": value,
+                        "work": work_v, "def": k.def}),
+                );
+            }
+            KeepOp::Count { queue, bind } => {
+                let res = crate::board::kept(
+                    &*board,
+                    "",
+                    &Op::Figures {
+                        queue: queue.clone(),
+                    },
+                    self.clock(),
+                )
+                .map_err(&fail)?;
+                let figures = crate::keep::program_figures(&res);
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "figures": figures, "def": k.def}),
+                );
+                self.bind(bind, figures);
             }
             KeepOp::Propose {
                 rule,
@@ -1953,6 +2134,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 limit,
             } => {
                 let now = self.clock();
+                // A handoff whose time has passed says so before work is
+                // taken: an escalated item is urgent, and taken first.
+                let escalated = crate::keep::escalate_now(&*board, now).map_err(&fail)?;
                 let all = crate::board::kept(
                     &*board,
                     "",
@@ -1998,26 +2182,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         _ => false,
                     };
                     if go {
-                        ready.push((it["id"].as_str().unwrap_or("").to_string(), until));
+                        ready.push((it["id"].as_str().unwrap_or("").to_string(), until, crate::keep::order(it)));
                     } else if it["state"] == "deferred" {
                         later += 1;
                     }
                 }
+                // The most pressing first, then the soonest due, then the oldest.
+                ready.sort_by(|x, y| x.2.cmp(&y.2));
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let own: Vec<String> = match &q.ty {
+                    crate::ast::Type::Named(base) => self
+                        .file
+                        .type_decl(base)
+                        .map(|t| t.fields.iter().map(|(n, _)| n.clone()).collect())
+                        .unwrap_or_default(),
+                    _ => vec![],
+                };
                 let op = Op::Take {
                     queue: queue.clone(),
-                    ids: ready,
+                    ids: ready.into_iter().map(|(i, u, _)| (i, u)).collect(),
                     limit: limit.map(|l| l.max(0) as usize),
+                    wip: q.wip.map(|w| w.max(0) as usize),
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
+                    owner: q.owner.clone().unwrap_or_default(),
+                    own,
                 };
                 let taken = crate::board::kept(&*board, &key, &op, now).map_err(|m| fail(m))?;
-                self.emit(
-                    &a,
-                    &p,
-                    event,
-                    0,
-                    json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def}),
-                );
+                let mut data = json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def});
+                if !escalated.is_empty() {
+                    data["escalated"] = json!(escalated);
+                }
+                self.emit(&a, &p, event, 0, data);
                 let list: Vec<Value> = taken
                     .as_array()
                     .map(|l| l.iter().map(|i| i["value"].clone()).collect())
@@ -2038,7 +2234,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         if let crate::ast::Type::Named(base) = &q.ty {
             let own = self.file.types.iter().find(|t| &t.name == base);
-            for engine in ["attempts", "reason"] {
+            for engine in crate::keep::ENGINE_FIELDS {
                 if !own.is_some_and(|t| t.fields.iter().any(|(n, _)| n == engine)) {
                     o.remove(engine);
                 }
@@ -2048,6 +2244,60 @@ impl<'a, 'h> Runtime<'a, 'h> {
         conform(&value, &q.ty, self.file)?;
         let id = crate::keep::identity(&value, &q.by)?;
         Ok((id, value))
+    }
+
+    /// What a step says of an item as work, worked out: `{priority, due
+    /// (ms), assignee, stage, next, evidence, comment}`, only what it says.
+    fn work_value(&mut self, q: &crate::ast::QueueDecl, w: &crate::ast::Work) -> R<Value> {
+        let mut out = serde_json::Map::new();
+        if let Some(p) = &w.priority {
+            let v = self.ev(p)?;
+            let word = v.as_str().unwrap_or("").to_string();
+            if !crate::ast::PRIORITIES.contains(&word.as_str()) {
+                return Err(Stop::Failed(format!(
+                    "`priority` is one of urgent, high, normal, low, and was {v}"
+                )));
+            }
+            out.insert("priority".into(), json!(word));
+        }
+        match &w.due {
+            Some(crate::ast::Due::In(d)) => {
+                let ms = expr::duration_ms(d).unwrap_or(0).max(0) as u64;
+                out.insert("due".into(), json!(self.clock() + ms));
+            }
+            Some(crate::ast::Due::At(e)) => {
+                let t = self.ev(e)?;
+                let text = t.as_str().unwrap_or("").to_string();
+                match crate::keep::moment(&text) {
+                    Some(at) => {
+                        out.insert("due".into(), json!(at));
+                    }
+                    None if text.is_empty() => {
+                        out.insert("due".into(), Value::Null);
+                    }
+                    None => {
+                        return Err(Stop::Failed(format!(
+                            "`due` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
+                        )))
+                    }
+                }
+            }
+            None => {}
+        }
+        for (k, e) in [("assignee", &w.assign), ("stage", &w.stage), ("next", &w.next), ("comment", &w.comment)] {
+            if let Some(e) = e {
+                let v = self.ev(e)?;
+                out.insert(k.into(), json!(expr::text(&v)));
+            }
+        }
+        if let Some(e) = &w.evidence {
+            let v = self.ev(e)?;
+            let want = q.evidence.clone().unwrap_or(crate::ast::Type::Text);
+            conform(&v, &want, self.file)
+                .map_err(|m| Stop::Failed(format!("the evidence is not a {}: {m}", expr::type_name(&want))))?;
+            out.insert("evidence".into(), v);
+        }
+        Ok(Value::Object(out))
     }
 
     /// What a note holds now that the run wrote it (or read back what it
@@ -2974,7 +3224,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     for need in &needs {
                         let context = json!({"step": c.out_name});
                         match self.need_yes(&a, &p, &key, &full, &args, &context, "", need) {
-                            Ok(()) => {}
+                            Ok(None) => {}
+                            // Checked at compile time: a `call` step needs
+                            // its answer, so its approval is not skipped.
+                            Ok(Some(why)) => {
+                                return Err(Stop::Failed(format!("`call {}`: nobody answered in time ({why})", c.tool)))
+                            }
                             Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
                             Err(Held::Refused(m)) => {
                                 return Err(Stop::Failed(format!(
@@ -4662,6 +4917,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let refused: Vec<String> = calls
                 .iter()
                 .filter(|ap| ap.answer.as_deref() == Some("reject"))
+                // Unanswered, and the policy lets the call go: not a no.
+                .filter(|ap| !(ap.timed_out && crate::policy_scope::skips(self.file, &ap.tool)))
                 .map(|ap| {
                     // A time limit is not a person: say which it was.
                     if ap.timed_out {
@@ -6708,6 +6965,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .first()
                     .filter(|n| n.tag.is_empty() && n.people == 1 && !n.not_starter)
                     .map(|n| n.roles[0].clone());
+                let mut skipped: Option<String> = None;
                 for need in &needs {
                     // The person sees what they are saying yes to.
                     // And whether it is the very call they already allowed:
@@ -6722,7 +6980,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     };
                     let context = json!({"task": t.name});
                     match self.need_yes(a, p, &key, &full, &call.args, &context, &note, need) {
-                        Ok(()) => {}
+                        Ok(None) => {}
+                        // Nobody answered in time, and the policy lets the
+                        // call go: the agent goes on without it.
+                        Ok(Some(why)) => {
+                            skipped = Some(why);
+                            break;
+                        }
                         // A no ends the attempt: the model is not left to
                         // argue with it, turn after turn.
                         Err(Held::Shut(m)) | Err(Held::Refused(m)) => {
@@ -6731,6 +6995,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
                         Err(Held::Stop(_)) => return Err(Fault::Waiting),
                     }
+                }
+                if let Some(why) = skipped {
+                    self.emit_new(
+                        a,
+                        p,
+                        "approval.skipped",
+                        key_of(&[&key]),
+                        json!({"tool": full, "args": call.args, "key": key, "why": why}),
+                    );
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "`{}` was not called: nobody approved it in time ({why}). Go on without it; if the task is done, hand in the result with `submit`.",
+                            call.name
+                        ),
+                        is_error: true,
+                    });
+                    continue;
                 }
                 // The rules of the policy: the strictest of them and of the
                 // lines above holds.
@@ -8603,7 +8886,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 workflow: w.name.clone(),
                 inputs: json!({w.params[0].name.clone(): v}),
                 role: listen.role.clone(),
-                origin: json!({"run": self.run_id, "step": a, "signal": name}),
+                origin: json!({"run": self.run_id, "step": a, "signal": name,
+                    "signals": [{"id": format!("{}-{place}", self.run_id), "at": now_ms() + self.skew_ms, "by": self.run_id}]}),
             };
             let res = match &self.spawner {
                 Some(begin) => begin(&req),
@@ -9022,8 +9306,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 std::slice::from_ref(&s.role),
                 &label,
                 choices,
-                json!({"show": show}),
+                match &s.backup {
+                    Some((to, after)) => json!({"show": show, "backup": {"to": to, "after": after}}),
+                    None => json!({"show": show}),
+                },
             );
+            self.escalate_asks();
             // Still unanswered after its `timeout`: what the step says to do
             // then happens once, whenever the run is next looked at.
             if let (Err(Stop::Waiting), Some((after, acts))) = (&ans, &s.timeout) {
