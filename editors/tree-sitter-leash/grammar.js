@@ -79,6 +79,7 @@ module.exports = grammar({
     [$._primary, $.generic_type],
     [$._primary, $._type],
     [$._primary, $.field_name],
+    [$.field_name, $.clause],
     [$.field_declaration],
     [$.assignment, $._clause_item],
     [$.task_expression],
@@ -297,7 +298,8 @@ module.exports = grammar({
     // `owner approves crm.add_note within 24h`, `call find(x) -> who: Contact`.
     clause: $ => prec.right(seq(
       optional($.visibility),
-      $._expression,
+      // `, else admin after 4h`: a policy line goes on after a comma.
+      choice($._expression, alias('else', $.identifier)),
       repeat($._clause_item),
     )),
 

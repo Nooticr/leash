@@ -1527,8 +1527,22 @@
             ]
           },
           {
-            "type": "SYMBOL",
-            "name": "_expression"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_expression"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
+                  "value": "else"
+                },
+                "named": true,
+                "value": "identifier"
+              }
+            ]
           },
           {
             "type": "REPEAT",
@@ -3810,6 +3824,10 @@
     [
       "_primary",
       "field_name"
+    ],
+    [
+      "field_name",
+      "clause"
     ],
     [
       "field_declaration"
