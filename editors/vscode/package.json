@@ -1,13 +1,43 @@
 {
-  "name": "leash-language",
+  "name": "leash",
   "displayName": "Leash",
-  "description": "Leash, the workflow language for agents: colours, and the analyzer as you type",
-  "version": "0.3.0",
+  "description": "Leash, the workflow language for agents: colours, snippets, and the analyzer as you type (errors, hover, go to definition, rename, completion, formatting).",
+  "version": "1.0.0",
+  "publisher": "nooticr",
+  "license": "(MIT OR Apache-2.0)",
+  "homepage": "https://nooticr.github.io/leash/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nooticr/leash",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/Nooticr/leash/issues"
+  },
+  "icon": "icons/extension.png",
+  "galleryBanner": {
+    "color": "#1b2233",
+    "theme": "dark"
+  },
+  "keywords": [
+    "leash",
+    "agents",
+    "workflow",
+    "llm",
+    "language server"
+  ],
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Snippets",
+    "Linters",
+    "Formatters"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*.leash"
   ],
   "contributes": {
     "languages": [
@@ -34,23 +64,91 @@
         "path": "./syntaxes/leash.tmLanguage.json"
       }
     ],
+    "snippets": [
+      {
+        "language": "leash",
+        "path": "./snippets/leash.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "leash.restartServer",
+        "title": "Restart the language server",
+        "category": "Leash"
+      },
+      {
+        "command": "leash.check",
+        "title": "Check this program",
+        "category": "Leash"
+      },
+      {
+        "command": "leash.test",
+        "title": "Run this program's tests",
+        "category": "Leash"
+      },
+      {
+        "command": "leash.install",
+        "title": "Install the leash command",
+        "category": "Leash"
+      },
+      {
+        "command": "leash.showOutput",
+        "title": "Show the language server's output",
+        "category": "Leash"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "leash.check",
+          "when": "editorLangId == leash"
+        },
+        {
+          "command": "leash.test",
+          "when": "editorLangId == leash"
+        }
+      ]
+    },
     "configuration": {
       "title": "Leash",
       "properties": {
         "leash.path": {
           "type": "string",
-          "default": "leash",
-          "description": "The `leash` command: its name when it is on the PATH, or its full path."
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "The `leash` command: its full path, or its name on the PATH. Left empty, the extension looks on the PATH, then in ~/.leash/bin, where the installer puts it."
+        },
+        "leash.server.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the language server (`leash lsp`). Off, only the colours and the snippets work."
+        },
+        "leash.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Write the messages between VS Code and the language server to the Leash output channel."
         }
       }
     }
   },
-  "icon": "icons/extension.png",
-  "main": "./extension.js",
-  "activationEvents": [
-    "onLanguage:leash"
-  ],
+  "scripts": {
+    "build": "esbuild extension.js --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18 --minify",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --out leash.vsix --baseContentUrl https://github.com/Nooticr/leash/blob/main/editors/vscode --baseImagesUrl https://raw.githubusercontent.com/Nooticr/leash/main/editors/vscode",
+    "test": "npm run build && node test/run.js"
+  },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "ovsx": "^0.10.1"
   }
 }

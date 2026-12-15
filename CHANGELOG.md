@@ -100,6 +100,16 @@ See [Breaking changes](#breaking-changes) below.
   nothing; `-5.abs` is 5; `\t` is accepted; clearer error messages.
 - The installer adds Leash to `PATH` by default.
 
+### Editors
+
+- **The VS Code extension** (`nooticr.leash`, on the Marketplace and Open
+  VSX): snippets, commands to check a program and run its tests, a status
+  bar item, and it finds `leash` in `~/.leash/bin` or offers to install it.
+- **Quick fixes:** a remark that says `did you mean ...` comes with the fix.
+- **Remarks where the mistake is written:** a mistake in an `ensure` is shown
+  on that `ensure`, under the name at fault, not on the line that opens the
+  task.
+
 ### Documentation
 
 - A new book in the style of the Rust book, a standard library reference and

@@ -2,8 +2,8 @@
 //! where it says it, and the same said to an editor over the language
 //! server's protocol.
 
-use serde_json::{json, Value};
 use leash::analyze::{analyze, Severity};
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 
@@ -639,4 +639,82 @@ fn an_editor_that_leaves_without_a_word_ends_the_server() {
     ed.ask("initialize", json!({}));
     drop(ed.child.stdin.take());
     assert_eq!(ed.child.wait().unwrap().code(), Some(0), "the pipe closed");
+}
+
+/// A mistake inside the body of a task is shown where it is written, not on
+/// the line that opens the task: the compiler names the statement, and the
+/// analyzer finds in it the name the message quotes.
+#[test]
+fn a_mistake_in_an_ensure_points_at_the_ensure() {
+    let p = program(
+        "ensure-place",
+        r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
+
+workflow w(name: Text) -> Text {
+  agent: a
+  note: Text = task draft {
+    goal: "a note for {name}"
+    ensure note.contains(name) else "names the person"
+    ensure note.words >= 8 else "two sentences"
+    ensure note.wrds <= 40 else "at most forty words"
+  }
+  return note
+}
+"#,
+    );
+    let all = said(&p);
+    has(&all, "error types 10:16 a Text has no `.wrds`");
+}
+
+/// A remark that names the fix (`did you mean `words`?`) comes with it as a
+/// quick fix: the name put right, and what stands before it kept.
+#[test]
+fn a_did_you_mean_comes_with_its_fix() {
+    let dir = scratch("quickfix");
+    let main = r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
+
+workflow w(name: Text) -> Text {
+  agent: a
+  note: Text = task draft {
+    goal: "a note for {name}"
+    ensure note.wrds <= 40 else "at most forty words"
+  }
+  return note
+}
+"#;
+    std::fs::write(dir.join("main.leash"), main).unwrap();
+    let uri = leash::lsp::uri_of(&dir.join("main.leash"));
+    let mut ed = Editor::start();
+    let hello = ed.ask("initialize", json!({"capabilities": {}}));
+    assert_eq!(
+        hello["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix"])
+    );
+    ed.say("initialized", json!({}));
+    ed.say(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "text": main}}),
+    );
+    let told = ed.told(1);
+    let d = told[&uri]
+        .iter()
+        .find(|d| d["message"].as_str().unwrap().contains("did you mean"))
+        .expect("a did-you-mean remark")
+        .clone();
+    assert_eq!(
+        d["range"],
+        json!({"start": {"line": 7, "character": 15}, "end": {"line": 7, "character": 20}})
+    );
+    let reply = ed.ask(
+        "textDocument/codeAction",
+        json!({"textDocument": {"uri": uri}, "range": d["range"], "context": {"diagnostics": [d]}}),
+    );
+    let actions = reply["result"].as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{reply}");
+    assert_eq!(actions[0]["title"], "Change to `words`");
+    assert_eq!(actions[0]["kind"], "quickfix");
+    let edit = &actions[0]["edit"]["changes"][uri.as_str()][0];
+    assert_eq!(edit["newText"], ".words");
 }

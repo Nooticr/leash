@@ -416,6 +416,7 @@ impl Server {
                     "completionProvider": {"triggerCharacters": [".", ":"]},
                     "referencesProvider": true,
                     "renameProvider": {"prepareProvider": true},
+                    "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                 },
                 "serverInfo": {"name": "leash", "version": env!("CARGO_PKG_VERSION")},
             })),
@@ -566,6 +567,65 @@ impl Server {
                     })
                     .collect();
                 Ok(json!(symbols))
+            }
+            "textDocument/codeAction" => {
+                // A remark that says `did you mean `x`?` comes with the fix:
+                // the name it is about, put right.
+                let Some(text) = path.as_ref().and_then(|p| self.text_of(p)) else {
+                    return Ok(json!([]));
+                };
+                let uri = params["textDocument"]["uri"].clone();
+                let lines: Vec<&str> = text.lines().collect();
+                let mut actions = vec![];
+                let diags = params["context"]["diagnostics"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                for d in diags {
+                    let message = d["message"].as_str().unwrap_or("");
+                    let Some(rest) = message.split("did you mean `").nth(1) else {
+                        continue;
+                    };
+                    let Some(better) = rest.split('`').next().filter(|b| !b.is_empty()) else {
+                        continue;
+                    };
+                    let row = d["range"]["start"]["line"].as_u64().unwrap_or(0) as usize;
+                    if d["range"]["end"]["line"].as_u64() != Some(row as u64) {
+                        continue;
+                    }
+                    let Some(line) = lines.get(row) else { continue };
+                    let from = d["range"]["start"]["character"].as_u64().unwrap_or(0) as usize;
+                    let to = d["range"]["end"]["character"].as_u64().unwrap_or(0) as usize;
+                    let units: Vec<u16> = line.encode_utf16().collect();
+                    let Some(written) = units
+                        .get(from..to.min(units.len()))
+                        .map(String::from_utf16_lossy)
+                    else {
+                        continue;
+                    };
+                    // What stands before the name (`.` of a member, `a::` of
+                    // a path) stays.
+                    let keep = written
+                        .rfind("::")
+                        .map(|i| i + 2)
+                        .or_else(|| written.rfind('.').map(|i| i + 1))
+                        .unwrap_or(0);
+                    let new_text = format!("{}{}", &written[..keep], better);
+                    if written.trim().is_empty() || new_text == written {
+                        continue;
+                    }
+                    actions.push(json!({
+                        "title": format!("Change to `{better}`"),
+                        "kind": "quickfix",
+                        "isPreferred": true,
+                        "diagnostics": [d.clone()],
+                        "edit": {"changes": {uri.as_str().unwrap_or(""): [{
+                            "range": d["range"].clone(),
+                            "newText": new_text,
+                        }]}},
+                    }));
+                }
+                Ok(json!(actions))
             }
             "textDocument/formatting" => {
                 let Some(text) = path.and_then(|p| self.text_of(&p)) else {

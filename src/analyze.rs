@@ -54,7 +54,10 @@ pub const CODES: &[(&str, &str)] = &[
     ("internal", "the analyzer itself failed on this program"),
     ("unused", "something is declared or named and never used"),
     ("constant", "a condition that is always the same"),
-    ("unbounded", "a loop with no `up to` that spends, and no limit said"),
+    (
+        "unbounded",
+        "a loop with no `up to` that spends, and no limit said",
+    ),
     ("secret", "what looks like a key, written in the program"),
     ("open-door", "an endpoint anyone may call, with no limit"),
     ("clear-text", "a key sent over plain http"),
@@ -159,6 +162,63 @@ impl Report {
 /// Where in its line a remark points: the first name the message quotes
 /// that the line holds, or the line from its first word to its last.
 fn span(text: &str, message: &str) -> (usize, usize) {
+    quoted(text, message).unwrap_or_else(|| {
+        let lead = text.len() - text.trim_start().len();
+        let col = text[..lead].chars().count() + 1;
+        (col, col + text.trim().chars().count().max(1))
+    })
+}
+
+/// Where a remark about `message` belongs in a file, given the line the
+/// compiler named. The compiler names the line of a statement; what is
+/// wrong may sit lower down in the block the statement opens (an `ensure`
+/// in the body of a `task`). When the line does not hold the name the
+/// message quotes and that block does, the remark moves to it.
+fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
+    let lines: Vec<&str> = all.lines().collect();
+    let Some(first) = line.checked_sub(1).and_then(|i| lines.get(i)) else {
+        return (line, 1, 2);
+    };
+    if let Some((c, e)) = quoted(first, message) {
+        return (line, c, e);
+    }
+    // The block opened on the line: its lines, until its braces close.
+    let mut depth: i64 = 0;
+    let mut end = line;
+    for (i, text) in lines.iter().enumerate().skip(line - 1).take(80) {
+        end = i + 1;
+        let mut in_text = false;
+        let mut prev = ' ';
+        for ch in text.chars() {
+            match ch {
+                '"' if prev != '\\' => in_text = !in_text,
+                '{' if !in_text => depth += 1,
+                '}' if !in_text => depth -= 1,
+                '/' if !in_text && prev == '/' => break,
+                _ => {}
+            }
+            prev = ch;
+        }
+        if depth <= 0 {
+            break;
+        }
+    }
+    // Each name the message quotes in turn, the first one first: the name
+    // at fault comes before a suggestion (`did you mean ...`).
+    for q in message.split('`').skip(1).step_by(2) {
+        let one = format!("`{q}`");
+        for i in line..end {
+            if let Some((c, e)) = quoted(lines[i], &one) {
+                return (i + 1, c, e);
+            }
+        }
+    }
+    let (c, e) = span(first, message);
+    (line, c, e)
+}
+
+/// The columns of the first name the message quotes that the line holds.
+fn quoted(text: &str, message: &str) -> Option<(usize, usize)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut quoted = message.split('`').skip(1).step_by(2);
     let found = quoted.find_map(|q| {
@@ -176,11 +236,7 @@ fn span(text: &str, message: &str) -> (usize, usize) {
             })
         })
     });
-    found.unwrap_or_else(|| {
-        let lead = text.len() - text.trim_start().len();
-        let col = text[..lead].chars().count() + 1;
-        (col, col + text.trim().chars().count().max(1))
-    })
+    found
 }
 
 /// `path:12: message`, as the loader writes its errors.
@@ -247,12 +303,13 @@ fn read_workspace(path: &str) -> Report {
     };
     let remark = |report: &mut Report, e: &str| {
         let (file, line, message) = located(e);
-        let file = if file.is_empty() { path.to_string() } else { file };
-        let text = crate::read_source(std::path::Path::new(&file))
-            .ok()
-            .and_then(|t| t.lines().nth(line.saturating_sub(1)).map(String::from))
-            .unwrap_or_default();
-        let (column, end_column) = span(&text, &message);
+        let file = if file.is_empty() {
+            path.to_string()
+        } else {
+            file
+        };
+        let all = crate::read_source(std::path::Path::new(&file)).unwrap_or_default();
+        let (line, column, end_column) = place(&all, line, &message);
         if !report.files.contains(&file) {
             report.files.push(file.clone());
             report
@@ -310,7 +367,9 @@ fn read_workspace(path: &str) -> Report {
 }
 
 fn read(path: &str) -> Report {
-    if crate::workspace::is_workspace(path) && !std::path::Path::new(path).join("main.leash").is_file() {
+    if crate::workspace::is_workspace(path)
+        && !std::path::Path::new(path).join("main.leash").is_file()
+    {
         return read_workspace(path);
     }
     let mut report = Report {
@@ -335,11 +394,8 @@ fn read(path: &str) -> Report {
                 } else {
                     file
                 };
-                let text = crate::read_source(std::path::Path::new(&file))
-                    .ok()
-                    .and_then(|t| t.lines().nth(line.saturating_sub(1)).map(String::from))
-                    .unwrap_or_default();
-                let (column, end_column) = span(&text, &message);
+                let all = crate::read_source(std::path::Path::new(&file)).unwrap_or_default();
+                let (line, column, end_column) = place(&all, line, &message);
                 if !report.files.contains(&file) {
                     report.files.push(file.clone());
                 }
@@ -464,12 +520,11 @@ impl Report {
     ) {
         let idx = n / crate::FILE_SPAN;
         let line = n % crate::FILE_SPAN;
-        let text = self
-            .sources
-            .get(idx)
-            .and_then(|t| t.lines().nth(line.saturating_sub(1)))
-            .unwrap_or("");
-        let (column, end_column) = at.unwrap_or_else(|| span(text, &message));
+        let all = self.sources.get(idx).map(String::as_str).unwrap_or("");
+        let (line, column, end_column) = match at {
+            Some((c, e)) => (line, c, e),
+            None => place(all, line, &message),
+        };
         self.diagnostics.push(Diagnostic {
             file: self
                 .files

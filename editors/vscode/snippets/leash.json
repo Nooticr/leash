@@ -1,0 +1,74 @@
+{
+  "Workflow": {
+    "prefix": "workflow",
+    "description": "A workflow: its inputs, the type it returns, its steps.",
+    "body": [
+      "workflow ${1:main}(${2:name}: ${3:Text}) -> ${4:Text} {",
+      "\t$0",
+      "\treturn ${2:name}",
+      "}"
+    ]
+  },
+  "Agent": {
+    "prefix": "agent",
+    "description": "An agent: the model a task is given to.",
+    "body": [
+      "agent ${1:writer} {",
+      "\tprovider: ${2|anthropic,openai,local|}",
+      "\tmodel:    \"${3:claude-haiku-5-5}\"",
+      "\tkey:      ${4:ANTHROPIC_API_KEY}",
+      "}"
+    ]
+  },
+  "Task": {
+    "prefix": "task",
+    "description": "A task given to the agent, with what \"done\" means.",
+    "body": [
+      "${1:result}: ${2:Text} = task ${3:draft} {",
+      "\tgoal: \"${4:What the agent is asked to do}\"",
+      "\tensure ${1:result}.words <= ${5:40} else \"${6:at most forty words}\"",
+      "}"
+    ]
+  },
+  "Ensure": {
+    "prefix": "ensure",
+    "description": "A check the result must pass, and what to tell the agent when it does not.",
+    "body": ["ensure ${1:condition} else \"${2:what was expected}\""]
+  },
+  "Ask a person": {
+    "prefix": "ask",
+    "description": "Ask a person to approve before going on.",
+    "body": ["ask ${1:owner} -> ${2:ok}: Approval { label: \"${3:Send this?}\" show: ${4:value} }"]
+  },
+  "On fail": {
+    "prefix": "onfail",
+    "description": "What to do when a task keeps failing its checks.",
+    "body": [
+      "on fail {",
+      "\tretry ${1:2}",
+      "\task ${2:owner} \"${3:This is not getting there}\" { retry | provide | abort }",
+      "}"
+    ]
+  },
+  "Test": {
+    "prefix": "test",
+    "description": "A test that plays a workflow with no model.",
+    "body": [
+      "test \"${1:what it shows}\" {",
+      "\trun ${2:main}(${3:name}: ${4:\"Ana\"})",
+      "\t$0",
+      "\texpect done",
+      "}"
+    ]
+  },
+  "If": {
+    "prefix": "if",
+    "description": "if … else …",
+    "body": ["if ${1:condition} {", "\t$2", "} else {", "\t$0", "}"]
+  },
+  "For": {
+    "prefix": "for",
+    "description": "for item in list",
+    "body": ["for ${1:item} in ${2:items} {", "\t$0", "}"]
+  }
+}

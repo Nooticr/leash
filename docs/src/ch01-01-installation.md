@@ -175,14 +175,26 @@ The same list, with every flag explained, is
 
 ### An editor
 
-The repository has an extension for Visual Studio Code in
-`editors/vscode`. It colours `.leash` files and starts `leash lsp`, a
-language server that puts what the compiler says under the characters it is
-about as you type, with hover, go to definition, rename and completion. Its
-README says how to install it (copy the folder into
-`~/.vscode/extensions/` and run `npm install` there) and how to set up
-Neovim. Any editor that speaks the Language Server Protocol can start
-`leash lsp` the same way.
+**Visual Studio Code.** Install the extension *Leash* (publisher
+`nooticr`): search for "Leash" in the Extensions view, or run
+
+```bash
+code --install-extension nooticr.leash
+```
+
+VSCodium, Cursor and the other editors built on VS Code find the same
+extension on Open VSX. It colours `.leash` files and starts the analyzer,
+`leash lsp`, which puts what the compiler says under the characters it is
+about as you type, with a quick fix when the message proposes one, hover, go
+to definition, find references, rename, the outline, formatting and
+completion. It finds `leash` on the `PATH` or in `~/.leash/bin`, where the
+installer puts it, and offers to install it when it is not there.
+
+**Other editors.** Any editor that speaks the Language Server Protocol can
+start `leash lsp`, and any editor that reads TextMate grammars can load
+`editors/vscode/syntaxes/leash.tmLanguage.json`. The extension's
+[README](https://github.com/Nooticr/leash/tree/main/editors/vscode) has the
+lines for Neovim and Helix.
 
 ## What a real run needs
 

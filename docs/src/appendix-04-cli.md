@@ -307,7 +307,8 @@ plays. `--json yes` gives the same to a tool, and `--deny warnings` fails a
 build on them.
 
 **In the editor.** `leash lsp` is the analyzer as a language server: the
-remarks appear as the text is typed, with hover, go to definition, find
+remarks appear as the text is typed, with a quick fix when the message
+proposes a name (`did you mean `words`?`), hover, go to definition, find
 references, rename, an outline, formatting and completion. A name is found
 the way the compiler finds it, so renaming the field `title` leaves the
 `let` and the word of the same letters alone, and follows the field into
@@ -318,7 +319,8 @@ program is read again under the new name, and one the compiler would refuse
 is not offered. What is offered while typing fits the place: after
 `lead.`, the fields and methods of a `Lead`; after `agent:`, the agents;
 at the beginning of a line of a test, the words a test begins with.
-[`editors/vscode`](https://github.com/nooticr/leash/tree/main/editors/vscode/)
+The VS Code extension, *Leash* by `nooticr` on the Marketplace and on Open
+VSX ([`editors/vscode`](https://github.com/nooticr/leash/tree/main/editors/vscode/)),
 colours `.leash` files, gives them their icon and starts the server; its
 README says how to do the same in Neovim and Helix.
 

@@ -7457,6 +7457,12 @@ and before it is saved.
 | document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
 | formatting | the file as `leash fmt` lays it out |
 | completion | what fits the place: what the value before a `.` has, the words that begin a line there, the names in reach |
+| code actions | for a remark that proposes a name (`did you mean `words`?`), a quick fix that writes it, keeping what stands before it (`.`, `a::`) |
+
+A remark sits where the compiler names it: the line of a statement. When
+that line does not hold the name the message quotes and the block the
+statement opens does (an `ensure` in the body of a `task`), the remark
+moves to the place in the block where the name is written.
 
 The program a file belongs to is the nearest folder above it with a
 `main.leash`, or the file alone. The whole text is sent at each change and

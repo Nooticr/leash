@@ -1,0 +1,69 @@
+# The VS Code extension (editors/vscode).
+#
+# On every change to it: built, packaged, and tested inside a real VS Code
+# against the analyzer built from the same commit (test/suite.js and
+# test/missing.js, under xvfb), then tested again as packaged.
+#
+# On a tag `vscode-v<version>` whose version is the one in package.json:
+# the same, then published to the VS Code Marketplace (secret VSCE_PAT) and
+# to Open VSX (secret OVSX_PAT). A store whose secret is not set is skipped.
+name: vscode
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["vscode-v*"]
+    paths: ["editors/vscode/**", "src/lsp.rs", "src/analyze.rs", ".github/workflows/vscode.yml"]
+  pull_request:
+    paths: ["editors/vscode/**", "src/lsp.rs", "src/analyze.rs"]
+  workflow_dispatch:
+
+concurrency:
+  group: vscode-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # At the job's level, so that a step's `if` can see whether they are set.
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: The analyzer
+        working-directory: .
+        run: cargo build --release
+      - run: npm ci
+      - name: Tested in VS Code
+        run: xvfb-run -a npm test
+      - name: Packaged
+        run: npm run package
+      - name: Tested as packaged
+        run: |
+          rm -rf /tmp/vsix && mkdir /tmp/vsix && unzip -q leash.vsix -d /tmp/vsix
+          LEASH_EXTENSION=/tmp/vsix/extension xvfb-run -a node test/run.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leash-vsix
+          path: editors/vscode/leash.vsix
+
+      - name: The tag names the version of package.json
+        if: startsWith(github.ref, 'refs/tags/vscode-v')
+        run: |
+          want="${GITHUB_REF_NAME#vscode-v}"
+          have="$(node -p "require('./package.json').version")"
+          [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME, package.json $have"; exit 1; }
+      - name: VS Code Marketplace
+        if: startsWith(github.ref, 'refs/tags/vscode-v') && env.VSCE_PAT != ''
+        run: npx vsce publish --packagePath leash.vsix -p "$VSCE_PAT"
+      - name: Open VSX
+        if: startsWith(github.ref, 'refs/tags/vscode-v') && env.OVSX_PAT != ''
+        run: npx ovsx publish leash.vsix -p "$OVSX_PAT"

@@ -1,26 +1,58 @@
 # Leash for VS Code
 
-Colours `.leash` files, handles comments, brackets and indentation, and
-starts the language server (`leash lsp`): what `leash analyze` says appears
-under the characters it is about as the text is typed, with hover, go to
-definition, find references, rename (F2), the outline, formatting and
-completion by the place (after `lead.`, what a `Lead` has; after `hub::`,
-what a model can do, then the models of the catalogue that do it).
+Support for [Leash](https://nooticr.github.io/leash/), the workflow
+language for agents: colours, snippets, and the analyzer as you type.
 
-To try it:
+![A mistake in an ensure, shown where it is written, with its quick fix](https://raw.githubusercontent.com/Nooticr/leash/main/editors/vscode/images/editor.png)
+
+## What it does
+
+- **Errors as you type.** What `leash check` and `leash analyze` say appears
+  under the characters it is about, before the file is saved: type errors,
+  unknown names, checks that would let a wrong result through, unused
+  inputs, and the rest of the analyzer's remarks.
+- **Quick fixes.** A remark that says `did you mean ...` puts the name right
+  in one click (Ctrl+. or Cmd+.).
+- **Hover** says what a name is: an agent, a task, a type, a value.
+- **Go to definition**, **find references** and **rename** (F2), across the
+  files of a program.
+- **Completion by the place:** after `note.`, what a `Text` has; after
+  `hub::`, what a model can do, then the models of the catalogue that do it.
+- **The outline** of a file (agents, workflows, tests) and **formatting**.
+- **Snippets:** `workflow`, `agent`, `task`, `ensure`, `ask`, `onfail`,
+  `test`, `if`, `for`.
+- **Commands** (Ctrl+Shift+P, then "Leash"): check this program, run its
+  tests, restart the language server, install the `leash` command.
+
+## Requirements
+
+The analyzer is the `leash` command itself (`leash lsp`). Install it with:
 
 ```bash
-cp -r editors/vscode ~/.vscode/extensions/leash-language
-cd ~/.vscode/extensions/leash-language && npm install
+curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
 ```
 
-then restart VS Code. The `leash` command must be on the `PATH`, or named
-in the setting `leash.path`. Without `npm install` the colours still load;
-the server does not start.
+The extension looks for `leash` in the setting `leash.path`, then on the
+`PATH`, then in `~/.leash/bin`, where the installer puts it. When it finds
+none, it says so and offers to run the installer in a terminal; the colours
+and the snippets work without it.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `leash.path` | empty | The `leash` command: a full path, or a name on the `PATH`. |
+| `leash.server.enable` | `true` | Start the analyzer. Off, only colours and snippets. |
+| `leash.trace.server` | `off` | Write the messages to and from the analyzer to the Leash output. |
+
+The status bar shows **✓ Leash** while the analyzer runs; click it to see
+its output.
+
+## Other editors
 
 The grammar (`syntaxes/leash.tmLanguage.json`) loads in any editor that
-reads TextMate grammars, and the server in any editor that speaks the
-Language Server Protocol.
+reads TextMate grammars, and the analyzer in any editor that speaks the
+Language Server Protocol: start `leash lsp`.
 
 **Neovim** (0.10 or later), in `init.lua`:
 
@@ -49,14 +81,10 @@ comment-token = "//"
 language-servers = ["leash"]
 ```
 
-What has been checked: the JSON files and the grammar's expressions, and
-the server itself, which `tests/analyze.rs` drives over the protocol as an
-editor would. This directory has not yet been loaded in VS Code, nor the
-two snippets in their editors.
+## Links
 
-## The icon
+- [The Leash book](https://nooticr.github.io/leash/)
+- [Source and issues](https://github.com/Nooticr/leash)
 
-`.leash` files carry the language's mark (`icons/leash.png`, the mark alone
-on nothing, so it reads on a light or a dark theme). The same mark on its
-dark ground is the extension's own icon. The originals are in `assets/` at
-the root of the repository.
+Leash for VS Code is licensed under either of Apache License 2.0 or MIT, at
+your option.
