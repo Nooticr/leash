@@ -15,6 +15,7 @@ Everything an agent needs to write correct Leash programs is in [llms-full.txt](
 - [1.1. Installation](https://nooticr.github.io/leash/md/ch01-01-installation.md): Leash is one program, leash.
 - [1.2. Hello, world!](https://nooticr.github.io/leash/md/ch01-02-hello-world.md): The first program asks no model.
 - [1.3. Hello, agent!](https://nooticr.github.io/leash/md/ch01-03-hello-agent.md): The program in the last section computed everything itself.
+- [1.4. Setting up an editor](https://nooticr.github.io/leash/md/ch01-04-editors.md): Leash comes with an analyzer: the compiler's checks and a few more, run as you type.
 - [2. Tutorial: a support desk](https://nooticr.github.io/leash/md/ch02-00-support-desk.md): Let's build a real program together.
 
 ## The language
