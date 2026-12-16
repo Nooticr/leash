@@ -14,7 +14,7 @@ network.
 ## Installing with the installer
 
 The current release of Leash, **v2.6.0**, ships a binary for **Linux on
-x86_64**. On such a machine, run this in a terminal:
+x86_64 and on ARM (aarch64)**. On such a machine, run this in a terminal:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
@@ -75,10 +75,9 @@ The variables go before `sh`: `curl ... | LEASH_VERSION=1.0.0 sh`.
 ### Other platforms
 
 The installer already knows the names of the macOS archives
-(`x86_64-apple-darwin`, `aarch64-apple-darwin`) and of Linux on ARM
-(`aarch64-unknown-linux-musl`), but v2.6.0 does not ship them yet. On those
-machines the installer stops with a message that names the archive it could
-not find; build from source instead, as described below.
+(`x86_64-apple-darwin`, `aarch64-apple-darwin`), but v2.6.0 does not ship
+them yet. On a Mac the installer stops with a message that names the archive
+it could not find; build from source instead, as described below.
 
 ### Windows
 

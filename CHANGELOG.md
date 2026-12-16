@@ -2,12 +2,6 @@
 
 ## Unreleased
 
-`leash repl` at a terminal edits the line (arrows, Home/End, Ctrl-A/E/W/U,
-Ctrl-R), keeps its history in `$LEASH_HOME/repl_history` (or
-`~/.leash/repl_history`), and completes with Tab the commands, the names of
-the session and of the program, and the methods after a `.`. Ctrl-C clears
-the line; Ctrl-D on an empty line leaves. Piped input is read as before.
-
 ## 2.6.0 (2026-12-16)
 
 Leash is ready to run beside a production backend. `leash serve` drains on
@@ -17,10 +11,16 @@ and lets several replicas share one folder of runs, a run walked by one at a
 time. `leash-client` drives it from a Rust application. `leash test` filters
 tests and says which steps and branches of the plan no test played. Versions
 2.4.0 and 2.5.0 were never published: their changes, below, come with this
-one.
+one. Linux on ARM (aarch64) has its own binary from this release on.
 
 Nothing changes for a program; a second, different answer to a question is
 now a 409 (was 400), and the same answer again a 200.
+
+- **`leash repl` at a terminal** edits the line (arrows, Home/End,
+  Ctrl-A/E/W/U, Ctrl-R), keeps its history in `$LEASH_HOME/repl_history` (or
+  `~/.leash/repl_history`), and completes with Tab the commands, the names of
+  the session and of the program, and the methods after a `.`. Ctrl-C clears
+  the line; Ctrl-D on an empty line leaves. Piped input is read as before.
 
 - **`leash test --filter TEXT`**: only the tests whose name holds the text
   (repeated, or `--filter a,b`: any of them), as `cargo test NAME`; the last
