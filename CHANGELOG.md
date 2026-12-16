@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 2.5.0 (2026-12-16)
+
+Leash code can now be shared between repositories as packages, pinned to a
+commit and checked offline. Loops can be left early with `break` and
+`continue`, on record so that an audit and a replay agree. `leash repl` tries
+a line at a time, and `leash doc` writes a program's documentation. `web_search` can be answered by a search tool the program
+imports. Version 2.4.0 was never published: its changes, below, come with
+this one.
+
+`break` and `continue` are now words of the language: a value named so is
+renamed. Nothing else changes for a program that uses none of this.
+
 - **`leash doc [program] [--out DIR] [--format md|html] [--all yes]`**: the
   program's documentation, as rustdoc or godoc write theirs. A page for each
   module and an index, from the program as `leash check` reads it, modules
@@ -18,18 +30,6 @@
   unless `--out` says where, and the same for the same program: sorted, no
   date. `leash doc --check` writes nothing and exits 1 listing each `public`
   declaration of the program with no `///`, for CI.
-
-## 2.5.0 (2026-12-16)
-
-Leash code can now be shared between repositories as packages, pinned to a
-commit and checked offline. Loops can be left early with `break` and
-`continue`, on record so that an audit and a replay agree. `leash repl` tries
-a line at a time. `web_search` can be answered by a search tool the program
-imports. Version 2.4.0 was never published: its changes, below, come with
-this one.
-
-`break` and `continue` are now words of the language: a value named so is
-renamed. Nothing else changes for a program that uses none of this.
 
 - **`leash repl [program]`**: Leash a line at a time, as `python`, `node` or
   `ghci`. An expression is printed with its value and its type (`[1, 2,
