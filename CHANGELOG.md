@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 2.4.0 (2026-12-16)
+
+Leash brings, as its own tools, what an agent needs to use a computer: files
+read and edited exactly, the web read and searched, code and commands run in a
+sandbox, programs kept running. A packaged MCP server (npm, PyPI, crates.io)
+becomes a set of tools with one command, `leash tools add`. Agents can make
+their own tasks and write workflows, held to the same compiler as the
+program. The language gains patterns and raw texts, maps, more on lists and
+texts, and dates by months, working days and time zones. A Python
+application can run Leash workflows through `leashlang`.
+
+`Map` is now a type's name: a program that declared its own `type Map`
+renames it. Nothing else changes for a program that uses none of this.
+
 - **Leash from Python.** The `leashlang` package (`python/`) runs a workflow from a Python application, reads
   its result, lists the questions it waits on and answers them, through the `leash` program and its journal.
 
