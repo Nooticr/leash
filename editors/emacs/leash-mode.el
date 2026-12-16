@@ -203,7 +203,8 @@ punctuation."
     "egress" "spotlight" "quarantined" "pii" "secret" "datamark" "delimit"
     "cascade" "sample" "best" "picks" "trusted" "unsure" "with" "quota"
     "goal" "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage"
-    "evidence" "comment" "received")
+    "evidence" "comment" "received"
+    "moderation" "injection_scan" "web_search" "sandbox" "delegates" "makes")
   "The other keywords.  Leash keywords are keywords by their place.")
 
 (defconst leash--constants

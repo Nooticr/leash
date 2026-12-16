@@ -46,6 +46,7 @@ syn keyword leashModifier    verified only once idempotent retries untrusted act
 
 " Actions and clauses.
 syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns teaches told must should by emit post notify escalate backoff fails schedule cron every zone overlap on before after gate approve approves limit log expect cancel given returns calls called as allow deny quorum starter who clock mask egress spotlight quarantined pii secret datamark delimit cascade sample best picks trusted unsure with quota goal
+syn keyword leashKeyword     moderation injection_scan web_search sandbox delegates makes
 
 " Constants.
 syn keyword leashBoolean     true false

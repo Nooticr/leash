@@ -108,7 +108,8 @@
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
     "total" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch"
     "where" "with" "within" "workflow" "workspace" "zone"
-    "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "received"))
+    "mark" "hand" "refuse" "helped" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "received"
+    "web_search" "sandbox" "delegates" "makes"))
 (clause
   (identifier) @constant.builtin
   (#any-of? @constant.builtin
