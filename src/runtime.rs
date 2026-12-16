@@ -569,6 +569,10 @@ pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Res
 enum Flow {
     Next,
     Return(Value),
+    /// `break`: the innermost loop around ends after this item or round.
+    Break,
+    /// `continue`: this item or round ends here; the loop goes on.
+    Continue,
 }
 
 type R<T> = Result<T, Stop>;
@@ -2967,7 +2971,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let result = self.steps(&b.steps, addr, path, "").and_then(|flow| {
             let v = match flow {
                 Flow::Return(v) => v,
-                Flow::Next => {
+                // A `break` or a `continue` stands inside a loop of its own
+                // workflow (the compiler sees to it): it never reaches here.
+                Flow::Next | Flow::Break | Flow::Continue => {
                     let name = wf.out_name.as_deref().unwrap_or("");
                     self.scopes
                         .last()
@@ -3747,9 +3753,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let r = self.steps(branch, addr, path, idx);
                     self.scopes.pop();
                     let out = self.yields.pop().unwrap();
-                    r?;
+                    // A `break` or a `continue` in the branch leaves the
+                    // item around it: what follows the `if` is not played.
+                    let flow = r?;
                     if let Some(b) = &i.bind {
                         self.bind(b, out.into_iter().last().unwrap_or(Value::Null));
+                    }
+                    if !matches!(flow, Flow::Next) {
+                        return Ok(flow);
                     }
                 }
                 Step::Repeat(r) => {
@@ -3783,6 +3794,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // A loop with no ceiling is told the last rounds only: a
                     // thousandth round is not shown the first nine hundred.
                     let mut dropped = 0usize;
+                    // Left by a `break`: the loop ends there, met or not.
+                    let mut broke = false;
+                    let mut yielded_any = false;
                     for round in 0..ceiling {
                         self.stop_here()?;
                         let mut scope = carry(&left);
@@ -3826,9 +3840,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.round_measures.pop();
                         let at = format!("{addr}{idx}");
                         let key = key_of(&[&r.seq.to_string(), &round.to_string()]);
+                        // A round left by `break` or `continue` did not
+                        // finish its work: its condition is not read.
+                        let left_early = match &body {
+                            Ok(Flow::Break) => Some("break"),
+                            Ok(Flow::Continue) => Some("continue"),
+                            _ => None,
+                        };
                         let verdict = match (&body, self.journal.recorded(&at, "repeat.round", key))
                         {
                             (Err(_), _) => None,
+                            (Ok(Flow::Break | Flow::Continue), _) => Some(Ok(Value::Bool(false))),
                             // A round already judged keeps its verdict.
                             (Ok(_), Some(ev)) => Some(Ok(ev["data"]["met"].clone())),
                             (Ok(_), None) => Some(self.eval(&r.until)),
@@ -3866,8 +3888,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             key,
                             json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": if r.unbounded { Value::Null } else { json!(r.max) }, "met": met}),
                         );
+                        match left_early {
+                            Some("break") => {
+                                self.emit(
+                                    &at,
+                                    path,
+                                    "loop.broke",
+                                    r.seq as u32,
+                                    json!({"seq": r.seq, "def": r.def, "round": round + 1}),
+                                );
+                                broke = true;
+                            }
+                            Some(_) => self.emit(
+                                &at,
+                                path,
+                                "item.skipped",
+                                key,
+                                json!({"seq": r.seq, "def": r.def, "round": round + 1}),
+                            ),
+                            None => {}
+                        }
                         if let Some(v) = out.into_iter().last() {
                             last = v;
+                            yielded_any = true;
                         }
                         tried.push(format!(
                             "round {}: {}{was}",
@@ -3878,11 +3921,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             tried.remove(0);
                             dropped += 1;
                         }
-                        if met {
+                        if met || broke {
                             break;
                         }
                     }
-                    if !met {
+                    if broke && r.bind.is_some() && !yielded_any {
+                        return Err(Stop::Failed(format!(
+                            "`break` left `repeat until {}` before any round yielded a value",
+                            r.src
+                        )));
+                    }
+                    if !met && !broke {
                         return Err(Stop::Failed(if r.unbounded {
                             self.rounds_spent(r, ceiling)
                         } else {
@@ -3987,7 +4036,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // Read back in the order of the list, whatever order they ended in.
                         for (i, slot) in slots.into_iter().enumerate() {
                             match slot.into_inner().unwrap_or(None) {
-                                Some((Ok(Flow::Next), out)) => {
+                                // (No `break` or `continue` stands in a
+                                // parallel loop: the compiler refuses them.)
+                                Some((Ok(Flow::Next | Flow::Break | Flow::Continue), out)) => {
                                     self.yields.last_mut().unwrap().extend(out)
                                 }
                                 Some((Err(Stop::Failed(why)), _))
@@ -4022,6 +4073,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             }
                             match r {
                                 Ok(Flow::Next) => {}
+                                // `continue`: the rest of this item is not
+                                // played, and not owed; what it yielded stays.
+                                Ok(Flow::Continue) => self.emit(
+                                    &format!("{addr}{idx}"),
+                                    path,
+                                    "item.skipped",
+                                    key_of(&[&f.seq.to_string(), &i.to_string()]),
+                                    json!({"seq": f.seq, "def": f.def, "item": i, "of": count}),
+                                ),
+                                // `break`: no item after this one is begun.
+                                // The loop's result is what was yielded so far.
+                                Ok(Flow::Break) => {
+                                    self.emit(
+                                        &format!("{addr}{idx}"),
+                                        path,
+                                        "loop.broke",
+                                        f.seq as u32,
+                                        json!({"seq": f.seq, "def": f.def, "item": i, "of": count}),
+                                    );
+                                    break;
+                                }
                                 // An isolated loop sets a failed item aside, and
                                 // goes on with the next: its own yields are gone,
                                 // and the item after it reads nothing of it.
@@ -4086,6 +4158,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 Step::Return(e, _) => return Ok(Flow::Return(self.ev(e)?)),
+                Step::Break(_) => return Ok(Flow::Break),
+                Step::Continue(_) => return Ok(Flow::Continue),
                 Step::Yield(e, _) => {
                     let v = self.ev(e)?;
                     self.yields.last_mut().unwrap().push(v);

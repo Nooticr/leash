@@ -33,6 +33,7 @@ const POINTS: &[&str] = &[
     "branch.taken",
     "repeat.round",
     "loop.expanded",
+    "loop.broke",
     "workflow.done",
     "workflow.failed",
     "run.done",
@@ -80,6 +81,7 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                 ),
                 "branch.taken" => short(d, 60),
                 "repeat.round" => short(d, 60),
+                "loop.broke" => crate::journal::left_early(d, "broke"),
                 "run.failed" | "workflow.failed" => short(&d["reason"], 80),
                 "run.forked" => format!(
                     "forked from {} after event {}",

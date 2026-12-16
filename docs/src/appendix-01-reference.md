@@ -104,11 +104,13 @@ What to notice:
 | `always` | `answer t with approve always`: yes, and from now on | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `await` | wait for a workflow begun with `start` | [start and await](#start-and-await) |
 | `before` | a hook played before each task or the workflow | [before and after](#before-and-after) |
+| `break` | leave the loop around: no later item is begun | [break and continue](#break-and-continue) |
 | `budget` | credits and time for one workflow | [Workflow settings](#workflow-settings) |
 | `by` | the agent of one task; the key of a queue or a watch | [Task settings](#task-settings) |
 | `call` | the engine calls a tool itself; a hook calls a handler | [call](#call), [Hook actions](#hook-actions) |
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
 | `close` | end an item of a queue, `done` or `blocked` | [Queue steps](#queue-steps-add-defer-close) |
+| `continue` | end the item of the loop under way and go on with the next | [break and continue](#break-and-continue) |
 | `delegates` | a task setting: the agents a task its agent makes may be given to | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
@@ -320,7 +322,7 @@ These words are the language's and are never names:
 `await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
 `abort` `escalate` `goal` `by` `check` `judge` `quorum` `rubric` `none` `true` `false`
 `Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
-`impl` `self` `Self` `result` `main` `not` `and`.
+`impl` `self` `Self` `result` `main` `not` `and` `break` `continue`.
 
 Other words mean something in one place only (`to`, `note`, `notes`,
 `queue`, `owned`, `add`, `defer`, `close`, `ready`, `status`, `anyway`, `urgent`, `memory`, `remembers`,
@@ -3846,6 +3848,55 @@ main(text: Text = "A first draft that is a good deal too long for its purpose.")
 
 [SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [SPEC §6, Computing without a bound](https://github.com/nooticr/leash/blob/main/SPEC.md#computing-without-a-bound)
 
+### break and continue
+
+```leash,fragment
+for <item> in <list> { ... if <condition> { continue } ... }
+for <item> in <list> { ... if <condition> { break } ... }
+```
+
+**Meaning.** Steps that leave the innermost `for` or `repeat` around them
+early, most often from an `if` or a `match` inside it.
+
+- `continue`: the rest of this item's steps are not played and not owed;
+  what it yielded before stays. The loop goes on with the next item. In a
+  `repeat`, the round's condition is not read: it counts as not met.
+- `break`: the item ends there, and no later item (or round) is begun. The
+  loop gives what was yielded up to then.
+- The journal says where: `item.skipped` for a `continue`, `loop.broke` for
+  a `break`. A run played again leaves the loop at the same item, and
+  `leash audit` does not owe the steps after it.
+- Refused outside a loop, inside a `parallel { }` block, between a `start`
+  and its `await`, in a `for … parallel N`, and in a `follow` or a `watch`.
+  Allowed in an `isolated` loop. A step after them in the same block is
+  refused: it could never be played.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+type Ticket { id: Text  closed: Bool  text: Text }
+
+main(tickets: List<Ticket> = []) {
+  agent: writer
+  replies = for t in tickets {
+    if t.closed { continue }
+    task reply -> answer: Text {
+      goal: "Answer this ticket: {t.text}"
+      ensure answer.exists
+    }
+    yield "{t.id}: {answer}"
+    if answer.contains("outage") { break }
+  }
+  return replies.join("\n")
+}
+```
+
+[SPEC §6, Leaving a loop early](https://github.com/nooticr/leash/blob/main/SPEC.md#leaving-a-loop-early-break-and-continue)
+
 ### previous and round
 
 ```leash,fragment
@@ -6842,6 +6893,23 @@ main.leash:2:3: `return` ends the workflow: the steps after it would never be pl
 ```
 
 Fix: put the `say` before the `return`.
+
+### A break outside a loop
+
+```leash,fails
+main {
+  if true { break }
+  return "done"
+}
+```
+
+```text
+main.leash:2:13: `break` stands outside any loop: it leaves the innermost `for` or `repeat` around it, in its own workflow
+       2 |   if true { break }
+```
+
+Fix: `break` and `continue` leave a `for` or a `repeat`; a workflow that must
+stop early says `fail "..."`.
 
 ### A start that is never awaited
 

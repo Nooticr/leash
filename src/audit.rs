@@ -35,6 +35,10 @@ struct Walker<'a> {
     /// steps were played after it.
     looks: HashMap<(String, u64), Vec<bool>>,
     expected: HashSet<String>,
+    /// A `break` (true) or a `continue` (false) the walk has just passed, on
+    /// a branch the run took: the rest of the item is not owed, and after a
+    /// `break` no later item either.
+    left: Option<bool>,
     audit: Audit,
 }
 
@@ -49,6 +53,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         rounds: HashMap::new(),
         looks: HashMap::new(),
         expected: HashSet::new(),
+        left: None,
         audit: Audit {
             planned: 0,
             done: 0,
@@ -222,6 +227,11 @@ impl Walker<'_> {
     /// Walks steps in plan order. `after` is where the previous step ended.
     fn steps(&mut self, steps: &[Step], addr: &str, idx: &str, mut after: usize) -> usize {
         for s in steps {
+            // Left by a `break` or a `continue`: what follows in the item
+            // was never to be played.
+            if self.left.is_some() {
+                break;
+            }
             match s {
                 Step::Task(t) => {
                     let a = format!("{addr}.{}{idx}", t.num);
@@ -363,10 +373,12 @@ impl Walker<'_> {
                         .get(&(format!("{addr}{idx}"), r.seq as u64))
                         .cloned()
                         .unwrap_or_default();
+                    let mut broke = false;
                     for i in 0..rounds.len() {
                         after = self.steps(&r.steps, addr, &format!("{idx}[{i}]"), after);
+                        broke = self.left.take() == Some(true);
                     }
-                    if rounds.last() != Some(&true) {
+                    if rounds.last() != Some(&true) && !broke {
                         self.audit.planned += 1;
                         self.audit
                             .remaining
@@ -407,6 +419,10 @@ impl Walker<'_> {
                                     self.audit.problems.truncate(kept.2);
                                     self.audit.remaining.truncate(kept.3);
                                 }
+                                // After a `break` no item is begun.
+                                if self.left.take() == Some(true) {
+                                    break;
+                                }
                             }
                             after = end;
                         }
@@ -430,6 +446,8 @@ impl Walker<'_> {
                     }
                 }
                 Step::Return(..) | Step::Yield(..) => {}
+                Step::Break(_) => self.left = Some(true),
+                Step::Continue(_) => self.left = Some(false),
             }
         }
         after

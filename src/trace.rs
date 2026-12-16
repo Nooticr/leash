@@ -468,7 +468,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
             }
             "tool.denied" | "data.denied" | "gate.blocked" | "output.rejected" | "ensure.failed"
             | "notify.sent" | "item.failed" | "budget.exceeded" | "handler.failed"
-            | "run.spawned" | "branch.taken" => {
+            | "run.spawned" | "branch.taken" | "loop.broke" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -490,6 +490,17 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                         ],
                     ),
                     "branch.taken" => ("leash.branch", vec![("leash.taken", d["taken"].clone())]),
+                    // The item (from 1) or the round a `break` left the loop in.
+                    "loop.broke" => (
+                        "leash.loop.broke",
+                        vec![
+                            ("leash.item", match d["item"].as_u64() {
+                                Some(i) => json!(i + 1),
+                                None => Value::Null,
+                            }),
+                            ("leash.round", d["round"].clone()),
+                        ],
+                    ),
                     _ => (
                         match kind {
                             "tool.denied" => "leash.tool.denied",

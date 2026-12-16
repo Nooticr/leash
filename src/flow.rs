@@ -319,6 +319,7 @@ impl<'f> Walk<'f> {
                         self.give(node(to), from);
                     }
                 }
+                Step::Break(_) | Step::Continue(_) => {}
                 Step::Emit(em) => {
                     let from = self.from(&em.value, top, em.line);
                     for (listener, _) in self.f.listeners(&em.signal) {

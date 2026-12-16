@@ -7692,6 +7692,10 @@ impl<'s> Parser<'s> {
             Ok(Step::Return(self.expr()?, line))
         } else if self.eat_kw("yield") {
             Ok(Step::Yield(self.expr()?, line))
+        } else if self.eat_kw("break") {
+            Ok(Step::Break(line))
+        } else if self.eat_kw("continue") {
+            Ok(Step::Continue(line))
         } else {
             self.err(
                 "expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...)",

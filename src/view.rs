@@ -9,7 +9,7 @@
 
 use crate::ast::{File, Step, Workflow};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -275,6 +275,9 @@ pub struct View {
     /// `(address of the workflow, loop def)` → how many items, how many at once.
     loops: HashMap<(String, u32), (u64, Option<u64>)>,
     rounds: HashMap<(String, u32), u64>,
+    /// `(address of the loop, loop def, item)`: an item or a round left by
+    /// `continue` or `break`. What it did not play is not owed: it is done.
+    cut: HashSet<(String, u32, u64)>,
     started: Option<u64>,
     credits: i64,
     tools: BTreeMap<String, u64>,
@@ -321,6 +324,7 @@ impl View {
             steps: HashMap::new(),
             loops: HashMap::new(),
             rounds: HashMap::new(),
+            cut: HashSet::new(),
             started: None,
             credits: 0,
             tools: BTreeMap::new(),
@@ -572,6 +576,20 @@ impl View {
                 let def = d["def"].as_u64().unwrap_or(0) as u32;
                 let r = self.rounds.entry((addr, def)).or_default();
                 *r = (*r).max(d["round"].as_u64().unwrap_or(0));
+            }
+            "loop.broke" | "item.skipped" => {
+                let def = d["def"].as_u64().unwrap_or(0) as u32;
+                let k = match d["item"].as_u64() {
+                    Some(i) => i,
+                    None => d["round"].as_u64().unwrap_or(1).saturating_sub(1),
+                };
+                // After a `break`, no item past this one is begun.
+                if kind == "loop.broke" && d["item"].is_u64() {
+                    if let Some((count, _)) = self.loops.get_mut(&(addr.clone(), def)) {
+                        *count = (*count).min(k + 1);
+                    }
+                }
+                self.cut.insert((addr, def, k));
             }
             "handler.called" => self
                 .hooks
@@ -1055,6 +1073,9 @@ impl<'v> Draw<'v> {
     }
 
     fn item_state(&self, n: &Node, subst: &[(char, u64)], l: &Loop, k: u64) -> Status {
+        if self.v.cut.contains(&(Self::concrete(&n.addr, subst), l.def, k)) {
+            return Status::Done;
+        }
         let mut s = subst.to_vec();
         s.push((l.letter, k));
         let mut any = Status::Pending;
@@ -1191,7 +1212,9 @@ impl<'v> Draw<'v> {
     fn item(&mut self, n: &Node, l: &Loop, k: u64, inner: &str, subst: &[(char, u64)], last: bool) {
         let mut s = subst.to_vec();
         s.push((l.letter, k));
-        if n.children.len() == 1 {
+        // Left by `continue` or `break`: done, with the steps it played.
+        let cut = self.v.cut.contains(&(Self::concrete(&n.addr, subst), l.def, k));
+        if n.children.len() == 1 && !cut {
             let c = &n.children[0];
             let shown = format!("{}[{k}]", c.name);
             self.node(c, inner, last, &s, &shown);
@@ -1220,9 +1243,16 @@ impl<'v> Draw<'v> {
             ),
             C::Plain,
         );
+        if cut {
+            row.push(" · left early", C::Dim);
+        }
         self.lines.push(row);
         let deeper = format!("{inner}{}", if last { "   " } else { "│  " });
-        let kids = &n.children;
+        let kids: Vec<&Node> = n
+            .children
+            .iter()
+            .filter(|c| !cut || self.v.st(&Self::concrete(&c.addr, &s)).status != Status::Pending)
+            .collect();
         for (i, c) in kids.iter().enumerate() {
             let shown = c.name.clone();
             self.node(c, &deeper, i + 1 == kids.len(), &s, &shown);

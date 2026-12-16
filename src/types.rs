@@ -1713,10 +1713,11 @@ impl<'a> Typer<'a> {
     }
 
     /// Whether these steps never reach what follows them: they end on a
-    /// `return` or a `fail`, or on an `if` whose two branches do.
+    /// `return`, a `fail`, a `break` or a `continue`, or on an `if` whose
+    /// two branches do.
     fn leaves(steps: &[Step]) -> bool {
         match steps.last() {
-            Some(Step::Return(..)) | Some(Step::Fail(..)) => true,
+            Some(Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_)) => true,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
             _ => false,
         }
@@ -5071,6 +5072,7 @@ impl<'a> Typer<'a> {
                         open.push(got);
                     }
                 }
+                Step::Break(_) | Step::Continue(_) => {}
             }
         }
     }

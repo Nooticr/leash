@@ -21,14 +21,14 @@ use std::path::{Path, PathBuf};
 /// is one of them. (A word that says something in one place only, such as
 /// `to`, is tried like any other: the program read again says whether it
 /// can be a name where it would be written.)
-pub const TAKEN: [&str; 73] = [
+pub const TAKEN: [&str; 75] = [
     "workflow", "task", "agent", "type", "enum", "fn", "rule", "tools", "api", "handlers",
     "signal", "policy", "team", "test", "use", "import", "public", "private", "let", "run", "call",
     "ask", "say", "wait", "fail", "ensure", "return", "yield", "if", "else", "match", "for", "in",
     "parallel", "repeat", "until", "start", "await", "spawn", "emit", "post", "expose", "access",
     "on", "notify", "retry", "abort", "escalate", "goal", "by", "check", "judge", "none", "true",
     "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "List", "Approval", "trait", "impl",
-    "self", "Self", "result", "main", "not", "and", "quorum", "rubric",
+    "self", "Self", "result", "main", "not", "and", "quorum", "rubric", "break", "continue",
 ];
 
 /// The words of the language that the compiler refuses as the name of
@@ -44,9 +44,9 @@ pub const NOT_A_NAME: [&str; 16] = [
 /// workflow or an agent is named where a step cannot begin: `run ask(...)`.
 /// The rest of `TAKEN` say something only where a declaration stands, and
 /// a value may still be called `rule` or `policy`.)
-pub const NOT_A_VALUE: [&str; 15] = [
+pub const NOT_A_VALUE: [&str; 17] = [
     "task", "run", "call", "ask", "say", "wait", "fail", "ensure", "emit", "spawn", "await",
-    "repeat", "until", "workflow", "agent",
+    "repeat", "until", "workflow", "agent", "break", "continue",
 ];
 
 /// A stretch of one line of a file: where a name is written.

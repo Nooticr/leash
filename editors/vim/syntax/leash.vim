@@ -38,7 +38,7 @@ syn keyword leashSelf        self Self
 
 " Control: the steps of a workflow.
 syn keyword leashConditional if else match then otherwise when
-syn keyword leashRepeat      for in parallel repeat up to until
+syn keyword leashRepeat      for in parallel repeat up to until break continue
 syn keyword leashStatement   return yield await fail abort retry wait
 
 " Modifiers.

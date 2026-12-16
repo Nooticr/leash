@@ -1662,6 +1662,8 @@ pub fn fmt_event(ev: &Value) -> String {
         "handler.called" => format!("{}: call {}", s(&d["hook"]), s(&d["handler"])),
         "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),
         "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
+        "loop.broke" => left_early(d, "broke"),
+        "item.skipped" => left_early(d, "skipped"),
         _ => s(&d["reason"]),
     };
     let path = s(&ev["path"]);
@@ -1674,6 +1676,16 @@ pub fn fmt_event(ev: &Value) -> String {
         kind,
         detail
     )
+}
+
+/// Where a loop was left early, in words: `break in item 2 of 5` (counted
+/// from 1), `continue in round 3`.
+pub fn left_early(d: &Value, how: &str) -> String {
+    let word = if how == "broke" { "break" } else { "continue" };
+    match d["item"].as_u64() {
+        Some(i) => format!("{word} in item {} of {}", i + 1, d["of"]),
+        None => format!("{word} in round {}", d["round"]),
+    }
 }
 
 fn list(v: &Value) -> String {

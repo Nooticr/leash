@@ -282,6 +282,23 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                     (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char;
                 steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), out);
             }
+            // Where a loop may be left early: what follows is not owed.
+            Step::Break(_) => line(
+                out,
+                &format!("{addr}{idx}"),
+                depth,
+                "break",
+                "",
+                "no later item is begun",
+            ),
+            Step::Continue(_) => line(
+                out,
+                &format!("{addr}{idx}"),
+                depth,
+                "continue",
+                "",
+                "the rest of this item is not played",
+            ),
             _ => {}
         }
     }

@@ -6,6 +6,14 @@
   such as a search MCP server imported with `leash tools add`, can answer
   `web_search` instead of a service by its address. It takes `query: Text`
   (any other input optional) and answers a `Text`; its answer stays untrusted.
+- **`break` and `continue`** leave the innermost `for` or `repeat` early,
+  usually from an `if` or a `match` inside it: `continue` ends the item under
+  way (what it yielded stays), `break` ends it and begins no later one. The
+  journal says where (`item.skipped`, `loop.broke`), a run played again leaves
+  at the same item, and `leash audit` does not owe the steps left out. They
+  are refused outside a loop, in a `parallel { }` block, between `start` and
+  `await`, and in a `for … parallel N`. `break` and `continue` are now words
+  of the language: a value named so is renamed.
 
 ## 2.4.0 (2026-12-16)
 

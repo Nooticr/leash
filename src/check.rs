@@ -44,6 +44,10 @@ struct Checker<'a> {
     /// The loops around, innermost last: the names each gives a value to,
     /// and whether it is a `for ... parallel`, whose items have no order.
     loops: Vec<(HashSet<String>, bool)>,
+    /// What a `break` or a `continue` would leave, innermost last: `None`
+    /// for a `for` or a `repeat` it may leave, or why it may not (a
+    /// `parallel` block, a `for ... parallel`, a `follow`).
+    leave: Vec<Option<&'static str>>,
 }
 
 type Scopes = Vec<HashSet<String>>;
@@ -79,7 +83,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 90] = [
+pub const EVENT_KINDS: [&str; 92] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -161,6 +165,8 @@ pub const EVENT_KINDS: [&str; 90] = [
     "candidate.picked",
     "loop.expanded",
     "item.failed",
+    "item.skipped",
+    "loop.broke",
     "ask.waiting",
     "ask.answered",
     "ask.done",
@@ -182,6 +188,7 @@ pub fn check(f: &File) -> Vec<String> {
         around: (vec![], false),
         handed: HashSet::new(),
         loops: vec![],
+        leave: vec![],
     };
     for e in &f.tools {
         for n in &e.names {
@@ -3154,7 +3161,15 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn workflow(&mut self, w: &'a Workflow, scopes: &mut Scopes, mut inh: Inherited<'a>) {
+    fn workflow(&mut self, w: &'a Workflow, scopes: &mut Scopes, inh: Inherited<'a>) {
+        // A workflow is a world of its own: a loop around it is not one its
+        // `break` leaves.
+        let leave = std::mem::take(&mut self.leave);
+        self.workflow_body(w, scopes, inh);
+        self.leave = leave;
+    }
+
+    fn workflow_body(&mut self, w: &'a Workflow, scopes: &mut Scopes, mut inh: Inherited<'a>) {
         let b = &w.body;
         self.ty(&w.out_type, w.line);
         if let Some(acc) = &b.access {
@@ -3358,6 +3373,22 @@ impl<'a> Checker<'a> {
                 self.err(
                     *line,
                     "`return` ends the workflow: the steps after it would never be played".into(),
+                );
+            }
+        }
+        if let Some(i) = steps
+            .iter()
+            .position(|s| matches!(s, Step::Break(_) | Step::Continue(_)))
+        {
+            // (Outside a loop it is refused for that alone.)
+            let in_loop = matches!(self.leave.last(), Some(None));
+            if let (Step::Break(line) | Step::Continue(line), true) =
+                (&steps[i], in_loop && i + 1 < steps.len())
+            {
+                let word = if matches!(steps[i], Step::Break(_)) { "break" } else { "continue" };
+                self.err(
+                    *line,
+                    format!("`{word}` ends the item here: the steps after it in this block would never be played"),
                 );
             }
         }
@@ -3580,6 +3611,7 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &w.out_name, w.line);
                 }
                 Step::Follow(f) => {
+                    self.leave.push(Some("a `follow`: it ends on its `until`; `break` and `continue` belong to a `for` or a `repeat`"));
                     self.steps(&f.look, scopes, inh, true);
                     self.names(&f.until, scopes, &mut vec![], f.line);
                     if let Some(w) = &f.wake {
@@ -3600,9 +3632,12 @@ impl<'a> Checker<'a> {
                     scopes.push(HashSet::new());
                     self.steps(&f.steps, scopes, inh, true);
                     scopes.pop();
+                    self.leave.pop();
                 }
                 Step::Watch(w) => {
+                    self.leave.push(Some("a `watch`: `break` and `continue` belong to a `for` or a `repeat`"));
                     self.steps(&w.look, scopes, inh, true);
+                    self.leave.pop();
                     if self.f.signal(&w.signal).is_none() {
                         let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
                         self.err(
@@ -3827,6 +3862,7 @@ impl<'a> Checker<'a> {
                     // Each step sees what was there before the block, never
                     // what its neighbours are producing at the same moment.
                     let mut produced: Vec<String> = vec![];
+                    self.leave.push(Some("a `parallel` block (or between a `start` and its `await`): its steps are played side by side, in no order to stop in"));
                     for step in steps {
                         let mut alone = scopes.clone();
                         self.steps(std::slice::from_ref(step), &mut alone, inh, true);
@@ -3836,6 +3872,7 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    self.leave.pop();
                     produced.sort();
                     for name in produced {
                         if !scopes.last_mut().unwrap().insert(name.clone()) {
@@ -3892,7 +3929,9 @@ impl<'a> Checker<'a> {
                     crate::link::loop_names(&r.steps, &mut b);
                     self.loops
                         .push((b.into_iter().map(|(n, _)| n).collect(), false));
+                    self.leave.push(None);
                     self.steps(&r.steps, scopes, inh, true);
+                    self.leave.pop();
                     self.loops.pop();
                     // The condition is read at the end of a round, with what it produced.
                     self.names(&r.until, scopes, &mut vec![], r.line);
@@ -3926,7 +3965,13 @@ impl<'a> Checker<'a> {
                         b.into_iter().map(|(n, _)| n).collect(),
                         f.parallel.is_some(),
                     ));
+                    self.leave.push(
+                        f.parallel
+                            .is_some()
+                            .then_some("a `for ... parallel`: its items are played side by side, in no order to stop in"),
+                    );
                     self.steps(&f.steps, scopes, inh, true);
+                    self.leave.pop();
                     self.loops.pop();
                     scopes.pop();
                     if f.bind.is_some() && !f.steps.iter().any(|s| matches!(s, Step::Yield(..))) {
@@ -3952,6 +3997,20 @@ impl<'a> Checker<'a> {
                     self.names(e, scopes, &mut vec![], *line);
                     if in_for {
                         self.err(*line, "`return` inside a block: a workflow returns at its end (use `yield` to hand a value out of the block)".into());
+                    }
+                }
+                Step::Break(line) | Step::Continue(line) => {
+                    let word = if matches!(s, Step::Break(_)) { "break" } else { "continue" };
+                    match self.leave.last() {
+                        None => self.err(
+                            *line,
+                            format!("`{word}` stands outside any loop: it leaves the innermost `for` or `repeat` around it, in its own workflow"),
+                        ),
+                        Some(Some(why)) => self.err(
+                            *line,
+                            format!("`{word}` inside {why}"),
+                        ),
+                        Some(None) => {}
                     }
                 }
                 Step::Yield(e, line) => {

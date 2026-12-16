@@ -709,7 +709,7 @@ impl Step {
                 KeepOp::Look { key, .. } => out.push(key),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
-            Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
+            Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) | Step::Break(_) | Step::Continue(_) => {}
         }
         out
     }
@@ -2474,6 +2474,12 @@ pub enum Step {
     Ensure(Ensure, usize, usize, u32),
     Return(Expr, usize),
     Yield(Expr, usize),
+    /// `break`: the loop around (the innermost `for` or `repeat`) ends here.
+    /// What it yielded so far is its result; no later item or round begins.
+    Break(usize),
+    /// `continue`: the item or round under way ends here, its yields so far
+    /// kept, and the loop goes on with the next.
+    Continue(usize),
     /// `call tool(name: value) -> out: Type`: the engine calls a tool itself.
     Call(CallStep),
     /// `let name = value`: a name for a value, worked out without an agent.

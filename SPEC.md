@@ -4419,6 +4419,47 @@ another: its plan, with an address for every step, is made when the program
 is compiled, and a run is the walk along it. What a recursive workflow would
 do, a `repeat until` or an `fn` does, in the plan as it is.
 
+### Leaving a loop early: `break` and `continue`
+
+`break` and `continue` are steps, most often in an `if` or a `match` inside
+the loop. They act on the innermost `for` or `repeat` around them:
+
+```
+replies = for t in tickets {
+  if t.closed { continue }              // this ticket: nothing more
+  task reply -> text: Text { … }
+  yield text
+  if text.contains("outage") { break }  // no ticket after this one
+}
+```
+
+- **`continue`** ends the item (or the round) under way: the rest of its
+  steps are not played and not owed, and what it yielded before stays. The
+  loop goes on with the next item.
+- **`break`** ends the item there too, and no later item is begun. The loop
+  gives what was yielded up to then, in the order of the list.
+- **In a `repeat`**, a round left by `continue` has not done its work, so
+  its condition is not read: it counts as not met, and the next round begins
+  (after the last one allowed, the workflow fails as for any round). A round
+  left by `break` ends the loop, met or not; `name = repeat …` is then the
+  last value yielded, and a `break` before any round yielded fails the
+  workflow.
+- **The plan keeps both ways.** Both are in the plan, like the two branches
+  of an `if`. The journal says where the loop was left: `item.skipped` (the
+  loop's place, its block and the item or round) for a `continue`, and
+  `loop.broke` for a `break`. The branch that led there is on record
+  (`branch.taken`), so a run played again from its journal, after a person
+  answered or a crash, leaves the loop at the same item, and `leash audit`
+  does not owe what came after.
+- **Where they are refused.** Outside a loop; in a workflow written inside a
+  loop (it is a world of its own); between the braces of a `parallel { }`, a
+  `start … await`, or a `for … parallel N`, whose items have no order to stop
+  in (a `for` or `repeat` of its own inside one may still be left); and in a
+  `follow` or a `watch`, which end on their own condition. In an `isolated`
+  loop both work as in any other. A step written after a `break` or a
+  `continue` in the same block is refused: it could never be played.
+  `break` and `continue` are words of the language and name no value.
+
 ### Computing without a bound
 
 Leash is Turing complete. It has what is needed and nothing more: a value

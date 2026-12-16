@@ -388,3 +388,41 @@ ask owner -> ok: Approval { label: "Send this?"  show: reply }
         (field_name
           (identifier))
         (identifier)))))
+
+============================================================
+Break and continue
+============================================================
+
+for t in tickets {
+  if t.closed { continue }
+  if t.last { break }
+  yield t
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (for_expression
+      (identifier)
+      (identifier)
+      (block
+        (clause
+          (if_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (block
+              (clause
+                (identifier)))))
+        (clause
+          (if_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (block
+              (clause
+                (identifier)))))
+        (clause
+          (identifier)
+          (identifier))))))

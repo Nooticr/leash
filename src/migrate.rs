@@ -846,7 +846,7 @@ pub fn prove(
             "task.done" | "ask.done" => (open_loops(addr), "def", "played"),
             // The run's own workflow is still open: it is the one changing.
             "workflow.done" if addr != "1" => (open_loops(addr), "def", "played"),
-            "loop.expanded" | "repeat.round" => {
+            "loop.expanded" | "repeat.round" | "loop.broke" | "item.skipped" => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "begun")
             }
             "branch.taken" => (

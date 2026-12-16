@@ -1213,6 +1213,7 @@ impl<'f> Taint<'f> {
                         }
                     }
                 }
+                Step::Break(_) | Step::Continue(_) => {}
                 Step::Keep(k) => self.keep_step(k),
                 Step::WaitSignal(w) => {
                     self.line = w.line;

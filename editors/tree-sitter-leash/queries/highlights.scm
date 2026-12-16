@@ -82,7 +82,7 @@
   (#any-of? @keyword.conditional "else" "when" "otherwise" "unless"))
 (clause
   (identifier) @keyword.repeat
-  (#any-of? @keyword.repeat "for" "in" "repeat" "until" "parallel" "times" "every"))
+  (#any-of? @keyword.repeat "for" "in" "repeat" "until" "parallel" "times" "every" "break" "continue"))
 (clause
   (identifier) @keyword.import
   (#any-of? @keyword.import "use" "import"))
