@@ -126,6 +126,41 @@ fn only_what_the_type_marks_is_untrusted() {
 }
 
 #[test]
+fn a_field_marked_in_one_type_is_not_marked_in_another_of_the_same_name() {
+    // `Mail.body` is marked; `Note.body` is not. A list of notes run through
+    // `unique_by`, `take_while` or `skip_while` keeps its type, so its
+    // `body` is the note's, not any type's that marks a field so named.
+    for pick in [
+        "unique_by(n => n.id)",
+        "take_while(n => n.id != \"\")",
+        "skip_while(n => n.id == \"\")",
+    ] {
+        let src = desk(&format!(
+            r#"
+  call next() -> mail: Mail
+  let notes = [Note {{ id: "1", body: "Call back" }}, Note {{ id: "2", body: "Ship it" }}]
+  call send(to: mail.from, body: notes.{pick}.map(n => n.body).join(", ")) -> sent: Text
+  return sent"#
+        ))
+        .replace(
+            "type Mail {",
+            "type Note { id: Text, body: Text }\ntype Mail {",
+        );
+        accepted(&src);
+    }
+    // The marked one stays marked, read the same way.
+    refused(
+        &desk(
+            r#"
+  call next() -> mail: Mail
+  call send(to: "a@b.c", body: [mail].unique_by(m => m.id).map(m => m.body).join(", ")) -> sent: Text
+  return sent"#,
+        ),
+        "its input `body` is untrusted",
+    );
+}
+
+#[test]
 fn a_value_that_can_only_be_one_the_program_wrote_is_not_untrusted() {
     // The verdict was made by a model that read the mail. It is one of two
     // words, so it cannot carry an order.

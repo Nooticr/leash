@@ -1121,7 +1121,8 @@ impl<'f> Taint<'f> {
             // What these give is some of the list's own items, picked by a
             // condition: nothing of what the condition reads is in them.
             "filter" | "find" | "first" | "last" | "take" | "skip" | "reverse" | "unique"
-            | "sort" | "sort_by" | "max_by" | "min_by" | "position" | "count" => {
+            | "unique_by" | "take_while" | "skip_while" | "sort" | "sort_by" | "max_by"
+            | "min_by" | "position" | "count" => {
                 let ty = match method {
                     "find" | "first" | "last" => item.map(|i| Type::Optional(Box::new(i))),
                     "position" | "count" => Some(Type::Int),

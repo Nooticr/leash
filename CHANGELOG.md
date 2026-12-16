@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: a list run through `unique_by`, `take_while` or `skip_while` kept its item type only for the type checker; the untrusted-text check lost it, and then read a field of that name as marked whenever any other type marked one so named.
+
 - A task handed up by `escalate to` is on record (`task.escalated`, from, to, after), so tests can `expect event task.escalated` and coverage counts it.
 
 - **A step debugger: `leash dap`.** It speaks the Debug Adapter Protocol on
