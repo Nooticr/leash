@@ -11,6 +11,10 @@ leash: a workflow language for agents
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
   leash lsp                              a language server on stdin and stdout, for an editor
+  leash repl   [program]                 Leash a line at a time: an expression is printed with its
+                                         type, `let` names a value, `fn`, `type` and `enum` are kept;
+                                         the program's own declarations are there. Nothing reaches a
+                                         model, a tool or a person. `:help` inside lists the commands
   leash test   [program] [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
   leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
@@ -276,6 +280,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash fmt <file-or-dir>...` | one layout for every program; `leash fmt -` reads standard input and writes the layout to standard output, for an editor |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |
+| `leash repl [program]` | Leash a line at a time: each expression printed with its value and its type, `let` and declarations (`fn`, `type`, `enum`) kept for the lines after; the program's declarations are there; `:type`, `:list`, `:load`, `:reset`, `:quit`. Nothing reaches a model, a tool or a person |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
 | `leash models` | the models a program can name: `hub::text::qwen_0_5b`, … |
 | `leash prepare <program>` | builds the servers of its models and fetches the models, ahead of the first run |

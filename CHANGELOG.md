@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **`leash repl [program]`**: Leash a line at a time, as `python`, `node` or
+  `ghci`. An expression is printed with its value and its type (`[1, 2,
+  3].map(x => x * 2)` gives `[2, 4, 6]  : List<Int>`), `let` names a value
+  for the lines after it, and `fn`, `type`, `enum`, `trait`, `impl` and
+  `rule` are kept (declared again, replaced). Given a program, or in a folder
+  with a `main.leash`, its declarations and modules are at hand. Each line is
+  written into the program and held to the compiler's every rule, then worked
+  out by the engine's own evaluator: a refusal is the compiler's, with the
+  line under it, and the session goes on. Nothing reaches a model, a tool or a
+  person: a task, a workflow, `run`, `ask`, `call` or a rule that asks a tool
+  is refused with what it needs, `leash run`. Commands: `:type`, `:list`,
+  `:load FILE`, `:reset`, `:help`, `:quit` (or the end of the input). The
+  prompt (`leash> `, `....> ` while a bracket or a `"""` is open) is shown
+  only in a terminal; piped, `printf '1 + 2\n' | leash repl` prints `3  :
+  Int`.
+
 - **Packages: Leash code from another repository.** `package support from
   "https://github.com/acme/leash-support" at "v1.2.0"` in `main.leash` reads
   another program's folder under a name: its `public` tasks, workflows, `fn`s,

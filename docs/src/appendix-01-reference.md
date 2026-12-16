@@ -7125,6 +7125,7 @@ no program, `leash run` uses the current directory.
 | `leash analyze <program> [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash fmt <file-or-dir> [--check yes]` | one layout for every program |
 | `leash lsp` | a language server, for an editor |
+| `leash repl [program]` | Leash a line at a time: an expression's value and type; `let`, `fn`, `type`, `enum` kept; the program's declarations there; no model, tool or person reached |
 | `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |
 | `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |

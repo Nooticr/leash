@@ -76,6 +76,17 @@ struct TestHost<'a> {
 }
 
 pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
+    eval_with(file, e, vars, &mut NoHost)
+}
+
+/// The same, with a host of the caller's: `leash repl` says what an
+/// expression would have reached outside.
+pub(crate) fn eval_with(
+    file: &File,
+    e: &Expr,
+    vars: &Value,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
     let scope: HashMap<String, Value> = vars
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -99,7 +110,7 @@ pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, Stri
         scopes: &scopes,
         agents: &[],
     };
-    expr::eval(e, &env, &mut Vec::new(), &mut NoHost)
+    expr::eval(e, &env, &mut Vec::new(), host)
 }
 
 impl TestHost<'_> {

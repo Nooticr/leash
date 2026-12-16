@@ -8738,6 +8738,7 @@ that holds the certificate.
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
+| `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
 | `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |
 | `leash doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
@@ -9002,6 +9003,51 @@ put together, as it last could be.
 
 `editors/vscode/` colours `.leash` files and starts the server for them; its
 README has the three lines that do the same in Neovim and in Helix.
+
+### At the prompt
+
+`leash repl [program]` reads Leash a line at a time, as `python` or `ghci`
+do: from a terminal with the prompt `leash> ` (and `....> ` while a
+bracket or a `"""` is open), or piped from standard input with none.
+
+```text
+leash> [1, 2, 3].map(x => x * 2)
+[2, 4, 6]  : List<Int>
+leash> let xs = [1, 2, 3]
+leash> fn double(x: Int) -> Int = x * 2
+leash> xs.map(x => double(x)).sum
+12  : Int
+leash> 1 + "a"
+error: `+` cannot add an Int and a Text: `+` joins two texts; write the other value into the text, `"{a}{b}"`
+  | 1 + "a"
+  |   ^
+```
+
+A line is an expression (printed with its value and its type), `let name =
+value` (`let name: Type = value`), or a declaration: `fn`, `type`, `enum`,
+`trait`, `impl`, `rule`. A declaration is kept for the lines after it, and
+one declared again under its name replaces it. Given a program (or in a
+folder with a `main.leash`), the session starts with the program's
+declarations: its `fn`s, types, enums and modules. Nothing is evaluated by a
+second interpreter: each line is written into the program, after the
+session's declarations, as a workflow that binds its value; the compiler
+holds it to every rule `leash check` holds the program to, and the value is
+worked out by the engine's own evaluator. Its type is the one the compiler
+gave it. A refusal is the compiler's, with the line under it; the session
+goes on.
+
+Nothing reaches a model, a tool or a person: a task, a workflow, `run`,
+`ask`, `call`, or a rule that asks a tool (`check`) is refused with what it
+needs, `leash run`.
+
+| Command | What it does |
+|---|---|
+| `:type <expr>` | the type of an expression, without working it out |
+| `:list` | what the program declares, then what the session declared and bound |
+| `:load <file>` | the declarations of a `.leash` file, all kept or none |
+| `:reset` | the session's declarations and values forgotten (the program's stay) |
+| `:help` | the commands |
+| `:quit` | the end of the session, as the end of its input (Ctrl-D) is; it exits 0 |
 
 ### In a container
 

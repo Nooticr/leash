@@ -388,6 +388,41 @@ refuses a journal with no chain at all). For a program this small that is a curi
 for a program in which a person approved a refund, it is the proof of who
 approved it. [Runs and journals](ch15-01-runs.md) covers journals in full.
 
+## Trying a line: `leash repl`
+
+To try an expression before you write it into a program, `leash repl`
+works Leash out a line at a time, as `python` or `ghci` do. In the folder of
+the program, its declarations are at hand; type a line, and see its value
+and its type:
+
+```bash
+leash repl
+```
+
+```text
+leash> let names = ["Ana", "Bob"]
+leash> names.map(n => "Hello, {n}!")
+["Hello, Ana!", "Hello, Bob!"]  : List<Text>
+leash> fn greet(name: Text) -> Text = "Hello, {name}!"
+leash> greet("Ana").upper
+"HELLO, ANA!"  : Text
+leash> greet(3)
+error: `name`, given to `greet`, is an Int, where a Text is expected
+  | greet(3)
+  | ^^^^^
+leash> main(name: "Ana")
+error: `main` is a workflow, which needs `leash run`: the REPL calls no model, no tool and no person, and works out only what the engine computes itself
+```
+
+A `let` names a value for the lines after it; an `fn`, a `type` or an
+`enum` is kept, and replaced when you declare it again. Each line goes
+through the same compiler as the program, so a mistake is refused with the
+same words `leash check` would use, and the session goes on. A workflow
+or a task is played by `leash run`: the REPL reaches no model and no tool.
+`:type`, `:list`, `:load file.leash`, `:reset` and `:help` are its
+commands; `:quit` or Ctrl-D leaves. Piped, it reads its standard input
+with no prompt: `printf '1 + 2\n' | leash repl` prints `3  : Int`.
+
 ## Summary
 
 A Leash program is a directory with a `main.leash`. Its workflows are steps

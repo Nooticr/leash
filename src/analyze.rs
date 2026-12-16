@@ -223,6 +223,11 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
 /// The columns of the first name the message quotes that the line holds.
 /// A message about a member of a workspace says which first (`member
 /// `editor`: ...`): what it is about comes after, when the line holds it.
+/// Where on a line the name a message quotes stands, when it is there.
+pub(crate) fn quoted_columns(text: &str, message: &str) -> Option<(usize, usize)> {
+    quoted(text, message)
+}
+
 fn quoted(text: &str, message: &str) -> Option<(usize, usize)> {
     let about = message
         .strip_prefix("member `")
@@ -255,7 +260,7 @@ fn quoted_in(text: &str, message: &str) -> Option<(usize, usize)> {
 }
 
 /// `path:12: message`, as the loader writes its errors.
-fn located(err: &str) -> (String, usize, String) {
+pub(crate) fn located(err: &str) -> (String, usize, String) {
     let mut from = 0;
     while let Some(i) = err[from..].find(':') {
         let at = from + i;

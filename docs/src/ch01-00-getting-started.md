@@ -17,6 +17,7 @@ of the work with Leash:
 | `leash plan` | prints the plan the compiler made of the program |
 | `leash run` | plays a workflow of the program |
 | `leash test` | plays the program's tests, with scripted answers in place of models and people |
+| `leash repl` | works out a line of Leash at a time, with the program's declarations at hand |
 | `leash explain` | shows, word for word, what each model would be sent |
 | `leash audit` | reads a run's journal against the plan, and says whether every step was played |
 | `leash doctor` | says what this machine must hold for a real run: keys, addresses, model servers |
