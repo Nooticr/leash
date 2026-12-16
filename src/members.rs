@@ -233,6 +233,26 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
     MEMBERS.iter().map(|m| m.name).chain(OWN)
 }
 
+/// The methods taking `x => ...` and those of a `Map`, which the checker
+/// knows apart from the table: offered by `leash repl` after a `.`.
+pub const LAMBDA_AND_MAP: [&str; 23] = [
+    "find", "position", "sum_by", "max_by", "min_by", "sort_by", "flat_map", "filter_map",
+    "group_by", "take_while", "skip_while", "unique_by", "partition", "keys", "values",
+    "entries", "get", "has_key", "with", "without", "merge", "map_values", "to_map",
+];
+
+/// Every name `leash repl` offers after a `.`, once each and sorted.
+pub fn offered_names() -> Vec<&'static str> {
+    let mut all: Vec<&str> = all_names()
+        .chain(FIELDS)
+        .chain(LAMBDA_AND_MAP)
+        .chain(crate::dates::NAMES.iter().copied())
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 /// The names other languages give what Leash calls something else.
 const ALIASES: [(&str, &str); 16] = [
     ("length", "len"),

@@ -60,7 +60,7 @@ pub fn candidates(line: &str, names: &[String]) -> (usize, Vec<String>) {
     if line[..start].ends_with('.') {
         // After a dot: a method of the language (the session's own `let`s
         // are not members).
-        out.extend(crate::members::all_names().map(String::from));
+        out.extend(crate::members::offered_names().into_iter().map(String::from));
     } else if let Some(c) = line.trim_start().strip_prefix(':') {
         // A command, while the first word is being typed.
         if !c.contains(char::is_whitespace) {
