@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `leash costs <program>` reports what runs spent across every run in a runs
+  folder: `--by workflow|step|agent|model|version|tenant|day`, `--since` and
+  `--until` (a date or a duration ago), `--format text|json|csv`. Per group it
+  sums runs, model turns, input, output and cache-read tokens, money (each
+  currency apart, never mixed) and tool calls, most money first, with a total;
+  `--by workflow` adds the mean and p90 cost per run. An agent with no `price`
+  shows its tokens and "no price". Read-only: no model is called.
+
 ## 2.6.0 (2026-12-16)
 
 Leash is ready to run beside a production backend. `leash serve` drains on

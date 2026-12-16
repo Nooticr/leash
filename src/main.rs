@@ -112,6 +112,12 @@ const USAGE: &str = "leash: a workflow language for agents
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
+  leash costs  <program> [--runs DIR] [--by workflow|step|agent|model|version|tenant|day]
+               [--since DATE] [--until DATE] [--format text|json|csv]
+                                         what runs spent, across every run in DIR: per group the runs,
+                                         model turns, tokens, money (each currency apart) and tool
+                                         calls, the most expensive first. DATE: 2026-03-01 (UTC) or a
+                                         duration ago like 7d. Reads journals only; no model is called
   leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
                [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
                [--judge AGENT] [--json yes]
@@ -509,6 +515,7 @@ fn real_main() -> i32 {
                 | "audit"
                 | "score"
                 | "scores"
+                | "costs"
                 | "steps"
                 | "calls"
                 | "learn"
@@ -642,6 +649,7 @@ fn real_main() -> i32 {
         Some("policy") if pos.len() == 3 && pos[1] == "check" => cmd_policy_check(&pos[2], &flags),
         Some("score") if pos.len() == 2 => cmd_score(&pos[1], &flags),
         Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
+        Some("costs") if pos.len() == 2 => cmd_costs(&pos[1], &flags),
         Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
         Some("calls") if pos.len() == 2 => cmd_calls(&pos[1], &flags),
         Some("adopt") if pos.len() == 3 => cmd_adopt(&pos[1], &pos[2], &flags),
@@ -5363,6 +5371,47 @@ fn cmd_scores(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
     }
     Ok(if r["met"] == true { 0 } else { 1 })
+}
+
+/// `leash costs <program> [--runs DIR] [--by ...] [--since DATE] [--until DATE]
+/// [--format text|json|csv]`: what the runs in a folder spent.
+fn cmd_costs(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let by = leash::costs::By::parse(flags.get("by").map(String::as_str).unwrap_or("workflow"))?;
+    let since_ms = match flags.get("since") {
+        None => None,
+        Some(v) => Some(leash::costs::moment(v, false, now).map_err(|e| format!("--since: {e}"))?),
+    };
+    let until_ms = match flags.get("until") {
+        None => None,
+        Some(v) => Some(leash::costs::moment(v, true, now).map_err(|e| format!("--until: {e}"))?),
+    };
+    if let (Some(s), Some(u)) = (since_ms, until_ms) {
+        if s >= u {
+            return Err("--since is after --until".into());
+        }
+    }
+    let format = flags.get("format").map(String::as_str).unwrap_or("text");
+    if !matches!(format, "text" | "json" | "csv") {
+        return Err(format!("--format is `text`, `json` or `csv`, not `{format}`"));
+    }
+    let o = leash::costs::Options {
+        runs: flags.get("runs").map(String::as_str).unwrap_or("runs").into(),
+        by,
+        since_ms,
+        until_ms,
+    };
+    let r = leash::costs::report(&program, &o);
+    match format {
+        "json" => println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?),
+        "csv" => print!("{}", leash::costs::csv(&r)),
+        _ => print!("{}", leash::costs::text(&r)),
+    }
+    Ok(0)
 }
 
 fn since_flag(flags: &HashMap<String, String>) -> Result<Option<u64>, String> {

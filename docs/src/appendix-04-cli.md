@@ -92,6 +92,12 @@ leash: a workflow language for agents
                                          the program's `eval live` blocks: score the sample of finished
                                          runs under DIR that has not been scored yet, with the judge
                                          the eval names (the only model call; kept in a journal of its own)
+  leash costs  <program> [--runs DIR] [--by workflow|step|agent|model|version|tenant|day]
+               [--since DATE] [--until DATE] [--format text|json|csv]
+                                         what runs spent, across every run in DIR: per group the runs,
+                                         model turns, tokens, money (each currency apart) and tool
+                                         calls, the most expensive first. DATE: 2026-03-01 (UTC) or a
+                                         duration ago like 7d. Reads journals only; no model is called
   leash scores <program> [--runs DIR] [--format json]
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
@@ -302,6 +308,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
+| `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused and one proposed change for each group (a computed `ensure`, or a criterion); nothing applies until approved (§9); reads journals, no model unless `--judge` |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |

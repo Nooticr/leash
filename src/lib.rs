@@ -8,6 +8,7 @@
 pub mod analyze;
 pub mod ast;
 pub mod audit;
+pub mod costs;
 pub mod coverage;
 pub mod autonomy;
 pub mod board;
