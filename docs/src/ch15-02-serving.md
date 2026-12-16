@@ -399,7 +399,8 @@ A server that runs for months, in a container, beside an application:
 
 ```bash
 LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
-  --max-runs 8 --max-connections 1024 --drain-timeout 25 --log json
+  --max-runs 8 --max-connections 1024 --drain-timeout 25 --log json \
+  --keep-alive 5 --rate-limit 50/s
 ```
 
 - **Stopping.** `SIGTERM` (what Kubernetes and `docker stop` send) or
@@ -415,6 +416,19 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   the same idempotency key.
 - **Limits.** `--max-connections` (1024) connections at once; one more is
   answered 503 with `Retry-After: 1`. `--max-runs` runs walked at once.
+- **Connections kept open.** A connection answers request after request
+  (HTTP/1.1 keep-alive), and waits at most `--keep-alive` seconds (5) for
+  the next; it is closed after `--keep-alive-requests` (1000), when the
+  caller says `Connection: close`, when the server stops, and while three
+  quarters of `--max-connections` are taken. A feed keeps its connection
+  to itself. A client with a pool of connections (`leash-client`, any
+  `reqwest`, `curl` with several URLs) pays for one connection, not one a
+  call.
+- **Rate.** `--rate-limit 50/s` (or `600/min`): each caller of the owner's
+  routes (its token and role, or its address) gets that many calls a
+  second, `--rate-burst` at once; one more is 429 with `Retry-After`. Off
+  by default; the probes, `/metrics` and the exposed workflows are not
+  counted.
 - **Request ids.** Every answer carries `x-request-id`, the caller's own if
   it sent one.
 - **Metrics.** `GET /metrics`, in the Prometheus format: requests by method
@@ -428,7 +442,9 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   walked by one of them at a time, whichever answers the call, and run ids,
   idempotency keys and endpoint ids are the same on all. Each counts its
   own `--max-runs` and metrics. See SPEC.md §12, "In production", for what
-  the folder must be.
+  the folder must be. Each server looks every 30 seconds at the runs it
+  knows are not over (a question's timeout, a `wait`), and at every
+  journal of the folder every 10 minutes.
 
 ## A door for others: `expose`
 

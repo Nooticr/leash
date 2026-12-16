@@ -322,6 +322,9 @@ services:
     volumes:
       - runs:/runs
 {models_mount}{out_mount}    restart: unless-stopped
+    # Told to stop, `leash serve` lets what is under way end for 25 seconds
+    # (--drain-timeout): it is given 30 before it is killed.
+    stop_grace_period: 30s
 
 volumes:
   runs:

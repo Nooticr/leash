@@ -27,6 +27,19 @@ workflow slow(secs: Text = "3") -> Text {
   return out
 }
 
+workflow nap() -> Text {
+  access { run: [owner]  decide: [owner] }
+  wait 2s
+  return "rested"
+}
+
+workflow deadline() -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> go: Approval { label: "Go?"  timeout 2s then abort }
+  ensure go.exists
+  return "went"
+}
+
 workflow echo(word: Text = "x") -> Text {
   expose "/echo" as visitor { open: yes }
   access { run: [owner, visitor]  decide: [owner] }
@@ -199,14 +212,43 @@ fn start(s: &Served, workflow: &str, inputs: Value) -> String {
     v["id"].as_str().unwrap().to_string()
 }
 
-/// Raw bytes in, the whole answer out.
+/// Raw bytes in, the whole answer out (the connection may be kept open for
+/// another request: the answer ends where its `content-length` says).
 fn raw(port: u16, bytes: &[u8]) -> String {
     let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     let _ = c.write_all(bytes);
+    String::from_utf8_lossy(&one_answer(&mut c)).to_string()
+}
+
+/// Reads one answer of a connection: its head, then as many bytes as its
+/// `content-length` says, or to the end if it says none.
+fn one_answer(c: &mut TcpStream) -> Vec<u8> {
     let mut out = vec![];
-    let _ = c.read_to_end(&mut out);
-    String::from_utf8_lossy(&out).to_string()
+    let mut buf = [0u8; 4096];
+    loop {
+        if let Some(end) = out.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&out[..end]).to_ascii_lowercase();
+            if head.starts_with("http/1.1 100 ") {
+                out.drain(..end + 4);
+                continue;
+            }
+            if let Some(n) = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|n| n.trim().parse::<usize>().ok())
+            {
+                if out.len() >= end + 4 + n {
+                    out.truncate(end + 4 + n);
+                    return out;
+                }
+            }
+        }
+        match c.read(&mut buf) {
+            Ok(0) | Err(_) => return out,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+        }
+    }
 }
 
 #[test]
@@ -502,8 +544,7 @@ fn what_is_not_a_good_request_is_refused_and_breaks_nothing() {
     c.read_exact(&mut buf).unwrap();
     assert!(String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 100 Continue"));
     c.write_all(body.as_bytes()).unwrap();
-    let mut rest = String::new();
-    let _ = c.read_to_string(&mut rest);
+    let rest = String::from_utf8_lossy(&one_answer(&mut c)).to_string();
     assert!(rest.contains("HTTP/1.1 201"), "{rest}");
     // Still standing.
     let (code, _, _) = call("GET", &s.url("/health"), &[], None);
@@ -674,4 +715,264 @@ fn the_drain_time_is_a_limit() {
     assert!(began.elapsed() < Duration::from_secs(5));
     assert!(s.log().contains("left in their journals"), "{}", s.log());
     assert!(!kinds(&runs.join(format!("{id}.jsonl"))).contains(&"tool.returned".to_string()));
+}
+
+/// Writes requests on one connection and reads each answer.
+struct Line(TcpStream);
+
+impl Line {
+    fn open(port: u16) -> Line {
+        let c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        Line(c)
+    }
+    fn ask(&mut self, req: &str) -> String {
+        self.0.write_all(req.as_bytes()).unwrap();
+        String::from_utf8_lossy(&one_answer(&mut self.0)).to_string()
+    }
+    /// Whether the server has closed the connection (within the timeout).
+    fn closed(&mut self) -> bool {
+        let mut b = [0u8; 1];
+        matches!(self.0.read(&mut b), Ok(0) | Err(_))
+    }
+}
+
+fn get(path: &str, extra: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nhost: localhost\r\n{extra}\r\n")
+}
+
+#[test]
+fn one_connection_answers_request_after_request() {
+    let dir = project("keep");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &["--keep-alive", "2", "--keep-alive-requests", "4"], &[]);
+    let mut l = Line::open(s.port);
+    for _ in 0..3 {
+        let a = l.ask(&get("/workflows", ""));
+        assert!(a.starts_with("HTTP/1.1 200"), "{a}");
+        assert!(a.contains("connection: keep-alive") && a.contains("keep-alive: timeout=2"), "{a}");
+        assert!(a.contains("\"echo\""), "{a}");
+    }
+    // The fourth is the last this connection answers (--keep-alive-requests).
+    let a = l.ask(&get("/health", ""));
+    assert!(a.contains("connection: close"), "{a}");
+    assert!(l.closed());
+
+    // `Connection: close` from the caller is honoured; so is HTTP/1.0.
+    let mut l = Line::open(s.port);
+    let a = l.ask(&get("/health", "connection: close\r\n"));
+    assert!(a.starts_with("HTTP/1.1 200") && a.contains("connection: close"), "{a}");
+    assert!(l.closed());
+    let mut l = Line::open(s.port);
+    let a = l.ask("GET /health HTTP/1.0\r\n\r\n");
+    assert!(a.contains("connection: close"), "{a}");
+    assert!(l.closed());
+
+    // Two requests sent at once are both answered, in order.
+    let mut l = Line::open(s.port);
+    l.0.write_all(format!("{}{}", get("/health", ""), get("/workflows", "")).as_bytes()).unwrap();
+    let first = String::from_utf8_lossy(&one_answer(&mut l.0)).to_string();
+    let second = String::from_utf8_lossy(&one_answer(&mut l.0)).to_string();
+    assert!(first.contains("\"ok\""), "{first}");
+    assert!(second.contains("\"echo\""), "{second}");
+
+    // An idle connection is closed after --keep-alive.
+    let began = Instant::now();
+    assert!(l.closed());
+    let idle = began.elapsed();
+    assert!(idle >= Duration::from_millis(1500) && idle < Duration::from_secs(6), "{idle:?}");
+
+    // A feed keeps its connection to itself, and closes it when it ends.
+    let id = start(&s, "nap", json!({}));
+    let mut l = Line::open(s.port);
+    let a = l.ask(&get("/health", ""));
+    assert!(a.contains("connection: keep-alive"), "{a}");
+    l.0.write_all(get(&format!("/runs/{id}/events"), "").as_bytes()).unwrap();
+    let mut feed = vec![];
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = l.0.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        feed.extend_from_slice(&buf[..n]);
+    }
+    let feed = String::from_utf8_lossy(&feed);
+    assert!(feed.starts_with("HTTP/1.1 200") && feed.contains("text/event-stream"), "{feed}");
+    assert!(feed.contains("connection: close"), "{feed}");
+    assert!(feed.contains("run.completed") || feed.contains("rested"), "{feed}");
+
+    // A request that cannot be read closes its connection.
+    let mut l = Line::open(s.port);
+    let a = l.ask("POST /runs HTTP/1.1\r\ncontent-length: x\r\n\r\n");
+    assert!(a.starts_with("HTTP/1.1 400") && a.contains("connection: close"), "{a}");
+    assert!(l.closed());
+
+    let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+    let m = m.as_str().unwrap().to_string();
+    let reused: u64 = m
+        .lines()
+        .find_map(|l| l.strip_prefix("leash_http_connection_reuses_total "))
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert!(reused >= 5, "{m}");
+}
+
+#[test]
+fn kept_connections_leave_room_and_are_closed_when_the_server_stops() {
+    let dir = project("keepfull");
+    let runs = dir.join("runs");
+    let mut s = serve(&dir, &runs, &["--max-connections", "4", "--keep-alive", "30"], &[]);
+    // Three of four places taken: an answer then closes its connection,
+    // so that idle ones do not keep new callers out.
+    let mut a = Line::open(s.port);
+    let mut b = Line::open(s.port);
+    assert!(a.ask(&get("/health", "")).contains("connection: keep-alive"));
+    let crowded = b.ask(&get("/health", ""));
+    assert!(crowded.contains("connection: keep-alive"), "{crowded}");
+    let mut c = Line::open(s.port);
+    let third = c.ask(&get("/health", ""));
+    assert!(third.contains("connection: close"), "{third}");
+    assert!(c.closed());
+    drop(b);
+    // Told to stop, the server closes its idle connections at once and ends.
+    s.signal(libc::SIGTERM);
+    let began = Instant::now();
+    assert!(a.closed());
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert_eq!(s.ended_within(10).and_then(|st| st.code()), Some(0), "{}", s.log());
+}
+
+#[test]
+fn a_caller_over_the_rate_is_told_when_to_come_back() {
+    let dir = project("rate");
+    let runs = dir.join("runs");
+    let s = serve(
+        &dir,
+        &runs,
+        &["--rate-limit", "5/s", "--rate-burst", "5"],
+        &[("LEASH_TOKEN", "tok")],
+    );
+    let auth = [("authorization", "Bearer tok")];
+    let mut codes = vec![];
+    for _ in 0..8 {
+        codes.push(call("GET", &s.url("/runs?as=owner"), &auth, None));
+    }
+    assert!(codes[..5].iter().all(|(c, _, _)| *c == 200), "{:?}", codes.iter().map(|c| c.0).collect::<Vec<_>>());
+    let (code, v, heads) = codes.last().unwrap();
+    assert_eq!(*code, 429, "{v}");
+    assert_eq!(header(heads, "retry-after"), Some("1"));
+    assert!(v["error"].as_str().unwrap().contains("too many calls"), "{v}");
+    // Another role of the same token has a bucket of its own.
+    let (code, _, _) = call("GET", &s.url("/runs?as=visitor"), &auth, None);
+    assert_eq!(code, 200);
+    // Probes, metrics and the endpoints are not the owner's routes: never held back.
+    for _ in 0..10 {
+        assert_eq!(call("GET", &s.url("/health"), &[], None).0, 200);
+        assert_eq!(call("GET", &s.url("/echo"), &[], None).0, 200);
+    }
+    // A second later, calls are let in again.
+    std::thread::sleep(Duration::from_millis(1100));
+    let (code, _, _) = call("GET", &s.url("/runs?as=owner"), &auth, None);
+    assert_eq!(code, 200);
+    let (_, m, _) = call("GET", &s.url("/metrics"), &auth, None);
+    let m = m.as_str().unwrap();
+    assert!(m.contains("leash_http_refused_total{reason=\"rate\"} 3"), "{m}");
+    assert!(m.contains("leash_http_requests_total{method=\"GET\",code=\"429\"} 3"), "{m}");
+}
+
+#[test]
+fn one_key_sent_at_once_from_many_callers_begins_one_run_and_says_so_once() {
+    let dir = project("idemrace");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let url = s.url("/runs");
+    for round in 0..5 {
+        let key = format!("race-{round}");
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let callers: Vec<_> = (0..8)
+            .map(|_| {
+                let (url, key, gate) = (url.clone(), key.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    gate.wait();
+                    call("POST", &url, &[("Idempotency-Key", &key)], Some(json!({"workflow": "asks", "as": "owner"})))
+                })
+            })
+            .collect();
+        let answers: Vec<(u16, Value)> = callers.into_iter().map(|c| {
+            let (code, v, _) = c.join().unwrap();
+            (code, v)
+        }).collect();
+        let created: Vec<_> = answers.iter().filter(|(c, _)| *c == 201).collect();
+        assert_eq!(created.len(), 1, "{answers:?}");
+        let id = &created[0].1["id"];
+        for (code, v) in &answers {
+            assert!(*code == 201 || (*code == 200 && v["new"] == json!(false)), "{answers:?}");
+            assert_eq!(&v["id"], id);
+        }
+    }
+}
+
+#[test]
+fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
+    let dir = project("sweep");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "4")];
+    let s = serve(&dir, &runs, &[], &env);
+    let ended = |s: &Served, id: &str| -> Value {
+        let began = Instant::now();
+        loop {
+            let (_, v, _) = call("GET", &s.url(&format!("/runs/{id}")), &[], None);
+            if v["state"] != "waiting" && v["state"] != "running" {
+                return v;
+            }
+            assert!(began.elapsed() < Duration::from_secs(30), "never ended: {v}\n{}", s.log());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // A question nobody answers ends at its `timeout`, with nobody calling:
+    // the sweeper wakes the run when its moment has come.
+    let id = start(&s, "deadline", json!({}));
+    until_state(&s, &id, "waiting");
+    let began = Instant::now();
+    let v = ended(&s, &id);
+    assert_eq!(v["state"], json!("failed"), "{v}");
+    assert!(began.elapsed() < Duration::from_secs(10));
+    // Runs that ended are not looked at again.
+    for _ in 0..3 {
+        let id = start(&s, "echo", json!({}));
+        until_state(&s, &id, "done");
+    }
+    let watched = |s: &Served| -> u64 {
+        let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+        m.as_str()
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("leash_sweep_watched_runs "))
+            .and_then(|n| n.parse().ok())
+            .unwrap()
+    };
+    let began = Instant::now();
+    while watched(&s) != 0 {
+        assert!(began.elapsed() < Duration::from_secs(10), "{}", s.log());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // A waiting run this process never saw (another replica's, put in the
+    // folder) is found at the next full look, and its deadline still holds.
+    let other = dir.join("other-runs");
+    let t = serve(&dir, &other, &[], &[]);
+    let far = start(&t, "deadline", json!({}));
+    until_state(&t, &far, "waiting");
+    drop(t);
+    std::fs::rename(other.join(format!("{far}.jsonl")), runs.join(format!("{far}.jsonl"))).unwrap();
+    let v = ended(&s, &far);
+    assert_eq!(v["state"], json!("failed"), "{v}");
+    let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
+    let full: u64 = m
+        .as_str()
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("leash_sweep_full_scans_total "))
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert!(full >= 2, "{m}");
 }

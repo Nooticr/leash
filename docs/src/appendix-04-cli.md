@@ -139,9 +139,15 @@ leash: a workflow language for agents
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
+               [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
                                          --max-connections: one more is answered 503 + Retry-After;
+                                         --keep-alive: seconds a connection waits idle for its next
+                                         request (0: one request a connection), at most
+                                         --keep-alive-requests on one; --rate-limit 50/s (or /min, /h):
+                                         calls of the owner's routes for each token and role (or
+                                         address), --rate-burst at once; one more is 429 + Retry-After;
                                          SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);

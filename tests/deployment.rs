@@ -282,3 +282,74 @@ fn a_server_says_it_is_alive_and_ready_without_a_token() {
     assert_eq!(get("/ready"), (200, json!({"status": "ready"})));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn replicas_share_one_folder_of_runs_where_the_volume_can_be_shared() {
+    let tmp = std::env::temp_dir().join(format!("leash-deploy-replicas-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let base = std::fs::read_to_string(org().join("deploy.toml")).unwrap();
+    let with = |name: &str, care: &str| -> Plan {
+        let text = base.replacen(
+            "[member.care]\n",
+            &format!("[member.care]\n{care}"),
+            1,
+        );
+        let f = tmp.join(format!("{name}.toml"));
+        std::fs::write(&f, format!("workspace = {:?}\n{text}", org().display().to_string())).unwrap();
+        Plan::load("", Some(&f.to_string_lossy()), None).unwrap_or_else(|e| panic!("{name}: {e:?}"))
+    };
+    let out = org().join("deploy");
+
+    // compose: one named volume, every replica mounts it.
+    let plan = with("compose", "replicas = 3\n");
+    let v = dep::validate(&plan, Target::Compose);
+    assert!(v.problems.is_empty(), "{:?}", v.problems);
+    let files = dep::generate(&plan, Target::Compose, &out.join("compose"), false).files;
+    let compose = &docs(&files.iter().find(|(f, _)| f == "compose.yaml").unwrap().1)[0];
+    let care = &compose["services"]["care"];
+    assert_eq!(care["deploy"]["replicas"], json!(3));
+    // Each replica keeps the name the engine gives it: a run's mark says
+    // which machine walks it, and three of one name would take each other's.
+    assert!(care.get("hostname").is_none(), "{care}");
+    assert_eq!(care["volumes"][0], json!("care-runs:/runs"));
+    assert_eq!(care["ports"][0], json!("127.0.0.1:7701-7703:7700"));
+    assert_eq!(care["stop_grace_period"], json!("30s"));
+    // A member of one copy keeps its name.
+    assert_eq!(compose["services"]["finance"]["hostname"], json!("finance"));
+
+    // Kubernetes: a ReadWriteOnce volume is one node's; refused, and said why.
+    let v = dep::validate(&plan, Target::Kubernetes);
+    assert!(
+        v.problems.iter().any(|p| p.contains("replicas = 3") && p.contains("ReadWriteMany")),
+        "{:?}",
+        v.problems
+    );
+    let plan = with("rwx", "replicas = 2\nruns_access = \"ReadWriteMany\"\nstorage_class = \"efs\"\n");
+    let v = dep::validate(&plan, Target::Kubernetes);
+    assert!(v.problems.is_empty(), "{:?}", v.problems);
+    let files = dep::generate(&plan, Target::Kubernetes, &out.join("kubernetes"), false).files;
+    let items = docs(&files.iter().find(|(f, _)| f == "member-care.yaml").unwrap().1);
+    let claim = items.iter().find(|d| d["kind"] == "PersistentVolumeClaim").expect("a claim of its own");
+    assert_eq!(claim["metadata"]["name"], json!("shop-care-runs"));
+    assert_eq!(claim["spec"]["accessModes"], json!(["ReadWriteMany"]));
+    assert_eq!(claim["spec"]["storageClassName"], json!("efs"));
+    let set = items.iter().find(|d| d["kind"] == "StatefulSet").unwrap();
+    assert_eq!(set["spec"]["replicas"], json!(2));
+    assert!(set["spec"].get("volumeClaimTemplates").is_none(), "{set}");
+    let ps = &set["spec"]["template"]["spec"];
+    assert!(ps["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "runs" && v["persistentVolumeClaim"]["claimName"] == "shop-care-runs"));
+    assert_eq!(ps["terminationGracePeriodSeconds"], json!(30));
+    let c = &ps["containers"][0];
+    assert_eq!(c["readinessProbe"]["httpGet"]["path"], json!("/ready"));
+    assert_eq!(c["livenessProbe"]["httpGet"]["path"], json!("/health"));
+
+    // A value it does not know.
+    let plan = with("bad", "runs_access = \"ReadWriteSometimes\"\n");
+    let v = dep::validate(&plan, Target::Kubernetes);
+    assert!(v.problems.iter().any(|p| p.contains("ReadWriteSometimes")), "{:?}", v.problems);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

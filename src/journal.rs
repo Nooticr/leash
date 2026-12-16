@@ -65,7 +65,7 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        OURS.lock().unwrap().retain(|p| *p != self.0);
+        OURS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
         let _ = std::fs::remove_file(&self.0);
     }
 }
@@ -197,9 +197,7 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
         return fresh.then_some(who);
     }
     if pid == std::process::id() {
-        return OURS
-            .lock()
-            .unwrap()
+        return OURS.lock().unwrap_or_else(|e| e.into_inner())
             .iter()
             .any(|p| p == path)
             .then_some(who);
@@ -407,7 +405,7 @@ impl Journal {
                 .open(&mark)
             {
                 Ok(mut f) => {
-                    OURS.lock().unwrap().push(mark.clone());
+                    OURS.lock().unwrap_or_else(|e| e.into_inner()).push(mark.clone());
                     let _ = f.write_all(mine.as_bytes());
                     break Held(mark);
                 }

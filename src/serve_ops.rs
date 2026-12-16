@@ -21,14 +21,33 @@
 //! * **Logs.** `--log json`: every line the server writes is one JSON object
 //!   (`ts`, `level`, `msg`), and each request is logged with its id, status
 //!   and duration.
+//! * **Connections kept.** An HTTP/1.1 connection answers request after
+//!   request (`--keep-alive`, 5 s idle by default; at most
+//!   `--keep-alive-requests`, 1000), unless the caller says
+//!   `Connection: close`. A feed (`/events`) or a socket keeps its
+//!   connection to itself, and ends it.
+//! * **Rate.** `--rate-limit 50/s`: each caller of the owner's routes (its
+//!   token and role, or its address) has a bucket of that many calls a
+//!   second (`--rate-burst` at once); one more is 429 with `Retry-After`.
+//! * **Locks.** The server's shared tables are locked with [`lock`]: a
+//!   thread that panicked while holding one does not make every later
+//!   request panic too.
 
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+/// Locks a table the server shares between its threads. A thread that
+/// panicked while holding it leaves it poisoned; what it holds is a map or a
+/// set changed one whole insert or remove at a time, so it is still sound,
+/// and is taken as it is rather than making every later caller panic too.
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Who may read `/metrics`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +67,21 @@ pub struct Settings {
     pub drain: Duration,
     pub log_json: bool,
     pub metrics: MetricsAccess,
+    /// How long a connection may wait idle for its next request. Zero: one
+    /// request a connection.
+    pub keep_alive: Duration,
+    /// How many requests one connection answers before it is closed.
+    pub keep_alive_requests: usize,
+    /// Calls a second each caller of the owner's routes may make, and how
+    /// many at once. None: no limit.
+    pub rate: Option<Rate>,
+}
+
+/// A rate: `per_sec` calls a second, `burst` of them at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rate {
+    pub per_sec: f64,
+    pub burst: f64,
 }
 
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -55,6 +89,9 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     drain: Duration::from_secs(25),
     log_json: false,
     metrics: MetricsAccess::Token,
+    keep_alive: Duration::from_secs(5),
+    keep_alive_requests: 1000,
+    rate: None,
 });
 
 pub fn settings() -> Settings {
@@ -73,9 +110,58 @@ pub fn set_metrics(m: MetricsAccess) {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).metrics = m;
 }
 
+pub fn set_keep_alive(idle: Duration) {
+    lock(&SETTINGS).keep_alive = idle;
+}
+
+pub fn set_keep_alive_requests(n: usize) {
+    lock(&SETTINGS).keep_alive_requests = n.max(1);
+}
+
+pub fn set_rate(rate: Option<Rate>) {
+    lock(&SETTINGS).rate = rate;
+    *lock(&BUCKETS) = None;
+}
+
+/// `50/s`, `600/min`, `10000/h`, or a bare number of calls a second; `off`
+/// for none. The burst is what one second allows, at least 1, unless
+/// `burst` says otherwise.
+pub fn parse_rate(text: &str, burst: Option<&str>) -> Result<Option<Rate>, String> {
+    let t = text.trim();
+    if matches!(t, "off" | "no" | "0") {
+        return Ok(None);
+    }
+    let (n, per) = t.split_once('/').unwrap_or((t, "s"));
+    let secs = match per.trim() {
+        "s" | "sec" | "second" => 1.0,
+        "m" | "min" | "minute" => 60.0,
+        "h" | "hour" => 3600.0,
+        other => return Err(format!("--rate-limit {t}: per `s`, `min` or `h`, not `{other}`")),
+    };
+    let n: f64 = n
+        .trim()
+        .parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite() && *n > 0.0)
+        .ok_or_else(|| format!("--rate-limit {t}: a number of calls, as `50/s` or `600/min`, or `off`"))?;
+    let per_sec = n / secs;
+    let burst = match burst {
+        Some(b) => b
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|b| b.is_finite() && *b >= 1.0)
+            .ok_or_else(|| format!("--rate-burst {b}: a number of calls, 1 or more"))?,
+        None => per_sec.ceil().max(1.0),
+    };
+    Ok(Some(Rate { per_sec, burst }))
+}
+
 /// How long the head of a request may take to arrive, and then its body.
 pub const HEAD_WITHIN: Duration = Duration::from_secs(10);
 pub const BODY_WITHIN: Duration = Duration::from_secs(60);
+/// How long one write of an answer may wait for the caller to read.
+pub const WRITE_WITHIN: Duration = Duration::from_secs(60);
 
 // ---- stopping ----
 
@@ -250,6 +336,12 @@ fn admit(stream: TcpStream, serve: &Arc<dyn Fn(TcpStream) + Send + Sync>) {
         refuse_busy(stream, "connections");
         return;
     }
+    // Answers go out as they are written, not held for the next one (a
+    // connection kept open would otherwise wait on the peer's delayed
+    // acknowledgement); a caller that stops reading what it is sent holds
+    // its thread no longer than a minute.
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(WRITE_WITHIN));
     let conn = Connection;
     let serve = serve.clone();
     let spawned = std::thread::Builder::new().spawn(move || {
@@ -276,6 +368,147 @@ fn refuse_busy(stream: TcpStream, why: &'static str) {
         body.len()
     );
     let _ = stream.shutdown(std::net::Shutdown::Write);
+}
+
+// ---- connections kept open ----
+
+thread_local! {
+    /// For the connection this thread serves: whether the answer being
+    /// written leaves it open, and whether an answer was written.
+    static CONN: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
+/// A request was read, the `served`th on its connection: whether its answer
+/// may leave the connection open for another. Not when the caller asked for
+/// it closed, not past `--keep-alive-requests`, not while the server stops,
+/// and not while three quarters of `--max-connections` are taken: an idle
+/// connection would hold a place a new caller needs.
+pub(crate) fn may_keep(caller_keeps: bool, served: usize) -> bool {
+    let s = settings();
+    let crowded = (CONNECTIONS.load(Ordering::SeqCst).max(0) as usize).saturating_mul(4)
+        >= s.max_connections.saturating_mul(3);
+    let keep = caller_keeps
+        && !s.keep_alive.is_zero()
+        && served < s.keep_alive_requests
+        && !draining()
+        && !crowded;
+    CONN.with(|c| c.set((keep, false)));
+    if served > 1 {
+        with(|r| r.reused += 1);
+    }
+    keep
+}
+
+/// The connection is closed after this answer, whatever was said before.
+pub(crate) fn close_after() {
+    CONN.with(|c| c.set((false, c.get().1)));
+}
+
+/// The headers that say what becomes of the connection after an answer.
+pub(crate) fn connection_headers() -> String {
+    if CONN.with(|c| c.get().0) {
+        format!(
+            "connection: keep-alive\r\nkeep-alive: timeout={}\r\n",
+            settings().keep_alive.as_secs().max(1)
+        )
+    } else {
+        "connection: close\r\n".to_string()
+    }
+}
+
+/// Whether the connection goes on to its next request: an answer was
+/// written, whole, and said so.
+pub(crate) fn goes_on() -> bool {
+    CONN.with(|c| c.get() == (true, true))
+}
+
+/// Waits, at most `--keep-alive`, for the next request on a connection kept
+/// open: whether one is coming (or the caller closed it, which the read
+/// then finds). A server that stops closes its idle connections at once.
+pub(crate) fn next_request(stream: &TcpStream) -> bool {
+    let until = Instant::now() + settings().keep_alive;
+    loop {
+        if draining() {
+            return false;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match waits_to_be_read(stream, left.min(Duration::from_millis(200))) {
+            Some(true) => return true,
+            Some(false) => {}
+            None => return false,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn waits_to_be_read(stream: &TcpStream, within: Duration) -> Option<bool> {
+    use std::os::fd::AsRawFd;
+    let mut p = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    match unsafe { libc::poll(&mut p, 1, within.as_millis() as i32) } {
+        n if n > 0 => Some(true),
+        0 => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(not(unix))]
+fn waits_to_be_read(stream: &TcpStream, within: Duration) -> Option<bool> {
+    let _ = stream.set_read_timeout(Some(within));
+    let mut b = [0u8; 1];
+    match stream.peek(&mut b) {
+        Ok(_) => Some(true),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Some(false),
+        Err(_) => None,
+    }
+}
+
+// ---- rate ----
+
+/// Each caller's bucket: the calls it has left, and when it was last filled.
+static BUCKETS: Mutex<Option<HashMap<String, (f64, Instant)>>> = Mutex::new(None);
+
+/// One call of a caller of the owner's routes, against `--rate-limit`.
+/// Refused, it answers in how many seconds a call will be let in.
+pub(crate) fn take_rate(caller: &str) -> Result<(), u64> {
+    let Some(rate) = settings().rate else {
+        return Ok(());
+    };
+    let refused = take_from(&mut lock(&BUCKETS), rate, caller, Instant::now());
+    if refused.is_err() {
+        record_refused("rate");
+    }
+    refused
+}
+
+fn take_from(
+    buckets: &mut Option<HashMap<String, (f64, Instant)>>,
+    rate: Rate,
+    caller: &str,
+    now: Instant,
+) -> Result<(), u64> {
+    let b = buckets.get_or_insert_with(HashMap::new);
+    // A table that only grew would be a way to fill the server's memory: a
+    // bucket full again is the same as none.
+    if b.len() > 50_000 {
+        let full_after = rate.burst / rate.per_sec;
+        b.retain(|_, (_, last)| now.duration_since(*last).as_secs_f64() < full_after);
+    }
+    let (left, last) = b.entry(caller.to_string()).or_insert((rate.burst, now));
+    *left = (*left + now.duration_since(*last).as_secs_f64() * rate.per_sec).min(rate.burst);
+    *last = now;
+    if *left >= 1.0 {
+        *left -= 1.0;
+        Ok(())
+    } else {
+        Err(((1.0 - *left) / rate.per_sec).ceil().max(1.0) as u64)
+    }
 }
 
 // ---- one request ----
@@ -375,6 +608,7 @@ pub(crate) fn request_id() -> Option<String> {
 
 /// The status this thread answered with.
 pub(crate) fn answered(status: u16) {
+    CONN.with(|c| c.set((c.get().0, true)));
     CTX.with(|c| {
         if let Some(c) = c.borrow_mut().as_mut() {
             if c.status == 0 {
@@ -388,6 +622,8 @@ pub(crate) fn answered(status: u16) {
 /// server from stopping.
 pub(crate) fn streaming(status: u16) {
     answered(status);
+    // A feed or a socket has the connection to itself, to its end.
+    close_after();
     CTX.with(|c| {
         if let Some(c) = c.borrow_mut().as_mut() {
             if c.counted {
@@ -450,6 +686,11 @@ struct Registry {
     http: BTreeMap<(String, u16), u64>,
     http_time: Option<Histogram>,
     refused: BTreeMap<&'static str, u64>,
+    /// Requests answered on a connection an earlier request had opened.
+    reused: u64,
+    /// The runs the sweeper looks at on each tick, and its full looks.
+    sweep_watched: u64,
+    sweep_full: u64,
     started: u64,
     ended: BTreeMap<String, u64>,
     run_time: Option<Histogram>,
@@ -489,6 +730,17 @@ fn record_refused(why: &'static str) {
 /// A call refused because the server is stopping.
 pub(crate) fn refused_draining() {
     record_refused("draining");
+}
+
+/// What the sweeper of one server watches now; `full`: it has just looked
+/// at every journal. Servers of several tenants or members add theirs.
+pub(crate) fn swept(watched_before: usize, watched: usize, full: bool) {
+    with(|r| {
+        r.sweep_watched = (r.sweep_watched + watched as u64).saturating_sub(watched_before as u64);
+        if full {
+            r.sweep_full += 1;
+        }
+    });
 }
 
 /// A run was begun.
@@ -594,8 +846,10 @@ pub fn metrics_text() -> String {
         out.push_str(&format!("leash_http_requests_in_flight {}\n", IN_FLIGHT.load(Ordering::SeqCst).max(0)));
         head(&mut out, "leash_http_connections", "gauge", "Connections open.");
         out.push_str(&format!("leash_http_connections {}\n", CONNECTIONS.load(Ordering::SeqCst).max(0)));
-        head(&mut out, "leash_http_refused_total", "counter", "Connections or calls refused: too many connections, no thread, or the server stopping.");
-        for why in ["connections", "draining", "threads"] {
+        head(&mut out, "leash_http_connection_reuses_total", "counter", "Requests answered on a connection kept open from an earlier one.");
+        out.push_str(&format!("leash_http_connection_reuses_total {}\n", r.reused));
+        head(&mut out, "leash_http_refused_total", "counter", "Connections or calls refused: too many connections, no thread, the server stopping, or a caller over --rate-limit.");
+        for why in ["connections", "draining", "rate", "threads"] {
             out.push_str(&format!(
                 "leash_http_refused_total{{reason=\"{why}\"}} {}\n",
                 r.refused.get(why).copied().unwrap_or(0)
@@ -612,7 +866,7 @@ pub fn metrics_text() -> String {
                 r.ended.get(o).copied().unwrap_or(0)
             ));
         }
-        head(&mut out, "leash_runs", "gauge", "Runs in the runs folder by state, as last seen (journals are looked at as the server starts and every 30 seconds).");
+        head(&mut out, "leash_runs", "gauge", "Runs in the runs folder by state, as last seen (every journal as the server starts and every 10 minutes; the runs not ended every 30 seconds; a run when this process walks it).");
         let mut by: BTreeMap<&str, u64> = BTreeMap::new();
         for s in r.states.values() {
             *by.entry(s.as_str()).or_default() += 1;
@@ -623,6 +877,10 @@ pub fn metrics_text() -> String {
         for (s, n) in by {
             out.push_str(&format!("leash_runs{{state=\"{}\"}} {n}\n", label(s)));
         }
+        head(&mut out, "leash_sweep_watched_runs", "gauge", "Runs the sweeper looks at every 30 seconds: those not known to have ended.");
+        out.push_str(&format!("leash_sweep_watched_runs {}\n", r.sweep_watched));
+        head(&mut out, "leash_sweep_full_scans_total", "counter", "Looks at every journal of the folder (at the start, then every 10 minutes).");
+        out.push_str(&format!("leash_sweep_full_scans_total {}\n", r.sweep_full));
         head(&mut out, "leash_runs_walking", "gauge", "Runs being played right now.");
         out.push_str(&format!("leash_runs_walking {}\n", WALKING.load(Ordering::SeqCst).max(0)));
         head(&mut out, "leash_runs_queued", "gauge", "Runs waiting for a place (--max-runs).");
@@ -759,4 +1017,78 @@ pub fn finish_logs() {
     }
     #[cfg(not(unix))]
     drop(taken);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_left_by_a_thread_that_panicked_is_still_read_and_written() {
+        let table: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
+        lock(&table).insert("before".into());
+        let t = table.clone();
+        let panicked = std::thread::spawn(move || {
+            let mut g = t.lock().unwrap();
+            g.insert("whole".into());
+            panic!("a request thread fails while it holds the table");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(table.is_poisoned());
+        // What `.lock().unwrap()` would have made a panic of every later
+        // request: the table is taken as it is, and goes on being used.
+        let mut g = lock(&table);
+        assert!(g.contains("before") && g.contains("whole"));
+        g.insert("after".into());
+        drop(g);
+        for _ in 0..3 {
+            assert_eq!(lock(&table).len(), 3);
+        }
+    }
+
+    #[test]
+    fn a_bucket_lets_a_burst_in_then_the_rate() {
+        let rate = Rate { per_sec: 2.0, burst: 3.0 };
+        let mut b = None;
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(take_from(&mut b, rate, "a", t0), Ok(()));
+        }
+        // The fourth at once: one call comes back in half a second, said as 1.
+        assert_eq!(take_from(&mut b, rate, "a", t0), Err(1));
+        // Another caller has its own bucket.
+        assert_eq!(take_from(&mut b, rate, "b", t0), Ok(()));
+        // Half a second later, one call more, and not two.
+        let t1 = t0 + Duration::from_millis(500);
+        assert_eq!(take_from(&mut b, rate, "a", t1), Ok(()));
+        assert!(take_from(&mut b, rate, "a", t1).is_err());
+        // Long after, the bucket is full again, and no fuller.
+        let t2 = t1 + Duration::from_secs(60);
+        for _ in 0..3 {
+            assert_eq!(take_from(&mut b, rate, "a", t2), Ok(()));
+        }
+        assert!(take_from(&mut b, rate, "a", t2).is_err());
+        // A slow rate says how long to wait.
+        let slow = Rate { per_sec: 1.0 / 60.0, burst: 1.0 };
+        let mut b = None;
+        assert_eq!(take_from(&mut b, slow, "c", t0), Ok(()));
+        assert_eq!(take_from(&mut b, slow, "c", t0), Err(60));
+    }
+
+    #[test]
+    fn rates_as_the_command_line_says_them() {
+        let r = parse_rate("50/s", None).unwrap().unwrap();
+        assert_eq!((r.per_sec, r.burst), (50.0, 50.0));
+        let r = parse_rate("600/min", Some("20")).unwrap().unwrap();
+        assert_eq!((r.per_sec, r.burst), (10.0, 20.0));
+        let r = parse_rate("30/h", None).unwrap().unwrap();
+        assert!((r.per_sec - 30.0 / 3600.0).abs() < 1e-12 && r.burst == 1.0);
+        assert_eq!(parse_rate("7", None).unwrap().unwrap().per_sec, 7.0);
+        assert_eq!(parse_rate("off", None).unwrap(), None);
+        for bad in ["x/s", "-1/s", "5/week", "/s"] {
+            assert!(parse_rate(bad, None).is_err(), "{bad}");
+        }
+        assert!(parse_rate("5/s", Some("0")).is_err());
+    }
 }

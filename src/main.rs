@@ -155,9 +155,15 @@ const USAGE: &str = "leash: a workflow language for agents
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
+               [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
                                          --max-connections: one more is answered 503 + Retry-After;
+                                         --keep-alive: seconds a connection waits idle for its next
+                                         request (0: one request a connection), at most
+                                         --keep-alive-requests on one; --rate-limit 50/s (or /min, /h):
+                                         calls of the owner's routes for each token and role (or
+                                         address), --rate-burst at once; one more is 429 + Retry-After;
                                          SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
                                          has --drain-timeout seconds to end, then the process exits
                                          (a run still walking resumes from its journal at the next start);
@@ -5176,6 +5182,28 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
             .parse()
             .map_err(|_| "--drain-timeout takes seconds: `--drain-timeout 25` or `25s`")?;
         leash::serve_ops::set_drain(std::time::Duration::from_secs(secs));
+    }
+    if let Some(d) = flags.get("keep-alive") {
+        let secs: u64 = d
+            .strip_suffix('s')
+            .unwrap_or(d)
+            .parse()
+            .map_err(|_| "--keep-alive takes seconds a connection may wait idle for its next request: `--keep-alive 5` (0: one request a connection)")?;
+        leash::serve_ops::set_keep_alive(std::time::Duration::from_secs(secs));
+    }
+    if let Some(n) = flags.get("keep-alive-requests") {
+        let n: usize = n
+            .parse()
+            .ok()
+            .filter(|n| *n >= 1)
+            .ok_or("--keep-alive-requests takes a number of requests, 1 or more")?;
+        leash::serve_ops::set_keep_alive_requests(n);
+    }
+    if let Some(r) = flags.get("rate-limit") {
+        let rate = leash::serve_ops::parse_rate(r, flags.get("rate-burst").map(String::as_str))?;
+        leash::serve_ops::set_rate(rate);
+    } else if flags.contains_key("rate-burst") {
+        return Err("--rate-burst goes with --rate-limit".into());
     }
     match flags.get("metrics").map(String::as_str) {
         None | Some("token") => {}

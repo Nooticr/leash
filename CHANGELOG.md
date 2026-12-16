@@ -88,6 +88,43 @@ few new headers and fields.
   only what the journal gained since its last look.
 - **Building in a git worktree** no longer runs the build script and links
   again on every `cargo build`.
+- **Connections kept open.** An HTTP/1.1 connection now answers request
+  after request instead of one (`connection: keep-alive`): it waits
+  `--keep-alive` seconds (5; `0` for one request a connection) for the next,
+  answers at most `--keep-alive-requests` (1000), honours `Connection:
+  close` and HTTP/1.0, answers requests sent back to back in order, and is
+  closed when the server drains or three quarters of `--max-connections`
+  are taken. Feeds and sockets keep a connection of their own. Answers are
+  written in one piece, with no delay; one the caller does not read in 60
+  seconds ends the connection. 1000 sequential `GET /workflows` on this
+  machine: 0.17 s to 0.10 s with `leash-client`, 0.14 s to 0.08 s with
+  `curl`. `leash_http_connection_reuses_total` counts the requests that
+  found a connection open.
+- **`--rate-limit N/s`** (or `/min`, `/h`; `--rate-burst N`): each caller
+  of the owner's routes, by its token and role or by its address, has a
+  bucket of calls; one more is 429 with `Retry-After`, counted as
+  `leash_http_refused_total{reason="rate"}`. Off by default. The probes,
+  `/metrics` and exposed workflows (which have their own `limit`) are not
+  counted.
+- **A panic does not spread.** The server's shared tables are taken as
+  they are when a thread panicked while holding one, where every later
+  request used to panic too.
+- **The sweeper looks at the runs still going.** Every 30 seconds it read
+  every journal of the folder; it now reads those not seen to end (kept as
+  they are begun and walked), and every journal at the start and every 10
+  minutes. A tick costs the runs under way, not the folder's history.
+  `leash_sweep_watched_runs` and `leash_sweep_full_scans_total` say so.
+- **Idempotency under a race.** Two `POST /runs` with one
+  `Idempotency-Key` at the same moment could both answer 201; one now
+  answers 201 and the other 200 `"new": false` with the same id.
+- **`leash deploy` with replicas.** `replicas` over 1 is allowed: compose
+  runs them over the member's named volume (`deploy.replicas`, no fixed
+  `hostname`, a range of published ports); Kubernetes needs
+  `runs_access = "ReadWriteMany"` (a `storage_class` that provides it) and
+  then mounts one claim in every pod, and refuses a `ReadWriteOnce` volume
+  with the reason. The generated files give the server 30 seconds to stop:
+  `stop_grace_period: 30s` under compose (also in `leash docker`'s),
+  `terminationGracePeriodSeconds: 30` on Kubernetes (it was 60).
 
 ## 2.5.0 (2026-12-16)
 

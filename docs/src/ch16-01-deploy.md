@@ -466,10 +466,11 @@ One table for each member that needs other than the defaults:
 
 | Field | What it says | Default |
 |---|---|---|
-| `replicas` | copies of the member: only 1 | `1` |
+| `replicas` | copies of the member over one folder of runs (Kubernetes: needs `runs_access = "ReadWriteMany"`) | `1` |
 | `cpu`, `cpu_limit` | CPU requested and allowed | `250m`, `1` |
 | `memory`, `memory_limit` | memory requested and allowed | `512Mi`, `1Gi` |
 | `storage`, `storage_class` | the runs' volume | `5Gi`, the cluster's |
+| `runs_access` | how the runs' volume is mounted on Kubernetes: `ReadWriteOnce` or `ReadWriteMany` | `ReadWriteOnce` |
 | `models_storage` | the volume for local models, if any | `20Gi` |
 | `max_runs` | runs played at once (the fair queue of [Tenants](ch15-04-tenants.md)) | the top-level `max_runs` |
 | `env` | more variables to pass, from `[secrets]` or `[config]` | none |
@@ -484,15 +485,21 @@ Some things are refused because doing them would lose or leak something:
 
 ```text
 deploy.toml: config.PAYMENTS_TOKEN: a name that holds a key goes in `secrets.keys`, never with its value in this file
-deploy.toml: member.finance.replicas = 2: one copy of a member for one folder of runs. Two processes on the same runs never walk a run at once, but the volume of runs is one pod's, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported
+deploy.toml: member.finance.replicas = 2: the replicas share one folder of runs, so on Kubernetes its volume must be mounted by several pods at once: set member.finance.runs_access = "ReadWriteMany" with a storage_class that provides it (NFS, EFS, CephFS, Azure Files). A ReadWriteOnce volume is one node's: the other pods could not mount it
 2 problem(s): nothing was written
 ```
 
-- **One copy of each member.** Two processes on one folder of runs never
-  walk a run at once ([Serving](ch15-02-serving.md#in-production)), but a
-  volume of runs is one pod's. A member serves its tenants as `max_runs`
-  and its CPU allow. A pod has 60 seconds to stop, and the server drains in
-  25.
+- **Replicas share one folder of runs.** Several processes on one folder
+  of runs never walk a run at once, and any of them answers for any run
+  ([Serving](ch15-02-serving.md#in-production)). Under compose,
+  `replicas = 3` is `deploy.replicas: 3` over the member's named volume,
+  each container with a name of its own. On Kubernetes the pods must all
+  mount the volume, so `replicas` over 1 needs `runs_access =
+  "ReadWriteMany"` and a `storage_class` that provides it (NFS, EFS,
+  CephFS, Azure Files); the claim is then one `PersistentVolumeClaim` every
+  pod mounts. A member whose agents run a model on the machine itself keeps
+  one copy. A pod (or a compose service) has 30 seconds to stop, and the
+  server drains in 25.
 - **NATS is TLS, with users.** `nats://` to anything but this machine is
   refused, and so is a password in the address:
 

@@ -45,6 +45,7 @@ services:
     security_opt:
       - "no-new-privileges:true"
     restart: unless-stopped
+    stop_grace_period: "30s"
   finance:
     image: "registry.example.com/shop:1.0.0"
     build:
@@ -86,6 +87,7 @@ services:
     security_opt:
       - "no-new-privileges:true"
     restart: unless-stopped
+    stop_grace_period: "30s"
   shipping:
     image: "registry.example.com/shop:1.0.0"
     build:
@@ -124,6 +126,7 @@ services:
     security_opt:
       - "no-new-privileges:true"
     restart: unless-stopped
+    stop_grace_period: "30s"
   nats:
     image: "nats:2-alpine"
     command:

@@ -8626,14 +8626,15 @@ These routes are for the application that owns the program: whoever may
 call them says which role it acts as, and sees every step. They are not a
 door for strangers. That door is written in the program.
 
-### In production: stopping, limits, metrics, logs, replicas
+### In production: stopping, limits, connections, rate, metrics, logs, replicas
 
 `leash serve` is meant to run for months beside an application, in a
 container, behind a proxy. What it does for that:
 
 ```
 leash serve app/ --host 0.0.0.0 --runs /runs \
-    --max-runs 8 --max-connections 1024 --drain-timeout 25 --log json --metrics token
+    --max-runs 8 --max-connections 1024 --drain-timeout 25 --log json --metrics token \
+    --keep-alive 5 --rate-limit 50/s
 ```
 
 - **Stopping.** `SIGTERM` or `SIGINT` drains the server. `/ready` answers
@@ -8664,20 +8665,47 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   the bytes come at, or it is answered 408 and closed. A body over 16 MiB
   (1 MiB at an endpoint) is 413, a line over 16 KiB or more than 200
   headers 431. A body may come in chunks, and `Expect: 100-continue` is
-  answered. `--max-runs` bounds the runs walked at once; the others wait
+  answered. An answer the caller does not read within 60 seconds ends its
+  connection. `--max-runs` bounds the runs walked at once; the others wait
   their turn. A stream (`/events`, a socket) holds its connection and its
   thread until the run ends or the reader leaves: count them in
   `--max-connections`.
+- **Connections kept open.** An HTTP/1.1 connection answers request after
+  request: each answer says `connection: keep-alive` and `keep-alive:
+  timeout=N`, and the connection waits at most `--keep-alive` seconds (5)
+  for the next request, which then has its own 10 and 60 seconds. It is
+  closed after `--keep-alive-requests` requests (1000), when the caller
+  says `Connection: close` (or speaks HTTP/1.0 without `keep-alive`), after
+  a request that could not be read or a refused socket, when the server
+  drains (an idle connection at once), and while three quarters of
+  `--max-connections` are taken, so that idle connections never keep a new
+  caller out. Requests sent one after another without waiting are answered
+  in order. A feed (`/events`) or a socket keeps its connection to itself
+  and ends it with `connection: close`. `--keep-alive 0`: one request a
+  connection. An idle kept connection holds a place in `--max-connections`
+  and a thread until its time is up.
+- **Rate.** `--rate-limit 50/s` (or `600/min`, `N/h`; off by default)
+  gives each caller of the owner's routes a bucket of that many calls a
+  second, `--rate-burst` of them at once (one second's worth unless said).
+  A caller is the token it presents and the role it acts as (`as`), or,
+  with no token, its address (behind a proxy on this machine, the last
+  `X-Forwarded-For`). One call more is answered 429 with `Retry-After` and
+  counted in `leash_http_refused_total{reason="rate"}`. The probes,
+  `/metrics` and the exposed workflows are not counted: a door has its own
+  `limit` (below). The buckets are each process's.
 - **Request ids.** Every answer carries `x-request-id`: the caller's, when
   it sent one of at most 128 letters, digits and `-_.:/+=`, or one made here.
 - **Metrics.** `GET /metrics` answers in the Prometheus text format, with
   `LEASH_TOKEN` (`--metrics open`: without; `--metrics off`: not served):
   `leash_http_requests_total{method,code}`,
   `leash_http_request_duration_seconds`, `leash_http_requests_in_flight`,
-  `leash_http_connections`, `leash_http_refused_total{reason}`,
-  `leash_draining`, `leash_runs_started_total`,
+  `leash_http_connections`, `leash_http_connection_reuses_total`,
+  `leash_http_refused_total{reason}` (`connections`, `draining`, `rate`,
+  `threads`), `leash_draining`, `leash_runs_started_total`,
   `leash_runs_ended_total{outcome}`, `leash_runs{state}` (the runs of the
-  folder, as last seen: at the start and every 30 seconds),
+  folder, as last seen: every journal at the start and every 10 minutes,
+  the runs not ended every 30 seconds, a run as this process walks it),
+  `leash_sweep_watched_runs`, `leash_sweep_full_scans_total`,
   `leash_runs_walking`, `leash_runs_queued`, `leash_run_walks_total{outcome}`,
   `leash_run_duration_seconds` (first line to end, for the runs that end in
   this process), `leash_model_turns_total`, `leash_model_tokens_total{kind}`,
@@ -8703,9 +8731,20 @@ leash serve app/ --host 0.0.0.0 --runs /runs \
   from is kept in the folder (`.server-secret`), and a schedule's moment is
   begun once whichever replica's clock fires first. `--max-runs`, the
   limits and the metrics are each process's. Over NATS (§8, *Across
-  machines*), run one process for each member: each member's consumers take
-  every signal once, and two processes of one member on separate folders
-  would split its runs between them.
+  machines*), the processes of one member share its folder of runs: its
+  durable consumers give each signal to one of them, and what it writes is
+  in the journals every one of them reads. Two processes of one member on
+  separate folders would split its runs between them.
+- **The sweeper.** Every 30 seconds a server looks again at the runs that
+  may need it: a question whose `timeout` or escalation has come, a `wait`
+  whose moment has come, a signal that arrived while the run was not being
+  played, a run held back by a changed tool. It looks only at the runs it
+  has begun or walked and not yet seen end, and those its last full look
+  found not ended: a run done, failed or cancelled is dropped from the
+  list, so a tick costs the runs still going, not every journal the folder
+  keeps. Every journal is read at the start and every 10 minutes, for the
+  runs this process did not see begin (another replica's, or one whose
+  replica stopped: its marks are taken over after 15 minutes anyway).
 
 ### A workflow reached from outside: `expose`
 
@@ -9306,8 +9345,8 @@ cluster_issuer = "letsencrypt"
 [model.llm]                              # url = "https://vllm.example/v1" (an existing server, as vLLM on
                                          # AWS Inferentia), or image/args/storage for one of this deployment
 [member.care]                            # replicas = 1, cpu, cpu_limit, memory, memory_limit, storage,
-expose = true                            # storage_class, models_storage, max_runs, env, config, tenants, host
-max_runs = 8
+expose = true                            # storage_class, runs_access, models_storage, max_runs, env,
+max_runs = 8                             # config, tenants, host
 ```
 
 What it writes, in `--out` (`deploy/<target>/` beside the file by default; written again each time):
@@ -9319,13 +9358,16 @@ What it writes, in `--out` (`deploy/<target>/` beside the file by default; writt
   --runs /runs`, over `LEASH_TRANSPORT` when there is a `[nats]`). Build it with
   the workspace as context: `docker build -f deploy/compose/Dockerfile -t IMAGE .`
 - **`compose.yaml`**: a service, a volume for the runs and a fixed `hostname` for
-  each member, read-only root, no capabilities; keys by name, taken from the
+  each member (with `replicas` over 1, `deploy.replicas`, no `hostname` and a
+  range of published ports), `stop_grace_period: 30s`, read-only root, no capabilities; keys by name, taken from the
   shell or `.env` (`${NAME:?}`); NATS with `nats/nats.conf` (JetStream, TLS, the
   members as NKey users). The certificate (`nats/`) and the seeds (`keys/`) are the
   machine's. Published ports are on `127.0.0.1`: a proxy with TLS goes in front.
-- **Kubernetes**: per member a `Service` and a `StatefulSet` of one pod with a
-  volume claim for `/runs` (runs need stable storage and one writer: the
-  rolling update stops the old pod before the new starts), a ConfigMap of the
+- **Kubernetes**: per member a `Service` and a `StatefulSet` with a volume
+  claim for `/runs` (runs need stable storage: the rolling update stops the
+  old pod before the new starts; with `replicas` over 1, one
+  `ReadWriteMany` claim, `<name>-<member>-runs`, that every pod mounts),
+  `terminationGracePeriodSeconds: 30`, a ConfigMap of the
   tenants' `ID.json` files if `tenants` is given, resource requests and limits,
   non-root (10001), read-only root filesystem (writable only for a program
   that uses `write_file`), no capabilities, no service-account token, a
@@ -9341,15 +9383,21 @@ What it writes, in `--out` (`deploy/<target>/` beside the file by default; writt
 
 Decisions the file makes for you:
 
-- **One copy of each member.** Two processes on the same folder of runs never
-  walk a run at once (§12, *In production*), but a `ReadWriteOnce` volume
-  belongs to one pod, and the engine has no way yet to give each its own
-  tenants (their consumers on NATS are per member and tenant). `replicas`
-  other than 1 is refused. A member serves its tenants as `--max-runs` and
-  CPU allow. The pod has 60 seconds to stop: the server drains in 25
+- **Replicas share one folder of runs.** `replicas = N` runs N copies of a
+  member over the same runs (§12, *In production*: a run is walked by one
+  of them at a time, any of them answers for any run). Under compose the
+  named volume is shared by the replicas of one host; each keeps the
+  hostname Docker gives it, since a run's mark names its machine. On
+  Kubernetes the volume must be mounted by several pods at once: `replicas`
+  over 1 is refused unless `runs_access = "ReadWriteMany"`, with a
+  `storage_class` that provides it (NFS, EFS, CephFS, Azure Files); a
+  `ReadWriteOnce` volume is one node's. A member whose agents run a model
+  on the machine itself (`provider: local`) keeps one copy: give the model
+  a `[model.NAME]` server to have replicas. `--max-runs` is each
+  replica's. The pod has 30 seconds to stop (compose: `stop_grace_period:
+  30s`; it waits 10 by default): the server drains in 25
   (`--drain-timeout`), and its probes are `/ready` (503 while it drains)
-  and `/health`. Under compose, give a service `stop_grace_period: 30s`:
-  compose waits 10 seconds by default.
+  and `/health`.
 - **NATS is TLS, with users.** `nats://` to anything but this machine, a
   deployed server without `tls_secret` or `issuer`, or without a public NKey for each
   member, is refused. A password in the address is refused: `nkey_secret` or

@@ -57,6 +57,10 @@ pub struct MemberSpec {
     pub memory_limit: String,
     pub storage: String,
     pub storage_class: Option<String>,
+    /// How the volume of runs may be mounted on Kubernetes: `ReadWriteOnce`
+    /// (one node: the default) or `ReadWriteMany`, which `replicas` over 1
+    /// need, since every replica reads and writes the same folder of runs.
+    pub runs_access: Option<String>,
     pub models_storage: String,
     pub max_runs: Option<u32>,
     pub env: Vec<String>,
@@ -397,7 +401,7 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
                 &[
                     "replicas", "cpu", "cpu_limit", "memory", "memory_limit", "storage",
                     "storage_class", "models_storage", "max_runs", "env", "config", "tenants",
-                    "expose", "host",
+                    "expose", "host", "runs_access",
                 ],
             );
             spec.members.insert(
@@ -410,6 +414,7 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
                     memory_limit: r.string(&at, m, "memory_limit").unwrap_or_else(|| "1Gi".into()),
                     storage: r.string(&at, m, "storage").unwrap_or_else(|| "5Gi".into()),
                     storage_class: r.string(&at, m, "storage_class"),
+                    runs_access: r.string(&at, m, "runs_access"),
                     models_storage: r.string(&at, m, "models_storage").unwrap_or_else(|| "20Gi".into()),
                     max_runs: r.int(&at, m, "max_runs"),
                     env: r.strings(&at, m, "env"),
@@ -775,10 +780,31 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
             bad(format!("`{r}` (member `{}`) is not a name Kubernetes accepts: {r} is longer than 63 or not lower-case", u.name));
         }
         let m = plan.member(&u.name);
-        if m.replicas != 1 {
+        // Replicas share one folder of runs: a run is walked by one of them
+        // at a time (its mark), and any of them answers for any run.
+        match m.runs_access.as_deref() {
+            None | Some("ReadWriteOnce" | "ReadWriteMany") => {}
+            Some(other) => bad(format!(
+                "member.{}.runs_access `{other}`: `ReadWriteOnce` (the default) or `ReadWriteMany`",
+                u.name
+            )),
+        }
+        if m.replicas == 0 {
+            bad(format!("member.{}.replicas: 1 or more", u.name));
+        }
+        if m.replicas > 1 && u.local {
             bad(format!(
-                "member.{}.replicas = {}: one copy of a member for one folder of runs. Two processes on the same runs never walk a run at once, but the volume of runs is one pod's, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported",
+                "member.{}.replicas = {}: its agents run a model on the machine itself, built in each container's own volume; give the model a server of the deployment ([model.NAME]) and the member can have replicas",
                 u.name, m.replicas
+            ));
+        }
+        if m.replicas > 1
+            && target == Target::Kubernetes
+            && m.runs_access.as_deref() != Some("ReadWriteMany")
+        {
+            bad(format!(
+                "member.{}.replicas = {}: the replicas share one folder of runs, so on Kubernetes its volume must be mounted by several pods at once: set member.{}.runs_access = \"ReadWriteMany\" with a storage_class that provides it (NFS, EFS, CephFS, Azure Files). A ReadWriteOnce volume is one node's: the other pods could not mount it",
+                u.name, m.replicas, u.name
             ));
         }
         for (k, q) in [
@@ -1306,7 +1332,14 @@ fn compose(
         let mut svc = Map::new();
         svc.insert("image".into(), json!(spec.image.clone().unwrap_or_else(|| format!("{}:latest", spec.name))));
         svc.insert("build".into(), build.clone());
-        svc.insert("hostname".into(), json!(name));
+        // One copy: the same name each time, so the container that replaces
+        // it takes its runs over at once. Several: each keeps the name the
+        // engine gives it, since a run's mark says which machine walks it.
+        if m.replicas > 1 {
+            svc.insert("deploy".into(), json!({"replicas": m.replicas}));
+        } else {
+            svc.insert("hostname".into(), json!(name));
+        }
         svc.insert("init".into(), json!(true));
         svc.insert("command".into(), json!(command(plan, u, target)));
         svc.insert("environment".into(), Value::Object(env));
@@ -1315,14 +1348,23 @@ fn compose(
             svc.insert("depends_on".into(), json!(depends));
         }
         if m.expose {
-            svc.insert("ports".into(), json!([format!("127.0.0.1:{port}:{PORT}")]));
-            port += 1;
+            if m.replicas > 1 {
+                let last = port + m.replicas as u16 - 1;
+                svc.insert("ports".into(), json!([format!("127.0.0.1:{port}-{last}:{PORT}")]));
+                port = last + 1;
+            } else {
+                svc.insert("ports".into(), json!([format!("127.0.0.1:{port}:{PORT}")]));
+                port += 1;
+            }
         }
         svc.insert("read_only".into(), json!(!u.writes));
         svc.insert("tmpfs".into(), json!(["/tmp"]));
         svc.insert("cap_drop".into(), json!(["ALL"]));
         svc.insert("security_opt".into(), json!(["no-new-privileges:true"]));
         svc.insert("restart".into(), json!("unless-stopped"));
+        // `leash serve` drains in 25 seconds when stopped: it is given 30
+        // before it is killed.
+        svc.insert("stop_grace_period".into(), json!("30s"));
         services.insert(name, Value::Object(svc));
     }
     if let Some(n) = nats.filter(|n| n.deploy) {
@@ -1565,16 +1607,36 @@ fn kubernetes(
         }
         let mut mounts = vec![json!({"name": "runs", "mountPath": "/runs"}), json!({"name": "tmp", "mountPath": "/tmp"})];
         let mut vols = vec![json!({"name": "tmp", "emptyDir": {}})];
-        let mut claims = vec![pvc("runs", &m.storage, &m.storage_class)];
+        let mut claims = vec![];
+        let mut items: Vec<Value> = vec![];
+        // One pod: its volumes are its own (a claim template). Several: the
+        // runs, and what they made, are one volume every pod mounts, which
+        // the validation has made sure is ReadWriteMany.
+        let volume = |name: &str, size: &str, claims: &mut Vec<Value>, vols: &mut Vec<Value>, items: &mut Vec<Value>| {
+            if m.replicas > 1 {
+                let claim = format!("{rn}-{name}");
+                let mut c = pvc(name, size, &m.storage_class);
+                c["spec"]["accessModes"] = json!(["ReadWriteMany"]);
+                items.push(json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                    "metadata": meta(plan, &claim, &comp), "spec": c["spec"].clone()}));
+                vols.push(json!({"name": name, "persistentVolumeClaim": {"claimName": claim}}));
+            } else {
+                let mut c = pvc(name, size, &m.storage_class);
+                if let Some(a) = &m.runs_access {
+                    c["spec"]["accessModes"] = json!([a]);
+                }
+                claims.push(c);
+            }
+        };
+        volume("runs", &m.storage, &mut claims, &mut vols, &mut items);
         if u.local {
             mounts.push(json!({"name": "models", "mountPath": "/models"}));
             claims.push(pvc("models", &m.models_storage, &m.storage_class));
         }
         if u.makes {
             mounts.push(json!({"name": "out", "mountPath": "/out"}));
-            claims.push(pvc("out", &m.storage, &m.storage_class));
+            volume("out", &m.storage, &mut claims, &mut vols, &mut items);
         }
-        let mut items: Vec<Value> = vec![];
         if let Some(t) = &m.tenants {
             let dir = plan.file.parent().unwrap_or(Path::new("")).join(t);
             let mut data = Map::new();
@@ -1644,10 +1706,15 @@ fn kubernetes(
                 "selector": {"matchLabels": selector(plan, &comp)},
                 "updateStrategy": {"type": "RollingUpdate"},
                 "template": {"metadata": {"labels": labels(plan, &comp)},
-                    "spec": {"automountServiceAccountToken": false, "terminationGracePeriodSeconds": 60,
+                    "spec": {"automountServiceAccountToken": false, "terminationGracePeriodSeconds": 30,
                         "securityContext": {"runAsNonRoot": true, "runAsUser": UID, "runAsGroup": UID, "fsGroup": UID, "seccompProfile": {"type": "RuntimeDefault"}},
                         "containers": [container_v], "volumes": vols}},
                 "volumeClaimTemplates": claims}}));
+        if let Some(set) = items.last_mut() {
+            if set["spec"]["volumeClaimTemplates"].as_array().is_some_and(|c| c.is_empty()) {
+                set["spec"].as_object_mut().map(|o| o.remove("volumeClaimTemplates"));
+            }
+        }
         let file = format!("member-{comp}.yaml");
         files.push((file.clone(), docs(note_header, &items)));
         resources.push(file);

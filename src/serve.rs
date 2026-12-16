@@ -27,6 +27,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use crate::serve_ops::lock;
 
 struct Server {
     program: Arc<Program>,
@@ -47,6 +48,12 @@ struct Server {
     starters: Mutex<std::collections::HashMap<String, String>>,
     /// Runs a thread is working on right now.
     active: Mutex<HashSet<String>>,
+    /// The runs the sweeper looks at on each tick: every run this server
+    /// has walked or begun and not yet seen end, and those its full looks
+    /// at the folder found not ended. A run that ended (done, failed,
+    /// cancelled) has nothing more for the sweeper; it is dropped, and the
+    /// tick costs the runs still going, not every journal ever kept.
+    watch: Mutex<HashSet<String>>,
     /// If set, every call to the server's own routes must carry it as a
     /// bearer token.
     token: Option<String>,
@@ -156,7 +163,7 @@ fn on_version<'a>(server: &'a Server, journal: &str) -> Result<On<'a>, String> {
     if plan == server.program.plan || !crate::versions::is_kept(journal, &plan) {
         return Ok(On::Newest(&server.program));
     }
-    let mut old = server.old.lock().unwrap_or_else(|e| e.into_inner());
+    let mut old = lock(&server.old);
     if let Some(p) = old.get(&plan) {
         return Ok(On::Earlier(p.clone()));
     }
@@ -181,6 +188,8 @@ struct Request {
     body: Value,
     /// The body was there and was not JSON.
     garbled: bool,
+    /// The caller would keep the connection for another request.
+    keep: bool,
 }
 
 pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
@@ -376,7 +385,7 @@ fn tenant_server(server: &Arc<Server>, id: &str, create: bool) -> Result<Arc<Ser
     if id == "default" {
         return Ok(root);
     }
-    let mut map = server.tenants.map.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = lock(&server.tenants.map);
     if let Some(s) = map.get(id) {
         return Ok(s.clone());
     }
@@ -409,7 +418,7 @@ fn tenant_server(server: &Arc<Server>, id: &str, create: bool) -> Result<Arc<Ser
     .map_err(|m| (500, m))?;
     map.insert(id.to_string(), made.clone());
     drop(map);
-    let addr = server.tenants.addr.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let addr = lock(&server.tenants.addr).clone();
     start_member(&made, &addr);
     Ok(made)
 }
@@ -467,7 +476,7 @@ fn strip_tenant_prefix(path: &str) -> String {
 /// profile, its runs by state, its quota used.
 fn tenant_json(root: &Arc<Server>, id: &str) -> Value {
     let (runs_dir, in_map) = match crate::tenant::dir_of(std::path::Path::new(&root.runs), id) {
-        Ok(d) => (d, id == "default" || root.tenants.map.lock().unwrap().contains_key(id)),
+        Ok(d) => (d, id == "default" || lock(&root.tenants.map).contains_key(id)),
         Err(m) => return json!({"id": id, "error": m}),
     };
     crate::tenant::summary(&root.program.file, id, &runs_dir, crate::inbox::now_ms(), in_map)
@@ -504,11 +513,12 @@ impl Front {
 }
 
 fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
-    let mut req = match read_request(&stream, &|p| front.is_endpoint(p)) {
-        Ok(req) => req,
-        Err(why) => return refuse_unread(&stream, why),
-    };
-    let _answering = crate::serve_ops::answering(&req.method, &req.path, &req.headers);
+    connection(stream, &|p| front.is_endpoint(p), &|stream, req| {
+        front_request(front, stream, req)
+    })
+}
+
+fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std::io::Result<()> {
     let first = front.members[0].1.clone();
     if let Some(done) = operations(&stream, &req, &|r| own_ok(&first, r)) {
         return done;
@@ -570,6 +580,9 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
             "this server has no LEASH_TOKEN: its own routes answer only on its machine"
         };
         return respond(&stream, 401, &json!({"error": why}));
+    }
+    if let Some(done) = over_rate(&stream, &req) {
+        return done;
     }
     // A signal of one tenant: `/tenants/{id}/signals`, or the header.
     let (tenant, segments): (String, Vec<&str>) = match segments.as_slice() {
@@ -662,7 +675,7 @@ static PREVIOUS_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 /// Whether a token a caller presents is the server's: `LEASH_TOKEN`, or the
 /// one it replaces.
 fn server_token(given: &str, token: &str) -> bool {
-    let previous = PREVIOUS_TOKEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let previous = lock(&PREVIOUS_TOKEN).clone();
     // Both compared, whichever matches: the time says nothing of which.
     let now = endpoint::same_token(given, token);
     let before = previous.is_some_and(|p| endpoint::same_token(given, &p));
@@ -678,7 +691,7 @@ fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), St
     if previous.is_some() && token.is_none() {
         return Err("`LEASH_TOKEN_PREVIOUS` is the token being replaced, and there is no `LEASH_TOKEN` replacing it: set `LEASH_TOKEN` to the new one".into());
     }
-    *PREVIOUS_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = previous;
+    *lock(&PREVIOUS_TOKEN) = previous;
     let loopback = {
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
         let host = host.trim_matches(['[', ']']);
@@ -807,6 +820,7 @@ fn build_for(
         starting: Mutex::new(Default::default()),
         starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
+        watch: Mutex::new(HashSet::new()),
         token,
         counter: AtomicU64::new(0),
         keys,
@@ -841,7 +855,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     };
     let is_default = server.tenant == "default";
     if is_default {
-        *server.tenants.addr.lock().unwrap_or_else(|e| e.into_inner()) = addr.to_string();
+        *lock(&server.tenants.addr) = addr.to_string();
     }
     for (w, e) in endpoint::all(&server.program.file).into_iter().filter(|_| is_default) {
         println!(
@@ -900,15 +914,19 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     let mut sweeps = 0u32;
     let mut scorer: Option<crate::live::LiveHost> = None;
     let mut scoring_said: Option<String> = None;
+    let (every, full_every) = sweep_times();
+    let hourly = (3600 / every.as_secs().max(1)).max(1) as u32;
+    let mut last_full: Option<std::time::Instant> = None;
+    let mut reported = 0usize;
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(30));
+        std::thread::sleep(every);
         // A server that stops begins nothing more: the next one looks.
         if crate::serve_ops::draining() {
             continue;
         }
         // What the policy says of how long journals live (`keep journals`,
         // `redact`): carried out at the start and then every hour.
-        if sweeps % 120 == 0 {
+        if sweeps % hourly == 0 {
             let rules = crate::retention::Rules::of(&sweeper.program.file);
             let done = crate::retention::sweep(std::path::Path::new(&sweeper.runs), &rules, false);
             for p in &done.deleted {
@@ -990,32 +1008,64 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         }
         // Signals no run took are not kept for ever either.
         crate::inbox::FileInbox(std::path::Path::new(&sweeper.runs).join("signals")).forget_old();
-        let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
-            continue;
-        };
-        for entry in dir.flatten() {
-            let path = entry.path();
-            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+        // The runs looked at: those not known to have ended (see `watch`),
+        // and, at the start and every ten minutes, every journal of the
+        // folder, for what this process did not see begin (another replica's
+        // runs, a journal put there by hand).
+        let full = last_full.is_none_or(|t| t.elapsed() >= full_every);
+        let ids: Vec<String> = if full {
+            let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
                 continue;
             };
-            // Journals only: the directory also holds the team's board, the
-            // marks of the runs being played and their output.
-            if path.extension().is_none_or(|x| x != "jsonl") {
+            last_full = Some(std::time::Instant::now());
+            // The runs watched are looked at too: one whose journal has gone
+            // (kept long enough, a tenant removed) leaves the list.
+            let mut ids: Vec<String> = lock(&sweeper.watch).iter().cloned().collect();
+            ids.extend(dir.flatten().filter_map(|entry| {
+                let path = entry.path();
+                // Journals only: the directory also holds the team's
+                // board, the marks of the runs being played and their
+                // output.
+                if path.extension().is_none_or(|x| x != "jsonl") {
+                    return None;
+                }
+                path.file_stem().and_then(|s| s.to_str()).map(String::from)
+            }));
+            ids.sort();
+            ids.dedup();
+            ids
+        } else {
+            lock(&sweeper.watch).iter().cloned().collect()
+        };
+        for id in ids {
+            let path = std::path::Path::new(&sweeper.runs).join(format!("{id}.jsonl"));
+            let journal = path.to_string_lossy().to_string();
+            if !path.exists() {
+                lock(&sweeper.watch).remove(&id);
                 continue;
             }
             // A run held back by a changed tool is looked at again too: it
             // goes on by itself once a person has locked the tools again.
             // One parked on a `wait` is looked at when its moment comes.
             let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-            let waiting = crate::status(&path.to_string_lossy()).is_ok_and(|s| {
+            let status = crate::status(&journal);
+            let ended = status.as_ref().is_ok_and(|s| {
+                matches!(s["state"].as_str(), Some("done" | "failed" | "cancelled"))
+            });
+            if ended {
+                lock(&sweeper.watch).remove(&id);
+            } else {
+                lock(&sweeper.watch).insert(id.clone());
+            }
+            let waiting = status.is_ok_and(|s| {
                 if let Some(state) = s["state"].as_str() {
-                    crate::serve_ops::run_state(&path.to_string_lossy(), state);
+                    crate::serve_ops::run_state(&journal, state);
                 }
                 let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
                 // A signal that came while the run was not being played (the
                 // server was down, the delivery was cut short) is taken now.
                 let signalled = s["waits_for"].as_array().is_some_and(|w| !w.is_empty())
-                    && crate::signal_ready(&path.to_string_lossy());
+                    && crate::signal_ready(&journal);
                 (s["state"] == "waiting"
                     && (open || signalled || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
                     || s["state"] == "held"
@@ -1024,6 +1074,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                 spawn_run(&sweeper, id, None);
             }
         }
+        let watched = lock(&sweeper.watch).len();
+        crate::serve_ops::swept(reported, watched, full);
+        reported = watched;
     });
     // The clock: every scheduled workflow begins at its moments, from the
     // moment the server started. What was due while it was down is not made
@@ -1171,6 +1224,23 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     }
 }
 
+/// How often the sweeper looks at the runs that are not over, and how often
+/// at every journal of the folder: 30 seconds and 10 minutes
+/// (`LEASH_SWEEP_SECS` and `LEASH_RESCAN_SECS` change them, for tests).
+fn sweep_times() -> (Duration, Duration) {
+    let secs = |var: &str, default: u64| {
+        std::env::var(var)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|n| *n >= 1)
+            .unwrap_or(default)
+    };
+    (
+        Duration::from_secs(secs("LEASH_SWEEP_SECS", 30)),
+        Duration::from_secs(secs("LEASH_RESCAN_SECS", 600)),
+    )
+}
+
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
 /// default.
@@ -1283,10 +1353,19 @@ fn secret() -> Vec<u8> {
 struct Timed<'a> {
     stream: &'a TcpStream,
     until: std::time::Instant,
+    /// Bytes already taken from the connection and not yet read: the start
+    /// of a request sent before the answer to the one before it.
+    early: Vec<u8>,
 }
 
 impl Read for Timed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if !self.early.is_empty() {
+            let n = buf.len().min(self.early.len());
+            buf[..n].copy_from_slice(&self.early[..n]);
+            self.early.drain(..n);
+            return Ok(n);
+        }
         let left = self.until.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "too slow"));
@@ -1301,10 +1380,15 @@ impl Read for Timed<'_> {
 /// went away, or sent nothing at all).
 type Unread = Option<(u16, &'static str)>;
 
-fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Result<Request, Unread> {
+fn read_request(
+    stream: &TcpStream,
+    early: &mut Vec<u8>,
+    is_endpoint: &dyn Fn(&str) -> bool,
+) -> Result<Request, Unread> {
     let head = Timed {
         stream,
         until: std::time::Instant::now() + crate::serve_ops::HEAD_WITHIN,
+        early: std::mem::take(early),
     };
     let mut reader = BufReader::new(head);
     let mut line = String::new();
@@ -1331,6 +1415,7 @@ fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Resul
     let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
         return Err(Some((400, "this is not an HTTP request")));
     };
+    let version = parts.next().unwrap_or("HTTP/1.0").to_string();
     let (method, target) = (method.to_string(), target.to_string());
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let mut headers = std::collections::HashMap::new();
@@ -1430,6 +1515,25 @@ fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Resul
             return Err(None);
         }
     }
+    // What was read past this request is the next one's.
+    let timed = reader.get_ref();
+    let mut rest = reader.buffer().to_vec();
+    rest.extend_from_slice(&timed.early);
+    *early = rest;
+    // HTTP/1.1 keeps the connection unless the caller says `close`; 1.0
+    // closes it unless the caller says `keep-alive`.
+    let said = |w: &str| {
+        headers
+            .get("connection")
+            .is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(w)))
+    };
+    // A call to open a socket that is refused ends there too.
+    let keep = !headers.contains_key("upgrade")
+        && if version.eq_ignore_ascii_case("HTTP/1.1") {
+            !said("close")
+        } else {
+            said("keep-alive")
+        };
     // What follows (a socket's frames) is read with the timeouts of its own.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
@@ -1443,6 +1547,7 @@ fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Resul
         peer: stream.peer_addr().ok().map(|a| a.ip()),
         body,
         garbled,
+        keep,
     })
 }
 
@@ -1492,10 +1597,10 @@ fn respond_with(
         503 => "Service Unavailable",
         _ => "Error",
     };
-    crate::serve_ops::answered(status);
     let mut head = format!(
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
-        text.len()
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{}",
+        text.len(),
+        crate::serve_ops::connection_headers()
     );
     if let Some(id) = crate::serve_ops::request_id() {
         head.push_str(&format!("x-request-id: {id}\r\n"));
@@ -1505,7 +1610,15 @@ fn respond_with(
         let v: String = v.chars().filter(|c| !c.is_control()).collect();
         head.push_str(&format!("{k}: {v}\r\n"));
     }
-    write!(stream, "{head}\r\n{text}")
+    // One write: a connection kept open is not left waiting on a piece.
+    head.push_str("\r\n");
+    head.push_str(&text);
+    crate::serve_ops::answered(status);
+    let wrote = stream.write_all(head.as_bytes());
+    if wrote.is_err() {
+        crate::serve_ops::close_after();
+    }
+    wrote
 }
 
 pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
@@ -1518,17 +1631,50 @@ pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
 
 fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     let file = &server.program.file;
-    let req = match read_request(&stream, &|p| {
-        endpoint::find(file, &strip_tenant_prefix(p)).is_some()
-    }) {
-        Ok(req) => req,
-        Err(why) => return refuse_unread(&stream, why),
-    };
-    let _answering = crate::serve_ops::answering(&req.method, &req.path, &req.headers);
-    if let Some(done) = operations(&stream, &req, &|r| own_ok(server, r)) {
-        return done;
+    connection(
+        stream,
+        &|p| endpoint::find(file, &strip_tenant_prefix(p)).is_some(),
+        &|stream, req| {
+            if let Some(done) = operations(&stream, &req, &|r| own_ok(server, r)) {
+                return done;
+            }
+            handle_request(server, stream, req)
+        },
+    )
+}
+
+/// Serves the requests of one connection, one after the other, for as long
+/// as it is kept open (see `serve_ops`): each is read whole, answered, and
+/// the next one waited for, at most `--keep-alive`. A feed or a socket ends
+/// the connection with it; so does a request that could not be read, an
+/// answer that could not be written, or a caller that says `close`.
+fn connection(
+    stream: TcpStream,
+    is_endpoint: &dyn Fn(&str) -> bool,
+    one: &dyn Fn(TcpStream, Request) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut early = Vec::new();
+    let mut served = 0usize;
+    loop {
+        let req = match read_request(&stream, &mut early, is_endpoint) {
+            Ok(req) => req,
+            Err(why) => {
+                crate::serve_ops::close_after();
+                return refuse_unread(&stream, why);
+            }
+        };
+        served += 1;
+        crate::serve_ops::may_keep(req.keep, served);
+        let answering = crate::serve_ops::answering(&req.method, &req.path, &req.headers);
+        let done = stream.try_clone().and_then(|s| one(s, req));
+        drop(answering);
+        if done.is_err() || !crate::serve_ops::goes_on() {
+            return done;
+        }
+        if early.is_empty() && !crate::serve_ops::next_request(&stream) {
+            return Ok(());
+        }
     }
-    handle_request(server, stream, req)
 }
 
 /// What every server answers before its routes: `/metrics`, and the refusal
@@ -1569,15 +1715,22 @@ fn operations(
 
 /// An answer that is not JSON (`/metrics`).
 fn respond_text(mut stream: &TcpStream, status: u16, kind: &str, text: &str) -> std::io::Result<()> {
-    crate::serve_ops::answered(status);
     let mut head = format!(
-        "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n",
-        text.len()
+        "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
+        text.len(),
+        crate::serve_ops::connection_headers()
     );
     if let Some(id) = crate::serve_ops::request_id() {
         head.push_str(&format!("x-request-id: {id}\r\n"));
     }
-    write!(stream, "{head}\r\n{text}")
+    head.push_str("\r\n");
+    head.push_str(text);
+    crate::serve_ops::answered(status);
+    let wrote = stream.write_all(head.as_bytes());
+    if wrote.is_err() {
+        crate::serve_ops::close_after();
+    }
+    wrote
 }
 
 /// Whether a caller of the server's own routes is let in: it holds the token,
@@ -1700,6 +1853,9 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             "this server exposes endpoints and has no LEASH_TOKEN: its own routes answer only on its machine"
         };
         return respond(&stream, 401, &json!({"error": why}));
+    }
+    if let Some(done) = over_rate(&stream, &req) {
+        return done;
     }
     let segments: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), segments.as_slice()) {
@@ -1988,7 +2144,7 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
                 );
             }
             let dry = req.body["dry_run"] == true;
-            if server.active.lock().unwrap().contains(*id) {
+            if lock(&server.active).contains(*id) {
                 return respond(
                     &stream,
                     409,
@@ -2316,7 +2472,7 @@ fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, St
     // anyone may be shown, whatever role they give.
     let name = match first["data"]["workflow"].as_str() {
         Some(n) if first["kind"] == "run.started" => Some(n.to_string()),
-        _ => server.starting.lock().unwrap().get(id).cloned(),
+        _ => lock(&server.starting).get(id).cloned(),
     };
     // The run's own version says what the workflow is and who may watch it.
     let own = on_version(server, &path).ok();
@@ -2439,6 +2595,10 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         let id: String = h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect();
         let id = format!("k{id}");
         let path = format!("{}/{id}.jsonl", server.runs);
+        // Two calls under one key at the same moment: one begins the run,
+        // the other waits for it to be begun and is told it was. Across
+        // processes, the journal created only once (`create_new`) decides.
+        let _one_at_a_time = key_lock(&id);
         if std::path::Path::new(&path).exists() {
             let first = std::fs::read_to_string(&path)
                 .ok()
@@ -2450,7 +2610,7 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
                         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                         .map(|l| l["workflow"].clone())
                 })
-                .or_else(|| server.starting.lock().unwrap().get(&id).map(|w| json!(w)));
+                .or_else(|| lock(&server.starting).get(&id).map(|w| json!(w)));
             return match first {
                 Some(w) if w == json!(wf.name) => respond(
                     stream,
@@ -2470,16 +2630,22 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
             };
         }
         if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
-            server.starters.lock().unwrap().insert(id.clone(), who.to_string());
+            lock(&server.starters).insert(id.clone(), who.to_string());
         }
-        if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
-            return respond(stream, begin_code(&e), &json!({"error": e}));
-        }
-        return respond(
-            stream,
-            201,
-            &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
-        );
+        return match begin_once(server, &id, &wf.name, inputs, context, &role, Value::Null) {
+            Err(e) => respond(stream, begin_code(&e), &json!({"error": e})),
+            Ok(true) => respond(
+                stream,
+                201,
+                &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
+            ),
+            // Another process created the journal first: it is beginning it.
+            Ok(false) => respond(
+                stream,
+                200,
+                &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": false}),
+            ),
+        };
     }
     // And a part that is this process's own: two replicas over one folder
     // that begin a run in the same millisecond do not make the same id.
@@ -2495,11 +2661,7 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         }
     }
     if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
-        server
-            .starters
-            .lock()
-            .unwrap()
-            .insert(id.clone(), who.to_string());
+        lock(&server.starters).insert(id.clone(), who.to_string());
     }
     if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
         return respond(stream, begin_code(&e), &json!({"error": e}));
@@ -2509,6 +2671,15 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         201,
         &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
     )
+}
+
+/// The lock of one idempotency key in this process: calls under the same
+/// key are answered one after the other. A fixed set of locks, each key
+/// on one of them by its id: the memory does not grow with the keys.
+fn key_lock(id: &str) -> std::sync::MutexGuard<'static, ()> {
+    static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let n = id.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    lock(&LOCKS[n % LOCKS.len()])
 }
 
 /// Begins a run under a given id: asked for over HTTP, by a `spawn` step or
@@ -2523,6 +2694,35 @@ fn begin(
     role: &str,
     origin: Value,
 ) -> Result<(), String> {
+    begin_as(server, id, workflow, inputs, context, role, origin, true).map(|_| ())
+}
+
+/// As `begin`, for a start under an idempotency key: a journal another call
+/// has just created, still empty, is that call's to begin, not this one's.
+/// Whether this call began the run.
+fn begin_once(
+    server: &Arc<Server>,
+    id: &str,
+    workflow: &str,
+    inputs: Value,
+    context: Value,
+    role: &str,
+    origin: Value,
+) -> Result<bool, String> {
+    begin_as(server, id, workflow, inputs, context, role, origin, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_as(
+    server: &Arc<Server>,
+    id: &str,
+    workflow: &str,
+    inputs: Value,
+    context: Value,
+    role: &str,
+    origin: Value,
+    take_empty: bool,
+) -> Result<bool, String> {
     // A run begins on the newest version only.
     if server.program.file.workflow(workflow).is_none() {
         return Err(format!(
@@ -2534,7 +2734,7 @@ fn begin(
     // still empty is a run that was about to begin, and begins now.
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
         spawn_run(server, id.to_string(), None);
-        return Ok(());
+        return Ok(false);
     }
     // Whose run it is: the tenant's profile, where the program asks for one
     // that is kept in a file, read now so that a tenant with none (or a
@@ -2543,11 +2743,11 @@ fn begin(
     if let Some(decl) = &server.program.file.tenant {
         if decl.tool.is_none() {
             let p = crate::tenant::from_file(&server.program.file, &server.tenant)?;
-            server.profiles.lock().unwrap().insert(id.to_string(), p);
+            lock(&server.profiles).insert(id.to_string(), p);
         }
     }
     {
-        let playing = server.active.lock().unwrap().len();
+        let playing = lock(&server.active).len();
         if let Err(m) = crate::tenant::admit(
             &server.program.file,
             &server.tenant,
@@ -2555,15 +2755,11 @@ fn begin(
             crate::inbox::now_ms(),
             playing,
         ) {
-            server.profiles.lock().unwrap().remove(id);
+            lock(&server.profiles).remove(id);
             return Err(m);
         }
     }
-    server
-        .starting
-        .lock()
-        .unwrap()
-        .insert(id.to_string(), workflow.to_string());
+    lock(&server.starting).insert(id.to_string(), workflow.to_string());
     // The journal exists from this moment: the run can be read at once.
     // Created, never emptied: if another call got there first, the run is
     // already begun and this call adds nothing.
@@ -2575,7 +2771,12 @@ fn begin(
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
                 spawn_run(server, id.to_string(), None);
-                return Ok(());
+                return Ok(false);
+            }
+            if !take_empty {
+                lock(&server.starting).remove(id);
+                lock(&server.profiles).remove(id);
+                return Ok(false);
             }
         }
         Err(e) => return Err(format!("cannot create the run's journal: {e}")),
@@ -2585,7 +2786,7 @@ fn begin(
     // stops is begun by the next one, not lost.
     let launch = json!({
         "workflow": workflow, "inputs": inputs, "context": context, "as": role, "origin": origin,
-        "who": server.starters.lock().unwrap().get(id).cloned(),
+        "who": lock(&server.starters).get(id).cloned(),
     });
     let tmp = format!("{}.tmp", launch_file(&path));
     if crate::private::write(&tmp, launch.to_string()).is_ok() {
@@ -2602,7 +2803,7 @@ fn begin(
             origin,
         )),
     );
-    Ok(())
+    Ok(true)
 }
 
 /// The status a refusal to begin a run is answered with: a tenant over its
@@ -2669,7 +2870,10 @@ fn walked(journal: &str, from: u64, run: &Result<crate::Run, String>) {
 /// Works on a run until it ends or waits for a human. A resumed run reads
 /// what it was started with from its own journal.
 fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
-    if !server.active.lock().unwrap().insert(id.clone()) {
+    // Walked, so possibly parked on a question, a `wait` or a signal: the
+    // sweeper looks at it from now until it has ended.
+    lock(&server.watch).insert(id.clone());
+    if !lock(&server.active).insert(id.clone()) {
         return;
     }
     let server = server.clone();
@@ -2680,12 +2884,12 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
                 let l: Value = serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?).ok()?;
                 if let Some(who) = l["who"].as_str() {
-                    server.starters.lock().unwrap().insert(id.clone(), who.to_string());
+                    lock(&server.starters).insert(id.clone(), who.to_string());
                 }
                 if let Some(decl) = &server.program.file.tenant {
                     if decl.tool.is_none() {
                         if let Ok(p) = crate::tenant::from_file(&server.program.file, &server.tenant) {
-                            server.profiles.lock().unwrap().insert(id.clone(), p);
+                            lock(&server.profiles).insert(id.clone(), p);
                         }
                     }
                 }
@@ -2728,9 +2932,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 if server.stream {
                     engine = engine.stream(crate::stream_file(&path));
                 }
-                let who = server.starters.lock().unwrap().get(&id).cloned();
+                let who = lock(&server.starters).get(&id).cloned();
                 engine = engine.tenant(&server.tenant);
-                if let Some(p) = server.profiles.lock().unwrap().remove(&id) {
+                if let Some(p) = lock(&server.profiles).remove(&id) {
                     engine = engine.tenant_profile(p);
                 }
                 // The fair queue: where the server plays fewer runs at once
@@ -2778,7 +2982,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // What this run emits wakes the runs that wait for it.
                     .on_signal(move |sig| {
                         if let Some(r) = &told.remote {
-                            if let Some(tx) = r.publish_now.lock().unwrap().as_ref() {
+                            if let Some(tx) = lock(&r.publish_now).as_ref() {
                                 let _ = tx.send(());
                             }
                         }
@@ -2805,7 +3009,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                         // profile a tool would not give) does not exist.
                         if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
                             let _ = std::fs::remove_file(&path);
-                            server.starting.lock().unwrap().remove(&id);
+                            lock(&server.starting).remove(&id);
                         }
                         break;
                     }
@@ -2813,7 +3017,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // An answer can land while the run is still walking. It is in
                 // the file, not in this walk's memory: read the file, and let
                 // go of the run only under the lock the answerer also takes.
-                let mut active = server.active.lock().unwrap();
+                let mut active = lock(&server.active);
                 let open = crate::pending(&path).map(|p| p.len()).unwrap_or(waiting_on);
                 // The same for the word to stop: left while the run walked
                 // to where it waits, it is heard on the next walk.
@@ -2824,7 +3028,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 return;
             }
         }
-        server.active.lock().unwrap().remove(&id);
+        lock(&server.active).remove(&id);
     });
 }
 
@@ -3036,7 +3240,7 @@ fn start_remote(server: &Arc<Server>) {
         }
         // Publishing.
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        *r.publish_now.lock().unwrap() = Some(tx);
+        *lock(&r.publish_now) = Some(tx);
         let server = boot.clone();
         std::thread::spawn(move || publish(&server, rx));
         // Saying it is up: the member does, once, not each of its tenants.
@@ -3398,6 +3602,36 @@ fn caller(req: &Request) -> String {
     peer
 }
 
+/// `--rate-limit`: one more call of the owner's routes by this caller, which
+/// is its token and the role it acts as, or, with no token, its address.
+/// Over the rate, 429 and when to come back.
+fn over_rate(stream: &TcpStream, req: &Request) -> Option<std::io::Result<()>> {
+    let role = query_value(&req.query, "as")
+        .map(decoded)
+        .or_else(|| req.body["as"].as_str().map(String::from))
+        .unwrap_or_default();
+    let who = match &req.token {
+        Some(t) => {
+            use sha2::{Digest, Sha256};
+            // Never the token itself in memory longer than the request.
+            let h: String = Sha256::digest(t.as_bytes())
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            format!("token {h} as {role}")
+        }
+        None => format!("address {}", caller(req)),
+    };
+    let secs = crate::serve_ops::take_rate(&who).err()?;
+    Some(respond_with(
+        stream,
+        429,
+        &json!({"error": format!("too many calls: at most {} a second (--rate-limit); try again in {secs}s", crate::serve_ops::settings().rate.map(|r| r.per_sec).unwrap_or(0.0)), "retry_after": secs}),
+        &[("retry-after", secs.to_string())],
+    ))
+}
+
 /// What a browser is told so that a page of an allowed origin may call.
 fn cors(e: &Expose, req: &Request) -> Vec<(&'static str, String)> {
     let Some(origin) = req.headers.get("origin") else {
@@ -3546,11 +3780,7 @@ fn start_exposed(
         return Ok((id, false));
     }
     // Counted here: looking at a run costs nothing, beginning one does.
-    if let Err(secs) = server
-        .limiter
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take(e, who)
+    if let Err(secs) = lock(&server.limiter).take(e, who)
     {
         let (n, per) = e.limit.clone().unwrap_or((0, String::new()));
         return Err((
