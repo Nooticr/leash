@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A queued call a person refused is not asked again for 7 days.** The same
+  tool with the very same inputs, asked for by a later run, begins nothing:
+  the run writes `approval.queued` with `refused_before: true`, and its agent
+  is told the call was refused and to propose something different. A run
+  played again is told the same from its journal. Other inputs, the same call
+  after 7 days, and a call nobody answered are asked about as before.
+
 - The signal `approval_decided` may also carry `agent` and `task`: the agent
   that asked for the queued call and the task it was in. One tool is often
   offered to several agents, and a listener that keeps what a person refused
