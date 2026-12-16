@@ -1294,6 +1294,16 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Image => v
             .as_str()
             .is_some_and(|s| crate::media::named_as(s, &crate::media::IMAGE)),
+        Type::Video => v
+            .as_str()
+            .is_some_and(|s| crate::media::named_as(s, &crate::seen::VIDEO)),
+        Type::Document => v
+            .as_str()
+            .is_some_and(|s| crate::media::named_as(s, &crate::seen::DOCUMENT)),
+        Type::Model3D => v
+            .as_str()
+            .is_some_and(|s| crate::media::named_as(s, &crate::seen::MODEL3D)),
+        Type::File => v.as_str().is_some_and(crate::seen::a_path),
         Type::List(inner) => {
             let Value::Array(items) = v else {
                 return Err(format!("expected a list, got {}", short(v, 40)));
@@ -1616,7 +1626,7 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
     let chosen =
         matches!(ty, Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
     let value = match (ty, answer) {
-        (Type::Text | Type::Url | Type::Audio | Type::Image, v) => Value::String(text(v)),
+        (Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File, v) => Value::String(text(v)),
         (_, v) if chosen => Value::String(text(v)),
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
@@ -1968,6 +1978,14 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Image => {
             json!({"type": "string", "description": "The path of a picture (.png, .jpg, ...)"})
         }
+        Type::Video => {
+            json!({"type": "string", "description": "The path of a video (.mp4, .mov, .webm, ...)"})
+        }
+        Type::Document => json!({"type": "string",
+            "description": "The path of a document (.pdf, .docx, .md, .csv, .json, ...)"}),
+        Type::Model3D => json!({"type": "string",
+            "description": "The path of a 3D model (.gltf, .glb, .obj, .stl, .ply, .usdz)"}),
+        Type::File => json!({"type": "string", "description": "The path of a file"}),
         Type::List(inner) => json!({"type": "array", "items": schema_in(inner, f, full, inside)}),
         // Keys are texts, as JSON's are; each value of the one type.
         Type::Map(inner) => json!({
@@ -2045,6 +2063,10 @@ pub fn type_name(t: &Type) -> String {
         Type::Url => "Url".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),
+        Type::Video => "Video".into(),
+        Type::Document => "Document".into(),
+        Type::Model3D => "Model3D".into(),
+        Type::File => "File".into(),
         Type::Approval => "Approval".into(),
         Type::Agent => "Agent".into(),
         Type::List(i) => format!("List<{}>", type_name(i)),

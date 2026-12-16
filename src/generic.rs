@@ -266,7 +266,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             .any(|t| t.name == i.of && t.origin.is_none());
         let own = matches!(
             i.of.as_str(),
-            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image"
+            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Video" | "Document" | "Model3D" | "File"
         );
         if !declared && !own {
             errs.push(format!("line {}: type `{}` is not declared", i.line, i.of));
@@ -597,11 +597,16 @@ pub struct Settled {
     /// `m.len()`), by the place of the expression: each is written again
     /// as a call no record field can be (`crate::maps::MARK`).
     pub maps: HashSet<usize>,
+    /// For each task (`name@line`), the names its `reads:` lists whose
+    /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
+    /// `File`, or a list of them): what its model is shown.
+    pub files_read: std::collections::HashMap<String, Vec<String>>,
 }
 
 /// Puts in place what the types pass settled. After it, a method call is
 /// a call of an `fn`, and nothing is left numbered.
 pub fn settle(file: &mut File, mut settled: Settled) {
+    file.files_read = std::mem::take(&mut settled.files_read);
     let maps = std::mem::take(&mut settled.maps);
     let place = |e: &mut Expr| {
         if maps.contains(&(e as *const Expr as usize)) {

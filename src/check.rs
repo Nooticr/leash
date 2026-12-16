@@ -214,7 +214,7 @@ pub fn check(f: &File) -> Vec<String> {
     for t in &f.types {
         if matches!(
             t.name.as_str(),
-            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Approval" | "List" | "Map"
+            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Video" | "Document" | "Model3D" | "File" | "Approval" | "List" | "Map"
         ) {
             c.err(
                 t.line,
@@ -2345,6 +2345,60 @@ impl<'a> Checker<'a> {
                     self.err(
                         a.line,
                         format!("agent `{}`: `timeout` is between 1s and 24h", a.name),
+                    );
+                }
+            }
+            // What the model is sent as the file itself: no more than its
+            // provider takes. Who writes down what it hears: a model that
+            // hears.
+            if let Some(takes) = &a.takes {
+                let can = crate::seen::can_take(&a.provider);
+                for w in takes.iter().filter(|w| !can.contains(&w.as_str())) {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: the `{}` provider is not sent {} as itself (`takes: [{w}]`); it takes {}",
+                            a.name,
+                            a.provider,
+                            match w.as_str() {
+                                "image" => "a picture",
+                                "pdf" => "a PDF",
+                                "audio" => "a recording",
+                                _ => "a video",
+                            },
+                            if can.is_empty() {
+                                "no file".to_string()
+                            } else {
+                                can.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
+                            }
+                        ),
+                    );
+                }
+            }
+            if let Some(h) = &a.hears {
+                match self.f.agent(h) {
+                    None => self.err(
+                        a.line,
+                        format!("agent `{}`: `hears: {h}` names no agent", a.name),
+                    ),
+                    Some(ear) if ear.does != Some(crate::catalogue::Kind::SpeechToText) => self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: `hears: {h}` names an agent that does not write down speech; it is one with `does: speech_to_text`",
+                            a.name
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+            }
+            if let (Some(one), Some(all)) = (a.max_file, a.max_turn_files) {
+                if one > all {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: `max_file` is more than `max_turn_files`: one file could not be shown",
+                            a.name
+                        ),
                     );
                 }
             }

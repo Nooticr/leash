@@ -14,6 +14,16 @@ pub enum Type {
     Audio,
     /// A picture, by the path of its file.
     Image,
+    /// A video, by the path of its file (`.mp4`, `.mov`, `.webm`...).
+    Video,
+    /// A document, by the path of its file: a PDF, an office file, or a
+    /// file of text (`.pdf`, `.docx`, `.md`, `.csv`, `.json`...).
+    Document,
+    /// A 3D model, by the path of its file (`.gltf`, `.glb`, `.obj`,
+    /// `.stl`, `.ply`, `.usdz`).
+    Model3D,
+    /// Any file, by its path.
+    File,
     /// The answer to an `ask` step: approved or rejected by a human.
     Approval,
     /// An agent as a value: which one, and what it was given. Handed to a
@@ -2898,6 +2908,19 @@ pub struct AgentDecl {
     pub size: Option<String>,
     /// `language: "fr"`: what is spoken, for a model that hears.
     pub language: Option<String>,
+    /// `takes: [image, pdf]`: what the model behind the agent is sent as
+    /// the file itself (`image`, `pdf`, `audio`, `video`). Unsaid, what its
+    /// provider is known to take (`seen::takes`).
+    pub takes: Option<Vec<String>>,
+    /// `hears: ear`: the agent (a model that hears) that writes down a
+    /// recording this one is given and cannot be sent itself.
+    pub hears: Option<String>,
+    /// `max_file: "20 MB"`: the most one file shown to the model may weigh,
+    /// in bytes.
+    pub max_file: Option<u64>,
+    /// `max_turn_files: "32 MB"`: the most the files shown in one turn may
+    /// weigh together, in bytes.
+    pub max_turn_files: Option<u64>,
     /// For a `remote` agent: how long a task waits for the run it began on
     /// the other side, as written (`10m`). Ten minutes if unset.
     pub timeout: Option<String>,
@@ -3324,6 +3347,9 @@ pub struct Score {
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
+    /// For each task (`name@line`), the names its `reads:` lists that are
+    /// files, as the types pass found them: what its model is shown.
+    pub files_read: std::collections::HashMap<String, Vec<String>>,
     /// `import "other.leash"`, relative to the importing file.
     pub imports: Vec<Import>,
     /// `use finance { invoice_paid }`: what this program, a member of a
@@ -3539,7 +3565,7 @@ impl File {
                 Some((base, _)) => base.clone(),
                 None => n.clone(),
             }),
-            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image => {
+            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 Some(crate::expr::type_name(t))
             }
             _ => None,
@@ -3784,6 +3810,18 @@ impl AgentDecl {
         }
         if !writes(self, "language") {
             self.language = base.language.clone();
+        }
+        if !writes(self, "takes") {
+            self.takes = base.takes.clone();
+        }
+        if !writes(self, "hears") {
+            self.hears = base.hears.clone();
+        }
+        if !writes(self, "max_file") {
+            self.max_file = base.max_file;
+        }
+        if !writes(self, "max_turn_files") {
+            self.max_turn_files = base.max_turn_files;
         }
         for k in ["temperature", "top_p", "seed", "stop"] {
             if !writes(self, k) {

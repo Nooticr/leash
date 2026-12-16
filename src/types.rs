@@ -260,7 +260,7 @@ fn key_of(t: &Type) -> Option<String> {
     match t {
         Type::Named(n) if n.is_empty() => None,
         Type::Named(n) => Some(origin(n).map(|(base, _)| base).unwrap_or_else(|| n.clone())),
-        Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image => {
+        Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
             Some(type_name(t))
         }
         _ => None,
@@ -701,8 +701,11 @@ fn compatible(a: &Type, b: &Type) -> bool {
         // An address is a text, and a text may turn out to be an address.
         (Type::Text | Type::Url, Type::Text | Type::Url) => true,
         // A file is known by its path, which is a text: a text may turn
-        // out to be one. A recording is never a picture.
-        (Type::Text, Type::Audio | Type::Image) | (Type::Audio | Type::Image, Type::Text) => true,
+        // out to be one. A recording is never a picture; any of them is a
+        // `File`.
+        (Type::Text, Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) | (Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File, Type::Text) => true,
+        (Type::File, Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D)
+        | (Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D, Type::File) => true,
         (Type::List(x), Type::List(y)) | (Type::Map(x), Type::Map(y)) => compatible(x, y),
         // `none` stands for any optional, and a value where it may be none.
         (Type::Optional(x), Type::Optional(y)) => {
@@ -1312,7 +1315,7 @@ impl<'a> Typer<'a> {
                             article(inner_w)
                         ),
                     ),
-                    (Some(texts), None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image) => {
+                    (Some(texts), None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
                         if let Some(bad) = texts.iter().find(|t| !choices.contains(t)) {
                             self.err(
                                 line,
@@ -1323,7 +1326,7 @@ impl<'a> Typer<'a> {
                             );
                         }
                     }
-                    (None, None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image) => self.err(
+                    (None, None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => self.err(
                         line,
                         format!(
                             "{what} is a text, where {} is expected: a {name} is one of {}, and a text could be anything",
@@ -2093,15 +2096,15 @@ impl<'a> Typer<'a> {
         }
         match (name, plain(t)) {
             ("exists", _) => Some(Type::Bool),
-            ("len", Type::List(_) | Type::Text | Type::Url | Type::Audio | Type::Image) => {
+            ("len", Type::List(_) | Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
                 Some(Type::Int)
             }
-            ("words", Type::Text | Type::Url | Type::Audio | Type::Image) => Some(Type::Int),
+            ("words", Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => Some(Type::Int),
             ("numbers", Type::Text) => Some(Type::List(Box::new(Type::Text))),
-            ("lower" | "upper" | "trim", Type::Text | Type::Url | Type::Audio | Type::Image) => {
+            ("lower" | "upper" | "trim", Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
                 Some(Type::Text)
             }
-            ("lines", Type::Text | Type::Url | Type::Audio | Type::Image) => {
+            ("lines", Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
                 Some(Type::List(Box::new(Type::Text)))
             }
             ("paragraphs" | "headings", Type::Text) => Some(Type::List(Box::new(Type::Text))),
@@ -2331,7 +2334,7 @@ impl<'a> Typer<'a> {
                     let known: Vec<&Type> = types.iter().flatten().filter(|t| !t.is_nothing() && !t.is_hole()).collect();
                     if let Some(first) = known.first() {
                         let texty = |t: &Type| {
-                            matches!(plain(t), Type::Text | Type::Url | Type::Audio | Type::Image)
+                            matches!(plain(t), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
                         };
                         if let Some(other) = known.iter().find(|t| {
                             !compatible(t, first)
@@ -2853,15 +2856,15 @@ impl<'a> Typer<'a> {
                         // Texts joined; a number or anything else is written
                         // into a text, not added to one.
                         (
-                            Some(Type::Text | Type::Url | Type::Audio | Type::Image) | None,
-                            Some(Type::Text | Type::Url | Type::Audio | Type::Image) | None,
+                            Some(Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) | None,
+                            Some(Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) | None,
                         ) if a.is_some() || b.is_some() => Some(Type::Text),
                         (Some(x), Some(y))
-                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image)
-                                || matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image) =>
+                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
+                                || matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) =>
                         {
-                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image)
-                                && matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image)
+                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
+                                && matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
                             {
                                 return Some(Type::Text);
                             }
@@ -2993,7 +2996,7 @@ impl<'a> Typer<'a> {
                     ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
                         let needle = self.expr(x, scopes, locals, line);
                         match (&of, method.as_str()) {
-                            (Some(Type::Text | Type::Url | Type::Audio | Type::Image), _) => self
+                            (Some(Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File), _) => self
                                 .fits(
                                     &needle,
                                     &Type::Text,
@@ -3201,7 +3204,7 @@ impl<'a> Typer<'a> {
                         let sep = self.expr(x, scopes, locals, line);
                         self.fits(&sep, &Type::Text, line, "what `.split` cuts at");
                         if let Some(other) = of.as_ref().filter(|t| {
-                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image)
+                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
                         }) {
                             self.err(
                                 line,
@@ -3219,7 +3222,7 @@ impl<'a> Typer<'a> {
                             self.fits(&got, &Type::Text, line, what);
                         }
                         if let Some(other) = of.as_ref().filter(|t| {
-                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image)
+                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
                         }) {
                             self.err(
                                 line,
@@ -3554,7 +3557,7 @@ impl<'a> Typer<'a> {
                             }
                         } else if !matches!(
                             plain(solid),
-                            Type::Text | Type::Url | Type::Audio | Type::Image
+                            Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File
                         ) {
                             self.err(
                                 line,
@@ -4212,6 +4215,73 @@ impl<'a> Typer<'a> {
         self.performers.pop();
     }
 
+    /// The values a task reads that are files, kept for the engine to show
+    /// them to the model; and refused here, where the agent is known, what
+    /// its model can never be shown: a recording to a model that is not
+    /// sent recordings and has nobody to write them down (`hears:`), a
+    /// video to one sent neither pictures nor what is said.
+    fn files_read(&mut self, t: &Task, scopes: &Scopes) {
+        fn file_kind(t: &Type) -> Option<Type> {
+            match t {
+                Type::Image | Type::Audio | Type::Video | Type::Document | Type::Model3D | Type::File => {
+                    Some(t.clone())
+                }
+                Type::List(inner) | Type::Optional(inner) => file_kind(inner),
+                _ => None,
+            }
+        }
+        let mut names = vec![];
+        let mut kinds = vec![];
+        for n in &t.reads {
+            if let Some(k) = Self::lookup(scopes, &[], n).as_ref().and_then(file_kind) {
+                names.push(n.clone());
+                kinds.push((n.clone(), k));
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        self.settled
+            .files_read
+            .entry(format!("{}@{}", t.name, t.line))
+            .or_default()
+            .extend(names);
+        let performer = match &t.by {
+            Some(b) if b.handed => None,
+            Some(b) => Some(b.name.clone()),
+            None => self.performers.last().cloned().flatten(),
+        };
+        let Some(agent) = performer.and_then(|n| self.f.agent(&n)) else {
+            return;
+        };
+        let crate::seen::Reach::Files(takes) = crate::seen::reach(self.f, agent) else {
+            return;
+        };
+        let hears = agent.hears.is_some();
+        for (n, k) in kinds {
+            let why = match k {
+                Type::Audio if !takes.audio && !hears => Some(format!(
+                    "`{n}` is a recording, and the `{}` provider is not sent recordings{}: give `{}` `hears:` an agent that writes down speech (`does: speech_to_text`)",
+                    agent.provider,
+                    if crate::seen::can_take(&agent.provider).contains(&"audio") {
+                        " unless the agent says so (`takes: [audio]`)"
+                    } else {
+                        ""
+                    },
+                    agent.name
+                )),
+                Type::Video if !takes.video && !takes.image && !hears => Some(format!(
+                    "`{n}` is a video, and `{}` is sent neither pictures (`takes`) nor what is said (`hears:`)",
+                    agent.name
+                )),
+                _ => None,
+            };
+            if let Some(why) = why {
+                self.err(t.line, format!("task `{}` reads {why}", t.name));
+            }
+        }
+    }
+
     /// A task given to a model that hears, speaks or draws: what it reads
     /// and what it hands in are those of the model's kind.
     fn media_task(&mut self, t: &Task, scopes: &Scopes) {
@@ -4432,6 +4502,7 @@ impl<'a> Typer<'a> {
                         self.agent_ref(by, scopes);
                     }
                     self.media_task(t, scopes);
+                    self.files_read(t, scopes);
                     // What it reads of memory, sessions and knowledge: the
                     // keys are read here, the names are the task's own.
                     let kept_names = self.kept_names(t, scopes);
@@ -4772,7 +4843,7 @@ impl<'a> Typer<'a> {
                                 let via_text = to_few
                                     && matches!(
                                         plain(ig),
-                                        Type::Text | Type::Url | Type::Audio | Type::Image
+                                        Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File
                                     );
                                 if !via_text && !compatible(g, t) {
                                     self.err(

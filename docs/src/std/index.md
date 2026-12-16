@@ -21,14 +21,14 @@ checked by `leash check` and played by `leash test`.
 
 | Page | What it covers |
 |---|---|
-| [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio` and `Image` share its methods |
+| [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio`, `Image` and the other file types share its methods |
 | [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
 | [Map](map.md) | `Map<Text, T>`: values under texts, `get`, `with`, `to_map` and the rest; and when a record is better |
 | [Optional values](optional.md) | `T?`, `none`, `??`, `?.` and how the compiler keeps them apart |
 | [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and durations such as `3d` |
-| [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image` and tuples |
+| [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image`, `Video`, `Document`, `Model3D`, `File` and tuples |
 | [Built-in functions](functions.md) | `range`, `json_at`, `Type.from_csv`, `read`… and the engine's tools (`calc`, `word_count`…) |
 
 ## How a method is called

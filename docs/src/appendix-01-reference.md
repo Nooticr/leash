@@ -322,8 +322,9 @@ These words are the language's and are never names:
 `yield` `if` `else` `match` `for` `in` `parallel` `repeat` `until` `start`
 `await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
 `abort` `escalate` `goal` `by` `check` `judge` `quorum` `rubric` `none` `true` `false`
-`Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
-`impl` `self` `Self` `result` `main` `not` `and` `break` `continue`.
+`Text` `Int` `Bool` `Url` `Audio` `Image` `Video` `Document` `Model3D`
+`File` `List` `Approval` `trait` `impl` `self` `Self` `result` `main` `not`
+`and` `break` `continue`.
 
 Other words mean something in one place only (`to`, `note`, `notes`,
 `queue`, `owned`, `add`, `defer`, `close`, `ready`, `status`, `anyway`, `urgent`, `memory`, `remembers`,
@@ -1044,6 +1045,8 @@ main(doc: Text = "First part.\n\nSecond part.") {
 | `Bool` | `true` or `false` |
 | `Url` | an address; reads as a text, `.host` gives its host |
 | `Audio`, `Image` | a recording, a picture: the path of a file (`.wav`, `.png` …) |
+| `Video`, `Document`, `Model3D` | a video, a document (PDF, office, text), a 3D model: the path of a file (`.mp4`, `.pdf`, `.docx`, `.md`, `.glb`, `.obj` …) |
+| `File` | any file, by its path; each file type above is one too |
 | `List<T>` | a list of `T` |
 | `Map<Text, T>` | values of `T` under texts, in the order the keys came |
 | `Approval` | a person's yes or no, from an `ask` |
@@ -1553,6 +1556,9 @@ main(name: Text = "Ana") {
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
 | `voice:`, `size:`, `language:` | a text | for models that speak, draw, hear |
+| `takes:` | `[image, pdf, audio, video]` | what the model is sent as the file itself; unset, what its provider takes (see [Files a model sees](#files-a-model-sees)) |
+| `hears:` | an agent with `does: speech_to_text` | writes down a recording the model is not sent |
+| `max_file:`, `max_turn_files:` | `"20 MB"`, `"32 MB"` | the most one file shown may weigh; all the files of one turn |
 | `price { … }` | `input`, `output`, optional `cached`, `currency` | per million tokens, for cost and money limits |
 | `on fail { … }` | actions | the agent's own failure policy (see [on fail](#on-fail)) |
 
@@ -2115,6 +2121,56 @@ main(memo: Audio = "memo.wav") {
 ```
 
 [SPEC §3, Models that hear, speak and draw](https://github.com/nooticr/leash/blob/main/SPEC.md#models-that-hear-speak-and-draw)
+
+### Files a model sees
+
+```leash,fragment
+agent <name> { provider: <provider>  model: "<id>"  takes: [image, pdf, audio, video]  hears: <agent>
+               max_file: "20 MB"  max_turn_files: "32 MB" }
+task <name> -> <out>: <Type> { reads: [<a file>, <a list of files>]  tools: [<a tool that answers a file>] }
+```
+
+**Meaning.** A value `reads:` names whose type is a file (`Image`, `Audio`,
+`Video`, `Document`, `Model3D`, `File`, or a list of them) is shown to the
+task's model with its first message; a file a tool answers (a picture an MCP
+server sends, the body of an `api` call that is a file, a path a tool or an
+offered workflow hands back) is kept under `out/files/` and shown with the
+tool's answer. What goes as the file itself is what the provider takes:
+
+| provider | as itself | `takes` may add |
+|---|---|---|
+| `anthropic` | pictures, PDFs | — |
+| `openai` | pictures; PDFs on OpenAI's own service | `pdf`, `audio` (WAV, MP3) |
+| `http` | — | `image`, `pdf`, `audio`, `video` (in `files`) |
+| `local`, `tool_calls: json` | — (words only) | — |
+
+The rest takes another form: a PDF or an office file its text, a file of text
+its text, a recording what the agent `hears:` writes down, a video stills
+taken by `ffmpeg` (one a second, eight at most) and what is said in it, a 3D
+model the numbers the engine works out of it (meshes, vertices, faces,
+bounds) and its text form. Other bytes are refused, and so, where the
+program is read, is a recording to an agent sent files that is not sent
+recordings and has no `hears:`. The journal names each file by its path,
+type, size and `sha256`, never its bytes.
+
+**Example.**
+
+```leash
+agent ear  { provider: openai  does: speech_to_text  model: "speech-model" }
+agent eyes { provider: anthropic  model: "vision-model"  key: ANTHROPIC_API_KEY  hears: ear  max_file: "10 MB" }
+
+main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wav", part: Model3D = "part.glb") -> Text {
+  agent: eyes
+  task review -> notes: Text {
+    reads: [plan, site, memo, part]
+    goal:  "Say what on the site differs from the plan"
+    ensure notes.words >= 20
+  }
+  return notes
+}
+```
+
+[SPEC §3, Files a model sees](https://github.com/nooticr/leash/blob/main/SPEC.md#files-a-model-sees)
 
 ## Tools and the application's code
 

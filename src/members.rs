@@ -183,7 +183,7 @@ const MEMBERS: &[M] = &[
 
 fn on_of(t: &Type) -> On {
     match t {
-        Type::Text | Type::Url | Type::Audio | Type::Image => On::Text,
+        Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => On::Text,
         Type::Int => On::Int,
         Type::List(_) => On::List,
         _ => On::Any,

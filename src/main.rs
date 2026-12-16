@@ -3808,6 +3808,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     | leash::ast::Type::Url
                     | leash::ast::Type::Audio
                     | leash::ast::Type::Image
+                    | leash::ast::Type::Video
+                    | leash::ast::Type::Document
+                    | leash::ast::Type::Model3D
+                    | leash::ast::Type::File
             )
         );
         // `outcome=Skipped`: a shape of an enum that carries nothing, by

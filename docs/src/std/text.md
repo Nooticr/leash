@@ -48,9 +48,9 @@ included. They cannot be ordered: `<`, `>`, `<=` and `>=` take whole numbers
 only, and `"b" > "a"` is refused. To put texts in order, use
 [`sort`](list.md#sortself---listt) on a list of them.
 
-## Url, Audio and Image
+## Url, Audio, Image and the other files
 
-Three built-in types are texts underneath, and have every method on this
+Several built-in types are texts underneath, and have every method on this
 page:
 
 - `Url` is a web address. It reads as a text, and adds
@@ -59,6 +59,8 @@ page:
   their file (`"memo.wav"`, `"out/r1/cover.png"`). A model that hears, speaks
   or draws takes or hands in one of them; see
   [Approval and other built-in types](builtin-types.md).
+- `Video`, `Document`, `Model3D` and `File` are other files, by their path
+  too ([below that page](builtin-types.md#video-document-model3d-and-file)).
 
 A text stands where a `Url`, an `Audio` or an `Image` is wanted, and the
 other way round. A recording never stands where a picture is wanted.

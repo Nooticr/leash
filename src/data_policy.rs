@@ -533,6 +533,9 @@ impl Sieve {
                             name: r.name.clone(),
                             content: text(self, &r.content),
                             is_error: r.is_error,
+                            // Only where nothing is masked: a picture
+                            // cannot be (`seen::reach`).
+                            media: r.media.clone(),
                         })
                         .collect(),
                 ),

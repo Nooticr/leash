@@ -141,7 +141,7 @@ pub fn text_of(path: &str, bytes: Vec<u8>) -> Result<String, String> {
 
 /// The text a PDF shows, page after page. One that holds only pictures of
 /// pages (a scan) shows none: that is said, rather than an empty text.
-fn pdf_text(path: &str, bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn pdf_text(path: &str, bytes: &[u8]) -> Result<String, String> {
     // A PDF the reader cannot follow ends in an error, not in a stopped run.
     let read = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes));
     let t = match read {

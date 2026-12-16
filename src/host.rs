@@ -97,6 +97,9 @@ pub struct ToolResult {
     pub name: String,
     pub content: String,
     pub is_error: bool,
+    /// The files the tool handed back, shown to the model with its answer:
+    /// a picture it drew, a page it printed (`seen.rs`).
+    pub media: Vec<Attachment>,
 }
 
 /// What a judge is shown beside the result, and asked besides yes or no.
@@ -117,12 +120,14 @@ pub struct Said {
     pub sure: Option<bool>,
 }
 
-/// A picture a judge is shown.
+/// A file a model is shown as itself: a picture, a PDF, a recording, a
+/// video (`seen.rs` says which provider takes which).
 #[derive(Debug, Clone)]
 pub enum Attachment {
-    /// A file, with the bytes read when the judge was asked.
+    /// A file, with the bytes read when the model was asked, and its type.
     File { name: String, mime: String, bytes: Vec<u8> },
-    /// A picture at an address, fetched by the provider.
+    /// A picture (or, for Anthropic, a PDF) at an address, fetched by the
+    /// provider.
     Url(String),
 }
 

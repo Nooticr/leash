@@ -19,6 +19,7 @@ language's types is:
 | `Agent` | an agent, with what it was given | [below](#agent) |
 | `Url` | a web address | [below](#url) |
 | `Audio`, `Image` | a recording, a picture, by the path of its file | [below](#audio-and-image) |
+| `Video`, `Document`, `Model3D`, `File` | a video, a document, a 3D model, any file, by its path | [below](#video-document-model3d-and-file) |
 | `(A, B, …)` | a tuple: a few values, each of its own type | [below](#tuples) |
 
 Every other type is declared by the program: a record (`type Lead { … }`), a
@@ -28,8 +29,8 @@ or duration type: see [Int](numbers.md) and [Time and durations](time.md)
 for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be
-called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Approval`, `List` or
-`Map`.
+called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Video`, `Document`,
+`Model3D`, `File`, `Approval`, `List` or `Map`.
 
 ## Approval
 
@@ -182,6 +183,35 @@ test "a file by its path" {
 
 See [Providers and models](../ch05-02-providers.md) for the agents that use
 them.
+
+## Video, Document, Model3D and File
+
+Files of other kinds, each known by the path of its file too:
+
+- `Video`: `.mp4`, `.mov`, `.webm`, `.mkv`, `.avi`, `.m4v`, `.mpeg`, `.mpg`.
+- `Document`: a PDF, an office file (`.docx`, `.xlsx`, `.pptx`, `.odt`,
+  `.ods`, `.odp`, and the old `.doc`, `.xls`, `.ppt`, which cannot be read),
+  or a file of text (`.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl`,
+  `.html`, `.xml`, `.yaml`, `.toml`, `.log`, `.rtf`, `.tex`).
+- `Model3D`: `.gltf`, `.glb`, `.obj`, `.stl`, `.ply`, `.usdz`, `.usda`, `.usd`.
+- `File`: any file. A value of each type above is a `File` too.
+
+Like `Audio` and `Image`, they are texts underneath: a text stands where one
+is wanted, and is refused when it does not end as the kind's files do. A task
+that `reads:` one shows it to its model: as the file itself where the
+provider takes it, else as its text, its stills or what the engine works out
+of it; see [Files a model sees](../ch05-02-providers.md#files-a-model-sees).
+
+```leash
+main(plan: Document = "plan.pdf", part: Model3D = "part.glb", any: File = "data.bin") {
+  say "{plan.ends_with(".pdf")} {part} {any}"
+}
+
+test "files by their paths" {
+  run main()
+  expect "plan.pdf".ends_with(".pdf")
+}
+```
 
 ## Tuples
 
