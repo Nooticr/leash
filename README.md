@@ -122,6 +122,7 @@ is listed in the documentation.
 | [`examples/`](examples/) | programs from a hello (`examples/hello`) and a first agent (`examples/start`) to a team (`examples/company`) and an organization of programs in one workspace (`examples/org`) |
 | [`compare/`](compare/README.md) | published agent workflows in Python, LangGraph and Leash, played for real and marked the same way |
 | [`stress/`](stress/README.md) | the test bench for real models, with fault injection, and its results |
+| [`python/`](python/README.md) | `leashlang`, to run Leash workflows from a Python application: start a run, read its result, answer its questions |
 | [`editors/vscode`](editors/vscode/) | the VS Code extension (`nooticr.leashlang` on the Marketplace and Open VSX): colours, snippets, and the analyzer (`leash lsp`) as you type |
 
 `cargo test` plays the examples' tests and the language's edge cases.

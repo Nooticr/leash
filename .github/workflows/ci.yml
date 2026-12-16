@@ -32,6 +32,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: cargo test --no-fail-fast
+      # `leashlang`, Leash from Python, played against the binary just built.
+      - name: The Python package
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --release
+          LEASH_BIN="$PWD/target/release/leash" PYTHONPATH=python python -m unittest discover -s python/tests -v
 
   # The installers: shellcheck and actionlint on what is shell and YAML, then
   # install.sh end to end against a local server (scripts/test-install.sh):

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Leash from Python.** The `leashlang` package (`python/`) runs a workflow from a Python application, reads
+  its result, lists the questions it waits on and answers them, through the `leash` program and its journal.
+
 - **`leash tools add <program> <package> --from npm|pypi|crates`** reads a package's latest version, pins it,
   starts the server once to list its tools and writes the `tools` set into `main.leash`. A server started on
   the machine now also gets the machine's proxy and certificate settings, so `npx` and `uvx` can fetch it.
