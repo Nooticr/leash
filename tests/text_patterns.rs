@@ -210,3 +210,38 @@ workflow main() -> Bool {
         "",
     );
 }
+
+#[test]
+fn dates_by_months_working_days_and_moments_in_a_zone() {
+    plays(
+        r#"
+use roles { owner }
+type Report { year: Int, due: Text }
+workflow main(day: Text = "2027-03-05", at: Text = "2027-01-01T23:30:00Z") -> Text {
+  let r = Report { year: 1999, due: day.add_workdays(10) }
+  ensure r.year == 1999
+  ensure r.due == "2027-03-19"
+  ensure day.workdays_until(r.due) == 10
+  ensure "2027-01-31".add_months(1) == "2027-02-28"
+  ensure "2028-02-29".add_years(1) == "2029-02-28"
+  ensure "2027-03-06".is_weekend
+  ensure day.month_start == "2027-03-01" && day.month_end == "2027-03-31"
+  ensure day.week_start == "2027-03-01"
+  ensure day.year_of == 2027 && day.month_of == 3 && day.day_of == 5
+  ensure "2027-01-01".iso_week == 53
+  ensure day.formatted("dddd D MMMM YYYY") == "Friday 5 March 2027"
+  ensure at.is_moment && !day.is_moment
+  ensure at.add_hours(2) == "2027-01-02T01:30:00Z"
+  ensure at.minutes_until(at.add_minutes(90)) == 90
+  ensure at.day_in("Europe/Paris") == "2027-01-02"
+  ensure at.time_in("Europe/Paris") == "00:30"
+  return "ok"
+}
+test "dates" {
+  run main() as owner
+  expect done
+  expect result == "ok"
+}
+"#,
+    );
+}

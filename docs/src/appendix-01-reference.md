@@ -812,6 +812,8 @@ A method with nothing to give may be written with or without `()`:
 | `.is_date`, `.is_email`, `.is_url`, `.is_upper`, `.is_lower`, `.is_iban` | `Bool` |
 | `.to_iban`, `.iban_country`, `.iban_printed` | IBANs |
 | `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
+| `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
+| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.day_in(zone)`, `.time_in(zone)` | on a moment `2027-01-01T23:30:00Z`, as `started` is |
 | `.to_upper`, `.to_lower` | `Text` |
 | `.paragraphs`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
 | `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |

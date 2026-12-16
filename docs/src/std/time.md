@@ -24,6 +24,12 @@ take and give texts of that form:
 | [`d.add_days(n)`](text.md#add_daysself-days-int---text), [`add_days(d, n)`](functions.md#add_daysdate-text-days-int---text) | the date `n` days later (earlier, below zero) |
 | [`a.days_until(b)`](text.md#days_untilself-other-text---int), [`days_between(a, b)`](functions.md#days_betweenfrom-text-to-text---int) | the days from `a` to `b`, below zero when `b` comes first |
 | [`d.weekday`](text.md#weekdayself---text), [`weekday(d)`](functions.md#weekdaydate-text---text) | `"Monday"` … `"Sunday"` |
+| `d.add_months(n)`, `d.add_years(n)` | the date `n` months (years) later, the day kept or the month's last: `"2027-01-31".add_months(1)` is `"2027-02-28"` |
+| `d.add_workdays(n)`, `a.workdays_until(b)` | the date `n` working days later (Monday to Friday); the working days after `a` up to `b`, `b` included |
+| `d.is_weekend` | whether `d` is a Saturday or a Sunday |
+| `d.month_start`, `d.month_end`, `d.week_start` | the first and last day of its month; the Monday of its week |
+| `d.year_of`, `d.month_of`, `d.day_of`, `d.iso_week` | its year, month (1–12), day of the month, and ISO week number (1–53) |
+| `d.formatted(pattern)` | the date written another way: `YYYY`, `YY`, `MMMM` (the month in English), `MMM`, `MM`, `M`, `DD`, `D`, `dddd` (the day), `ddd`: `"2027-03-08".formatted("D MMMM YYYY")` is `"8 March 2027"` |
 
 The calendar is the Gregorian one, leap years included, for any year.
 
@@ -171,6 +177,35 @@ Without a `zone`, the day is UTC's, as it always was. There is still no clock
 to read in the middle of a run: a time of day that matters to a business
 (opening hours, a cut-off) is an input, a context value, or something a tool
 answers.
+
+### Moments
+
+A moment is a `Text` written in RFC 3339, as `started` is
+(`"2027-01-01T23:30:00Z"`). Holidays and opening hours are the program's to
+know; the methods below know the calendar and the time zones:
+
+| Method | Gives |
+|---|---|
+| `m.is_moment` | whether `m` is a moment written so |
+| `m.add_minutes(n)`, `m.add_hours(n)` | the moment `n` minutes (hours) later, in UTC |
+| `a.minutes_until(b)` | the whole minutes from `a` to `b`, below zero when `b` comes first |
+| `m.day_in(zone)`, `m.time_in(zone)` | the date, and the hour as `HH:MM`, at that moment in an IANA time zone (`"Europe/Paris"`) |
+
+```leash
+fn answer_by(received: Text) -> Text {
+  received.day_in("Europe/Paris").add_workdays(2)
+}
+
+main {
+  say answer_by("2027-03-05T22:30:00Z")
+}
+
+test "two working days from a Friday night in Paris" {
+  run main()
+  expect answer_by("2027-03-05T22:30:00Z") == "2027-03-09"
+  expect "2027-01-01T23:30:00Z".time_in("Europe/Paris") == "00:30"
+}
+```
 
 ## Durations
 

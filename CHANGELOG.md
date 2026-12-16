@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Dates and moments.** On a date: `.add_months`, `.add_years`, `.add_workdays`, `.workdays_until`,
+  `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`,
+  `.formatted("D MMMM YYYY")`. On a moment (`started`): `.add_minutes`, `.add_hours`, `.minutes_until`,
+  `.day_in("Europe/Paris")`, `.time_in(zone)`, `.is_moment`.
+
 - **MCP servers started on this machine.** `tools git { command: "uvx" args: ["mcp-server-git==…"] env: [NAME] use: [...] }`
   starts a packaged MCP server (`npx`, `uvx`, a `cargo install`ed binary) at the first call of a run and
   speaks to it over its standard input and output. One process serves the whole run; it gets only the basic
