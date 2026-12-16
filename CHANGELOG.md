@@ -10,6 +10,14 @@
   `--by workflow` adds the mean and p90 cost per run. An agent with no `price`
   shows its tokens and "no price". Read-only: no model is called.
 
+- `leash new --list` names the examples that are inside the binary, each with
+  a line on what it is, and `leash new <dir> --from <example>` writes one into a
+  new or empty folder, with the commands to run next (`leash check`,
+  `leash test`, and the `.env` to fill in when it has a `.env.example`). The
+  examples are embedded when `leash` is built, so a binary installed alone has
+  them; `--from` is refused with `--agent`. The examples `outreach` and
+  `verified` now open with a line on what they are.
+
 ## 2.6.0 (2026-12-16)
 
 Leash is ready to run beside a production backend. `leash serve` drains on

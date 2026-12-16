@@ -2,6 +2,8 @@ use serde_json::json;
 use leash::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
+mod templates;
+
 /// `--coverage json`: the standard output is the report alone, and what
 /// the tests say goes to the error output.
 static SAY_ASIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -55,6 +57,8 @@ const USAGE: &str = "leash: a workflow language for agents
                                          task as the engine words it, the shape it hands in, and what
                                          it is told after a refusal. `--unsaid yes`: the first part alone
   leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
+  leash new    --list                    the examples that are inside leash, each with a line on what it is
+  leash new    <dir> --from <example>    that example, written into <dir> (an empty or new folder), to start from
   leash new    --workspace <dir>         an organization to start from: a workspace of two members
                                          that talk by a signal, with their tests
   leash org    <workspace> [--format text|mermaid|json] [--transport URL]
@@ -361,7 +365,7 @@ fn known_flag(name: &str) -> bool {
 }
 
 /// Flags that say yes by being there, and never take the word after them.
-const SWITCHES: [&str; 2] = ["verify", "figures"];
+const SWITCHES: [&str; 3] = ["verify", "figures", "list"];
 
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -629,6 +633,17 @@ fn real_main() -> i32 {
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
         Some("explain") if pos.len() == 2 => cmd_explain(&pos[1], &flags),
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
+        Some("new") if flags.contains_key("list") && pos.len() == 1 && !flags.contains_key("from") => {
+            cmd_new_list()
+        }
+        Some("new") if flags.contains_key("list") => {
+            Err("`leash new --list` takes nothing else".into())
+        }
+        Some("new") if flags.contains_key("from") => cmd_new_from(
+            &pos[1..],
+            flags.get("from").map(String::as_str).unwrap_or(""),
+            flags.contains_key("agent") || flags.contains_key("workspace"),
+        ),
         Some("new") if flags.contains_key("workspace") && pos.len() <= 2 => {
             // `--workspace <dir>` takes the word after it, as any flag does:
             // `leash new --workspace shop`, or `leash new shop --workspace`.
@@ -3547,6 +3562,71 @@ fn cmd_new(dir: &str, agent: Option<&str>) -> Result<i32, String> {
             println!("  leash new <dir> --agent anthropic|local   a program that asks a model");
         }
     }
+    Ok(0)
+}
+
+/// `leash new --list`: the examples inside the binary.
+fn cmd_new_list() -> Result<i32, String> {
+    let names = templates::names();
+    let width = names.iter().map(|n| n.len()).max().unwrap_or(0);
+    for n in &names {
+        println!("{n:<width$}  {}", templates::describe(n));
+    }
+    println!();
+    println!("leash new <dir> --from <example>   writes one into <dir>");
+    Ok(0)
+}
+
+/// `leash new <dir> --from <example>`: an example, written to a new folder.
+fn cmd_new_from(pos: &[String], example: &str, other: bool) -> Result<i32, String> {
+    if other {
+        return Err("`--from` is a program of its own: it takes no `--agent` and no `--workspace`".into());
+    }
+    let names = templates::names();
+    if example.is_empty() || example == "yes" {
+        return Err(format!("`--from` wants an example: {}", names.join(", ")));
+    }
+    if pos.len() != 1 {
+        return Err("`leash new <dir> --from <example>`: one folder".into());
+    }
+    let dir = pos[0].as_str();
+    if !names.contains(&example) {
+        return Err(format!(
+            "no example named `{example}`{}\n  the examples: {}",
+            leash::check::near(example, names.iter().copied()),
+            names.join(", ")
+        ));
+    }
+    let target = std::path::Path::new(dir);
+    if target.exists() {
+        let empty = target.is_dir()
+            && std::fs::read_dir(target).map_err(|e| format!("{dir}: {e}"))?.next().is_none();
+        if !empty {
+            return Err(format!("{dir}: exists and is not an empty folder"));
+        }
+    }
+    let written = templates::write(example, dir)?;
+    for rel in &written {
+        println!("created {}", target.join(rel).display());
+    }
+    println!("from the example `{example}`: {}", templates::describe(example));
+    println!();
+    println!("next:");
+    println!("  cd {dir}");
+    let has = |name: &str| written.iter().any(|w| w == name);
+    if has(".env.example") {
+        println!("  cp .env.example .env            then fill in your keys (kept out of git)");
+    }
+    let needs_fetch = templates::files(example).iter().any(|(p, b)| {
+            p.ends_with(".leash") && String::from_utf8_lossy(b).lines().any(|l| {
+                l.trim_start().starts_with("package ") && l.contains(" from \"http")
+            })
+    });
+    if needs_fetch {
+        println!("  leash fetch                     reads the packages it declares");
+    }
+    println!("  leash check                     what the compiler says of it");
+    println!("  leash test                      plays its tests: no model, no key, no network");
     Ok(0)
 }
 

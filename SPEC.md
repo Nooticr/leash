@@ -8962,6 +8962,8 @@ that holds the certificate.
 | `leash team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
 | `leash emit <signal>` | says from outside that something happened |
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents, roles, signals between them, schedules, questions to people, adjustable rules (§8) |
+| `leash new --list` | the examples that are inside `leash`, each with a line on what it is |
+| `leash new <dir> --from <example>` | that example, written into `<dir>` (new, or empty) with the next steps; refused with `--agent` |
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
 | `leash tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
 | `leash tools add <program> <package> --from npm\|pypi\|crates [--as NAME] [--version V]` | adds a packaged MCP server as a set of tools: reads its latest version from its registry and pins it (`npx -y pkg@1.2.0`, `uvx pkg==1.2.0`, a crate's program by name), starts it once to list its tools, and writes the set at the end of `main.leash` with every tool in `use` (a name the program cannot say renamed with `as`). A person keeps the tools the program needs, then locks them |

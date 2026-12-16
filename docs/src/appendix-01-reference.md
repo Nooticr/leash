@@ -7119,6 +7119,8 @@ no program, `leash run` uses the current directory.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
+| `leash new --list` | the examples that are inside `leash`, each with a line on what it is |
+| `leash new <dir> --from <example>` | that example, written into `<dir>` (new, or empty) with the next steps; refused with `--agent` |
 | `leash new --workspace <dir>` | an organization to start from: two members that talk by a signal, with their tests |
 | `leash check <program-or-workspace>` | what the compiler refuses; for a workspace, each member and how they fit (signals heard and never said, declared twice, rings between members) |
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents, roles, signals between them, schedules, questions, adjustable rules |

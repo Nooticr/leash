@@ -1,4 +1,6 @@
-// main.leash: where the program starts.
+// Outreach to leads over several files: the program starts here, and each
+// part of it lives in a file of its own.
+//
 // What every workflow shares lives here: the agents, the tools, the roles.
 // The workflows themselves live in their own files.
 

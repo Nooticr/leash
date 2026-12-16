@@ -39,6 +39,8 @@ leash: a workflow language for agents
                                          task as the engine words it, the shape it hands in, and what
                                          it is told after a refusal. `--unsaid yes`: the first part alone
   leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
+  leash new    --list                    the examples that are inside leash, each with a line on what it is
+  leash new    <dir> --from <example>    that example, written into <dir> (an empty or new folder), to start from
   leash new    --workspace <dir>         an organization to start from: a workspace of two members
                                          that talk by a signal, with their tests
   leash org    <workspace> [--format text|mermaid|json] [--transport URL]
@@ -321,6 +323,8 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |
 | `leash emit <program-or-workspace> <signal> --as <role> [--transport URL]` | a signal from outside (with a transport, published to the log for members on other machines) |
+| `leash new --list` | the examples that are inside `leash`, each with a line on what it is |
+| `leash new <dir> --from <example>` | that example, written into `<dir>` (new, or empty), then the next steps: `cd`, `leash check`, `leash test`, and `cp .env.example .env` when it has one; refused with `--agent` |
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents and roles, the signals between them, schedules, questions to people, adjustable rules |
 | `leash migrate <program> <journal> [--as ROLE] [--dry-run yes]` | carries a parked run over to the program as it is now, when what it waits for is in it and compatible (a run otherwise finishes on the version it began on, kept beside its journal) |
