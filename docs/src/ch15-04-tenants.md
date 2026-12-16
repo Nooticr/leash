@@ -444,6 +444,23 @@ A tenant whose profile a tool serves has no file the server can find at
 start. Whoever hires says so: `PUT /tenants/acme` makes its folder and starts
 its schedules, before it has begun anything.
 
+A service whose token is one client's (a platform's API key belongs to one
+workspace) must be called with each client's own token, never the operator's:
+
+```leash
+tools nooticr {
+  url: NOOTICR_MCP_URL
+  key: NOOTICR_TOKEN per tenant
+  use: [workspace_profile, care_list_threads]
+}
+```
+
+The token comes with the tenant: `PUT /tenants/acme` with `{"keys":
+{"NOOTICR_TOKEN": "nk_..."}}` keeps it in Acme's folder (never shown back,
+never in a journal), or the variable `NOOTICR_TOKEN__ACME` holds it. A tenant
+with neither calls nothing on that set; the shared `NOOTICR_TOKEN` is the
+default tenant's alone.
+
 When one process is not enough, share the tenants out:
 
 ```bash

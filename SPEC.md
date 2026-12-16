@@ -7300,7 +7300,20 @@ workflow main(order: Text, cents: Int) -> Text {
   folder, then its schedules and sweeps, before it has begun anything (as a
   call that begins something would). A program whose profiles a tool serves
   has no list of tenants to start from, so whoever hires says so; asked again,
-  it changes nothing. It answers as `GET /tenants/{id}`.
+  it changes nothing. It answers as `GET /tenants/{id}`, with the names of the
+  keys the tenant has of its own (`"keys": ["NOOTICR_TOKEN"]`), never their
+  values.
+- *A key per tenant.* A service that answers for whoever its key is (a
+  platform whose token belongs to one workspace) must be called, for each
+  tenant, with that tenant's key: `key: NOOTICR_TOKEN per tenant` on a set of
+  tools says so. A tenant's key is the one `PUT /tenants/{id}` was given in
+  `{"keys": {"NOOTICR_TOKEN": "..."}}` (kept in `<folder>/.keys.json`, readable
+  by the server's user alone; an empty value takes it away), else the variable
+  `NOOTICR_TOKEN__<TENANT>` (the tenant in capitals, `-` as `_`). A tenant with
+  neither calls nothing on that set: the call fails, saying so, and the shared
+  `NOOTICR_TOKEN` is never used for it (only for `default`). The profile a
+  tool serves is read with the tenant's key too. A tenant's key is taken out of
+  every journal and every error, as the machine's keys are.
 - *Shards.* `leash serve --shard i/n` serves only the tenants of shard `i` of
   `n`: FNV-1a over the id and a zero byte, modulo `n` (`leash shard <id> <n>`
   says which; the `default` tenant is shard 0's). The processes may share the

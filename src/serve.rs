@@ -512,13 +512,18 @@ fn tenant_json(root: &Arc<Server>, id: &str) -> Value {
         ),
         Err(m) => return json!({"id": id, "error": m}),
     };
-    crate::tenant::summary(
+    let mut v = crate::tenant::summary(
         &root.program.file,
         id,
         &runs_dir,
         crate::inbox::now_ms(),
         in_map,
-    )
+    );
+    // The names of the keys it has of its own, never their values.
+    if let Value::Object(m) = &mut v {
+        m.insert("keys".into(), json!(crate::tenant::key_names(&runs_dir)));
+    }
+    v
 }
 
 /// What answers on a workspace's address: the members, and the organization.
@@ -1282,6 +1287,13 @@ fn clock_tick(
                     match file.tenant.as_ref().map(|d| d.tool.is_some()) {
                         Some(true) => {
                             let h = host.get_or_insert_with(|| crate::live::LiveHost::new(file));
+                            // One host for every tenant's profile: each asked
+                            // with that tenant's own key where the set says so.
+                            crate::host::Host::act_for(
+                                h,
+                                &clock.tenant,
+                                Some(std::path::Path::new(&clock.runs)),
+                            );
                             crate::tenant::fetch(file, &clock.tenant, h)
                         }
                         Some(false) => crate::tenant::from_file(file, &clock.tenant),
@@ -2380,9 +2392,39 @@ fn handle_request(
         // A tenant served from now on: its folder is made and its schedules
         // run, before it has begun anything. A profile a tool serves gives
         // no list of tenants to start from, so whoever hires says so.
+        // `{"keys": {"NOOTICR_TOKEN": "..."}}` keeps the tenant's own keys in its
+        // folder, for the sets that take a key per tenant (never shown back).
         ("PUT", ["tenants", id]) if server.tenant == "default" => {
+            let keys = match &req.body {
+                Value::Null => None,
+                Value::Object(b) => match b.get("keys") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Object(k)) => Some(k.clone()),
+                    Some(_) => {
+                        return respond(
+                            &stream,
+                            400,
+                            &json!({"error": "keys is an object: {\"NOOTICR_TOKEN\": \"...\"}"}),
+                        )
+                    }
+                },
+                _ => {
+                    return respond(
+                        &stream,
+                        400,
+                        &json!({"error": "the body is {\"keys\": {...}}, or nothing"}),
+                    )
+                }
+            };
             match tenant_server(server, id, true) {
-                Ok(_) => respond(&stream, 200, &tenant_json(server, id)),
+                Ok(t) => {
+                    if let Some(k) = keys {
+                        if let Err(m) = crate::tenant::set_keys(std::path::Path::new(&t.runs), &k) {
+                            return respond(&stream, 400, &json!({"error": m}));
+                        }
+                    }
+                    respond(&stream, 200, &tenant_json(server, id))
+                }
                 Err((code, m)) => respond(&stream, code, &json!({"error": m})),
             }
         }

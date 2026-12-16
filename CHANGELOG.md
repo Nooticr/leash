@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A key per tenant: `key: NOOTICR_TOKEN per tenant`.** A set of tools that
+  answers for whoever its key is is called, for each tenant, with that
+  tenant's own key: given by `PUT /tenants/{id}` (`{"keys": {...}}`, kept in
+  the tenant's folder) or in `NOOTICR_TOKEN__<TENANT>`. A tenant with none
+  calls nothing on it; the shared key is only the default tenant's.
+
 - **A program for thousands of tenants.** A schedule may say `spread 50m`:
   each tenant begins at the moment written plus a share of it that is its own
   and the same each time, so tenants no longer all begin in the same second.

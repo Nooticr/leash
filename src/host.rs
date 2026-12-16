@@ -276,6 +276,10 @@ pub trait Host: Send {
     fn prepare(&mut self, _agent: &AgentDecl) -> Result<(), String> {
         Ok(())
     }
+    /// The tenant the run is for, and its folder, said before anything is
+    /// called: a host whose tools take a key per tenant (`key: X per tenant`)
+    /// reads that tenant's.
+    fn act_for(&mut self, _tenant: &str, _folder: Option<&std::path::Path>) {}
     /// A test says time instead of spending it: the engine's own waits
     /// between two tries of a busy service return at once.
     fn no_sleep(&mut self) {}

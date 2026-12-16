@@ -16,6 +16,10 @@ pub struct LiveHost {
     specs: HashMap<String, Vec<ToolSpec>>,
     /// MCP session id per tool set, once the server has been greeted.
     sessions: HashMap<String, Option<String>>,
+    /// The tenant the calls are for, and its folder (`act_for`): where a set
+    /// that takes a key per tenant finds it.
+    tenant: String,
+    tenant_folder: Option<std::path::PathBuf>,
     http: ureq::Agent,
     /// For this machine's own addresses, which no proxy can reach.
     local: ureq::Agent,
@@ -244,6 +248,8 @@ impl LiveHost {
                 })
                 .collect(),
             sessions: HashMap::new(),
+            tenant: crate::tenant::DEFAULT.to_string(),
+            tenant_folder: None,
             // No redirect is followed: a key goes where the program
             // addressed it, and the service that answered does not get to
             // say where it goes next (`net.rs`).
@@ -324,7 +330,7 @@ impl LiveHost {
             url.push_str(if url.contains('?') { "&" } else { "?" });
             url.push_str(&q.join("&"));
         }
-        let key_set = key_of(&ep.key, "");
+        let key_set = self.key_for(ep)?;
         crate::net::guard(&url, key_set.is_some())?;
         let shown = crate::net::hide(&url);
         let agent = self.agent_for(&url);
@@ -2068,7 +2074,7 @@ impl LiveHost {
             .ok_or_else(|| format!("tools `{set}` has no `url`"))?;
         let limit = Some(call_limit(ep));
         let mut headers = vec![("accept", "application/json, text/event-stream".to_string())];
-        if let Some(k) = key_of(&ep.key, "") {
+        if let Some(k) = self.key_for(ep)? {
             headers.push(("authorization", format!("Bearer {k}")));
         }
         if !self.sessions.contains_key(set) {
@@ -2118,6 +2124,35 @@ impl LiveHost {
     }
 }
 
+impl LiveHost {
+    /// The key a call to this set carries. A set that takes a key per tenant
+    /// (`key: X per tenant`) carries the tenant's own (`tenant::key`), and for
+    /// a tenant that has none, no call is made: with the shared key, the
+    /// service would answer for whoever that key is, not for this tenant. The
+    /// default tenant, and every other set, carry the variable's.
+    fn key_for(&self, ep: &Endpoint) -> Result<Option<String>, String> {
+        let Some(var) = ep.key.as_deref().filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
+        if !ep.key_per_tenant || self.tenant == crate::tenant::DEFAULT {
+            return Ok(key_of(&ep.key, ""));
+        }
+        match crate::tenant::key(self.tenant_folder.as_deref(), &self.tenant, var) {
+            Some(k) => {
+                crate::redact::register_tenant_key(var, &k);
+                Ok(Some(k))
+            }
+            None => Err(format!(
+                "tools `{}`: tenant `{}` has no key of its own for {var} (`key: {var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}, or the variable {var}__{}; the shared {var} is never used for a tenant",
+                ep.name,
+                self.tenant,
+                self.tenant,
+                self.tenant.to_ascii_uppercase().replace('-', "_")
+            )),
+        }
+    }
+}
+
 impl Host for LiveHost {
     fn live(&self) -> bool {
         true
@@ -2131,6 +2166,16 @@ impl Host for LiveHost {
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         // Its own connections and its own tool sessions; nothing is shared.
         Some(Box::new(self.clone()))
+    }
+
+    fn act_for(&mut self, tenant: &str, folder: Option<&std::path::Path>) {
+        if tenant != self.tenant {
+            // A session greeted with another tenant's key is not this one's.
+            self.sessions.clear();
+            crate::redact::clear_tenant_keys();
+        }
+        self.tenant = tenant.to_string();
+        self.tenant_folder = folder.map(std::path::Path::to_path_buf);
     }
 
     /// A program with a `tools.lock` does not run on tools that are no

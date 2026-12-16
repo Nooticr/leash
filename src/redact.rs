@@ -36,7 +36,10 @@ pub fn register<I: IntoIterator<Item = String>>(names: I) {
 }
 
 pub fn looks_like_a_key(name: &str) -> bool {
+    // A tenant's own key in a variable of the machine, `NOOTICR_TOKEN__ACME`,
+    // is the key its first part says it is.
     let n = name.to_ascii_uppercase();
+    let n = n.split("__").next().unwrap_or(&n).to_string();
     [
         "_KEY",
         "_TOKEN",
@@ -53,6 +56,33 @@ pub fn looks_like_a_key(name: &str) -> bool {
         || matches!(n.as_str(), "HF_TOKEN" | "LEASH_TOKEN" | "PGPASSWORD")
 }
 
+thread_local! {
+    /// The keys of the tenant this thread works for (`tenant::key`): taken
+    /// out like the machine's. Held by the thread, not the process, since a
+    /// server works for many tenants and each run is played on a thread of
+    /// its own: a list of every tenant's keys would be read on every line.
+    static TENANT_KEYS: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// This thread uses this key of its tenant: it is never written down either.
+pub fn register_tenant_key(name: &str, value: &str) {
+    if value.len() < SHORTEST {
+        return;
+    }
+    TENANT_KEYS.with(|k| {
+        let mut k = k.borrow_mut();
+        if !k.iter().any(|(_, v)| v == value) {
+            k.push((name.to_string(), value.to_string()));
+        }
+    });
+}
+
+/// This thread works for another tenant now: the keys it held are dropped.
+pub fn clear_tenant_keys() {
+    TENANT_KEYS.with(|k| k.borrow_mut().clear());
+}
+
 /// What is a key on this machine now: `(name, value)`, the longest first, so
 /// that a key that holds another is taken out whole.
 pub fn keys() -> Vec<(String, String)> {
@@ -62,6 +92,7 @@ pub fn keys() -> Vec<(String, String)> {
         .filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)))
         .filter(|(n, v)| v.len() >= SHORTEST && (named.contains(n) || looks_like_a_key(n)))
         .collect();
+    TENANT_KEYS.with(|k| out.extend(k.borrow().iter().cloned()));
     out.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
     out
 }

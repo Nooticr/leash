@@ -3352,7 +3352,14 @@ impl<'s> Parser<'s> {
                     }
                     e.root = Some(r)
                 }
-                "key" => e.key = Some(self.key_name()?),
+                "key" => {
+                    e.key = Some(self.key_name()?);
+                    if self.is_kw("per") && self.is_kw_at(1, "tenant") {
+                        self.bump();
+                        self.bump();
+                        e.key_per_tenant = true;
+                    }
+                }
                 "use" => {
                     served = true;
                     self.expect_sym("[")?;

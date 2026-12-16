@@ -283,6 +283,77 @@ pub fn fetch(file: &File, id: &str, host: &mut dyn crate::host::Host) -> Result<
 }
 
 // ---------------------------------------------------------------------------
+// The tenant's own keys
+
+/// Where a tenant's own keys are kept: a file of its folder, readable by this
+/// user alone, never in a journal. Written by `PUT /tenants/{id}` (`keys`).
+pub const KEYS_FILE: &str = ".keys.json";
+
+/// Keeps the tenant's own keys, by the name of the variable each stands for
+/// (`{"NOOTICR_TOKEN": "nk_..."}`), beside those it has; an empty value takes
+/// one away. Written whole and then moved into place, so a reader never sees
+/// half a file.
+pub fn set_keys(folder: &Path, keys: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let mut kept = read_keys(folder);
+    for (name, v) in keys {
+        let named = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !named {
+            return Err(format!(
+                "keys: `{name}` is not the name of a variable (A_NAME_LIKE_THIS)"
+            ));
+        }
+        match v.as_str() {
+            Some("") => {
+                kept.remove(name);
+            }
+            Some(k) if k.len() <= 4096 && !k.chars().any(char::is_control) => {
+                kept.insert(name.clone(), Value::String(k.to_string()));
+            }
+            _ => return Err(format!("keys: the value of `{name}` is not a key")),
+        }
+    }
+    std::fs::create_dir_all(folder).map_err(|e| format!("keys: {e}"))?;
+    let path = folder.join(KEYS_FILE);
+    let tmp = folder.join(format!("{KEYS_FILE}.tmp"));
+    crate::private::write(&tmp, Value::Object(kept).to_string())
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("keys: cannot keep them: {e}"))
+}
+
+fn read_keys(folder: &Path) -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(folder.join(KEYS_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// The names of the keys a tenant has of its own (never their values).
+pub fn key_names(folder: &Path) -> Vec<String> {
+    read_keys(folder).keys().cloned().collect()
+}
+
+/// The tenant's own key for what the variable `var` stands for: the one kept
+/// in its folder, else the variable `<VAR>__<TENANT>` (the tenant in
+/// capitals, `-` as `_`), as an endpoint's key is. None: it has none, and the
+/// shared variable is not a stand-in for it.
+pub fn key(folder: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
+    if let Some(k) = folder
+        .map(read_keys)
+        .and_then(|m| m.get(var).and_then(Value::as_str).map(str::to_string))
+        .filter(|k| !k.is_empty())
+    {
+        return Some(k);
+    }
+    let name = format!("{var}__{}", tenant.to_ascii_uppercase().replace('-', "_"));
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+// ---------------------------------------------------------------------------
 // Quotas
 
 /// What a tenant has begun lately: one line of milliseconds for each run

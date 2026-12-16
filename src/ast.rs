@@ -3067,6 +3067,11 @@ pub struct Endpoint {
     /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
     pub url_var: Option<String>,
     pub key: Option<String>,
+    /// `key: NOOTICR_TOKEN per tenant`: each tenant calls the set with its
+    /// own key (`tenant::key`), never with the variable's: the service then
+    /// answers for that tenant alone. A tenant with none of its own gets an
+    /// error, not the shared key.
+    pub key_per_tenant: bool,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,

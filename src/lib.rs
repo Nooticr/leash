@@ -2320,6 +2320,14 @@ impl<'a> Engine<'a> {
                 (None, Some(p)) => p.clone(),
                 (None, None) => tenant::DEFAULT.to_string(),
             };
+            // The tools that take a key per tenant take this one's, found in
+            // its folder: the folder the journal is in.
+            let folder = self
+                .journal
+                .as_deref()
+                .and_then(|j| std::path::Path::new(j).parent())
+                .map(std::path::Path::to_path_buf);
+            self.host.act_for(&id, folder.as_deref());
             match journal.events.first() {
                 Some(first) => {
                     let said = tenant::recorded(first);
