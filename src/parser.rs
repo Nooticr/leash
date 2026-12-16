@@ -1360,6 +1360,7 @@ impl<'s> Parser<'s> {
                     backup: None,
                     timeout: None,
                     skip: None,
+                    queued: false,
                     line: l,
                 };
                 // `, else admin after 4h, timeout 20h skip "why"`: as on an
@@ -1403,16 +1404,21 @@ impl<'s> Parser<'s> {
                         } else {
                             let _ = self.eat_kw("fail");
                         }
+                    } else if self.is_kw("queued") && !arm.queued {
+                        // `queued`: the question is not awaited; a run of
+                        // its own asks it and makes the call on a yes.
+                        self.bump();
+                        arm.queued = true;
                     } else {
                         let _ = comma;
                         break;
                     }
                 }
-                if (arm.backup.is_some() || arm.timeout.is_some())
+                if (arm.backup.is_some() || arm.timeout.is_some() || arm.queued)
                     && !matches!(arm.level, Level::Ask(_))
                 {
                     return Err(format!(
-                        "line {l}: rule `{}`: `else ... after` and `timeout` are for the question an `ask` arm puts, and this arm is `{}`",
+                        "line {l}: rule `{}`: `else ... after`, `timeout` and `queued` are for the question an `ask` arm puts, and this arm is `{}`",
                         r.name,
                         arm.level.word()
                     ));
@@ -3679,6 +3685,20 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Task(n, attempts, when));
             } else if self.eat_kw("answer") {
                 let n = self.ident()?;
+                // `answer queued mail.send with approve`: the question of the
+                // run a queued call to that tool was handed to.
+                if n == "queued" && !self.is_kw("with") {
+                    let tool = self.dotted()?;
+                    self.expect_kw("with")?;
+                    let choice = self.ident()?;
+                    if choice != "approve" && choice != "reject" {
+                        return Err(format!(
+                            "line {l}: a queued call is answered `approve` or `reject`"
+                        ));
+                    }
+                    t.steps.push(TestStep::AnswerQueued(tool, choice, l));
+                    continue;
+                }
                 self.expect_kw("with")?;
                 let choice = self.ident()?;
                 if self.eat_kw("always") {
@@ -6569,7 +6589,7 @@ impl<'s> Parser<'s> {
             role = Some(self.ident()?);
         }
         let (mut not_starter, mut quorum, mut limit) = (false, None, None);
-        let (mut backup, mut skip) = (None, None);
+        let (mut backup, mut skip, mut queued) = (None, None, false);
         loop {
             let comma = self.eat_sym(",");
             if self.is_kw("else") && backup.is_none() {
@@ -6638,6 +6658,11 @@ impl<'s> Parser<'s> {
                 return Err(format!(
                     "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
                 ));
+            } else if self.is_kw("queued") && !queued {
+                // `queued`: the call is handed to a run of its own that asks
+                // the person; this run goes on.
+                self.bump();
+                queued = true;
             } else {
                 let _ = comma;
                 break;
@@ -6658,13 +6683,14 @@ impl<'s> Parser<'s> {
                 "line {line}: `skip` is what happens once the `timeout` has passed: `timeout 24h skip \"...\"`"
             ));
         }
-        if not_starter || quorum.is_some() || backup.is_some() || skip.is_some() {
+        if not_starter || quorum.is_some() || backup.is_some() || skip.is_some() || queued {
             out.push(Policy::Duty(Box::new(Duty {
                 pattern,
                 not_starter,
                 quorum,
                 backup,
                 skip,
+                queued,
                 line,
             })));
         }

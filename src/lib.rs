@@ -2856,6 +2856,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         })
         .collect();
     let calls: Vec<Value> = calls.iter().map(|c| c.json()).collect();
+    let queued = queued_of(journal, &j.events);
     // What the run has cost so far, counted from its own record.
     let sum = |kind: &str, field: &str| -> u64 {
         j.events
@@ -2934,7 +2935,50 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
         "unchecked": unchecked, "calls": calls, "branches": branches,
+        "queued": queued,
     }))
+}
+
+/// The calls a run queued for a person's approval (`queued` in the policy):
+/// each with the run it was handed to and where that run stands, read from
+/// its journal beside this one: `waiting`, or what was decided (`made`,
+/// `refused`, `skipped`, `failed`); `unknown` when its journal is not here.
+pub fn queued_of(journal: &str, events: &[Value]) -> Vec<Value> {
+    use serde_json::json;
+    let dir = std::path::Path::new(journal)
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let mut out: Vec<Value> = vec![];
+    for e in events.iter().filter(|e| e["kind"] == "approval.queued") {
+        let d = &e["data"];
+        let child = d["child"].as_str().unwrap_or("");
+        if out.iter().any(|q| q["child"] == child) {
+            continue;
+        }
+        let state = match Journal::existing(&dir.join(format!("{child}.jsonl")).to_string_lossy()) {
+            Ok(cj) => {
+                let decided = cj
+                    .events
+                    .iter()
+                    .find(|e| e["kind"] == "approval.decided")
+                    .and_then(|e| e["data"]["decision"].as_str().map(String::from));
+                match decided {
+                    Some(dd) => dd,
+                    None if cj.events.iter().any(|e| e["kind"] == "run.cancelled") => {
+                        "cancelled".to_string()
+                    }
+                    None => "waiting".to_string(),
+                }
+            }
+            Err(_) => "unknown".to_string(),
+        };
+        out.push(
+            json!({"child": child, "tool": d["tool"], "args": d["args"], "roles": d["roles"],
+            "task": d["task"], "collapsed": d["collapsed"] == true, "state": state}),
+        );
+    }
+    out
 }
 
 /// The plan of a run's workflow, each step with what the run did there

@@ -20,6 +20,7 @@ use std::time::Instant;
 mod kept;
 mod learn;
 mod once;
+mod queued;
 mod rubric;
 
 pub enum Stop {
@@ -1352,14 +1353,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(Err(m)) => return Outcome::Failed(m),
             None => {}
         }
-        if let Err(m) = preflight(self.file, wf, inputs, context, role) {
-            return Outcome::Failed(m);
+        // A run a queued call was handed to: it asks, and makes that call.
+        // It is given nothing of the workflow's: it plays none of it.
+        let queued = self
+            .journal
+            .with(|j| {
+                j.events
+                    .first()
+                    .map(|e| e["data"]["origin"]["queued"].clone())
+            })
+            .unwrap_or_else(|| self.origin["queued"].clone());
+        let queued = Some(queued).filter(|q| q.is_object());
+        if queued.is_none() {
+            if let Err(m) = preflight(self.file, wf, inputs, context, role) {
+                return Outcome::Failed(m);
+            }
         }
         for name in &self.file.context {
             self.globals.insert(name.clone(), context[name].clone());
         }
         let mut scope = HashMap::new();
         for p in &wf.params {
+            if queued.is_some() {
+                break;
+            }
             let v = match (inputs.get(&p.name), &p.default) {
                 (Some(v), _) => v.clone(),
                 (None, Some(d)) => match self.eval(d) {
@@ -1663,8 +1680,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.decide.len(),
             self.budgets.len(),
         );
-        let mut walked = self.workflow(wf, "1", &wf.name);
-        if matches!(walked, Err(Stop::Cancelled)) {
+        let mut walked = match &queued {
+            Some(spec) => self.play_queued(wf, spec),
+            None => self.workflow(wf, "1", &wf.name),
+        };
+        if queued.is_none() && matches!(walked, Err(Stop::Cancelled)) {
             // Told to stop while it worked. A branch that was waiting on a
             // person before the word came was not walked again since, and
             // a workflow under way in it has not been wound up. So the plan
@@ -1696,6 +1716,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             walked = Err(Stop::Cancelled);
         }
         let result = walked.and_then(|v| {
+            // A queued call's run plays no plan.
+            if queued.is_some() {
+                return Ok((v, 0));
+            }
             // "Done" is claimed only once the journal shows the whole plan played.
             let check = self
                 .journal
@@ -7776,6 +7800,63 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .first()
                     .filter(|n| n.tag.is_empty() && n.people == 1 && !n.not_starter)
                     .map(|n| n.roles[0].clone());
+                // `queued`: the call is handed to a run of its own, which
+                // asks every question about it and makes it on a yes; the
+                // agent is told so and goes on. A rule that says `never`
+                // still refuses it here.
+                if needs.iter().any(|n| n.queued)
+                    || queued::rule_may_queue(self.file, &full, Some(&agent.name))
+                {
+                    let d = self.rule_decision(
+                        a,
+                        p,
+                        &key,
+                        &full,
+                        &call.args,
+                        Some(&agent.name),
+                        t.line,
+                    );
+                    let level = d
+                        .as_ref()
+                        .and_then(|d| d["level"].as_str())
+                        .and_then(crate::ast::Level::parse);
+                    let by_rule = d.as_ref().is_some_and(|d| d["queued"] == true)
+                        && matches!(level, Some(crate::ast::Level::Ask(_)));
+                    if level != Some(crate::ast::Level::Never)
+                        && (needs.iter().any(|n| n.queued) || by_rule)
+                    {
+                        let rule = d.filter(|_| matches!(level, Some(crate::ast::Level::Ask(_))));
+                        match self.queue_call(
+                            a,
+                            p,
+                            &key,
+                            &full,
+                            &call.args,
+                            &needs,
+                            rule.as_ref(),
+                            policy_asked.as_deref(),
+                            Some(&agent.name),
+                            &t.name,
+                        ) {
+                            Ok(q) => {
+                                results.push(ToolResult {
+                                    id: call.id.clone(),
+                                    name: call.name.clone(),
+                                    content: queued::told(
+                                        &call.name,
+                                        &q.roles,
+                                        &q.child,
+                                        q.collapsed,
+                                    ),
+                                    is_error: false,
+                                    media: vec![],
+                                });
+                                continue;
+                            }
+                            Err(m) => return Err(Fault::Attempt(m, turns)),
+                        }
+                    }
+                }
                 let mut skipped: Option<String> = None;
                 for need in &needs {
                     // The person sees what they are saying yes to.
@@ -9087,6 +9168,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(why) = &arm.skip {
                 data["skip"] = json!(why);
             }
+            if arm.queued {
+                data["queued"] = json!(true);
+            }
         }
         data["key"] = json!(key);
         self.emit(a, p, "rule.applied", n, data.clone());
@@ -9169,6 +9253,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .zip(d["backup"]["after"].as_str())
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
+                    queued: false,
                     rule: Some(rule.clone()),
                     line: 0,
                 };

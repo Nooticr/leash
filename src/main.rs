@@ -5280,7 +5280,36 @@ fn cmd_status(
         print_ask(d);
     }
     print_waits(&s);
+    print_queued(&s);
     Ok(0)
+}
+
+/// The calls a run queued for a person's approval, each with the run that
+/// asks and where it stands; and, for such a run, the call it is for.
+fn print_queued(s: &Value) {
+    for q in s["queued"].as_array().into_iter().flatten() {
+        println!(
+            "queued for approval: {} {} -> {} ({}{})",
+            q["tool"].as_str().unwrap_or(""),
+            leash::expr::short(&q["args"], 120),
+            q["child"].as_str().unwrap_or(""),
+            q["state"].as_str().unwrap_or(""),
+            if q["collapsed"] == true {
+                ", queued by an earlier run"
+            } else {
+                ""
+            }
+        );
+    }
+    let call = &s["origin"]["queued"];
+    if call.is_object() {
+        println!(
+            "a queued call of run {}: {} {}",
+            call["parent"].as_str().unwrap_or(""),
+            call["tool"].as_str().unwrap_or(""),
+            leash::expr::short(&call["args"], 120)
+        );
+    }
 }
 
 /// What a run waits for besides a person: a signal, until when; and the
@@ -5454,6 +5483,7 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
             .iter()
             .map(|c| c.json())
             .collect::<Vec<_>>());
+        doc["queued"] = serde_json::json!(leash::queued_of(journal, &leash::trace::read(journal)?));
         doc["actions"] = serde_json::json!(program
             .actions(journal)?
             .iter()
@@ -5476,6 +5506,16 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
         }
         for line in leash::audit::actions_said(&program.actions(journal)?) {
             println!("{line}");
+        }
+        // The calls queued for a person's approval, and the runs that ask.
+        for q in leash::queued_of(journal, &leash::trace::read(journal)?) {
+            println!(
+                "queued for approval: {} {} -> {} ({})",
+                q["tool"].as_str().unwrap_or(""),
+                leash::expr::short(&q["args"], 120),
+                q["child"].as_str().unwrap_or(""),
+                q["state"].as_str().unwrap_or("")
+            );
         }
         // The workflows agents started as tools, each where it was played.
         let calls = leash::offered::calls(&leash::trace::read(journal)?);

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **A question that does not hold the run: `queued`.** `approve tool_call
+  mail.send by owner timeout 24h queued`, or `, queued` on an `ask` arm of a
+  rule (`ask owner otherwise, else admin after 4h, timeout 3d, queued`): a
+  call a person must approve is not awaited. It is handed, with its exact
+  inputs, to a run of its own begun as `spawn` begins one (its own id,
+  journal and audit; `leash serve` on the same server, `leash run` beside
+  the journal, `Engine::on_spawn`), which asks the person with the line's
+  backups and timeout, calls no model, makes the call on a yes and none on
+  a no or a timeout, and writes `approval.decided` (`made`, `refused`,
+  `skipped`, `failed`). The run that asked writes `approval.queued`, its
+  agent is told "Queued for the approval of owner (id …) … Do not call it
+  again.", and it goes on and ends: the next moment of its schedule is not
+  skipped. The same call queued twice by one run, or by a replay, begins one
+  child; a later run that asks for the same call (by its `once by` input,
+  else its inputs) while it waits is told it already waits and queues
+  nothing; `once by` holds in the child. A queued arm is still a way out for
+  untrusted text. A program that declares `signal approval_decided: T` is
+  told what was decided, and its `on signal approval_decided` workflows
+  begin. `leash status`, `leash audit` and `GET /runs/{id}` list a run's
+  `queued` calls and where each stands; `leash rules` and `leash policy
+  check` say `queued`. In a test, the child is played
+  beside the run and `answer queued mail.send with approve` answers it. A
+  `call` step is refused a tool the policy may queue.
+
 - Fixed: a list run through `unique_by`, `take_while` or `skip_while` kept its item type only for the type checker; the untrusted-text check lost it, and then read a field of that name as marked whenever any other type marked one so named.
 
 - A task handed up by `escalate to` is on record (`task.escalated`, from, to, after), so tests can `expect event task.escalated` and coverage counts it.

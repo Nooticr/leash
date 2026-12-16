@@ -1256,6 +1256,9 @@ fn arm_json(a: &crate::ast::RuleArm) -> Value {
     if let Some(s) = &a.skip {
         v["skip"] = json!(s);
     }
+    if a.queued {
+        v["queued"] = json!(true);
+    }
     v
 }
 
@@ -1446,6 +1449,9 @@ pub fn command(
                         if let Some(s) = a["skip"].as_str() {
                             line.push_str(&format!(" skip \"{s}\""));
                         }
+                    }
+                    if a["queued"] == true {
+                        line.push_str(", queued");
                     }
                     println!("{line}");
                 }

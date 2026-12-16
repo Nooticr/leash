@@ -43,6 +43,27 @@ struct Walker<'a> {
 }
 
 pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
+    // A run a queued call was handed to plays no plan: it owes one decision.
+    let queued = events
+        .first()
+        .map(|e| &e["data"]["origin"]["queued"])
+        .filter(|q| q.is_object());
+    if let Some(q) = queued {
+        let decided = events.iter().any(|e| e["kind"] == "approval.decided");
+        return Audit {
+            planned: 1,
+            done: decided as usize,
+            problems: vec![],
+            remaining: if decided {
+                vec![]
+            } else {
+                vec![format!(
+                    "the queued call to {}: not decided yet",
+                    q["tool"].as_str().unwrap_or("")
+                )]
+            },
+        };
+    }
     let mut w = Walker {
         file,
         at: HashMap::new(),

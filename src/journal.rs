@@ -1673,6 +1673,26 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["tool"]),
             s(&d["why"])
         ),
+        "approval.queued" if d["collapsed"] == true => format!(
+            "{} already waits for approval in {}: not queued twice",
+            s(&d["tool"]),
+            short(&d["child"], 60)
+        ),
+        "approval.queued" => format!(
+            "{} queued for approval: {} asks, and makes it on a yes",
+            s(&d["tool"]),
+            short(&d["child"], 60)
+        ),
+        "approval.decided" => format!(
+            "{} {}",
+            s(&d["tool"]),
+            match d["decision"].as_str().unwrap_or("") {
+                "made" => "approved and made".to_string(),
+                "refused" => "refused: not made".to_string(),
+                "skipped" => "not answered in time: not made".to_string(),
+                other => format!("{other}: {}", short(&d["result"], 80)),
+            }
+        ),
         "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
         "tool.denied" if d["broken"] == true => {
             format!("{} is not connected in this run", s(&d["tool"]))

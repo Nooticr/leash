@@ -117,6 +117,8 @@ pub struct Need {
     pub backup: Option<(String, String)>,
     /// `timeout 24h skip "..."`: past the timeout, the call is let go.
     pub skip: Option<String>,
+    /// `queued`: the question is put to a run of its own, not awaited.
+    pub queued: bool,
     /// The adjustable rule that asks, when one does (`ask owner` of a
     /// `rule`), not an `approve` line.
     pub rule: Option<String>,
@@ -149,6 +151,7 @@ fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
             timeout: timeout.clone(),
             backup: duty.and_then(|d| d.backup.clone()),
             skip: duty.and_then(|d| d.skip.clone()),
+            queued: duty.is_some_and(|d| d.queued),
             rule: None,
             line: *line,
         });
@@ -169,6 +172,26 @@ pub fn skips(file: &File, full: &str) -> bool {
                 .any(|n| n.skip.is_some())
         })
         || rule_skips(file, full)
+}
+
+/// Whether a question about a call to `full` may be queued (`queued` on an
+/// `approve` line or on an `ask` arm of a rule): the call is then not made
+/// by the run that asks for it, and a `call` step, which needs its answer,
+/// is refused it.
+pub fn queues(file: &File, full: &str) -> bool {
+    std::iter::once(&file.policy[..])
+        .chain(file.agent_policies.iter().map(|a| &a.lines[..]))
+        .any(|lines| {
+            need_of(lines, full, "")
+                .into_iter()
+                .take(1)
+                .any(|n| n.queued)
+        })
+        || file
+            .autonomy_rules
+            .iter()
+            .filter(|r| r.covers(file, full))
+            .any(|r| r.arms.iter().any(|a| a.applies(full) && a.queued))
 }
 
 /// Whether an `ask` arm of a rule over `full` lets an unanswered question
@@ -780,6 +803,9 @@ pub fn show(file: &File) -> Vec<String> {
                     }
                     if let Some(why) = &d.skip {
                         said.push_str(&format!(" (unanswered: skipped, {why:?})"));
+                    }
+                    if d.queued {
+                        said.push_str(" queued (the run goes on; a run of its own asks)");
                     }
                     out.push(said);
                 }

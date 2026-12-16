@@ -336,6 +336,83 @@ test "nobody answers the note in a day: it is not made" {
   agent whose run asked and by the role that answered, and how many went to
   a backup.
 
+## A question that does not hold the run: `queued`
+
+While a question waits, the whole run waits with it: what it was to hand in
+is not handed in, and the next moment of its `schedule` is skipped. One
+unanswered card on a Friday evening would stop an agent's daily runs until
+Monday. `queued` puts the call in the person's queue instead, and the run
+goes on.
+
+*A reply queued for the owner, and what follows the answer (main.leash)*
+
+```leash
+use roles { owner, admin }
+
+agent support { provider: http  url: "http://agent.invalid" }
+
+type Decided { tool: Text, decision: Text, result: Text }
+
+signal approval_decided: Decided
+
+api mail {
+  url: "http://mail.invalid"
+  tool reply(thread: Text, body: Text) -> Text  once by thread  post "/threads/{thread}/reply"  "Reply on a thread."
+}
+
+policy {
+  approve tool_call mail.reply by owner, else admin after 4h, timeout 3d queued
+}
+
+workflow daily(thread: Text) -> Text {
+  agent: support
+  access { run: [owner]  decide: [owner] }
+  task answer -> said: Text {
+    goal:  "Answer the customer on thread {thread}, then say what was done."
+    tools: [reply]
+    ensure said.exists
+  }
+  return said
+}
+
+workflow follow_up(d: Decided) -> Text {
+  on signal approval_decided as owner
+  access { run: [owner] }
+  return "{d.tool}: {d.decision}"
+}
+
+test "the run ends at once; the owner says yes later" {
+  run daily(thread: "t-1") as owner
+  task answer calls reply(thread: "t-1", body: "On its way") returns "queued the reply"
+  tool reply returns "sent"
+  answer queued reply with approve
+  expect done
+  expect event approval.queued
+  expect event approval.decided
+  expect begun follow_up
+}
+```
+
+- The call is handed to a run of its own, begun as `spawn` begins one, with
+  the tool and its exact inputs: it asks the owner (and `admin` after four
+  hours), calls no model, makes the call on a yes, and makes none on a no
+  or when three days have passed. `approval.decided` says which (`made`,
+  `refused`, `skipped`).
+- The agent is told, as the tool's answer: "Queued for the approval of
+  owner (id …): `reply` will be made if they approve. Do not call it
+  again." Its run ends `done`, and `leash status` lists the queued call
+  with the run that asks and where it stands.
+- The same call queued twice, by one run or by the run played again, is
+  one question. A later run that asks for it while it waits is told it
+  already waits, and queues nothing: with `once by thread`, two drafts for
+  the same thread are the same call.
+- `signal approval_decided` raised by the run of the call wakes the
+  workflows that listen: a reply made closes its item, a post refused is
+  drafted again.
+- `, queued` goes on an `ask` arm of a rule too: `ask owner otherwise, else
+  admin after 4h, timeout 3d, queued`. A `call` step, which needs its
+  answer now, is refused a tool the policy may queue.
+
 ## A condition on every call: `gate`
 
 A gate holds every matching call to a condition, with no person:

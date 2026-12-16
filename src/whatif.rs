@@ -450,6 +450,25 @@ fn past_calls(events: &[Value]) -> Vec<Past> {
                     },
                 });
             }
+            // Queued for a person's approval: asked, by a run of its own.
+            Some("approval.queued") => {
+                out.push(Past {
+                    event: i + 1,
+                    addr: e["addr"].as_str().unwrap_or("").to_string(),
+                    tool: d["tool"].as_str().unwrap_or("").to_string(),
+                    args: Some(d["args"].clone()),
+                    key: d["key"].as_str().map(String::from),
+                    then: Verdict {
+                        fate: Fate::Asked,
+                        why: format!(
+                            "{} asked, queued (run {})",
+                            d["roles"].as_str().unwrap_or(""),
+                            d["child"].as_str().unwrap_or("")
+                        ),
+                        unknown: None,
+                    },
+                });
+            }
             Some("gate.blocked") if d["tool"].is_string() => {
                 out.push(Past {
                     event: i + 1,
@@ -715,9 +734,18 @@ fn weigh(
         Policy::Approve(pattern, role, _, _) if tool_matches(pattern, full) => Some(role.clone()),
         _ => None,
     });
+    let queued_line = crate::policy_scope::needs(file, None, full)
+        .first()
+        .is_some_and(|n| n.queued);
     let mut why: Vec<String> = asked
         .iter()
-        .map(|r| format!("`approve` asks {r}"))
+        .map(|r| {
+            if queued_line {
+                format!("`approve` asks {r}, queued")
+            } else {
+                format!("`approve` asks {r}")
+            }
+        })
         .collect();
     // `rule`: how far an agent may go alone, call by call.
     let mut notified = false;
@@ -737,7 +765,19 @@ fn weigh(
                         }
                         Level::Ask(role) => {
                             asked.get_or_insert(role.clone());
-                            why.push(format!("{said}: ask {role}"));
+                            let queued = d
+                                .arm_at
+                                .and_then(|i| {
+                                    crate::autonomy::rule(file, &d.rule)
+                                        .ok()
+                                        .and_then(|r| r.arms.get(i))
+                                })
+                                .is_some_and(|a| a.queued);
+                            why.push(if queued {
+                                format!("{said}: ask {role}, queued")
+                            } else {
+                                format!("{said}: ask {role}")
+                            });
                         }
                         Level::Never => {
                             return refused(format!("{said}: never"), unknown);

@@ -1218,21 +1218,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                     // Read from the journals, not from memory: a server
                     // started again still knows its last run has not ended.
                     let _ = &previous;
-                    let prefix = crate::schedule::run_id(&w.name, i, 0);
-                    let prefix = prefix
-                        .rsplit_once('-')
-                        .map(|(p, _)| format!("{p}-"))
-                        .unwrap_or_default();
-                    let busy = std::fs::read_dir(&clock.runs).is_ok_and(|dir| {
-                        dir.flatten().any(|e| {
-                            let name = e.file_name().to_string_lossy().to_string();
-                            name.starts_with(&prefix)
-                                && name.ends_with(".jsonl")
-                                && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
-                                    st["state"] != "done" && st["state"] != "failed"
-                                })
-                        })
-                    });
+                    let busy = crate::schedule::busy(std::path::Path::new(&clock.runs), &w.name, i);
                     if busy && !s.overlap {
                         eprintln!(
                             "leash: schedule of `{}` skipped at {}: its last run has not ended",

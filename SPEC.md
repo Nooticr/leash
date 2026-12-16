@@ -4897,7 +4897,9 @@ workflow digest(topic: Text = "the week") -> Text {
   and the moment, so a server started again begins that moment once.
 - While the last run a schedule began has not ended (it may be waiting on a
   person), the next moment is skipped and the server says so. Add
-  `overlap allow` to begin it anyway.
+  `overlap allow` to begin it anyway. A call whose approval is `queued`
+  does not hold the run (§8, *A question that does not hold the run*): the
+  run ends, and the next moment begins.
 - `leash schedule <program>` and `GET /schedules` give the next moments.
 
 ### Whose day it is: `zone`
@@ -5441,7 +5443,10 @@ for` that agent (below).
   another question. Asked again with the same arguments after it was
   answered, the person is told it is a call already made. With `timeout`, a question nobody answered in that time
   is a no, said in the engine's name: a run does not wait on a person for
-  ever, and a schedule is not held up by one forgotten question.
+  ever, and a schedule is not held up by one forgotten question. With
+  `queued` (`approve tool_call mail.send by owner timeout 24h queued`) the
+  run does not wait at all: the call is handed to a run of its own that asks
+  and makes it on a yes (*A question that does not hold the run*, below).
 - **`keep journals 90d`** and **`redact emails, cards after 7d`**: how long
   what a run held is kept, written once for every run. See *What the engine
   fetches, sends and keeps* (§3). A kept version of the program (§11) goes
@@ -5663,7 +5668,9 @@ policy {
   without it, `approval.skipped`). They belong to the arm the code decides
   a call by, and hold whenever the call is asked, whatever the setting. A
   program can so replace its `approve` lines by one rule and lose none of
-  their behaviour. A `call` step is refused a tool an arm may skip, as with
+  their behaviour. `, queued` hands the call to a run of its own instead of
+  waiting for the answer (*A question that does not hold the run*, below).
+  A `call` step is refused a tool an arm may skip or queue, as with
   `approve`; `not starter` and `quorum` stay `approve`'s.
 - *Scopes.* A setting speaks of every call of the rule, or of one scope: a
   tool (`for mail.send`, or its short name `send`), a set (`for set mail`),
@@ -5710,6 +5717,84 @@ policy {
 What a rule does not do: nothing a run does changes the setting but a
 person's yes (to a proposal, or an `always`), and no setting reaches past the
 bounds the code writes.
+
+### A question that does not hold the run: `queued`
+
+`approve` and an `ask` arm make a call wait for a person, and the whole run
+waits with it: what it was to hand in is not handed in, and the next moment
+of its `schedule` is skipped. A person who does not answer one question on
+a Friday evening stops an agent's daily runs until Monday. `queued` lets
+the run go on, and puts the call in the person's queue instead:
+
+```
+policy {
+  approve tool_call mail.send by owner timeout 24h queued
+  rule actions for every action {
+    ask owner for social.post, else admin after 4h, timeout 3d, queued
+    ask owner otherwise, else admin after 4h
+  }
+}
+```
+
+- *What the run does.* A call a `queued` line must ask about is not awaited:
+  the call (the tool, its exact inputs, the role and the agent, the rule and
+  its arm, whether untrusted text may be in it) is handed to a run of its
+  own, begun as `spawn` begins one (§6, *Not waiting*): its own id, journal
+  and audit; `leash serve` begins it on the same server, `leash run` beside
+  its journal, a Rust program through `Engine::on_spawn`. The run writes
+  `approval.queued` (the tool, the inputs, the child's id) and goes on at
+  once. The agent is told, as what the tool answered: "Queued for the
+  approval of owner (id …): `send` will be made if they approve. Do not
+  call it again." The task, and the run, end as they would have: `done`,
+  with no question open.
+- *What the run of the call does.* It asks every question the policy puts
+  about the call (each `approve` line that speaks of it and the rule's arm,
+  with their backups, escalations and timeouts), and calls no model. On a
+  yes it makes the call, under the key the first run gave it; on a no it
+  makes none; when nobody answered in time it makes none either, whether
+  the line says `skip` or not. Either way it writes `approval.decided`
+  (`made`, `refused`, `skipped`, or `failed` when the call was made and
+  failed), and ends `done` (`failed` for the last). Its output is
+  `{decision, tool, result}`. A tool done `once by` an input is held to it
+  there as anywhere: done meanwhile by another run, it is not done again.
+- *Once.* The child's id is made from the run's id and the call, so the same
+  call (tool and inputs) queued twice by one run, or by the run played again
+  from its journal, begins one child. Across runs, the board keeps the calls
+  that wait, by tool and by what names the call: its `once by` input when
+  the tool has one, its inputs otherwise. A later run that asks for the same
+  call while one waits begins nothing, writes `approval.queued` with
+  `collapsed: true` and the child that waits, and its agent is told the call
+  "already waits for the approval of owner". Give the tool `once by thread`
+  so that two drafts of a reply to one thread are one call. A call that is
+  decided leaves the board; one whose question has no timeout is held there
+  90 days at most.
+- *What follows the answer.* When the program declares `signal
+  approval_decided: T`, the run of the call raises it once the call is
+  decided, and the workflows that listen (`on signal approval_decided as
+  owner`) begin as for any signal. `T` is a record whose fields are among
+  `tool`, `inputs`, `decision` (`made`, `refused`, `skipped`, `failed`),
+  `result` (what the tool answered, or why not), `run` (the run that queued
+  it) and `id` (the run that asked); each is given as a value of the field's
+  type, or as text (`inputs` as JSON text in a `Text`). A refused post is
+  so drafted again, a reply made closes its item.
+- *Untrusted text.* A person still approves each call, so a `queued` arm or
+  line is a way out for untrusted text exactly as the one that waits is.
+- *A `call` step* needs what its tool answers now, so the compiler refuses
+  one whose tool the policy may queue, as it refuses one it may skip.
+- *Where it shows.* `leash status` and `GET /runs/{id}` list the run's
+  `queued` calls, each with its child and where it stands (`waiting`,
+  `made`, `refused`, `skipped`, `failed`, `cancelled`, or `unknown` where
+  the child's journal is not beside the run's), and `leash audit` the same;
+  the child's own status names the call and the run it is for (`origin`).
+  `leash rules` and `GET /rules` show `queued` on the arms that have it,
+  and `leash policy check` says `ask owner, queued`.
+- *In a test.* The run a queued call is handed to is played beside the
+  test's run, with the same tools, board and clock. `answer queued
+  mail.send with approve` (or `reject`; the tool's full or short name)
+  answers its question, `later 3d` lets it time out, and `expect event` and
+  `expect emitted` read its journal with the run's: `expect event
+  approval.queued`, `expect event approval.decided`, `expect emitted
+  approval_decided`, `expect begun` the workflow that listens.
 
 ### What a policy would have done: `leash policy check`
 
@@ -7192,6 +7277,7 @@ test "a note that is too long goes up to the owner" {
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
   answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
+  answer queued mail.send with approve              // a queued call's question (§8, *A question that does not hold the run*)
   clock "2026-03-02T10:00:00Z"                      // the run's clock stands here when it begins
   later 49h                                         // time goes by, if nobody answers
   cancel as owner "wrong customer"                  // the run is told to stop, where it waits
@@ -7210,7 +7296,8 @@ left them, and `today` and `started` as the run read them (the day in the
 run's `zone`, §6; the moment a
 `clock` line sets, else when the test began it); `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
-its own); `expect emitted name` says the run said that signal, whoever listens
+its own; the run a `queued` call is handed to is the exception, played beside
+the test's run and answered with `answer queued`); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
 `given refund_order("A-17") = "refunded"` says that a tool done `once by` an
 input was done for that value before the run, with that answer (§3, *Done
@@ -7908,7 +7995,10 @@ read.
   itself; a rule asked with the wrong number or type of values;
 - a line of the `policy` that could never apply: a tool or a role that does
   not exist, a money limit in a currency no agent is priced in, or with an
-  agent that has no price; two `sign journals with` lines;
+  agent that has no price; two `sign journals with` lines; `queued`, a
+  backup or a timeout on an arm that does not `ask`; a `call` step whose
+  tool the policy may skip or queue (§8, *A question that does not hold the
+  run*); `answer queued` in a test for a tool the policy queues no call to;
 - an `eval live` with no `judge` or no `score`, a judge that is not an agent
   of the program, a workflow that does not exist, a share not above 0% and up
   to 100%, a score named twice;

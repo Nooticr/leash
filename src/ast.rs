@@ -1615,6 +1615,9 @@ pub struct Duty {
     /// not made and the agent goes on without it, told why; without `skip`
     /// a timeout is a no.
     pub skip: Option<String>,
+    /// `queued`: the call is not awaited. It is handed to a run of its own
+    /// that asks the person and makes the call on a yes; this run goes on.
+    pub queued: bool,
     pub line: usize,
 }
 
@@ -1773,6 +1776,9 @@ pub struct RuleArm {
     pub timeout: Option<String>,
     /// `timeout 24h skip "why"`: past the timeout the call is let go.
     pub skip: Option<String>,
+    /// `queued`: the question is not awaited; a run of its own asks it and
+    /// makes the call on a yes.
+    pub queued: bool,
     pub line: usize,
 }
 
@@ -3270,6 +3276,9 @@ pub enum TestStep {
     Task(String, Vec<ScriptAttempt>, Option<Expr>),
     /// Step name, choice, value for `provide`.
     Answer(String, String, Option<Expr>),
+    /// `answer queued mail.send with approve`: the question of the run a
+    /// queued call to that tool (its full or short name) was handed to.
+    AnswerQueued(String, String, usize),
     /// `tenant acme`, or `tenant acme = Shop { name: "Acme" }`: the client
     /// business the run is for, with its profile from `tenants/acme.json` or
     /// as written here.

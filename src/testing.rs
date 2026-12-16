@@ -1004,6 +1004,7 @@ pub fn run_test_debugged<'f>(
                 }
             }
             TestStep::Answer(..)
+            | TestStep::AnswerQueued(..)
             | TestStep::AnswerBy(..)
             | TestStep::Always(..)
             | TestStep::Later(_)
@@ -1106,6 +1107,10 @@ pub fn run_test_debugged<'f>(
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
     let played: Arc<Mutex<Vec<usize>>> = Arc::default();
+    // The runs queued calls were handed to: each with its journal and where
+    // it stands.
+    let queued_asked: Arc<Mutex<Vec<crate::runtime::Spawn>>> = Arc::default();
+    let mut children: Vec<(crate::runtime::Spawn, Journal, Outcome)> = vec![];
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         let mut host = TestHost {
@@ -1124,10 +1129,18 @@ pub fn run_test_debugged<'f>(
         // In a test a spawned run is put on record and not played: it is a
         // run of its own, with tests of its own.
         let seen = begun.clone();
-        rt.spawner(Arc::new(move |req| {
-            seen.lock().unwrap().push(req.workflow.clone());
+        let handed = queued_asked.clone();
+        let spawner: crate::runtime::Spawner = Arc::new(move |req| {
+            // A queued call is handed to a run of its own: the test plays
+            // it beside this one, and answers it with `answer queued`.
+            if req.origin["queued"].is_object() {
+                handed.lock().unwrap().push(req.clone());
+            } else {
+                seen.lock().unwrap().push(req.workflow.clone());
+            }
             Ok(())
-        }));
+        });
+        rt.spawner(spawner.clone());
         rt.board(board.clone());
         rt.inbox(inbox.clone());
         rt.seen(watched.clone());
@@ -1149,7 +1162,48 @@ pub fn run_test_debugged<'f>(
                 unscripted.push(t);
             }
         }
-        if !matches!(outcome, Outcome::Waiting) {
+        // The runs queued calls were handed to, played beside this one with
+        // the same tools, board and clock.
+        for req in queued_asked.lock().unwrap().drain(..) {
+            if !children.iter().any(|c| c.0.id == req.id) {
+                let j = Journal::open(None, plan, false).expect("an in-memory journal");
+                children.push((req, j, Outcome::Waiting));
+            }
+        }
+        for child in children.iter_mut() {
+            if !matches!(child.2, Outcome::Waiting) {
+                continue;
+            }
+            let mut host = TestHost {
+                file,
+                test,
+                called: Arc::default(),
+                unscripted: Arc::default(),
+                said: said.clone(),
+                played: played.clone(),
+                asked: Arc::default(),
+            };
+            let j = std::mem::replace(
+                &mut child.1,
+                Journal::open(None, plan, false).expect("an in-memory journal"),
+            );
+            let mut rt = Runtime::new(file, &mut host, j, vec![]);
+            rt.spawner(spawner.clone());
+            rt.board(board.clone());
+            rt.inbox(inbox.clone());
+            rt.seen(watched.clone());
+            rt.tenant = tenant_id.clone();
+            rt.profile = profile.clone();
+            rt.frozen = frozen;
+            rt.origin = child.0.origin.clone();
+            rt.skew_ms = skew;
+            rt.no_sleep = true;
+            child.2 = rt.launch(wf, &json!({}), &json!({}), &child.0.role);
+            child.1 = rt.into_journal();
+            called.append(&mut host.called.lock().unwrap());
+        }
+        let children_wait = children.iter().any(|c| matches!(c.2, Outcome::Waiting));
+        if !matches!(outcome, Outcome::Waiting) && !children_wait {
             break;
         }
         // The script is played in the order written. Every `answer` whose
@@ -1298,6 +1352,28 @@ pub fn run_test_debugged<'f>(
                     }
                     given.push(id);
                 }
+                TestStep::AnswerQueued(tool, choice, _) => {
+                    let mut hit = None;
+                    for (n, child) in children.iter().enumerate() {
+                        for ask in child.1.pending() {
+                            let d = &ask["data"];
+                            let id = d["id"].as_str().unwrap_or("").to_string();
+                            let t = d["context"]["tool"].as_str().unwrap_or("");
+                            let same = t == tool || t.rsplit('.').next() == Some(tool.as_str());
+                            if same && !given.contains(&id) && hit.is_none() {
+                                let role = d["roles"][0].as_str().unwrap_or("").to_string();
+                                hit = Some((n, id, role));
+                            }
+                        }
+                    }
+                    let Some((n, id, role)) = hit else { continue };
+                    used[i] = true;
+                    moved = true;
+                    if let Err(m) = children[n].1.record_answer(&id, choice, None, &role) {
+                        fail(&mut report, format!("answer queued `{tool}`: {m}"));
+                    }
+                    given.push(id);
+                }
                 TestStep::Answer(name, choice, value) => {
                     let open = pending.iter().find(|ask| {
                         step_name(ask["path"].as_str().unwrap_or("")) == name
@@ -1330,7 +1406,16 @@ pub fn run_test_debugged<'f>(
             break;
         }
         journal.rewind();
+        for child in children.iter_mut() {
+            child.1.rewind();
+        }
     }
+    // What the runs queued calls were handed to wrote, read with the run's
+    // own by `expect event` and `expect emitted`.
+    let child_events: Vec<Value> = children
+        .iter()
+        .flat_map(|c| c.1.events.iter().cloned())
+        .collect();
     // Time that goes by after the run has ended (`later` lines the run
     // never waited for): a handoff whose time passes escalates.
     for (i, s) in test.steps.iter().enumerate() {
@@ -1484,6 +1569,11 @@ pub fn run_test_debugged<'f>(
                 .failures
                 .push(format!("`answer {name} with {choice}` was never asked for"));
         }
+        if let (TestStep::AnswerQueued(tool, choice, _), false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`answer queued {tool} with {choice}` was never asked for: no queued call to it waited"
+            ));
+        }
     }
     // What an expression of an `expect` reads: the run's result, what the
     // run left, the day and the moment it began.
@@ -1549,7 +1639,7 @@ pub fn run_test_debugged<'f>(
                 begun.lock().unwrap().join(", ")
             )),
             Expectation::Emitted(sig)
-                if journal.events.iter().any(|ev| {
+                if journal.events.iter().chain(child_events.iter()).any(|ev| {
                     ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()
                 }) =>
             {
@@ -1612,7 +1702,7 @@ pub fn run_test_debugged<'f>(
                 }
             }
             Expectation::Event(kind, step) => {
-                let hit = journal.events.iter().any(|ev| {
+                let hit = journal.events.iter().chain(child_events.iter()).any(|ev| {
                     ev["kind"] == kind.as_str()
                         && step
                             .as_ref()

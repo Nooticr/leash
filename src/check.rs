@@ -83,7 +83,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 93] = [
+pub const EVENT_KINDS: [&str; 95] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -128,6 +128,8 @@ pub const EVENT_KINDS: [&str; 93] = [
     "ask.timeout",
     "ask.escalated",
     "approval.skipped",
+    "approval.queued",
+    "approval.decided",
     "run.started",
     "run.done",
     "run.failed",
@@ -1820,6 +1822,9 @@ impl<'a> Checker<'a> {
             "run.cancelled" | "workflow.cancelled" => "use `on cancel`",
             "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" | "run.spawned"
             | "run.migrated" => "no hook can see it",
+            "approval.decided" => {
+                "it is written by the run a queued call is handed to: listen for the signal `approval_decided`"
+            }
             _ => return,
         };
         self.err(line, format!("`on event {kind}` would never fire: {hint}"));
@@ -2976,6 +2981,15 @@ impl<'a> Checker<'a> {
                             format!("test \"{}\": no task or ask `{n}` to answer", t.name),
                         )
                     }
+                    TestStep::AnswerQueued(tool, _, line) => {
+                        let full = self.f.full_tool(tool).unwrap_or_else(|| tool.clone());
+                        if !crate::policy_scope::queues(self.f, &full) {
+                            self.err(
+                                *line,
+                                format!("test \"{}\": `answer queued {tool}`: the policy queues no call to `{full}` (`queued` on its `approve` line or on an `ask` arm)", t.name),
+                            )
+                        }
+                    }
                     TestStep::Answer(n, _, _) | TestStep::AnswerBy(n, _, _, _)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
@@ -3859,6 +3873,27 @@ impl<'a> Checker<'a> {
                                 c.line,
                                 format!(
                                     "`call {}`: the policy lets an unanswered approval of `{full}` skip the call (`timeout ... skip`), and a `call` step needs what the tool answers: write `timeout ...` without `skip` (unanswered is a no), or let an agent make the call",
+                                    c.tool
+                                ),
+                            );
+                        }
+                    }
+                    // Nor one the policy may queue: its answer would come
+                    // to another run, later, or never.
+                    if let Some(full) = self.f.full_tool(&c.tool) {
+                        let queued = crate::policy_scope::needs(self.f, None, &full)
+                            .iter()
+                            .any(|n| n.queued)
+                            || self.f.autonomy_rules.iter().any(|r| {
+                                r.agent.is_none()
+                                    && r.covers(self.f, &full)
+                                    && r.arms.iter().any(|a| a.applies(&full) && a.queued)
+                            });
+                        if queued {
+                            self.err(
+                                c.line,
+                                format!(
+                                    "`call {}`: the policy queues the approval of `{full}` (`queued`): the call is made later, by a run of its own, if a person says yes, and a `call` step needs what the tool answers now: drop `queued` from that line, or let an agent make the call",
                                     c.tool
                                 ),
                             );

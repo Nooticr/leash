@@ -224,3 +224,27 @@ pub fn run_id(workflow: &str, index: usize, at: i64) -> String {
         .collect();
     format!("sched-{name}-{index}-{stamp}")
 }
+
+/// Whether the last run a schedule of a workflow began has not ended, read
+/// from the journals in `runs`. A run a queued call was handed to (its id
+/// begins with its parent's) is a run of its own: its question does not hold
+/// the schedule up.
+pub fn busy(runs: &std::path::Path, workflow: &str, i: usize) -> bool {
+    let prefix = run_id(workflow, i, 0);
+    let prefix = prefix
+        .rsplit_once('-')
+        .map(|(p, _)| format!("{p}-"))
+        .unwrap_or_default();
+    std::fs::read_dir(runs).is_ok_and(|dir| {
+        dir.flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.starts_with(&prefix)
+                && name.ends_with(".jsonl")
+                && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
+                    st["state"] != "done"
+                        && st["state"] != "failed"
+                        && !st["origin"]["queued"].is_object()
+                })
+        })
+    })
+}
