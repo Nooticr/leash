@@ -74,6 +74,7 @@
   - [Serving](ch15-02-serving.md)
   - [Versions and migration](ch15-03-versions.md)
   - [Tenants](ch15-04-tenants.md)
+  - [Calling Leash from a Rust server](ch15-05-rust-client.md)
 - [Deploying](ch16-00-deploying.md)
   - [Containers and `deploy.toml`](ch16-01-deploy.md)
   - [NATS and several machines](ch16-02-nats.md)

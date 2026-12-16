@@ -25,6 +25,9 @@ and nothing else holds the state of a run.
   compiler proves it can move, and the policy lets it.
 - [Tenants](ch15-04-tenants.md) serves many client businesses from one
   program: a profile for each, a folder for each, quotas and a fair queue.
+- [Calling Leash from a Rust server](ch15-05-rust-client.md) drives a
+  served program from a Rust backend that runs beside it, with the
+  `leash-client` crate, and gives Leash the backend's own tools over MCP.
 
 The examples are programs with no model in them, so that every output shown
 here could be produced on any machine; a run with models writes the same
