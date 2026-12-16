@@ -38,6 +38,57 @@
   Leash beside the backend, the backend's tools given to Leash over MCP, a
   token each way.
 
+`leash serve` is ready to run in production: it drains on `SIGTERM`, keeps
+what it accepted across a stop or a crash, bounds what callers can hold,
+and says what it does in metrics and structured logs. Several servers may
+share one folder of runs. Nothing changes for a program; a caller sees a
+few new headers and fields.
+
+- **Stopping.** `SIGTERM` or `SIGINT` drains the server: `/ready` answers
+  503 `draining`, a call that would begin or change something is answered
+  503 with `Retry-After`, reads are still answered, schedules, sweeps and
+  NATS consumers begin nothing more, and the walks under way have
+  `--drain-timeout` seconds (25) to end before the process exits 0. A run
+  still walking is resumed from its journal at the next start. A second
+  signal exits at once.
+- **Nothing accepted is lost.** A run accepted and still waiting for a place
+  (`--max-runs`) had only an empty journal and its inputs in memory: a stop
+  or a crash lost it. What it is begun with is now kept beside the journal
+  (`<id>.jsonl.launch`) until its first line is written, and the next start
+  begins it.
+- **Idempotency.** `POST /runs` takes `Idempotency-Key` (or `"key"`): sent
+  again, it answers the run the first one began (200, `"new": false`; 409 for
+  another workflow). The secret that endpoint ids and these keys are made from
+  is kept in the runs folder (`.server-secret`): before, a restart made a new
+  one, and a key asked again after a restart began a second run. The same
+  answer sent twice to a question is 200 `"again": true`; another answer to a
+  question already answered is 409, not 400.
+- **Limits.** `--max-connections N` (1024): one more connection is answered
+  503 with `Retry-After`. A request's head must arrive within 10 s and its
+  body within 60 s (408), however slowly the bytes come; a body too large is
+  413 (it was 400), a line or headers too long 431. Chunked bodies and
+  `Expect: 100-continue` are read. A connection the system has no thread for
+  is closed, where it brought the server down.
+- **Observability.** `GET /metrics` in the Prometheus text format (requests,
+  durations, connections, runs by state, walking and queued, run durations,
+  model turns, tokens and cost, tool calls and errors), behind `LEASH_TOKEN`
+  unless `--metrics open` (`off`: not served). Every answer carries
+  `x-request-id`, the caller's or one made. `--log json`: every line as one
+  JSON object, and a line per request with its id, status and duration.
+- **Tokens.** `LEASH_TOKEN_PREVIOUS` is let in beside `LEASH_TOKEN` while
+  callers move to a new token. Tokens are compared as SHA-256 digests in
+  constant time, so the time says nothing of their length either.
+- **Replicas.** Two servers over one folder could make the same run id in the
+  same millisecond; ids now carry a part of each process's own. A process
+  renews the marks of the runs it walks every minute, so a long model call is
+  never taken for an abandoned run by a replica on another machine. SPEC §12
+  says which topologies are supported.
+- **The owner's feed.** `GET /runs/{id}/events` honours `Last-Event-ID` (or
+  `?after=N`); it sends a comment at once and every 5 s of quiet, and reads
+  only what the journal gained since its last look.
+- **Building in a git worktree** no longer runs the build script and links
+  again on every `cargo build`.
+
 ## 2.5.0 (2026-12-16)
 
 Leash code can now be shared between repositories as packages, pinned to a

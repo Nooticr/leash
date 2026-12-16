@@ -2347,6 +2347,7 @@ and how far it is.
 | `LEASH_PLAIN_HTTP=allow` | a key may go over plain `http://` to another machine, and the hub may be one: a private network with no certificates |
 | `LEASH_SERVE_ENV=inherit` | a model server the engine starts gets the keys of the machine in its environment |
 | `LEASH_OPEN=yes` (or `leash serve --open yes`) | the server may listen beyond this machine with no `LEASH_TOKEN` |
+| `LEASH_TOKEN_PREVIOUS` | the token being replaced: `leash serve` lets it in beside `LEASH_TOKEN` until it is removed |
 
 A server of your own choosing is one you put on the machine's path or
 name in `serve`: the engine builds only what is missing.
@@ -8578,10 +8579,13 @@ GET  /team                      the team's goal, figures, targets, spending and 
 POST /signals                   {signal, value, as}   -> the runs it began
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
                                 agent started that workflow as a tool, each with its calls (§4)
-POST /runs                      {workflow, inputs, context, as}   -> {id}
+POST /runs                      {workflow, inputs, context, as, key?}   -> {id, new}; `Idempotency-Key`
+                                (or `key`): asked again under the same key, the run it began (200, `new: false`)
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
-GET  /runs/{id}/events?as=role  the live feed (server-sent events)
-POST /runs/{id}/answers         {ask, answer, value, as, always, when}   (`always`: §8, Rules the owner can adjust)
+GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
+                                goes on after the Nth event
+POST /runs/{id}/answers         {ask, answer, value, as, always, when}   (`always`: §8, Rules the owner can adjust);
+                                the same answer sent again is 200 `again: true`, another one 409
 GET  /rules                     the policy's rules: the code, what is set now, the history
 POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
@@ -8592,7 +8596,9 @@ GET  /tenants                   the tenants: profile, runs by state, quota used 
 GET  /tenants/{id}              one tenant
 GET  /health                    200 while the process answers (no token: for a probe)
 GET  /ready                     200 once the program is loaded, the transport (if any) is connected and the
-                                migration pass is done; 503 and what it waits for until then (no token)
+                                migration pass is done; 503 and what it waits for until then, and 503
+                                `draining` once it is told to stop (no token)
+GET  /metrics                   the Prometheus text format (token, unless `--metrics open`)
      /tenants/{id}/…            any route above, for that tenant (or the header `X-Leash-Tenant: id`)
 ```
 
@@ -8603,7 +8609,9 @@ those that were in progress, each on the version of the program it began on:
 only a run begun after the start is on the program the server holds (§11, "A
 run finishes on its own version"). An invalid launch (unknown workflow, input or
 context, wrong type, a role without the right) is refused at once, before a run
-exists. If `LEASH_TOKEN` is set every call must carry it. The role (`as`) is
+exists. If `LEASH_TOKEN` is set every call must carry it; while it is being
+replaced, `LEASH_TOKEN_PREVIOUS` is let in too (both compared in constant
+time), so callers move to the new one without a moment refused. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
 
 A server with no token is open to the applications of this machine and to no
@@ -8617,6 +8625,87 @@ no page. Beyond this machine (`--host 0.0.0.0`) it does not start without a
 These routes are for the application that owns the program: whoever may
 call them says which role it acts as, and sees every step. They are not a
 door for strangers. That door is written in the program.
+
+### In production: stopping, limits, metrics, logs, replicas
+
+`leash serve` is meant to run for months beside an application, in a
+container, behind a proxy. What it does for that:
+
+```
+leash serve app/ --host 0.0.0.0 --runs /runs \
+    --max-runs 8 --max-connections 1024 --drain-timeout 25 --log json --metrics token
+```
+
+- **Stopping.** `SIGTERM` or `SIGINT` drains the server. `/ready` answers
+  503 `{"status": "draining"}` and `/health` still 200; a call that would
+  begin or change something (any method but `GET`, `HEAD`, `OPTIONS`) is
+  refused with 503 and `Retry-After: 5`, and what is read is still answered.
+  The schedules, the sweeps and the transport's consumers begin nothing
+  more. The requests and the walks of runs under way are given
+  `--drain-timeout` seconds (25 by default, below Kubernetes' 30) to end;
+  the process then exits 0. A run that reaches a question or a `wait` is
+  parked in its journal, as always. One still walking when the time is up
+  (a model or a tool that takes longer) is left as a crash would leave it,
+  and the next start resumes it where its journal ends: a call that was sent
+  and not answered is in doubt, and is sent again under the same
+  idempotency key (§3), so a service that honours the key does not act
+  twice; a tool done `once by` an input is asked only that call again,
+  under its key, before any agent goes on. A run accepted and
+  still waiting for a place (`--max-runs`) is not begun: what it was begun
+  with is kept beside its journal (`<id>.jsonl.launch`) until its first line
+  is written, and the next start begins it. A second signal exits at once
+  (status 130).
+- **Crashes.** `kill -9`, a machine that stops: nothing is lost that a 2xx
+  was answered for. The next start resumes the runs that were walking, begins
+  those accepted and not begun, and takes the signals that came meanwhile.
+- **Limits.** At most `--max-connections` connections at once (1024): one
+  more is answered 503 with `Retry-After: 1` and closed. A request's head
+  must arrive within 10 seconds and its body within 60 more, whatever pace
+  the bytes come at, or it is answered 408 and closed. A body over 16 MiB
+  (1 MiB at an endpoint) is 413, a line over 16 KiB or more than 200
+  headers 431. A body may come in chunks, and `Expect: 100-continue` is
+  answered. `--max-runs` bounds the runs walked at once; the others wait
+  their turn. A stream (`/events`, a socket) holds its connection and its
+  thread until the run ends or the reader leaves: count them in
+  `--max-connections`.
+- **Request ids.** Every answer carries `x-request-id`: the caller's, when
+  it sent one of at most 128 letters, digits and `-_.:/+=`, or one made here.
+- **Metrics.** `GET /metrics` answers in the Prometheus text format, with
+  `LEASH_TOKEN` (`--metrics open`: without; `--metrics off`: not served):
+  `leash_http_requests_total{method,code}`,
+  `leash_http_request_duration_seconds`, `leash_http_requests_in_flight`,
+  `leash_http_connections`, `leash_http_refused_total{reason}`,
+  `leash_draining`, `leash_runs_started_total`,
+  `leash_runs_ended_total{outcome}`, `leash_runs{state}` (the runs of the
+  folder, as last seen: at the start and every 30 seconds),
+  `leash_runs_walking`, `leash_runs_queued`, `leash_run_walks_total{outcome}`,
+  `leash_run_duration_seconds` (first line to end, for the runs that end in
+  this process), `leash_model_turns_total`, `leash_model_tokens_total{kind}`,
+  `leash_model_cost_total{currency}` (where an agent declares a `price`),
+  `leash_tool_calls_total{tool}` and `leash_tool_errors_total{tool}`. They are
+  the process's: a replica counts its own.
+- **Logs.** `--log json` writes every line, the server's, the engine's and
+  those of the programs it starts, as one JSON object: `{"ts", "level",
+  "msg"}`, `info` on the standard output and `warn` on the error; and one
+  line for each request, `{"msg": "request", "request_id", "method",
+  "path", "status", "ms"}`. `--log text`, the default, writes as before and
+  logs no requests.
+- **Replicas.** Several `leash serve` may share one folder of runs (a volume
+  on one machine, or a shared file system with POSIX semantics such as NFSv4
+  or EFS). A run is walked by one process at a time: the one that holds its
+  mark (`<id>.jsonl.playing`, its process and machine); another that would
+  walk it leaves it, and an answer or a signal any replica takes is in the
+  journal for the one walking it. A process renews its marks every minute;
+  a mark left by a process of another machine is taken over once it is 15
+  minutes old, one of this machine's at once, so the machines need names of
+  their own (as containers have). Ids of runs never meet (each process adds
+  its own part), the secret that endpoint ids and idempotency keys are made
+  from is kept in the folder (`.server-secret`), and a schedule's moment is
+  begun once whichever replica's clock fires first. `--max-runs`, the
+  limits and the metrics are each process's. Over NATS (§8, *Across
+  machines*), run one process for each member: each member's consumers take
+  every signal once, and two processes of one member on separate folders
+  would split its runs between them.
 
 ### A workflow reached from outside: `expose`
 
@@ -9252,10 +9341,15 @@ What it writes, in `--out` (`deploy/<target>/` beside the file by default; writt
 
 Decisions the file makes for you:
 
-- **One copy of each member.** Two processes on the same folder of runs would
-  play a run twice, and the engine has no way yet to give each its own tenants
-  (their consumers on NATS are per member and tenant). `replicas` other than 1 is
-  refused. A member serves its tenants as `--max-runs` and CPU allow.
+- **One copy of each member.** Two processes on the same folder of runs never
+  walk a run at once (§12, *In production*), but a `ReadWriteOnce` volume
+  belongs to one pod, and the engine has no way yet to give each its own
+  tenants (their consumers on NATS are per member and tenant). `replicas`
+  other than 1 is refused. A member serves its tenants as `--max-runs` and
+  CPU allow. The pod has 60 seconds to stop: the server drains in 25
+  (`--drain-timeout`), and its probes are `/ready` (503 while it drains)
+  and `/health`. Under compose, give a service `stop_grace_period: 30s`:
+  compose waits 10 seconds by default.
 - **NATS is TLS, with users.** `nats://` to anything but this machine, a
   deployed server without `tls_secret` or `issuer`, or without a public NKey for each
   member, is refused. A password in the address is refused: `nkey_secret` or

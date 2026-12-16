@@ -153,9 +153,17 @@ const USAGE: &str = "leash: a workflow language for agents
                                          for a person to read and keep in the program; never writes
                                          over a file. --workflow picks one when the run made several
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222] [--max-runs N]
+               [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
+               [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
+                                         --max-connections: one more is answered 503 + Retry-After;
+                                         SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
+                                         has --drain-timeout seconds to end, then the process exits
+                                         (a run still walking resumes from its journal at the next start);
+                                         --log json: one JSON object a line, each request with its
+                                         x-request-id; GET /metrics (Prometheus), behind LEASH_TOKEN
+                                         unless --metrics open; LEASH_TOKEN_PREVIOUS is let in too
                                          a member of a workspace served alone, on a machine of its own:
                                          the signals it says are published from its journals to NATS
                                          JetStream and the ones it hears are taken from there, each
@@ -5134,7 +5142,10 @@ fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i3
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     set_max_runs(flags)?;
-    leash::serve::serve_workspace_over(ws, runs, &format!("{host}:{port}"), stream, transport_of(flags)?)?;
+    let served =
+        leash::serve::serve_workspace_over(ws, runs, &format!("{host}:{port}"), stream, transport_of(flags)?);
+    leash::serve_ops::finish_logs();
+    served?;
     Ok(0)
 }
 
@@ -5148,6 +5159,40 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
             .ok_or("--max-runs takes a number of runs, 1 or more")?;
         leash::serve::max_runs(n);
     }
+    // What production asks of a server: how many connections at once, how
+    // long it drains when told to stop, its logs, who reads its metrics.
+    if let Some(n) = flags.get("max-connections") {
+        let n: usize = n
+            .parse()
+            .ok()
+            .filter(|n| *n >= 1)
+            .ok_or("--max-connections takes a number of connections, 1 or more")?;
+        leash::serve_ops::set_max_connections(n);
+    }
+    if let Some(d) = flags.get("drain-timeout") {
+        let secs: u64 = d
+            .strip_suffix('s')
+            .unwrap_or(d)
+            .parse()
+            .map_err(|_| "--drain-timeout takes seconds: `--drain-timeout 25` or `25s`")?;
+        leash::serve_ops::set_drain(std::time::Duration::from_secs(secs));
+    }
+    match flags.get("metrics").map(String::as_str) {
+        None | Some("token") => {}
+        Some("open") => leash::serve_ops::set_metrics(leash::serve_ops::MetricsAccess::Open),
+        Some("off") => leash::serve_ops::set_metrics(leash::serve_ops::MetricsAccess::Off),
+        Some(other) => {
+            return Err(format!(
+                "--metrics takes `token` (the default: /metrics asks for LEASH_TOKEN), `open` or `off`, not `{other}`"
+            ))
+        }
+    }
+    match flags.get("log").map(String::as_str) {
+        None | Some("text") => {}
+        Some("json") => leash::serve_ops::log_json()?,
+        Some(other) => return Err(format!("--log takes `text` (the default) or `json`, not `{other}`")),
+    }
+    leash::serve_ops::stop_on_signals();
     Ok(())
 }
 
@@ -5180,7 +5225,7 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         let (workspace, member) = leash::workspace::membership(path)?.ok_or_else(|| {
             format!("--transport is for a member of a workspace, and {path} is listed by none (a `workspace.leash` above it lists its members)")
         })?;
-        leash::serve::serve_member(
+        let served = leash::serve::serve_member(
             program,
             runs,
             &format!("{host}:{port}"),
@@ -5190,10 +5235,14 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
                 transport,
                 workspace,
             },
-        )?;
+        );
+        leash::serve_ops::finish_logs();
+        served?;
         return Ok(0);
     }
-    leash::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream)?;
+    let served = leash::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream);
+    leash::serve_ops::finish_logs();
+    served?;
     Ok(0)
 }
 

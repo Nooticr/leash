@@ -124,6 +124,20 @@ pub fn take_turn(journal: &str) -> Result<Turn, String> {
 /// process numbers repeat), or what an earlier process left.
 static OURS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// Renews the date of every mark this process holds. A run that waits a long
+/// time on one call (a model, a tool) writes nothing meanwhile, and a mark
+/// that old would look abandoned to a process of another machine sharing the
+/// folder: a server calls this every minute.
+pub fn beat_marks() {
+    let held: Vec<std::path::PathBuf> = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for mark in held {
+        let h = Held(mark);
+        h.beat();
+        // `Held` takes its mark away when dropped: this one is not ours to drop.
+        std::mem::forget(h);
+    }
+}
+
 fn machine() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()

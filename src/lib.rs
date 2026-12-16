@@ -79,6 +79,7 @@ pub mod steps;
 pub mod tenant;
 pub mod serve;
 pub mod serve_local;
+pub mod serve_ops;
 pub mod skills;
 pub mod server_build;
 pub mod stackless;

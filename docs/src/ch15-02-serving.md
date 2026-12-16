@@ -110,10 +110,14 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs \
 ```
 
 ```text
-{"id":"r1a2761af59c000","workflow":"main","plan":"96105fc3e128472561368cd581e6516e5e881427cc0e08c4fe5e74383838288d"}
+{"id":"r1a2761af59c000","workflow":"main","plan":"96105fc3e128472561368cd581e6516e5e881427cc0e08c4fe5e74383838288d","new":true}
 ```
 
-The answer is the run's id. A launch that is wrong is refused at once,
+The answer is the run's id. A start sent with an `Idempotency-Key` header
+(or `"key"` in the body) is begun once: sent again under the same key,
+after a response that was lost, after a restart, to another replica over
+the same folder, it answers 200 with the same id and `"new": false` (and
+409 if the key began a run of another workflow). A launch that is wrong is refused at once,
 before a run exists:
 
 ```text
@@ -228,8 +232,9 @@ data: {"ts":1797277808031,"plan":"96105fc3e128472561368cd581e6516e5e881427cc0e08
 ```
 
 (Each `data:` line is a whole journal line; they are cut short here.) A
-reader that lost the connection sends `Last-Event-ID` and the feed takes up
-from there. The feed ends when the run does. With `--stream yes`, the
+reader that lost the connection sends `Last-Event-ID: N` (or `?after=N`)
+and the feed takes up after the Nth event. A comment (`: open`) is sent at
+once and another every five seconds of quiet, so a proxy keeps the line. The feed ends when the run does. With `--stream yes`, the
 models' words are also sent as they come, as `event: token`.
 
 ## Answering
@@ -257,7 +262,9 @@ curl -H "Authorization: Bearer s3cret" -X POST localhost:7700/runs/r1a2761af59c0
 Unlike the command line, the server goes on with the run by itself: the
 feed sent five more events (`ask.answered`, `ask.done`, `said`,
 `workflow.done`, `run.done`) and the run is `done` with its result,
-`"refunded 4500 cents on A-17"`. The body also takes `value` for a
+`"refunded 4500 cents on A-17"`. The same answer sent again, as a client
+that lost the response would, is `{"recorded":true,"again":true}`; another
+answer to a question already answered is a 409. The body also takes `value` for a
 `provide`, and `always` and `when` for an approval that should stand for
 calls like it ([Autonomy rules](ch09-03-autonomy.md)).
 
@@ -324,9 +331,13 @@ curl localhost:7700/ready
   be reached answers:
 
   ```text
-  HTTP/1.1 503 Error
+  HTTP/1.1 503 Service Unavailable
   {"status":"starting","waiting_for":["care: transport"]}
   ```
+
+  Once the server is told to stop, `/ready` answers 503
+  `{"status":"draining"}` while `/health` still answers 200
+  ([In production](#in-production)).
 
 `leash deploy` wires these as the probes of each container
 ([Containers and `deploy.toml`](ch16-01-deploy.md)).
@@ -352,6 +363,7 @@ curl localhost:7700/ready
 | `/tenants/{id}/...` | any route above, for that tenant |
 | `GET /transport` | for a member on NATS: what it publishes, hears, took and refused |
 | `GET /health`, `GET /ready` | the probes, without a token |
+| `GET /metrics` | Prometheus metrics, with the token unless `--metrics open` |
 
 ## Tokens, and who can reach the server
 
@@ -375,8 +387,48 @@ The server keeps three doors shut by default:
   stands behind a proxy or an ingress that holds the certificate, and the
   token travels only inside.
 
-The token is compared in constant time. A body over 1 MiB is refused, and a
-caller that stops sending is dropped after thirty seconds.
+The token is compared in constant time. To replace it without a moment
+refused, start the server with the new one in `LEASH_TOKEN` and the old in
+`LEASH_TOKEN_PREVIOUS`, move the callers, then remove the old. A request's
+head must arrive within 10 seconds and its body within 60 more (408
+otherwise); a body over 16 MiB, or 1 MiB at an endpoint, is a 413.
+
+## In production
+
+A server that runs for months, in a container, beside an application:
+
+```bash
+LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
+  --max-runs 8 --max-connections 1024 --drain-timeout 25 --log json
+```
+
+- **Stopping.** `SIGTERM` (what Kubernetes and `docker stop` send) or
+  `SIGINT` drains the server: `/ready` turns 503, every call that would
+  begin or change something is answered 503 with `Retry-After: 5`, reads
+  are still answered, and the runs being walked are given
+  `--drain-timeout` seconds (25 by default) to reach a question, a `wait` or
+  their end. Then the process exits 0. A run still walking then, or one
+  accepted and still waiting for a place, is picked up from its journal at
+  the next start. A second signal stops it at once.
+- **Crashes.** After a `kill -9` the next start resumes every run that was
+  under way; a tool call that was sent and not answered is sent again under
+  the same idempotency key.
+- **Limits.** `--max-connections` (1024) connections at once; one more is
+  answered 503 with `Retry-After: 1`. `--max-runs` runs walked at once.
+- **Request ids.** Every answer carries `x-request-id`, the caller's own if
+  it sent one.
+- **Metrics.** `GET /metrics`, in the Prometheus format: requests by method
+  and status and their durations, connections, runs started, ended, by
+  state, walking and queued, how long runs took, model turns, tokens and
+  cost, tool calls and errors. It asks for the token; `--metrics open`
+  serves it to anyone, `--metrics off` not at all.
+- **Logs.** `--log json`: one JSON object a line (`ts`, `level`, `msg`),
+  and one line for each request with its `request_id`, `status` and `ms`.
+- **Replicas.** Several servers may share one folder of runs: a run is
+  walked by one of them at a time, whichever answers the call, and run ids,
+  idempotency keys and endpoint ids are the same on all. Each counts its
+  own `--max-runs` and metrics. See SPEC.md §12, "In production", for what
+  the folder must be.
 
 ## A door for others: `expose`
 

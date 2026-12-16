@@ -58,7 +58,7 @@ struct Server {
     limiter: Mutex<endpoint::Limiter>,
     /// What the ids of runs begun from outside are made from: nobody can
     /// guess the id of a run that is not theirs.
-    secret: Vec<u8>,
+    secret: Arc<Secret>,
     /// Ask the models for their answers as they come, and keep the pieces
     /// beside each journal for the owner's feed (`leash serve --stream yes`).
     stream: bool,
@@ -218,12 +218,12 @@ pub fn serve_streaming(
         }
     );
     start_member(&server, addr);
-    for stream in listener.incoming().flatten() {
-        let server = server.clone();
-        std::thread::spawn(move || {
+    crate::serve_ops::accept(
+        listener,
+        Arc::new(move |stream| {
             let _ = handle(&server, stream);
-        });
-    }
+        }),
+    );
     Ok(())
 }
 
@@ -263,12 +263,12 @@ pub fn serve_member(
         }
     );
     start_member(&server, addr);
-    for stream in listener.incoming().flatten() {
-        let server = server.clone();
-        std::thread::spawn(move || {
+    crate::serve_ops::accept(
+        listener,
+        Arc::new(move |stream| {
             let _ = handle(&server, stream);
-        });
-    }
+        }),
+    );
     Ok(())
 }
 
@@ -354,12 +354,12 @@ pub fn serve_workspace_over(
         org,
         exposes,
     });
-    for stream in listener.incoming().flatten() {
-        let front = front.clone();
-        std::thread::spawn(move || {
+    crate::serve_ops::accept(
+        listener,
+        Arc::new(move |stream| {
             let _ = handle_front(&front, stream);
-        });
-    }
+        }),
+    );
     Ok(())
 }
 
@@ -504,13 +504,15 @@ impl Front {
 }
 
 fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
-    let Some(mut req) = read_request(&stream, &|p| front.is_endpoint(p)) else {
-        return respond(
-            &stream,
-            400,
-            &json!({"error": "cannot read the request (or its body is too large)"}),
-        );
+    let mut req = match read_request(&stream, &|p| front.is_endpoint(p)) {
+        Ok(req) => req,
+        Err(why) => return refuse_unread(&stream, why),
     };
+    let _answering = crate::serve_ops::answering(&req.method, &req.path, &req.headers);
+    let first = front.members[0].1.clone();
+    if let Some(done) = operations(&stream, &req, &|r| own_ok(&first, r)) {
+        return done;
+    }
     let state: Vec<(String, u8)> = front
         .members
         .iter()
@@ -557,7 +559,7 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
         Some(t) => req
             .token
             .as_deref()
-            .is_some_and(|x| endpoint::same_token(x, t)),
+            .is_some_and(|x| server_token(x, t)),
         None if !front.exposes => open_route_ok(first, &req),
         None => from_here(&req),
     };
@@ -653,11 +655,30 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
     }
 }
 
+/// The token being retired (`LEASH_TOKEN_PREVIOUS`), still let in beside
+/// `LEASH_TOKEN` while the callers move to the new one.
+static PREVIOUS_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether a token a caller presents is the server's: `LEASH_TOKEN`, or the
+/// one it replaces.
+fn server_token(given: &str, token: &str) -> bool {
+    let previous = PREVIOUS_TOKEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Both compared, whichever matches: the time says nothing of which.
+    let now = endpoint::same_token(given, token);
+    let before = previous.is_some_and(|p| endpoint::same_token(given, &p));
+    now | before
+}
+
 /// The token the server's own routes ask for, and whether it listens on this
 /// machine only; and the refusal to listen beyond it with no way to tell who
 /// is calling.
 fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), String> {
     let token = std::env::var("LEASH_TOKEN").ok().filter(|t| !t.is_empty());
+    let previous = std::env::var("LEASH_TOKEN_PREVIOUS").ok().filter(|t| !t.is_empty());
+    if previous.is_some() && token.is_none() {
+        return Err("`LEASH_TOKEN_PREVIOUS` is the token being replaced, and there is no `LEASH_TOKEN` replacing it: set `LEASH_TOKEN` to the new one".into());
+    }
+    *PREVIOUS_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = previous;
     let loopback = {
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
         let host = host.trim_matches(['[', ']']);
@@ -714,7 +735,10 @@ fn build(
         }),
         addr: Mutex::new(String::new()),
     });
-    let server = build_for(program, runs, stream, token, loopback, me, peers, remote, "default", tenants.clone(), secret())?;
+    let server = build_for(program, runs, stream, token, loopback, me, peers, remote, "default", tenants.clone(), Arc::new(Secret {
+        runs: runs.to_string(),
+        cell: std::sync::OnceLock::new(),
+    }))?;
     let _ = tenants.root.set(server.clone());
     Ok(server)
 }
@@ -744,7 +768,7 @@ fn build_for(
     remote: Option<Remote>,
     tenant: &str,
     tenants: Arc<Tenants>,
-    secret: Vec<u8>,
+    secret: Arc<Secret>,
 ) -> Result<Arc<Server>, String> {
     crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     // An endpoint's key is read once, here: a server that cannot check its
@@ -878,6 +902,10 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     let mut scoring_said: Option<String> = None;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
+        // A server that stops begins nothing more: the next one looks.
+        if crate::serve_ops::draining() {
+            continue;
+        }
         // What the policy says of how long journals live (`keep journals`,
         // `redact`): carried out at the start and then every hour.
         if sweeps % 120 == 0 {
@@ -980,6 +1008,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             // One parked on a `wait` is looked at when its moment comes.
             let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
             let waiting = crate::status(&path.to_string_lossy()).is_ok_and(|s| {
+                if let Some(state) = s["state"].as_str() {
+                    crate::serve_ops::run_state(&path.to_string_lossy(), state);
+                }
                 let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
                 // A signal that came while the run was not being played (the
                 // server was down, the delivery was cut short) is taken now.
@@ -1018,6 +1049,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         let began = now();
         loop {
             std::thread::sleep(Duration::from_secs(5));
+            if crate::serve_ops::draining() {
+                continue;
+            }
             // Signals that are gathered: the runs whose window is over begin.
             if !crate::events::gatherers(&clock.program.file).is_empty() {
                 let again = clock.clone();
@@ -1123,6 +1157,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         let ready = server.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(10));
+            if crate::serve_ops::draining() {
+                continue;
+            }
             if crate::tenant::from_file_ok(&ready.program.file, &ready.tenant) {
                 begin_ready(&ready);
             }
@@ -1173,6 +1210,54 @@ fn begin_ready(server: &Arc<Server>) {
     }
 }
 
+/// The secret the ids of runs begun from outside are made from, kept in the
+/// runs folder (`.server-secret`): the same after a restart, and for every
+/// replica that shares the folder, so that a call asked again under the same
+/// key finds the run it began, whichever process answers it.
+/// The server's secret, read or made the first time it is needed: a server
+/// that begins nothing from outside leaves nothing in the folder.
+struct Secret {
+    runs: String,
+    cell: std::sync::OnceLock<Vec<u8>>,
+}
+
+impl Secret {
+    fn get(&self) -> &[u8] {
+        self.cell.get_or_init(|| kept_secret(&self.runs))
+    }
+}
+
+fn kept_secret(runs: &str) -> Vec<u8> {
+    let path = std::path::Path::new(runs).join(".server-secret");
+    let read = |p: &std::path::Path| {
+        std::fs::read_to_string(p)
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|t| t.into_bytes())
+    };
+    if let Some(s) = read(&path) {
+        return s;
+    }
+    let _ = std::fs::create_dir_all(runs);
+    let fresh: String = secret().iter().map(|b| format!("{b:02x}")).collect();
+    // Made once: of two processes that start together, the first one's is
+    // the one both keep.
+    if let Ok(mut f) = crate::private::create_new(&path) {
+        let _ = f.write_all(fresh.as_bytes());
+        let _ = f.sync_all();
+        return fresh.into_bytes();
+    }
+    for _ in 0..50 {
+        if let Some(s) = read(&path) {
+            return s;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Unreadable or damaged: a secret of this process only, as before.
+    secret()
+}
+
 /// Bytes nobody else could have: what run ids are made from.
 fn secret() -> Vec<u8> {
     let mut bytes = vec![0u8; 32];
@@ -1193,39 +1278,89 @@ fn secret() -> Vec<u8> {
     bytes
 }
 
-fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Option<Request> {
-    // A caller that says nothing does not hold a thread for ever.
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    // A first line or a header of more than 16 KiB is not a request.
-    let read_line = |reader: &mut BufReader<&TcpStream>, into: &mut String| -> Option<usize> {
-        let n = reader.by_ref().take(16 * 1024).read_line(into).ok()?;
-        (n < 16 * 1024).then_some(n)
+/// Reads a stream with a deadline for all of it, not only for each read: a
+/// caller that sends a byte now and then does not hold a thread for ever.
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    until: std::time::Instant,
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "too slow"));
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        let mut s = self.stream;
+        s.read(buf)
+    }
+}
+
+/// Why a request could not be read: what to answer, or nothing (the caller
+/// went away, or sent nothing at all).
+type Unread = Option<(u16, &'static str)>;
+
+fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Result<Request, Unread> {
+    let head = Timed {
+        stream,
+        until: std::time::Instant::now() + crate::serve_ops::HEAD_WITHIN,
     };
-    read_line(&mut reader, &mut line)?;
+    let mut reader = BufReader::new(head);
+    let mut line = String::new();
+    let too_slow = |e: std::io::Error| -> Unread {
+        matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+            .then_some((408, "the request did not arrive in time"))
+    };
+    // A first line or a header of more than 16 KiB is not a request.
+    let read_line = |reader: &mut BufReader<Timed>, into: &mut String| -> Result<usize, Unread> {
+        let n = reader
+            .by_ref()
+            .take(16 * 1024)
+            .read_line(into)
+            .map_err(too_slow)?;
+        if n >= 16 * 1024 {
+            return Err(Some((431, "a line of the request is longer than 16 KiB")));
+        }
+        Ok(n)
+    };
+    if read_line(&mut reader, &mut line)? == 0 {
+        return Err(None);
+    }
     let mut parts = line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let target = parts.next()?.to_string();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        return Err(Some((400, "this is not an HTTP request")));
+    };
+    let (method, target) = (method.to_string(), target.to_string());
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let mut headers = std::collections::HashMap::new();
+    let mut ended = false;
     for _ in 0..200 {
         let mut h = String::new();
         if read_line(&mut reader, &mut h)? == 0 {
-            return None;
+            return Err(None);
         }
         let h = h.trim_end();
         if h.is_empty() {
+            ended = true;
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
-    let length: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    if !ended {
+        return Err(Some((431, "the request has more than 200 headers")));
+    }
+    let chunked = headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+    let length: usize = match headers.get("content-length") {
+        Some(v) => v
+            .parse()
+            .map_err(|_| Some((400, "the content-length is not a number")))?,
+        None => 0,
+    };
     let token = headers
         .get("authorization")
         .and_then(|v| v.strip_prefix("Bearer ").or(v.strip_prefix("bearer ")))
@@ -1237,20 +1372,69 @@ fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Optio
         16 * 1024 * 1024
     };
     if length > most {
-        return None;
+        return Err(Some((413, "the body is too large")));
+    }
+    // The body has a deadline of its own, from the end of the head.
+    reader.get_mut().until = std::time::Instant::now() + crate::serve_ops::BODY_WITHIN;
+    if headers
+        .get("expect")
+        .is_some_and(|v| v.eq_ignore_ascii_case("100-continue"))
+        && (length > 0 || chunked)
+    {
+        let mut s = stream;
+        let _ = s.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
     }
     let mut raw = vec![];
-    reader
-        .by_ref()
-        .take(length as u64)
-        .read_to_end(&mut raw)
-        .ok()?;
-    if raw.len() < length {
-        return None;
+    if chunked {
+        // A body sent in pieces, each said by its size in hex, the last of
+        // size 0, then the trailers.
+        loop {
+            let mut size = String::new();
+            if read_line(&mut reader, &mut size)? == 0 {
+                return Err(None);
+            }
+            let hex = size.trim().split(';').next().unwrap_or("").trim();
+            let n = usize::from_str_radix(hex, 16)
+                .map_err(|_| Some((400, "a chunk of the body has no size")))?;
+            if n == 0 {
+                loop {
+                    let mut t = String::new();
+                    if read_line(&mut reader, &mut t)? == 0 || t.trim().is_empty() {
+                        break;
+                    }
+                }
+                break;
+            }
+            if raw.len() + n > most {
+                return Err(Some((413, "the body is too large")));
+            }
+            let before = raw.len();
+            reader
+                .by_ref()
+                .take(n as u64)
+                .read_to_end(&mut raw)
+                .map_err(too_slow)?;
+            if raw.len() - before < n {
+                return Err(None);
+            }
+            let mut end = String::new();
+            read_line(&mut reader, &mut end)?;
+        }
+    } else {
+        reader
+            .by_ref()
+            .take(length as u64)
+            .read_to_end(&mut raw)
+            .map_err(too_slow)?;
+        if raw.len() < length {
+            return Err(None);
+        }
     }
+    // What follows (a socket's frames) is read with the timeouts of its own.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let garbled = body.is_null() && raw.iter().any(|b| !b.is_ascii_whitespace());
-    Some(Request {
+    Ok(Request {
         method,
         path: path.to_string(),
         query: query.to_string(),
@@ -1260,6 +1444,17 @@ fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Optio
         body,
         garbled,
     })
+}
+
+/// Answers a request that could not be read, if there is anyone to answer.
+fn refuse_unread(stream: &TcpStream, why: Unread) -> std::io::Result<()> {
+    match why {
+        Some((code, m)) => {
+            crate::serve_ops::unread(code);
+            respond(stream, code, &json!({"error": m}))
+        }
+        None => Ok(()),
+    }
 }
 
 fn respond(stream: &TcpStream, status: u16, body: &Value) -> std::io::Result<()> {
@@ -1286,14 +1481,25 @@ fn respond_with(
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
+        410 => "Gone",
+        413 => "Content Too Large",
+        422 => "Unprocessable Content",
         429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "Error",
     };
+    crate::serve_ops::answered(status);
     let mut head = format!(
         "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
         text.len()
     );
+    if let Some(id) = crate::serve_ops::request_id() {
+        head.push_str(&format!("x-request-id: {id}\r\n"));
+    }
     for (k, v) in headers {
         // One header, one line, whatever a value holds.
         let v: String = v.chars().filter(|c| !c.is_control()).collect();
@@ -1312,16 +1518,66 @@ pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
 
 fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     let file = &server.program.file;
-    let Some(req) = read_request(&stream, &|p| {
+    let req = match read_request(&stream, &|p| {
         endpoint::find(file, &strip_tenant_prefix(p)).is_some()
-    }) else {
-        return respond(
-            &stream,
-            400,
-            &json!({"error": "cannot read the request (or its body is too large)"}),
-        );
+    }) {
+        Ok(req) => req,
+        Err(why) => return refuse_unread(&stream, why),
     };
+    let _answering = crate::serve_ops::answering(&req.method, &req.path, &req.headers);
+    if let Some(done) = operations(&stream, &req, &|r| own_ok(server, r)) {
+        return done;
+    }
     handle_request(server, stream, req)
+}
+
+/// What every server answers before its routes: `/metrics`, and the refusal
+/// of what would begin or change something while it stops.
+fn operations(
+    stream: &TcpStream,
+    req: &Request,
+    own: &dyn Fn(&Request) -> bool,
+) -> Option<std::io::Result<()>> {
+    if req.method == "GET" && req.path.trim_end_matches('/') == "/metrics" {
+        use crate::serve_ops::MetricsAccess;
+        let access = crate::serve_ops::settings().metrics;
+        return Some(match access {
+            MetricsAccess::Off => respond(stream, 404, &json!({"error": "no such route"})),
+            MetricsAccess::Token if !own(req) => {
+                respond(stream, 401, &json!({"error": "missing or wrong bearer token"}))
+            }
+            _ => respond_text(
+                stream,
+                200,
+                "text/plain; version=0.0.4; charset=utf-8",
+                &crate::serve_ops::metrics_text(),
+            ),
+        });
+    }
+    let reads = matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS");
+    if crate::serve_ops::draining() && !reads {
+        crate::serve_ops::refused_draining();
+        return Some(respond_with(
+            stream,
+            503,
+            &json!({"error": "the server is stopping: try again in a moment (another replica, or this one once it is back)"}),
+            &[("retry-after", "5".into())],
+        ));
+    }
+    None
+}
+
+/// An answer that is not JSON (`/metrics`).
+fn respond_text(mut stream: &TcpStream, status: u16, kind: &str, text: &str) -> std::io::Result<()> {
+    crate::serve_ops::answered(status);
+    let mut head = format!(
+        "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n",
+        text.len()
+    );
+    if let Some(id) = crate::serve_ops::request_id() {
+        head.push_str(&format!("x-request-id: {id}\r\n"));
+    }
+    write!(stream, "{head}\r\n{text}")
 }
 
 /// Whether a caller of the server's own routes is let in: it holds the token,
@@ -1332,7 +1588,7 @@ fn own_ok(server: &Server, req: &Request) -> bool {
         Some(t) => req
             .token
             .as_deref()
-            .is_some_and(|x| endpoint::same_token(x, t)),
+            .is_some_and(|x| server_token(x, t)),
         // A server with a door to the outside and no token of its own keeps
         // its own routes to the machine it runs on.
         None if !exposes => open_route_ok(server, req),
@@ -1350,6 +1606,11 @@ fn probe(stream: &TcpStream, req: &Request, ready: Option<&[(String, u8)]>) -> O
     }
     match req.path.trim_matches('/') {
         "health" => Some(respond(stream, 200, &json!({"status": "ok"}))),
+        "ready" if crate::serve_ops::draining() => Some(respond(
+            stream,
+            503,
+            &json!({"status": "draining"}),
+        )),
         "ready" => {
             let waiting: Vec<String> = ready
                 .unwrap_or(&[])
@@ -1760,7 +2021,18 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             }
         }
         ("GET", ["runs", id, "events"]) => match readable(server, id, &req) {
-            Ok(path) => events(&stream, &path),
+            Ok(path) => {
+                // A reader that lost its line goes on from the last event it
+                // had: `Last-Event-ID` (or `?after=N`).
+                let after = req
+                    .headers
+                    .get("last-event-id")
+                    .map(String::as_str)
+                    .or(query_value(&req.query, "after"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                events(&stream, &path, after)
+            }
             Err((code, m)) => respond(&stream, code, &json!({"error": m})),
         },
         ("POST", ["runs", id, "answers"]) => {
@@ -1800,7 +2072,20 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
                     spawn_run(server, id.to_string(), None);
                     respond(&stream, 200, &json!({"recorded": true}))
                 }
-                Err(m) => respond(&stream, 400, &json!({"error": m})),
+                // The same answer sent again (a retry after a lost response):
+                // it is recorded already, and that is what is said. Another
+                // answer to a question already answered is a conflict.
+                Err(m) => match answered_before(&path, ask) {
+                    Some((a, v)) if a == answer && v == b["value"] => {
+                        respond(&stream, 200, &json!({"recorded": true, "again": true}))
+                    }
+                    Some((a, _)) => respond(
+                        &stream,
+                        409,
+                        &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
+                    ),
+                    None => respond(&stream, 400, &json!({"error": m})),
+                },
             }
         }
         // Told to stop: by whoever began the run, runs its workflow or
@@ -1891,6 +2176,33 @@ fn post_signal(
 
 /// What a refusal to stop a run is, as a status: not allowed, too late, or
 /// not understood.
+/// The last answer recorded to a question no longer open: what was answered,
+/// and its value.
+fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
+    if ask.is_empty() {
+        return None;
+    }
+    let open = crate::pending(journal)
+        .ok()?
+        .iter()
+        .any(|p| p["id"] == ask);
+    if open {
+        return None;
+    }
+    let text = std::fs::read_to_string(journal).ok()?;
+    text.lines()
+        .filter(|l| l.contains("\"ask.answered\""))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
+        .last()
+        .map(|e| {
+            (
+                e["data"]["answer"].as_str().unwrap_or("").to_string(),
+                e["data"]["value"].clone(),
+            )
+        })
+}
+
 fn refusal_code(why: &str) -> u16 {
     if why.contains("may not stop") {
         403
@@ -2045,7 +2357,19 @@ fn resume_unfinished(server: &Arc<Server>) {
         if path.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
+        // Accepted and never begun (the server stopped while it waited for a
+        // place): begun now, with what it was begun with.
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+            if std::path::Path::new(&launch_file(&path.to_string_lossy())).exists() {
+                println!("leash: beginning run {id}, accepted before the server stopped");
+                spawn_run(server, id, None);
+            }
+            continue;
+        }
         let state = crate::status(&path.to_string_lossy()).ok();
+        if let Some(st) = state.as_ref().and_then(|s| s["state"].as_str()) {
+            crate::serve_ops::run_state(&path.to_string_lossy(), st);
+        }
         // Under way, or told to stop while the server was down: wound up now.
         if state.is_some_and(|s| {
             s["state"] == "running" || s["state"] == "held" || s["cancelling"] == true
@@ -2092,7 +2416,84 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
     // One counter for the process, not one per tenant's server: the first
     // runs of two tenants begun in the same millisecond had the same id.
     static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
-    let id = format!("r{now:x}{:03x}", NEXT_RUN.fetch_add(1, Ordering::SeqCst) % 4096);
+    // `Idempotency-Key` (or `"key"` in the body): a start sent again, after
+    // a response that was lost, finds the run the first one began, after a
+    // restart and on any replica over the same folder. The id is made from
+    // the key and the server's kept secret, so a key does not say the id.
+    let key = req
+        .headers
+        .get("idempotency-key")
+        .map(String::as_str)
+        .or(b["key"].as_str())
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    if let Some(key) = key {
+        if key.len() > 256 {
+            return respond(stream, 400, &json!({"error": "an idempotency key is at most 256 characters"}));
+        }
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(server.secret.get());
+        h.update(b"\0runs\0");
+        h.update(key.as_bytes());
+        let id: String = h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect();
+        let id = format!("k{id}");
+        let path = format!("{}/{id}.jsonl", server.runs);
+        if std::path::Path::new(&path).exists() {
+            let first = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| t.lines().next().and_then(|l| serde_json::from_str::<Value>(l).ok()))
+                .map(|e| e["data"]["workflow"].clone())
+                .or_else(|| {
+                    std::fs::read_to_string(launch_file(&path))
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                        .map(|l| l["workflow"].clone())
+                })
+                .or_else(|| server.starting.lock().unwrap().get(&id).map(|w| json!(w)));
+            return match first {
+                Some(w) if w == json!(wf.name) => respond(
+                    stream,
+                    200,
+                    &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": false}),
+                ),
+                Some(w) => respond(
+                    stream,
+                    409,
+                    &json!({"error": format!("this idempotency key began a run of `{}`, not of `{}`", w.as_str().unwrap_or("?"), wf.name), "id": id}),
+                ),
+                None => respond(
+                    stream,
+                    409,
+                    &json!({"error": "this idempotency key is beginning a run: ask again in a moment", "id": id}),
+                ),
+            };
+        }
+        if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
+            server.starters.lock().unwrap().insert(id.clone(), who.to_string());
+        }
+        if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
+            return respond(stream, begin_code(&e), &json!({"error": e}));
+        }
+        return respond(
+            stream,
+            201,
+            &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
+        );
+    }
+    // And a part that is this process's own: two replicas over one folder
+    // that begin a run in the same millisecond do not make the same id.
+    let mut id;
+    loop {
+        id = format!(
+            "r{now:x}{:03x}{}",
+            NEXT_RUN.fetch_add(1, Ordering::SeqCst) % 4096,
+            process_tag()
+        );
+        if !std::path::Path::new(&format!("{}/{id}.jsonl", server.runs)).exists() {
+            break;
+        }
+    }
     if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
         server
             .starters
@@ -2106,7 +2507,7 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
     respond(
         stream,
         201,
-        &json!({"id": id, "workflow": wf.name, "plan": server.program.plan}),
+        &json!({"id": id, "workflow": wf.name, "plan": server.program.plan, "new": true}),
     )
 }
 
@@ -2167,7 +2568,7 @@ fn begin(
     // Created, never emptied: if another call got there first, the run is
     // already begun and this call adds nothing.
     match crate::private::create_new(&path) {
-        Ok(_) => {}
+        Ok(_) => crate::serve_ops::run_started(),
         // Created by an earlier call. If it holds its first line, the run
         // is begun and is picked up; if it is still empty (the server died
         // right after creating it), it begins now, with what it is given.
@@ -2178,6 +2579,17 @@ fn begin(
             }
         }
         Err(e) => return Err(format!("cannot create the run's journal: {e}")),
+    }
+    // What it is begun with, beside the journal until its first line is
+    // written: a run accepted and still waiting for a place when the server
+    // stops is begun by the next one, not lost.
+    let launch = json!({
+        "workflow": workflow, "inputs": inputs, "context": context, "as": role, "origin": origin,
+        "who": server.starters.lock().unwrap().get(id).cloned(),
+    });
+    let tmp = format!("{}.tmp", launch_file(&path));
+    if crate::private::write(&tmp, launch.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, launch_file(&path));
     }
     spawn_run(
         server,
@@ -2211,6 +2623,49 @@ fn begin_code(m: &str) -> u16 {
 /// The workflow, its inputs, its context, who starts it, and what began it.
 type Launch = (String, Value, Value, String, Value);
 
+/// Where what a run is begun with waits for its first line.
+fn launch_file(journal: &str) -> String {
+    format!("{journal}.launch")
+}
+
+/// Four hex digits of this process's own, for the ids it makes.
+fn process_tag() -> &'static str {
+    static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TAG.get_or_init(|| {
+        let s = secret();
+        format!("{:02x}{:02x}", s[0], s[1])
+    })
+}
+
+/// A walk ended: measured, from the lines it wrote.
+fn walked(journal: &str, from: u64, run: &Result<crate::Run, String>) {
+    use std::io::Seek;
+    let outcome = match run {
+        Ok(r) => match &r.outcome {
+            Outcome::Done(_) => "done",
+            Outcome::Waiting => "waiting",
+            Outcome::Failed(_) => "failed",
+            Outcome::Cancelled(_) => "cancelled",
+        },
+        Err(_) => "error",
+    };
+    let mut written = String::new();
+    if let Ok(mut f) = std::fs::File::open(journal) {
+        if f.seek(std::io::SeekFrom::Start(from)).is_ok() {
+            let _ = f.read_to_string(&mut written);
+        }
+    }
+    let began = matches!(outcome, "done" | "failed" | "cancelled")
+        .then(|| {
+            let f = std::fs::File::open(journal).ok()?;
+            let mut first = String::new();
+            BufReader::new(f).read_line(&mut first).ok()?;
+            serde_json::from_str::<Value>(&first).ok()?["ts"].as_u64()
+        })
+        .flatten();
+    crate::serve_ops::walked(journal, outcome, &written, began);
+}
+
 /// Works on a run until it ends or waits for a human. A resumed run reads
 /// what it was started with from its own journal.
 fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
@@ -2221,6 +2676,27 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
     std::thread::spawn(move || {
         let path = format!("{}/{id}.jsonl", server.runs);
         let launch = launch.or_else(|| {
+            // Accepted, and not begun before the server stopped.
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                let l: Value = serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?).ok()?;
+                if let Some(who) = l["who"].as_str() {
+                    server.starters.lock().unwrap().insert(id.clone(), who.to_string());
+                }
+                if let Some(decl) = &server.program.file.tenant {
+                    if decl.tool.is_none() {
+                        if let Ok(p) = crate::tenant::from_file(&server.program.file, &server.tenant) {
+                            server.profiles.lock().unwrap().insert(id.clone(), p);
+                        }
+                    }
+                }
+                return Some((
+                    l["workflow"].as_str()?.to_string(),
+                    l["inputs"].clone(),
+                    l["context"].clone(),
+                    l["as"].as_str().unwrap_or("").to_string(),
+                    l["origin"].clone(),
+                ));
+            }
             let text = std::fs::read_to_string(&path).ok()?;
             let first: Value = serde_json::from_str(text.lines().next()?).ok()?;
             let d = &first["data"];
@@ -2260,6 +2736,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // The fair queue: where the server plays fewer runs at once
                 // than there are ready, the next place goes to the tenant
                 // that has had the least for its weight.
+                let queued = crate::serve_ops::Walk::queued();
                 let _place = server.tenants.gate.take(
                     &server.tenant,
                     server
@@ -2270,6 +2747,17 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                         .map(|q| q.weight.max(1) as u64)
                         .unwrap_or(1),
                 );
+                // A server that stops walks no run it can leave as it is:
+                // the next one picks it up from its journal, or, for one
+                // accepted that has no first line yet, from what it was
+                // begun with, kept beside it.
+                let begun = std::fs::metadata(&path).is_ok_and(|m| m.len() > 0);
+                let kept = begun || std::path::Path::new(&launch_file(&path)).exists();
+                if crate::serve_ops::draining() && kept {
+                    break;
+                }
+                let _walk = queued.walks();
+                let written_from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let run = engine
                     .starter(who.as_deref())
                     .journal(&path)
@@ -2304,6 +2792,10 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .beyond(move |sig| hand_over(&elsewhere, sig))
                     .origin(origin.clone())
                     .run(Some(&wf), &inputs, &context, &role);
+                walked(&path, written_from, &run);
+                if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+                    let _ = std::fs::remove_file(launch_file(&path));
+                }
                 let waiting_on = match run {
                     Ok(r) if matches!(r.outcome, Outcome::Waiting) => r.pending.len(),
                     Ok(_) => break,
@@ -2630,6 +3122,12 @@ fn consume(server: &Arc<Server>, signal: &str) {
             }
         };
         loop {
+            // A member that stops takes nothing more: what it has not
+            // acknowledged is offered again, to it or to the next one.
+            if crate::serve_ops::draining() {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             let take = |env: &transport::Envelope| take_remote(server, env);
             match transport::pump(
                 consumer.as_mut(),
@@ -2688,50 +3186,134 @@ fn beats(server: &Arc<Server>) {
     }
 }
 
+/// The `x-request-id` line of a head written by hand, or nothing.
+fn request_id_header() -> String {
+    crate::serve_ops::request_id()
+        .map(|id| format!("x-request-id: {id}\r\n"))
+        .unwrap_or_default()
+}
+
 /// Streams the journal as it grows, one event per line, until the run ends
-/// or the reader leaves.
-fn events(mut stream: &TcpStream, path: &str) -> std::io::Result<()> {
-    write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n")?;
-    let mut sent = 0usize;
-    let mut idle = 0u32;
+/// or the reader leaves. Each event's SSE id is its place in the journal;
+/// a reader that comes back with `Last-Event-ID: N` is sent what follows N.
+/// The file is read from where the last look ended, and looked at again only
+/// when it grew: an open feed costs a `stat` every 200 ms, not a read.
+fn events(mut stream: &TcpStream, path: &str, after: usize) -> std::io::Result<()> {
+    crate::serve_ops::streaming(200);
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n{}\r\n",
+        request_id_header()
+    )?;
+    // Said at once: a proxy or a client waiting for its first bytes knows
+    // the feed is open.
+    write!(stream, ": open\n\n")?;
+    stream.flush()?;
+    let mut journal = Tail::new(path);
     // The pieces of the models' answers, where the run is streamed: sent as
     // `token` events with no id, so a reader's place in the run is still
-    // counted in its events alone.
-    let pieces = format!("{path}.stream");
-    let mut said = 0usize;
+    // counted in its events alone. A reader that resumes is not sent again
+    // the pieces that were there before it came back.
+    let mut pieces = Tail::new(&format!("{path}.stream"));
+    if after > 0 {
+        pieces.skip_all();
+    }
+    let mut n = 0usize;
+    let mut idle = 0u32;
     loop {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().collect();
-        let mut ended = false;
-        if let Ok(more) = std::fs::read_to_string(&pieces) {
-            let all: Vec<&str> = more.lines().collect();
-            for line in all.iter().skip(said) {
-                write!(stream, "event: token\ndata: {line}\n\n")?;
-            }
-            said = all.len();
+        let mut wrote = false;
+        for line in pieces.more() {
+            write!(stream, "event: token\ndata: {line}\n\n")?;
+            wrote = true;
         }
-        for (n, line) in lines.iter().enumerate().skip(sent) {
+        let mut ended = false;
+        for line in journal.more() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            n += 1;
+            if n <= after {
+                continue;
+            }
             // The id is the event's place in the run: a reader can resume from it.
-            write!(stream, "id: {}\ndata: {line}\n\n", n + 1)?;
+            write!(stream, "id: {n}\ndata: {line}\n\n")?;
+            wrote = true;
             ended |= line.contains("\"kind\":\"run.done\"")
                 || line.contains("\"kind\":\"run.failed\"")
                 || line.contains("\"kind\":\"run.cancelled\"");
         }
-        stream.flush()?;
         if ended {
+            stream.flush()?;
             return Ok(());
         }
-        if lines.len() == sent {
+        if wrote {
+            idle = 0;
+        } else {
             idle += 1;
-            // A comment line: it costs nothing and finds a reader who left.
-            if idle.is_multiple_of(50) {
+            // A comment every 5 seconds of quiet: it costs nothing, keeps
+            // proxies from closing the line, and finds a reader who left.
+            if idle.is_multiple_of(25) {
                 write!(stream, ": waiting\n\n")?;
             }
-        } else {
-            idle = 0;
         }
-        sent = lines.len();
+        stream.flush()?;
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A file read as it grows, whole lines at a time.
+struct Tail {
+    path: String,
+    at: u64,
+    part: String,
+}
+
+impl Tail {
+    fn new(path: &str) -> Tail {
+        Tail {
+            path: path.to_string(),
+            at: 0,
+            part: String::new(),
+        }
+    }
+
+    /// What is there now is taken as already sent.
+    fn skip_all(&mut self) {
+        let _ = self.more();
+    }
+
+    /// The whole lines written since the last look.
+    fn more(&mut self) -> Vec<String> {
+        use std::io::Seek;
+        let len = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        if len < self.at {
+            // Rewritten shorter (a half line cut after a crash): read again
+            // from the line where it was cut.
+            self.at = 0;
+            self.part.clear();
+            return vec![];
+        }
+        if len == self.at {
+            return vec![];
+        }
+        let Ok(mut f) = std::fs::File::open(&self.path) else {
+            return vec![];
+        };
+        if f.seek(std::io::SeekFrom::Start(self.at)).is_err() {
+            return vec![];
+        }
+        let mut bytes = vec![];
+        if f.take(len - self.at).read_to_end(&mut bytes).is_err() {
+            return vec![];
+        }
+        self.at += bytes.len() as u64;
+        self.part.push_str(&String::from_utf8_lossy(&bytes));
+        let mut out = vec![];
+        while let Some(i) = self.part.find('\n') {
+            let line: String = self.part.drain(..=i).collect();
+            out.push(line.trim_end_matches(['\n', '\r']).to_string());
+        }
+        out
     }
 }
 
@@ -2750,7 +3332,7 @@ fn allowed(server: &Server, e: &Expose, token: Option<&str>) -> bool {
         || server
             .token
             .as_deref()
-            .is_some_and(|t| endpoint::same_token(token, t))
+            .is_some_and(|t| server_token(token, t))
 }
 
 /// Whether a request is one an application makes, and not a page in a
@@ -2846,7 +3428,7 @@ fn exposed_id(server: &Server, e: &Expose, key: Option<(&str, &str)>) -> String 
         bytes.iter().take(n).map(|b| format!("{b:02x}")).collect()
     };
     let mut h = Sha256::new();
-    h.update(&server.secret);
+    h.update(server.secret.get());
     h.update(e.path.as_bytes());
     match key {
         // Asked twice under one key by one caller, a run is begun once.
@@ -3148,7 +3730,25 @@ fn exposed(
                 let b = &req.body;
                 match answer_exposed(server, &path, id, e, b) {
                     Ok(()) => respond_with(stream, 200, &json!({"recorded": true}), &headers),
-                    Err(m) => respond_with(stream, 400, &json!({"error": m}), &headers),
+                    Err(m) => {
+                        let ask = b["ask"].as_str().unwrap_or("");
+                        let answer = b["answer"].as_str().unwrap_or("");
+                        match answered_before(&path, ask) {
+                            Some((a, v)) if a == answer && v == b["value"] => respond_with(
+                                stream,
+                                200,
+                                &json!({"recorded": true, "again": true}),
+                                &headers,
+                            ),
+                            Some((a, _)) => respond_with(
+                                stream,
+                                409,
+                                &json!({"error": format!("question `{ask}` was already answered `{a}`")}),
+                                &headers,
+                            ),
+                            None => respond_with(stream, 400, &json!({"error": m}), &headers),
+                        }
+                    }
                 }
             }
             None => respond_with(stream, 404, &no_run, &headers),
@@ -3241,7 +3841,11 @@ fn caller_events(
     after: usize,
     headers: &[(&str, String)],
 ) -> std::io::Result<()> {
-    let mut head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n".to_string();
+    crate::serve_ops::streaming(200);
+    let mut head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n{}",
+        request_id_header()
+    );
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -3323,10 +3927,12 @@ fn socket(
             );
         }
     }
+    crate::serve_ops::streaming(101);
     write!(
         stream,
-        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n\r\n",
-        endpoint::accept_key(key)
+        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n{}\r\n",
+        endpoint::accept_key(key),
+        request_id_header()
     )?;
     stream.flush()?;
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;

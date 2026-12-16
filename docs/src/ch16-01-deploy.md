@@ -484,13 +484,15 @@ Some things are refused because doing them would lose or leak something:
 
 ```text
 deploy.toml: config.PAYMENTS_TOKEN: a name that holds a key goes in `secrets.keys`, never with its value in this file
-deploy.toml: member.finance.replicas = 2: one copy of a member for one folder of runs. Two processes on the same runs would play the same run twice, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported
+deploy.toml: member.finance.replicas = 2: one copy of a member for one folder of runs. Two processes on the same runs never walk a run at once, but the volume of runs is one pod's, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported
 2 problem(s): nothing was written
 ```
 
-- **One copy of each member.** Two processes on one folder of runs would
-  play a run twice. A member serves its tenants as `max_runs` and its CPU
-  allow.
+- **One copy of each member.** Two processes on one folder of runs never
+  walk a run at once ([Serving](ch15-02-serving.md#in-production)), but a
+  volume of runs is one pod's. A member serves its tenants as `max_runs`
+  and its CPU allow. A pod has 60 seconds to stop, and the server drains in
+  25.
 - **NATS is TLS, with users.** `nats://` to anything but this machine is
   refused, and so is a password in the address:
 

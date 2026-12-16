@@ -137,9 +137,17 @@ leash: a workflow language for agents
                                          for a person to read and keep in the program; never writes
                                          over a file. --workflow picks one when the run made several
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222] [--max-runs N]
+               [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
+               [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
+                                         --max-connections: one more is answered 503 + Retry-After;
+                                         SIGTERM/SIGINT drain: /ready 503, writes 503, what is under way
+                                         has --drain-timeout seconds to end, then the process exits
+                                         (a run still walking resumes from its journal at the next start);
+                                         --log json: one JSON object a line, each request with its
+                                         x-request-id; GET /metrics (Prometheus), behind LEASH_TOKEN
+                                         unless --metrics open; LEASH_TOKEN_PREVIOUS is let in too
                                          a member of a workspace served alone, on a machine of its own:
                                          the signals it says are published from its journals to NATS
                                          JetStream and the ones it hears are taken from there, each
