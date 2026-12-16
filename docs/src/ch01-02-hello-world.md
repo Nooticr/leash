@@ -420,7 +420,12 @@ through the same compiler as the program, so a mistake is refused with the
 same words `leash check` would use, and the session goes on. A workflow
 or a task is played by `leash run`: the REPL reaches no model and no tool.
 `:type`, `:list`, `:load file.leash`, `:reset` and `:help` are its
-commands; `:quit` or Ctrl-D leaves. Piped, it reads its standard input
+commands; `:quit` or Ctrl-D leaves. At a terminal the line can be edited
+(arrows, Home/End, Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, Ctrl-R to search the
+history), Tab completes commands, names of the session and of the program,
+and the methods after a `.`, Ctrl-C clears the line without leaving, and
+the history is kept in `$LEASH_HOME/repl_history` (`~/.leash/repl_history`).
+Piped, it reads its standard input
 with no prompt: `printf '1 + 2\n' | leash repl` prints `3  : Int`.
 
 ## Summary

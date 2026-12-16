@@ -33,6 +33,8 @@ similar = "3.3.0"
 html2text = "0.17"
 # Where a redirect or a link points, read against the page.
 url = "2"
+# `leash repl` at a terminal: line editing, history, Tab completion. No default features (no C dependency: the musl build stays static).
+rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

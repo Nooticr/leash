@@ -9191,7 +9191,12 @@ README has the three lines that do the same in Neovim and in Helix.
 
 `leash repl [program]` reads Leash a line at a time, as `python` or `ghci`
 do: from a terminal with the prompt `leash> ` (and `....> ` while a
-bracket or a `"""` is open), or piped from standard input with none.
+bracket or a `"""` is open), or piped from standard input with none. At a
+terminal the line can be edited (arrows, Home/End, Ctrl-A/E/W/U, Ctrl-R to
+search the history); Tab completes the commands, the names bound or declared
+in the session and in the program, and the methods after a `.`; Ctrl-C
+clears the line, Ctrl-D on an empty line leaves; the history is kept in
+`$LEASH_HOME/repl_history` (`~/.leash/repl_history` when it is unset).
 
 ```text
 leash> [1, 2, 3].map(x => x * 2)

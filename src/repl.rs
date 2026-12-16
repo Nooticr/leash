@@ -388,6 +388,29 @@ impl Session {
         })
     }
 
+    /// The names Tab completes: what the session bound and declared, and
+    /// the program's own declarations.
+    fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.bound.iter().map(|b| b.name.clone()).collect();
+        v.extend(
+            self.decls
+                .iter()
+                .filter_map(|d| d.key.split_once(':').map(|(_, n)| n.to_string())),
+        );
+        if self.base.is_some() {
+            if let Ok((program, _)) = self.compile(&self.write(None, None, None)) {
+                let f = &program.file;
+                let ok = |n: &str| !n.contains(['<', '#', '{']) && n != WRAP && n != IT;
+                v.extend(f.fns.iter().map(|d| d.name.clone()).filter(|n| ok(n)));
+                v.extend(f.types.iter().map(|d| d.name.clone()).filter(|n| ok(n)));
+                v.extend(f.workflows.iter().map(|w| short(&w.name)).filter(|n| ok(n)));
+            }
+        }
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// The program the session was started on, as it was named.
     pub fn program(&self) -> Option<&str> {
         self.base.as_ref().map(|b| b.path.as_str())
@@ -934,6 +957,9 @@ pub fn main(path: Option<&str>) -> Result<i32, String> {
             env!("CARGO_PKG_VERSION")
         );
     }
+    if shown {
+        return edited(&mut session);
+    }
     let mut buf = String::new();
     let mut lines = stdin.lock().lines();
     loop {
@@ -968,6 +994,81 @@ pub fn main(path: Option<&str>) -> Result<i32, String> {
         let entry = std::mem::take(&mut buf);
         match session.enter(&entry) {
             None => return Ok(0),
+            Some(r) => say(r),
+        }
+    }
+}
+
+/// The session at a terminal: line editing, a history file, Tab completion.
+/// Ctrl-C clears what is typed; Ctrl-D on an empty line leaves.
+fn edited(session: &mut Session) -> Result<i32, String> {
+    use rustyline::error::ReadlineError;
+    let names = std::rc::Rc::new(std::cell::RefCell::new(session.names()));
+    let mut rl: rustyline::Editor<crate::repl_line::Names, rustyline::history::FileHistory> =
+        rustyline::Editor::with_config(
+            rustyline::Config::builder()
+                .completion_type(rustyline::CompletionType::List)
+                .auto_add_history(false)
+                .build(),
+        )
+        .map_err(|e| format!("leash repl: {e}"))?;
+    rl.set_helper(Some(crate::repl_line::Names {
+        names: names.clone(),
+    }));
+    let history = crate::repl_line::history_file();
+    if let Some(h) = &history {
+        let _ = rl.load_history(h);
+    }
+    let save = |rl: &mut rustyline::Editor<_, _>| {
+        if let Some(h) = &history {
+            if let Some(dir) = h.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = rl.save_history(h);
+        }
+    };
+    let mut buf = String::new();
+    loop {
+        let prompt = if buf.is_empty() { "leash> " } else { "....> " };
+        let line = match rl.readline(prompt) {
+            Ok(l) => l,
+            Err(ReadlineError::Interrupted) => {
+                buf.clear();
+                continue;
+            }
+            Err(ReadlineError::Eof) => {
+                if !buf.trim().is_empty() {
+                    if let Some(r) = session.enter(&buf) {
+                        say(r.map_err(|e| {
+                            format!("{e}\n(the input ended with a bracket or a \"\"\" still open)")
+                        }));
+                    }
+                }
+                println!();
+                save(&mut rl);
+                return Ok(0);
+            }
+            Err(e) => {
+                save(&mut rl);
+                return Err(format!("leash repl: {e}"));
+            }
+        };
+        if !line.trim().is_empty() {
+            let _ = rl.add_history_entry(line.as_str());
+        }
+        buf.push_str(&line);
+        buf.push('\n');
+        if open(&buf) {
+            continue;
+        }
+        let entry = std::mem::take(&mut buf);
+        let r = session.enter(&entry);
+        *names.borrow_mut() = session.names();
+        match r {
+            None => {
+                save(&mut rl);
+                return Ok(0);
+            }
             Some(r) => say(r),
         }
     }

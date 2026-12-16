@@ -69,6 +69,7 @@ pub mod policy_scope;
 pub mod private;
 pub mod redact;
 pub mod repl;
+mod repl_line;
 pub mod retention;
 pub mod runtime;
 pub mod schedule;
