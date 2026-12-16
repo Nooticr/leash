@@ -5,12 +5,17 @@
 // formatting and completion. Finds the `leash` command in the setting
 // `leash.path`, then on the PATH, then where the installer puts it, and
 // offers to install it when it is nowhere.
+//
+// "Leash: Show Workflow" draws a program's workflows as a flow of steps
+// (`leash plan --format json`); "Leash: Show Run" draws a run on it
+// (`leash status --format json`) and follows the journal as it grows.
 const vscode = require("vscode");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const { LanguageClient, State } = require("vscode-languageclient/node");
+const graph = require("./graph");
 
 const INSTALL_UNIX =
   "curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh";
@@ -164,6 +169,212 @@ function runOnProgram(word) {
   inTerminal(`leash ${word}`, `${quote(command)} ${word} ${quote(programOf(editor.document.uri.fsPath))}`);
 }
 
+// ---- the workflow view ----
+
+// Runs `leash` with these words and reads what it prints as JSON.
+function leashJson(args, cwd) {
+  return new Promise((resolve, reject) => {
+    const command = findLeash();
+    if (!command) return reject(new Error("the `leash` command was not found (see the setting leash.path)"));
+    execFile(command, args, { cwd, timeout: 30000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err && !stdout.trim()) return reject(new Error((stderr || err.message).trim()));
+      try {
+        resolve(JSON.parse(stdout));
+      } catch (e) {
+        reject(new Error((stderr || stdout || e.message).trim()));
+      }
+    });
+  });
+}
+
+// The open views: one for the plan, one for a run. Each knows what it
+// shows and how to read it again.
+const views = { workflow: undefined, run: undefined };
+
+function openView(key, title, context) {
+  let v = views[key];
+  if (v) {
+    v.panel.title = title;
+    v.panel.reveal(vscode.ViewColumn.Beside, true);
+    return v;
+  }
+  const panel = vscode.window.createWebviewPanel(
+    `leash.${key}`,
+    title,
+    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+    { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true }
+  );
+  panel.iconPath = vscode.Uri.file(path.join(context.extensionPath, "icons", "leash.svg"));
+  v = { panel, data: undefined, html: undefined, ready: false, refresh: async () => {}, dispose: [] };
+  views[key] = v;
+  panel.webview.onDidReceiveMessage((m) => {
+    if (m.type === "ready") v.ready = true;
+    if (m.type === "reveal") reveal(m.file, m.line, v.cwd);
+  });
+  panel.onDidDispose(() => {
+    for (const d of v.dispose) d();
+    views[key] = undefined;
+  });
+  return v;
+}
+
+// Sends what the view is to draw: the first time as the page itself, then
+// as a message, so that the view keeps its place.
+function show(v, data) {
+  v.data = data;
+  if (!v.html) {
+    v.html = graph.page({ cspSource: v.panel.webview.cspSource, nonce: graph.nonce(), title: data.title, data });
+    v.panel.webview.html = v.html;
+  } else {
+    v.panel.webview.postMessage({ type: "data", data });
+  }
+}
+
+async function reveal(file, line, cwd) {
+  if (!file) return;
+  const full = path.isAbsolute(file) ? file : path.resolve(cwd || "", file);
+  const doc = await vscode.workspace.openTextDocument(full);
+  const at = new vscode.Position(Math.max(0, (line || 1) - 1), 0);
+  const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
+  editor.selection = new vscode.Selection(at, at);
+  editor.revealRange(new vscode.Range(at, at), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+}
+
+// The program of the file given, or of the editor's, or of the workspace.
+function programFor(uri) {
+  const file =
+    (uri && uri.fsPath) ||
+    (vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.scheme === "file"
+      ? vscode.window.activeTextEditor.document.uri.fsPath
+      : undefined);
+  if (file && file.endsWith(".leash")) return programOf(file);
+  const roots = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+  return roots.find((r) => fs.existsSync(path.join(r, "main.leash")));
+}
+
+async function showWorkflow(context, uri) {
+  const program = programFor(uri);
+  if (!program) {
+    vscode.window.showInformationMessage("Leash: open a .leash file first.");
+    return;
+  }
+  const v = openView("workflow", `Workflow: ${path.basename(program)}`, context);
+  v.program = program;
+  v.cwd = path.dirname(program);
+  v.refresh = async () => {
+    const title = path.basename(v.program);
+    try {
+      const plan = await leashJson(["plan", v.program, "--format", "json"], v.cwd);
+      show(v, { mode: "plan", title, plan });
+    } catch (err) {
+      show(v, { mode: "plan", title, error: err.message });
+    }
+  };
+  await v.refresh();
+  return v;
+}
+
+// The runs of a program, newest first: the journals under its `runs/`.
+function journalsOf(program) {
+  const out = [];
+  const walk = (dir, depth) => {
+    let names = [];
+    try {
+      names = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (_) {
+      return;
+    }
+    for (const d of names) {
+      const full = path.join(dir, d.name);
+      if (d.isDirectory() && depth < 4) walk(full, depth + 1);
+      else if (d.isFile() && d.name.endsWith(".jsonl")) out.push({ full, at: fs.statSync(full).mtimeMs });
+    }
+  };
+  walk(path.join(program, "runs"), 0);
+  return out.sort((a, b) => b.at - a.at).map((j) => j.full);
+}
+
+async function pickJournal(program) {
+  const found = program ? journalsOf(program) : [];
+  const browse = "$(folder-opened) Choose a journal…";
+  const items = found.map((f) => ({
+    label: path.basename(f),
+    description: path.relative(program, path.dirname(f)),
+    detail: new Date(fs.statSync(f).mtimeMs).toLocaleString(),
+    file: f,
+  }));
+  items.push({ label: browse });
+  const picked =
+    items.length === 1
+      ? items[0]
+      : await vscode.window.showQuickPick(items, { placeHolder: "The run to show: its journal" });
+  if (!picked) return undefined;
+  if (picked.file) return picked.file;
+  const chosen = await vscode.window.showOpenDialog({
+    canSelectMany: false,
+    filters: { "Leash journal": ["jsonl"] },
+    defaultUri: program ? vscode.Uri.file(path.join(program, "runs")) : undefined,
+  });
+  return chosen && chosen[0] ? chosen[0].fsPath : undefined;
+}
+
+async function showRun(context, uri, programDir) {
+  let journal = uri && uri.fsPath && uri.fsPath.endsWith(".jsonl") ? uri.fsPath : undefined;
+  let program = programDir || (journal ? undefined : programFor(uri));
+  if (!journal) journal = await pickJournal(program);
+  if (!journal) return;
+  // A journal under `runs/` is a run of the program around that folder.
+  if (!program) {
+    let dir = path.dirname(journal);
+    while (dir !== path.dirname(dir) && !fs.existsSync(path.join(dir, "main.leash"))) dir = path.dirname(dir);
+    program = fs.existsSync(path.join(dir, "main.leash")) ? dir : programFor();
+  }
+  const v = openView("run", `Run: ${path.basename(journal)}`, context);
+  for (const d of v.dispose) d();
+  v.dispose = [];
+  v.program = program;
+  v.journal = journal;
+  v.cwd = program ? path.dirname(program) : path.dirname(journal);
+  let busy = false;
+  let again = false;
+  v.refresh = async () => {
+    // One reading at a time; a change during one asks for another after it.
+    if (busy) {
+      again = true;
+      return;
+    }
+    busy = true;
+    const title = `${program ? path.basename(program) : ""} · ${path.basename(journal)}`;
+    try {
+      const args = ["status", journal];
+      if (program) args.push(program);
+      args.push("--format", "json");
+      const status = await leashJson(args, v.cwd);
+      show(v, { mode: "run", title, status });
+    } catch (err) {
+      show(v, { mode: "run", title, error: err.message });
+    }
+    busy = false;
+    if (again) {
+      again = false;
+      await v.refresh();
+    }
+  };
+  // A live run: the journal grows, and the view follows it.
+  let timer;
+  const changed = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => v.refresh(), 150);
+  };
+  fs.watchFile(journal, { interval: 400 }, changed);
+  v.dispose.push(() => {
+    fs.unwatchFile(journal, changed);
+    clearTimeout(timer);
+  });
+  await v.refresh();
+  return v;
+}
+
 async function activate(context) {
   output = vscode.window.createOutputChannel("Leash");
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
@@ -177,6 +388,16 @@ async function activate(context) {
     vscode.commands.registerCommand("leash.showOutput", () => output.show(true)),
     vscode.commands.registerCommand("leash.check", () => runOnProgram("check")),
     vscode.commands.registerCommand("leash.test", () => runOnProgram("test")),
+    vscode.commands.registerCommand("leash.showWorkflow", (uri) => showWorkflow(context, uri)),
+    vscode.commands.registerCommand("leash.showRun", (uri, program) => showRun(context, uri, program)),
+    // Saved: the plan, and a run drawn on it, are read again.
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (!doc.fileName.endsWith(".leash")) return;
+      for (const v of Object.values(views)) {
+        if (v && v.program && doc.fileName.startsWith(v.program + path.sep)) v.refresh();
+      }
+    }),
+    { dispose: () => Object.values(views).forEach((v) => v && v.panel.dispose()) },
     vscode.commands.registerCommand("leash.install", () => {
       inTerminal("Install Leash", process.platform === "win32" ? INSTALL_WINDOWS : INSTALL_UNIX);
       vscode.window
@@ -195,7 +416,7 @@ async function activate(context) {
   );
 
   await start(context);
-  return { client: () => client };
+  return { client: () => client, views: () => views, graph, reveal };
 }
 
 function deactivate() {

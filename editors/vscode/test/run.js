@@ -15,7 +15,10 @@ async function main() {
   if (!fs.existsSync(bin)) throw new Error(`no leash at ${bin}: build it, or set LEASH_BIN`);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "leash-vscode-"));
   fs.cpSync(path.join(__dirname, "fixture"), work, { recursive: true });
-  const args = [work, "--disable-extensions", "--disable-workspace-trust", "--skip-welcome"];
+  // VS Code's own data in a short path of its own: the socket it opens
+  // there must fit in 107 characters, which a deep checkout does not.
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "leash-data-"));
+  const args = [work, "--disable-extensions", "--disable-workspace-trust", "--skip-welcome", `--user-data-dir=${data}`];
   // With leash on the PATH: the analyzer answers.
   await runTests({
     extensionDevelopmentPath: root,

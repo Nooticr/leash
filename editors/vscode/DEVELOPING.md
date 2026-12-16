@@ -12,7 +12,14 @@ npm run package            # leash.vsix
 On a machine with a screen, `npm test` runs without `xvfb-run`.
 
 `node test/shoot.js` (with `LEASH_SHOT=out.png`, under `xvfb-run -s "-screen 0 1440x900x24"`)
-takes the picture in `images/editor.png`.
+takes the picture in `images/editor.png`. With `LEASH_SHOT_SCRIPT=shot-flow.js`
+it takes the workflow view instead (`LEASH_SHOT_VIEW=plan`, `images/workflow.png`),
+or a run (`LEASH_SHOT_VIEW=run` and `LEASH_SHOT_JOURNAL`, a journal of
+`examples/welcome`, `images/run.png`).
+
+The views are `graph.js`: `page` writes the webview's HTML, `draw` the flow
+from the JSON. Both run without VS Code, and `test/suite.js` checks them on a
+sample plan and run.
 
 To try the package: `code --install-extension leash.vsix`.
 

@@ -21,8 +21,26 @@ language for agents: colours, snippets, and the analyzer as you type.
 - **The outline** of a file (agents, workflows, tests) and **formatting**.
 - **Snippets:** `workflow`, `agent`, `task`, `ensure`, `ask`, `onfail`,
   `test`, `if`, `for`.
+- **The workflow, drawn.** *Leash: Show Workflow* (the icon in the title bar
+  of a `.leash` file) opens the program's workflows beside the code as a
+  flow of steps: tasks with their agent and their number of checks, asks
+  with the role that decides, the sides of an `if` and the arms of a `match`
+  side by side. A click on a step goes to its line; saving draws it again.
+- **A run, followed.** *Leash: Show Run* picks a journal (the runs under the
+  program's `runs/`, or any `.jsonl`) and colours the same flow with it:
+  done, under way, waiting on a person (with the question), failed (with the
+  reason), not played; the output of each task under it. The view follows
+  the journal as it grows, so a live run is seen as it goes.
 - **Commands** (Ctrl+Shift+P, then "Leash"): check this program, run its
-  tests, restart the language server, install the `leash` command.
+  tests, show the workflow, show a run, restart the language server, install
+  the `leash` command.
+
+![The triage example's workflow beside its code](https://raw.githubusercontent.com/Nooticr/leash/main/editors/vscode/images/workflow.png)
+
+![A run of the welcome example: the task done on its second attempt, the question waiting](https://raw.githubusercontent.com/Nooticr/leash/main/editors/vscode/images/run.png)
+
+The views read what `leash plan --format json` and `leash status --format
+json` give; they load nothing from the network.
 
 ## Requirements
 

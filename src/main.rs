@@ -49,7 +49,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          `at least`. `--model`: every agent on this model instead;
                                          `--against`: the agents an eval's `against` sets side by
                                          side, in place of the ones it names
-  leash plan   <program> [--workflow NAME]
+  leash plan   <program> [--workflow NAME] [--format text|json]
+                                         every step with the address it keeps for the whole run;
+                                         json: each workflow as a tree of steps (kind, file, line,
+                                         a task's agent and checks, an ask's role, branches)
   leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]
                                          what the program leaves to the engine (who does a task, what
                                          its result is held to, what happens when it fails), then what
@@ -89,10 +92,13 @@ const USAGE: &str = "leash: a workflow language for agents
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
-  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines]
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
-                                         --watch: kept up to date until the run ends
+                                         --watch: kept up to date until the run ends;
+                                         json: every step's state, attempts, model, tokens,
+                                         checks and output, and with its program, the whole
+                                         plan as the run played it (`graph`)
   leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
@@ -3653,11 +3659,19 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
 
 fn cmd_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
-    println!("plan {}", &program.plan[..12]);
-    print!(
-        "{}",
-        program.plan_text(flags.get("workflow").map(String::as_str))?
-    );
+    let workflow = flags.get("workflow").map(String::as_str);
+    match flags.get("format").map(String::as_str) {
+        None | Some("text") => {
+            println!("plan {}", &program.plan[..12]);
+            print!("{}", program.plan_text(workflow)?);
+        }
+        Some("json") => println!(
+            "{}",
+            serde_json::to_string_pretty(&program.plan_json(workflow)?)
+                .map_err(|e| e.to_string())?
+        ),
+        Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
+    }
     Ok(0)
 }
 
@@ -5009,6 +5023,24 @@ fn cmd_status(
 ) -> Result<i32, String> {
     use std::io::IsTerminal;
     tenant_guard(path, flags)?;
+    match flags.get("format").map(String::as_str) {
+        None | Some("text") => {}
+        Some("json") => {
+            let mut s = leash::status(path)?;
+            // With its program known, the whole plan, as the run played it.
+            if s["events"].as_u64().unwrap_or(0) > 0 {
+                if let Some((prog, _)) = program_of_run(path, program)? {
+                    s["graph"] = leash::status_graph(path, &s, &prog)?;
+                }
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?
+            );
+            return Ok(0);
+        }
+        Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
+    }
     let watch = flags
         .get("watch")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
@@ -5232,9 +5264,13 @@ fn print_waits(s: &Value) {
     }
 }
 
-/// The run as a tree, once or until it ends. `None`: its program is not
-/// known (not named, and not this directory's), so it cannot be drawn.
-fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<i32>, String> {
+/// The program a run was played by, on the version the run is on, with
+/// the run's first event. `None`: its program is not known (not named,
+/// and not this directory's).
+fn program_of_run(
+    path: &str,
+    program: Option<&str>,
+) -> Result<Option<(leash::Program, Value)>, String> {
     let first = std::fs::read_to_string(path)
         .map_err(|e| format!("{path}: {e}"))?
         .lines()
@@ -5269,6 +5305,15 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
             },
             _ => return Ok(None),
         },
+    };
+    Ok(Some((program, first)))
+}
+
+/// The run as a tree, once or until it ends. `None`: its program is not
+/// known (not named, and not this directory's), so it cannot be drawn.
+fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<i32>, String> {
+    let Some((program, first)) = program_of_run(path, program)? else {
+        return Ok(None);
     };
     let wf = program.workflow(first["data"]["workflow"].as_str())?;
     let make = || {

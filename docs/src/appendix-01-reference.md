@@ -7189,9 +7189,9 @@ no program, `leash run` uses the current directory.
 | `leash test <program-or-workspace> [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text, and how many were left out; `--coverage`: what of the plan the tests played, each workflow's steps never played and branches never taken (`if`, `else`, `match` arm, loop, `break`, `continue`, `on fail`, `on error`, an approval never answered no) at file:line, and a total percentage; `json` alone on stdout, `--coverage-out` to a file; `--coverage-min N` exits 1 under N percent |
 | `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |
-| `leash plan <program> [--workflow NAME]` | the plan, before anything runs |
+| `leash plan <program> [--workflow NAME] [--format text\|json]` | the plan, before anything runs; `json`: each workflow as a tree of steps (`addr`, `name`, `kind`, `file`, `line`, a task's `agent` and `ensure` count, an ask's `role`, an `if`'s two `branch`es, `children`) |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |
-| `leash status <RUN.jsonl> [program] [--watch yes]` | the state of a run |
+| `leash status <RUN.jsonl> [program] [--watch yes] [--format text\|json]` | the state of a run; `json`: each step's `state`, `attempts`, model, tokens, `ensures`, `output` and `asks`, and with the program, `graph`: the plan with each step's state, `skipped` and `not played` included |
 | `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--who NAME] [--value JSON]` | answers a run's question; `--who` names the person (`run` takes it too: who started the run) |
 | `leash policy show <program>` | what each agent may do with each tool: the program's policy and each `policy for` |
 | `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on |

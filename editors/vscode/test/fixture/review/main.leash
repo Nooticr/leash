@@ -1,0 +1,9 @@
+// A run that waits on a person: what "Leash: Show Run" is tested on.
+
+use roles { owner }
+
+main -> Text {
+  ask owner -> ok: Approval { label: "Ship it?" }
+  say "shipping"
+  return "shipped"
+}

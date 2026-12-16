@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0
+
+- **Leash: Show Workflow** draws the program's workflows beside the code as
+  a flow of steps, from `leash plan --format json`: an icon a kind, tasks
+  with their agent and number of checks, asks with their role, the sides of
+  an `if` and the arms of a `match` side by side. A click on a step opens
+  its line; the view is drawn again when a file of the program is saved. In
+  the title bar of `.leash` files and in the explorer's menu.
+- **Leash: Show Run** picks a journal (under the program's `runs/`, or any
+  file) and colours the flow by state from `leash status --format json`:
+  done, running, waiting (with the question), failed (with the reason), not
+  played, skipped; the last output of each task under it. It follows the
+  journal as it grows. In the explorer's menu of `.jsonl` files.
+- The views follow the theme's colours, load nothing from the network, and
+  run one script under a strict Content-Security-Policy. Needs Leash with
+  `--format json` on `plan` and `status`.
+
 ## 1.0.2
 
 - A workspace is found by its `workspace.leash`, as Leash names it.

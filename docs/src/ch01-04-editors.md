@@ -43,6 +43,19 @@ program* and *Leash: Run this program's tests*, and a status bar item that
 says whether the analyzer runs. When it cannot find `leash`, it says so and
 offers to run the installer in a terminal.
 
+It also draws a program. *Leash: Show Workflow* (the icon in the editor's
+title bar of a `.leash` file) opens the workflows beside the code as a flow
+of steps, one card a step: a task with its agent and its number of checks, an
+ask with the role that decides, the two sides of an `if` and the arms of a
+`match` side by side. A click on a step puts the cursor on its line, and the
+flow is drawn again when the file is saved. *Leash: Show Run* asks for a
+journal (those under the program's `runs/`, or any file) and colours the same
+flow with the run: done in green, under way in blue, waiting in yellow with
+its question, failed in red with the reason, not played in grey, and the
+output of each task under it. It follows the journal: a run under way is seen
+as it goes. Both read what `leash plan --format json` and `leash status
+--format json` give ([The plan and a run as data](ch04-02-the-plan.md#the-plan-and-a-run-as-data)).
+
 ## Vim and Neovim
 
 The plugin is the folder
@@ -135,7 +148,7 @@ folder:
 
 | Editor | Versions | What the tests drive |
 |---|---|---|
-| VS Code | 1.150 | the extension as packaged: remarks, quick fix, hover, definition, outline, completion, formatting, rename, snippets, commands, and the extension without `leash` installed |
+| VS Code | 1.150 | the extension as packaged: remarks, quick fix, hover, definition, outline, completion, formatting, rename, snippets, commands, the workflow and run views, and the extension without `leash` installed |
 | Vim | 9.1 | colours, indentation, `:make`; the analyzer through ALE, vim-lsp and coc.nvim |
 | Neovim | 0.9.5, 0.11.5 | the same, and the analyzer through `setup()`, `vim.lsp.enable` and nvim-lspconfig |
 | Emacs | 29.3 | colours, indentation, Imenu, `compile`, formatting; the analyzer through Eglot and lsp-mode |

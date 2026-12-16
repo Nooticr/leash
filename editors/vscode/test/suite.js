@@ -2,6 +2,7 @@
 // editor asks it.
 const assert = require("assert");
 const path = require("path");
+const { execFileSync } = require("child_process");
 const vscode = require("vscode");
 
 function until(what, test, ms = 30000) {
@@ -159,8 +160,154 @@ check("the snippets are there", async () => {
 
 check("the commands are registered", async () => {
   const all = await vscode.commands.getCommands(true);
-  for (const c of ["leash.restartServer", "leash.check", "leash.test", "leash.install", "leash.showOutput"])
+  for (const c of [
+    "leash.restartServer",
+    "leash.check",
+    "leash.test",
+    "leash.install",
+    "leash.showOutput",
+    "leash.showWorkflow",
+    "leash.showRun",
+  ])
     assert.ok(all.includes(c), c);
+});
+
+// A plan as `leash plan --format json` gives it: a task, an if with its
+// two branches, an ask in one of them.
+const SAMPLE = {
+  plan: "0123456789abcdef",
+  workflows: [
+    {
+      addr: "1",
+      name: "main",
+      kind: "workflow",
+      file: "/p/main.leash",
+      line: 3,
+      default: true,
+      steps: [
+        { addr: "1.1", name: "sort", kind: "task", file: "/p/main.leash", line: 5, agent: "desk", ensure: 2, ensures: ["a", "b"], tools: ["web"], children: [] },
+        {
+          addr: "1",
+          name: "if n > 1",
+          kind: "if",
+          condition: "n > 1",
+          seq: 1,
+          file: "/p/main.leash",
+          line: 9,
+          children: [
+            { addr: "1", name: "n > 1", kind: "branch", file: "/p/main.leash", line: 9, children: [
+              { addr: "1.2", name: "go", kind: "ask", role: "owner", type: "Approval", label: "<Go?>", file: "/p/main.leash", line: 10, children: [] },
+            ] },
+            { addr: "1", name: "else", kind: "branch", file: "/p/main.leash", line: 12, children: [] },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+check("the view's page is built from the plan's JSON, safe and offline", async () => {
+  const { graph } = vscode.extensions.getExtension("nooticr.leashlang").exports;
+  const html = graph.page({ cspSource: "vscode-webview://x", nonce: "N0NCE", title: "p", data: { mode: "plan", title: "p", plan: SAMPLE } });
+  const csp = html.match(/Content-Security-Policy" content="([^"]*)"/)[1];
+  assert.ok(csp.includes("default-src 'none'"), csp);
+  assert.ok(csp.includes("script-src 'nonce-N0NCE'"), csp);
+  assert.ok(!/https?:/.test(csp), csp);
+  assert.ok(html.includes('<script nonce="N0NCE">') && html.includes('<style nonce="N0NCE">'));
+  assert.ok(!/ on[a-z]+="/.test(html), "no inline handler");
+  // The script the webview runs is whole: it compiles.
+  const script = html.match(/<script nonce="N0NCE">([\s\S]*)<\/script>/)[1];
+  new Function(script);
+  const flow = graph.draw({ mode: "plan", workflow: SAMPLE.workflows[0] });
+  assert.ok(flow.includes('data-file="/p/main.leash" data-line="5"'), flow);
+  assert.ok(flow.includes("by <b>desk</b>") && flow.includes("ensure ×2"), "task: agent and checks");
+  assert.ok(flow.includes("<b>owner</b> decides"), "ask: role");
+  assert.ok(flow.includes("&lt;Go?&gt;") && !flow.includes("<Go?>"), "text is escaped");
+  assert.ok(flow.includes("n &gt; 1") && flow.includes(">else<"), "both branches, each labelled");
+  // In a run, each step is coloured by its state, with its output.
+  const run = JSON.parse(JSON.stringify(SAMPLE.workflows[0]));
+  run.state = "waiting";
+  Object.assign(run.steps[0], { state: "done", attempts: 2, output: "billing", ensures: [{ ensure: "a", passed: true, attempt: 2 }] });
+  run.steps[1].state = "waiting";
+  run.steps[1].children[0].state = "waiting";
+  Object.assign(run.steps[1].children[0].children[0], { state: "waiting", asks: [{ id: "1.2", roles: ["owner"], message: "Go on?", choices: ["approve", "reject"] }] });
+  run.steps[1].children[1].state = "skipped";
+  const drawn = graph.draw({ mode: "run", workflow: run, run: { state: "waiting" } });
+  assert.ok(/class="card k-task s-done"/.test(drawn), drawn);
+  assert.ok(/class="card k-ask s-waiting"/.test(drawn), drawn);
+  assert.ok(drawn.includes("Go on?") && drawn.includes("waiting on owner"));
+  assert.ok(drawn.includes('<pre class="output">billing</pre>'));
+  assert.ok(drawn.includes('class="arm s-skipped"'));
+});
+
+check("Show Workflow draws the program's plan, and a click opens its line", async () => {
+  await vscode.window.showTextDocument(doc);
+  const ext = vscode.extensions.getExtension("nooticr.leashlang");
+  await vscode.commands.executeCommand("leash.showWorkflow");
+  const v = await until("the plan", () => {
+    const w = ext.exports.views().workflow;
+    return w && w.data && (w.data.plan || w.data.error) ? w : undefined;
+  });
+  assert.ok(!v.data.error, v.data.error);
+  const wf = v.data.plan.workflows[0];
+  assert.strictEqual(wf.name, "welcome");
+  const draft = wf.steps.find((s) => s.kind === "task");
+  assert.strictEqual(draft.name, "draft");
+  assert.strictEqual(draft.ensure, 3);
+  assert.strictEqual(draft.agent, "writer");
+  assert.strictEqual(wf.steps.find((s) => s.kind === "ask").role, "owner");
+  assert.ok(v.panel.webview.html.includes("Content-Security-Policy"));
+  assert.ok(v.panel.webview.options.enableScripts);
+  // What a click on the card sends: the file and line of the step.
+  await ext.exports.reveal(draft.file, draft.line, v.cwd);
+  const ed = vscode.window.activeTextEditor;
+  assert.strictEqual(path.basename(ed.document.uri.fsPath), "main.leash");
+  assert.strictEqual(ed.selection.active.line, draft.line - 1);
+  // Saved with another step: the plan is read again.
+  const before = v.data.plan.plan;
+  const at = doc.getText().indexOf("  ensure note.exists");
+  const ed2 = await vscode.window.showTextDocument(doc);
+  await ed2.edit((e) => e.insert(doc.positionAt(at), '  say "sent"\n'));
+  await doc.save();
+  await until("the plan read again", () => v.data.plan && v.data.plan.plan !== before);
+  assert.ok(v.data.plan.workflows[0].steps.some((s) => s.kind === "say"));
+  await vscode.commands.executeCommand("undo");
+  await doc.save();
+  await until("the plan as it was", () => v.data.plan && v.data.plan.plan === before);
+});
+
+check("Show Run colours the plan by state, and follows the run as it goes", async () => {
+  const ext = vscode.extensions.getExtension("nooticr.leashlang");
+  const program = path.join(folder(), "review");
+  const journal = path.join(program, "runs", "r.jsonl");
+  const leash = (...args) => {
+    try {
+      return execFileSync("leash", args, { cwd: folder(), encoding: "utf8" });
+    } catch (e) {
+      return e.stdout; // waiting on a person: exit 2
+    }
+  };
+  leash("run", program, "--journal", journal, "--view", "lines", "--as", "owner");
+  await vscode.commands.executeCommand("leash.showRun", vscode.Uri.file(journal));
+  const v = await until("the run", () => {
+    const r = ext.exports.views().run;
+    return r && r.data && (r.data.status || r.data.error) ? r : undefined;
+  });
+  assert.ok(!v.data.error, v.data.error);
+  const g = v.data.status.graph;
+  assert.strictEqual(g.state, "waiting");
+  const ask = g.steps.find((s) => s.kind === "ask");
+  assert.strictEqual(ask.state, "waiting");
+  assert.strictEqual(ask.asks[0].message, "Ship it?");
+  assert.strictEqual(g.steps.find((s) => s.kind === "say").state, "not played");
+  // Answered and played on: the view follows the journal by itself.
+  leash("answer", journal, "1.1", "approve", "--as", "owner");
+  leash("run", program, "--journal", journal, "--view", "lines");
+  await until("the run done", () => v.data.status && v.data.status.state === "done", 15000);
+  const after = v.data.status.graph;
+  assert.ok(after.steps.every((s) => s.state === "done"), JSON.stringify(after.steps.map((s) => s.state)));
+  v.panel.dispose();
+  ext.exports.views().workflow && ext.exports.views().workflow.panel.dispose();
 });
 
 check("the server restarts", async () => {

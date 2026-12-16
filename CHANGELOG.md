@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **The plan and a run as data.** `leash plan <program> --format json` gives
+  each workflow as a tree of steps: `addr`, `name`, `kind` (task, ask, call,
+  run, workflow, spawn, if, match arm, branch, for, repeat, parallel, start,
+  follow, watch, say, wait, emit, keep, post, break, continue), `file`,
+  `line`, what the kind holds (a task's agent, `ensure` count, checks and
+  tools; an ask's role and type; a call's tool; an `if`'s condition) and its
+  `children`; an `if` holds a `branch` for each side. `leash status <journal>
+  --format json` gives, for each step played, its attempts, agent, model,
+  turns, tokens, milliseconds, every check with its verdict, its output (the
+  first 500 characters) and the questions open at it; with the program, a
+  `graph`: the whole plan, each step with its state (`done`, `running`,
+  `waiting`, `failed`, `cancelled`, `skipped`, `not played`). The text of both
+  commands is as it was. The VS Code extension draws them (1.1.0: *Leash:
+  Show Workflow*, *Leash: Show Run*).
+
 - The code is formatted by `cargo fmt` and clippy finds nothing to say, on
   the crate, its tests and `leash-client`; the CI holds both. `leash costs` has
   its section in the book, beside `leash status`.

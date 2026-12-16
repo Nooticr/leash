@@ -31,7 +31,10 @@ leash: a workflow language for agents
                                          `at least`. `--model`: every agent on this model instead;
                                          `--against`: the agents an eval's `against` sets side by
                                          side, in place of the ones it names
-  leash plan   <program> [--workflow NAME]
+  leash plan   <program> [--workflow NAME] [--format text|json]
+                                         every step with the address it keeps for the whole run;
+                                         json: each workflow as a tree of steps (kind, file, line,
+                                         a task's agent and checks, an ask's role, branches)
   leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]
                                          what the program leaves to the engine (who does a task, what
                                          its result is held to, what happens when it fails), then what
@@ -71,10 +74,13 @@ leash: a workflow language for agents
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
-  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines]
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
-                                         --watch: kept up to date until the run ends
+                                         --watch: kept up to date until the run ends;
+                                         json: every step's state, attempts, model, tokens,
+                                         checks and output, and with its program, the whole
+                                         plan as the run played it (`graph`)
   leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
@@ -301,12 +307,12 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash test [program] [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text (repeated, or `a,b`: any of them), and how many were left out. `--coverage`: what of the plan the tests played, workflow by workflow: the steps never played and the branches never taken (an `if` never true or never false, a `match` arm, a loop never entered, a `break` or `continue` never hit, an `on fail`, `on error` or `on cancel` never played, an approval never answered no, a timeout), each at its file and line, and a total percentage ([Which tests, and what they played](ch14-01-tests.md#which-tests-and-what-they-played)). `json`: the report alone on stdout, the tests on stderr; `--coverage-out FILE` writes it to a file; `--coverage-min N` exits 1 under N percent |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
-| `leash plan <program>` | the plan, its addresses and its fingerprint |
+| `leash plan <program> [--workflow NAME] [--format text\|json]` | the plan, its addresses and its fingerprint; `json`: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each with `addr`, `name`, `kind`, `file`, `line`, what its kind holds (a task's `agent`, `ensure`, `ensures`, `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children` ([The plan and a run as data](ch04-02-the-plan.md#the-plan-and-a-run-as-data)) |
 | `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
 | `leash answer <journal> <ask> <answer> --as <role> [--who <name>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties |
 | `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
-| `leash status <journal>` | where a run stands, who is awaited, what it cost |
+| `leash status <journal> [program] [--format text\|json]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |

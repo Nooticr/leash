@@ -273,6 +273,78 @@ new run begins on the newest version. Carrying a waiting run over to a new
 version on purpose is `leash migrate`, covered in
 [Versions and migration](ch15-03-versions.md).
 
+## The plan and a run as data
+
+`--format json` gives the same plan to a program instead of a person: an
+editor, a dashboard, a script. Each workflow is a tree of steps, and each
+step says what it is, where it is written and what its kind holds:
+
+```bash
+leash plan desk --format json
+```
+
+```text
+{
+  "plan": "ff08e23feda8…",
+  "workflows": [
+    {
+      "addr": "1", "name": "main", "kind": "workflow",
+      "file": "desk/main.leash", "line": 5, "default": true,
+      "steps": [
+        { "addr": "1.1", "name": "say", "kind": "say",
+          "file": "desk/main.leash", "line": 8, "children": [] },
+        { "addr": "1.2", "name": "ok", "kind": "ask",
+          "file": "desk/main.leash", "line": 10, "note": "owner decides",
+          "role": "owner", "type": "Approval", "label": "Send the invoice?",
+          "children": [] }
+      ]
+    }
+  ]
+}
+```
+
+(Shortened here: the command prints one field a line.) A task says its
+`agent`, how many checks it has (`ensure`) and which (`ensures`), and its
+`tools`; an ask, its `role` and `type`; a `call`, its `tool`. An `if` holds
+two `branch` steps, the side it takes when its `condition` holds and the
+`else`; a `match` is the same, an `if` for each arm (kind `match arm`). A
+step in a loop keeps the letter of its loop in its address (`1.2[i]`).
+Without `--workflow`, the workflow a run starts by default comes first, then
+every other one of the program.
+
+`leash status` does the same for a run. Each step played says its `state`,
+and what it did: its attempts, the agent and model that worked, the turns,
+tokens and milliseconds they took, every check with its verdict, what it
+handed in (the first 500 characters) and the question open at it (`asks`).
+Given the program, it adds `graph`: the whole plan, each step with its state,
+`skipped` on the side of an `if` the run did not take and `not played` for
+what it has not reached:
+
+```bash
+leash status order-run.jsonl desk --format json
+```
+
+```text
+{
+  "state": "waiting",
+  …
+  "graph": {
+    "addr": "1", "name": "main", "kind": "workflow", "state": "waiting",
+    "steps": [
+      { "addr": "1.1", "kind": "say", "state": "done", … },
+      { "addr": "1.2", "kind": "ask", "role": "owner", "state": "waiting",
+        "asks": [ { "id": "1.2", "roles": ["owner"],
+                    "message": "Send the invoice?",
+                    "choices": ["approve", "reject"], … } ], … }
+    ]
+  }
+}
+```
+
+The VS Code extension draws both: **Leash: Show Workflow** opens the plan
+beside the code as a flow of steps, and **Leash: Show Run** colours it with a
+run as it goes (see [Setting up an editor](ch01-04-editors.md#visual-studio-code-and-its-relatives)).
+
 ## What the plan rules out
 
 The plan is fixed before anything runs, so some things a workflow cannot do,
@@ -290,7 +362,8 @@ What a run may still spend, in model turns, money and rounds of a loop, is
 set by the workflow's `budget` and by the policy's limits, not by the plan.
 
 There is no separate graph command: `leash plan` is the plan, and `leash run`
-and `leash status` draw it as a tree in a terminal. For a workspace of several
+and `leash status` draw it as a tree in a terminal, or give it as data with
+`--format json`. For a workspace of several
 programs, `leash org` draws how they talk to each other; see
 [Workspaces and the organisation](ch13-02-workspaces.md).
 

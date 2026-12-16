@@ -4,6 +4,7 @@
 
 use crate::ast::*;
 use crate::lexer::{lex, Tok};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// A fingerprint of the program, blind to comments and layout. A run records
@@ -45,9 +46,112 @@ pub fn plan_hash_of(sources: &[&str], texts: &[&str]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// One step of the plan, as `leash plan` shows it: its address, what it
+/// is, where it is written, and the steps it holds. The text of `leash plan`
+/// and its JSON are both read from this tree.
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub addr: String,
+    pub name: String,
+    /// What it is: `task`, `ask`, `call`, `run`, `workflow`, `if`, `branch`,
+    /// `match arm`, `for`, `repeat`, `parallel`, `start`, `say`, `wait`, ...
+    pub kind: &'static str,
+    /// The kind as the text shows it, in its column.
+    text_kind: &'static str,
+    /// What the text says beside it.
+    extra: String,
+    /// How far in the text indents it.
+    depth: usize,
+    /// It has a line of its own in the text (a `for`, or the branch an `if`
+    /// takes, has none: its steps stand for it).
+    shown: bool,
+    /// The line as the program numbers it (its file times `FILE_SPAN`).
+    pub line: usize,
+    /// What only this kind of step says: a task's agent, an ask's role.
+    pub detail: Map<String, Value>,
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        addr: String,
+        name: &str,
+        kind: &'static str,
+        text_kind: &'static str,
+        extra: String,
+        depth: usize,
+        line: usize,
+    ) -> Node {
+        Node {
+            addr,
+            name: name.to_string(),
+            kind,
+            text_kind,
+            extra,
+            depth,
+            shown: true,
+            line,
+            detail: Map::new(),
+            children: vec![],
+        }
+    }
+    fn with(mut self, key: &str, value: Value) -> Node {
+        self.detail.insert(key.to_string(), value);
+        self
+    }
+
+    /// The step and all it holds, for `leash plan --format json`: each
+    /// line given as its file and its line in that file.
+    pub fn json(&self, files: &[String]) -> Value {
+        let file = files
+            .get(self.line / crate::FILE_SPAN)
+            .or(files.first())
+            .cloned()
+            .unwrap_or_default();
+        let mut v = json!({
+            "addr": self.addr,
+            "name": self.name,
+            "kind": self.kind,
+            "file": file,
+            "line": self.line % crate::FILE_SPAN,
+        });
+        if !self.extra.is_empty() {
+            v["note"] = json!(self.extra);
+        }
+        for (k, d) in &self.detail {
+            v[k] = d.clone();
+        }
+        v["children"] = Value::Array(self.children.iter().map(|c| c.json(files)).collect());
+        v
+    }
+
+    fn text(&self, out: &mut String) {
+        if self.shown {
+            line(
+                out,
+                &self.addr,
+                self.depth,
+                &self.name,
+                self.text_kind,
+                &self.extra,
+            );
+        }
+        for c in &self.children {
+            c.text(out);
+        }
+    }
+}
+
+/// The plan of a workflow started on its own: its steps, each with the
+/// address it keeps for the whole run.
+pub fn tree(f: &File, root: &Workflow) -> Node {
+    workflow(f, root, "1", 0, "workflow", "workflow", None)
+}
+
 pub fn render(f: &File, root: &Workflow) -> String {
     let mut out = String::new();
-    workflow(f, root, "1", 0, "workflow", &mut out);
+    tree(f, root).text(&mut out);
     out
 }
 
@@ -59,7 +163,15 @@ fn line(out: &mut String, addr: &str, depth: usize, name: &str, kind: &str, extr
     ));
 }
 
-fn workflow(f: &File, w: &Workflow, addr: &str, depth: usize, kind: &str, out: &mut String) {
+fn workflow(
+    f: &File,
+    w: &Workflow,
+    addr: &str,
+    depth: usize,
+    kind: &'static str,
+    text_kind: &'static str,
+    agent: Option<&str>,
+) -> Node {
     let mut extra = vec![];
     if let Some(a) = w.body.autonomy {
         extra.push(format!("autonomy={}", a.name()));
@@ -67,11 +179,44 @@ fn workflow(f: &File, w: &Workflow, addr: &str, depth: usize, kind: &str, out: &
     if let Some(c) = w.body.budget.as_ref().and_then(|b| b.credits) {
         extra.push(format!("credits={c}"));
     }
-    line(out, addr, depth, &w.name, kind, &extra.join(" "));
-    steps(f, &w.body.steps, addr, depth + 1, "", out);
+    let mut n = Node::new(
+        addr.to_string(),
+        &w.name,
+        kind,
+        text_kind,
+        extra.join(" "),
+        depth,
+        w.line,
+    );
+    if let Some(l) = &w.body.label {
+        n = n.with("label", json!(l));
+    }
+    let agents: Vec<&str> = w.body.agents.iter().map(|a| a.name.as_str()).collect();
+    if !agents.is_empty() {
+        n = n.with("agents", json!(agents));
+    }
+    // Its tasks that name no agent are done by its first, or by the one
+    // around it.
+    let agent = agents.first().copied().or(agent);
+    n.children = steps(f, &w.body.steps, addr, depth + 1, "", agent);
+    n
 }
 
-fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut String) {
+/// The letter of a loop: one per nesting level, `[i]`, then `[i][j]`.
+fn letter(addr: &str, idx: &str) -> char {
+    (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char
+}
+
+fn steps(
+    f: &File,
+    list: &[Step],
+    addr: &str,
+    depth: usize,
+    idx: &str,
+    agent: Option<&str>,
+) -> Vec<Node> {
+    let mut out = vec![];
+    let at = |num: usize| format!("{addr}.{num}{idx}");
     for s in list {
         match s {
             Step::Task(t) => {
@@ -80,126 +225,191 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 if let Some(a) = t.autonomy {
                     extra.push_str(&format!(" autonomy={}", a.name()));
                 }
-                line(
-                    out,
-                    &format!("{addr}.{}{idx}", t.num),
-                    depth,
-                    &t.name,
-                    "task    ",
-                    &extra,
-                );
+                let mut n = Node::new(at(t.num), &t.name, "task", "task    ", extra, depth, t.line)
+                    .with(
+                        "agent",
+                        json!(t.by.as_ref().map(|b| b.name.as_str()).or(agent)),
+                    )
+                    .with("ensure", json!(t.ensures.len()))
+                    .with(
+                        "ensures",
+                        json!(t.ensures.iter().map(|e| e.src()).collect::<Vec<_>>()),
+                    )
+                    .with("tools", json!(t.tools))
+                    .with("out", json!(t.out_name))
+                    .with("type", json!(crate::expr::type_name(&t.out_type)));
+                if let Some(l) = &t.label {
+                    n = n.with("label", json!(l));
+                }
+                if let Some(a) = t.autonomy {
+                    n = n.with("autonomy", json!(a.name()));
+                }
+                out.push(n);
             }
-            Step::Workflow(w) => workflow(
+            Step::Workflow(w) => out.push(workflow(
                 f,
                 w,
-                &format!("{addr}.{}{idx}", w.num),
+                &at(w.num),
                 depth,
                 "workflow",
-                out,
-            ),
-            Step::Run(r) if r.background => line(
-                out,
-                &format!("{addr}.{}{idx}", r.num),
-                depth,
-                &r.target,
-                "spawn   ",
-                "a run of its own, not waited for",
+                "workflow",
+                agent,
+            )),
+            Step::Run(r) if r.background => out.push(
+                Node::new(
+                    at(r.num),
+                    &r.target,
+                    "spawn",
+                    "spawn   ",
+                    "a run of its own, not waited for".into(),
+                    depth,
+                    r.line,
+                )
+                .with("workflow", json!(r.target)),
             ),
             Step::Run(r) => {
                 if let Some(target) = f.workflow(&r.target) {
-                    workflow(
-                        f,
-                        target,
-                        &format!("{addr}.{}{idx}", r.num),
-                        depth,
-                        "workflow (run)",
-                        out,
-                    );
+                    let mut n =
+                        workflow(f, target, &at(r.num), depth, "run", "workflow (run)", agent);
+                    // Where the `run` is written, and where what it runs is.
+                    n = n
+                        .with("workflow", json!(r.target))
+                        .with("defined_line", json!(target.line));
+                    n.line = r.line;
+                    out.push(n);
                 }
             }
-            Step::Ask(a) => line(
-                out,
-                &format!("{addr}.{}{idx}", a.num),
-                depth,
-                &a.out_name,
-                "ask     ",
-                &format!("{} decides", a.role),
-            ),
-            // `start` … `await`: the started workflow, beside what follows it.
-            Step::Parallel(list, _) if matches!(list.last(), Some(Step::Seq(_))) => {
-                line(
-                    out,
-                    &format!("{addr}{idx}"),
+            Step::Ask(a) => {
+                let mut n = Node::new(
+                    at(a.num),
+                    &a.out_name,
+                    "ask",
+                    "ask     ",
+                    format!("{} decides", a.role),
                     depth,
+                    a.line,
+                )
+                .with("role", json!(a.role))
+                .with("type", json!(crate::expr::type_name(&a.out_type)));
+                if let Some(l) = &a.label {
+                    n = n.with("label", json!(l));
+                }
+                out.push(n);
+            }
+            // `start` … `await`: the started workflow, beside what follows it.
+            Step::Parallel(list, l) if matches!(list.last(), Some(Step::Seq(_))) => {
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
                     "start, until its await",
+                    "start",
                     "",
-                    "",
+                    String::new(),
+                    depth,
+                    *l,
                 );
-                steps(f, list, addr, depth + 1, idx, out);
+                n.children = steps(f, list, addr, depth + 1, idx, agent);
+                out.push(n);
             }
-            Step::Parallel(list, _) => {
-                line(out, &format!("{addr}{idx}"), depth, "parallel", "", "");
-                steps(f, list, addr, depth + 1, idx, out);
+            Step::Parallel(list, l) => {
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
+                    "parallel",
+                    "parallel",
+                    "",
+                    String::new(),
+                    depth,
+                    *l,
+                );
+                n.children = steps(f, list, addr, depth + 1, idx, agent);
+                out.push(n);
             }
-            Step::Seq(list) => steps(f, list, addr, depth, idx, out),
+            Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Let(..) | Step::Fail(..) => {}
-            Step::Say(say) => line(
-                out,
-                &format!("{addr}.{}{idx}", say.num),
-                depth,
+            Step::Say(say) => out.push(Node::new(
+                at(say.num),
+                "say",
                 "say",
                 "say     ",
-                "",
-            ),
-            Step::Wait(w) => line(
-                out,
-                &format!("{addr}.{}{idx}", w.num),
+                String::new(),
                 depth,
-                "wait",
-                "wait    ",
-                &w.time,
+                say.line,
+            )),
+            Step::Wait(w) => out.push(
+                Node::new(
+                    at(w.num),
+                    "wait",
+                    "wait",
+                    "wait    ",
+                    w.time.clone(),
+                    depth,
+                    w.line,
+                )
+                .with("time", json!(w.time)),
             ),
-            Step::WaitSignal(w) => line(
-                out,
-                &format!("{addr}.{}{idx}", w.num),
-                depth,
-                &w.out_name,
-                "wait    ",
-                &format!("for signal {}, at most {}", w.signal, w.timeout),
+            Step::WaitSignal(w) => out.push(
+                Node::new(
+                    at(w.num),
+                    &w.out_name,
+                    "wait",
+                    "wait    ",
+                    format!("for signal {}, at most {}", w.signal, w.timeout),
+                    depth,
+                    w.line,
+                )
+                .with("signal", json!(w.signal))
+                .with("timeout", json!(w.timeout)),
             ),
             Step::Follow(fo) => {
-                line(
-                    out,
-                    &format!("{addr}.{}{idx}", fo.num),
-                    depth,
+                let mut n = Node::new(
+                    at(fo.num),
+                    "follow",
                     "follow",
                     "follow  ",
-                    &format!(
+                    format!(
                         "every {} for {} until {}",
                         fo.every, fo.within, fo.until_src
                     ),
+                    depth,
+                    fo.line,
                 );
-                steps(f, &fo.look, addr, depth + 1, &format!("{idx}[i]"), out);
-                steps(f, &fo.steps, addr, depth + 1, &format!("{idx}[i]"), out);
+                n.children = steps(f, &fo.look, addr, depth + 1, &format!("{idx}[i]"), agent);
+                n.children.extend(steps(
+                    f,
+                    &fo.steps,
+                    addr,
+                    depth + 1,
+                    &format!("{idx}[i]"),
+                    agent,
+                ));
+                out.push(n);
             }
             Step::Watch(w) => {
-                steps(f, &w.look, addr, depth, idx, out);
-                line(
-                    out,
-                    &format!("{addr}.{}{idx}", w.num),
-                    depth,
-                    &w.signal,
-                    "watch   ",
-                    &format!("emits {} for each new item by {}", w.signal, w.key_src),
+                out.extend(steps(f, &w.look, addr, depth, idx, agent));
+                out.push(
+                    Node::new(
+                        at(w.num),
+                        &w.signal,
+                        "watch",
+                        "watch   ",
+                        format!("emits {} for each new item by {}", w.signal, w.key_src),
+                        depth,
+                        w.line,
+                    )
+                    .with("signal", json!(w.signal)),
                 )
             }
-            Step::Call(c) => line(
-                out,
-                &format!("{addr}.{}{idx}", c.num),
-                depth,
-                &c.out_name,
-                "call    ",
-                &format!("{}, by the engine itself", c.tool),
+            Step::Call(c) => out.push(
+                Node::new(
+                    at(c.num),
+                    &c.out_name,
+                    "call",
+                    "call    ",
+                    format!("{}, by the engine itself", c.tool),
+                    depth,
+                    c.line,
+                )
+                .with("tool", json!(c.tool))
+                .with("type", json!(crate::expr::type_name(&c.out_type))),
             ),
             Step::Emit(e) => {
                 let who: Vec<&str> = f
@@ -207,102 +417,385 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                     .iter()
                     .map(|(w, _)| w.name.as_str())
                     .collect();
-                line(
-                    out,
-                    &format!("{addr}.{}{idx}", e.num),
-                    depth,
-                    &e.signal,
-                    "emit    ",
-                    &if who.is_empty() {
-                        "nobody listens".to_string()
-                    } else {
-                        format!("begins {}", who.join(", "))
-                    },
+                out.push(
+                    Node::new(
+                        at(e.num),
+                        &e.signal,
+                        "emit",
+                        "emit    ",
+                        if who.is_empty() {
+                            "nobody listens".to_string()
+                        } else {
+                            format!("begins {}", who.join(", "))
+                        },
+                        depth,
+                        e.line,
+                    )
+                    .with("signal", json!(e.signal))
+                    .with("listeners", json!(who)),
                 )
             }
-            Step::Keep(k) => line(
-                out,
-                &format!("{addr}.{}{idx}", k.num),
-                depth,
+            Step::Keep(k) => out.push(Node::new(
+                at(k.num),
                 &k.label(),
+                "keep",
                 "keep    ",
-                k.says(),
-            ),
-            Step::Post(po) => line(
-                out,
-                &format!("{addr}.{}{idx}", po.num),
+                k.says().to_string(),
                 depth,
-                &po.metric,
-                "post    ",
-                if po.add {
-                    "added to the team's figure"
-                } else {
-                    "sets the team's figure"
-                },
+                k.line,
+            )),
+            Step::Post(po) => out.push(
+                Node::new(
+                    at(po.num),
+                    &po.metric,
+                    "post",
+                    "post    ",
+                    if po.add {
+                        "added to the team's figure"
+                    } else {
+                        "sets the team's figure"
+                    }
+                    .to_string(),
+                    depth,
+                    po.line,
+                )
+                .with("metric", json!(po.metric)),
             ),
             Step::If(i) => {
-                line(
-                    out,
-                    &format!("{addr}{idx}"),
-                    depth,
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
                     &format!("if {}", i.src),
+                    if i.arm { "match arm" } else { "if" },
                     "",
-                    "",
-                );
-                steps(f, &i.then, addr, depth + 1, idx, out);
-                if !i.els.is_empty() {
-                    line(out, &format!("{addr}{idx}"), depth, "else", "", "");
-                    steps(f, &i.els, addr, depth + 1, idx, out);
+                    String::new(),
+                    depth,
+                    i.line,
+                )
+                .with("condition", json!(i.src))
+                .with("seq", json!(i.seq));
+                if let Some(last) = &i.last_arm {
+                    n = n.with("last_arm", json!(last));
                 }
+                // Both branches are in the plan, each under what decides it.
+                let mut then = Node::new(
+                    format!("{addr}{idx}"),
+                    &i.src,
+                    "branch",
+                    "",
+                    String::new(),
+                    depth,
+                    i.line,
+                );
+                then.shown = false;
+                then.children = steps(f, &i.then, addr, depth + 1, idx, agent);
+                n.children.push(then);
+                if !i.els.is_empty() {
+                    let mut els = Node::new(
+                        format!("{addr}{idx}"),
+                        "else",
+                        "branch",
+                        "",
+                        String::new(),
+                        depth,
+                        if i.else_line > 0 { i.else_line } else { i.line },
+                    );
+                    els.children = steps(f, &i.els, addr, depth + 1, idx, agent);
+                    n.children.push(els);
+                }
+                out.push(n);
             }
             Step::Repeat(r) => {
-                let letter =
-                    (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char;
-                line(
-                    out,
-                    &format!("{addr}{idx}"),
-                    depth,
+                let letter = letter(addr, idx);
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
                     &if r.unbounded {
                         format!("repeat until {}", r.src)
                     } else {
                         format!("repeat up to {} until {}", r.max, r.src)
                     },
+                    "repeat",
                     "",
-                    "",
-                );
-                steps(
+                    String::new(),
+                    depth,
+                    r.line,
+                )
+                .with("until", json!(r.src))
+                .with("seq", json!(r.seq));
+                if !r.unbounded {
+                    n = n.with("max", json!(r.max));
+                }
+                n.children = steps(
                     f,
                     &r.steps,
                     addr,
                     depth + 1,
                     &format!("{idx}[{letter}]"),
-                    out,
+                    agent,
                 );
+                out.push(n);
             }
             Step::For(l) => {
-                // One letter per nesting level: [i], then [i][j].
-                let letter =
-                    (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char;
-                steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), out);
+                // The text shows its steps in its place, their addresses
+                // carrying its letter: [i], then [i][j].
+                let letter = letter(addr, idx);
+                let mut n = Node::new(
+                    format!("{addr}{idx}[{letter}]"),
+                    &format!("for {}", l.var),
+                    "for",
+                    "",
+                    String::new(),
+                    depth,
+                    l.line,
+                )
+                .with("var", json!(l.var))
+                .with("seq", json!(l.seq));
+                if let Some(p) = l.parallel {
+                    n = n.with("parallel", json!(p));
+                }
+                n.shown = false;
+                n.children = steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), agent);
+                out.push(n);
             }
             // Where a loop may be left early: what follows is not owed.
-            Step::Break(_) => line(
-                out,
-                &format!("{addr}{idx}"),
-                depth,
+            Step::Break(l) => out.push(Node::new(
+                format!("{addr}{idx}"),
+                "break",
                 "break",
                 "",
-                "no later item is begun",
-            ),
-            Step::Continue(_) => line(
-                out,
-                &format!("{addr}{idx}"),
+                "no later item is begun".into(),
                 depth,
+                *l,
+            )),
+            Step::Continue(l) => out.push(Node::new(
+                format!("{addr}{idx}"),
+                "continue",
                 "continue",
                 "",
-                "the rest of this item is not played",
-            ),
+                "the rest of this item is not played".into(),
+                depth,
+                *l,
+            )),
             _ => {}
         }
     }
+    out
+}
+
+// ---- the plan, as a run played it ----
+
+/// Whether an address of the plan, loop letters left in (`1.2[i].1`),
+/// is the one a run wrote (`1.2[3].1`): each letter stands for a number.
+pub fn same_place(plan: &str, played: &str) -> bool {
+    let (mut p, mut a) = (plan.chars().peekable(), played.chars().peekable());
+    loop {
+        match (p.next(), a.next()) {
+            (None, None) => return true,
+            (Some('['), Some('[')) => {
+                // The plan's letter, and the run's number, each to its `]`.
+                if !p.by_ref().any(|c| c == ']') {
+                    return false;
+                }
+                let mut digits = 0;
+                loop {
+                    match a.next() {
+                        Some(']') if digits > 0 => break,
+                        Some(c) if c.is_ascii_digit() => digits += 1,
+                        _ => return false,
+                    }
+                }
+            }
+            (Some(x), Some(y)) if x == y => {}
+            _ => return false,
+        }
+    }
+}
+
+/// The steps that say what they did with an event of their own and not
+/// with a state: a `call`, a `say`, an `emit`, a `wait`...
+fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
+    let mut out: Vec<(String, &'static str)> = vec![];
+    for e in events {
+        let state = match e["kind"].as_str().unwrap_or("") {
+            "wait.started" => "waiting",
+            "follow.started" | "watch.looked" | "follow.looked" => "running",
+            "call.done" | "said" | "signal.emitted" | "wait.done" | "run.spawned"
+            | "metric.posted" | "note.written" | "follow.done" | "watch.done" => "done",
+            k if k.starts_with("queue.") => "done",
+            _ => continue,
+        };
+        let addr = e["addr"].as_str().unwrap_or("").to_string();
+        match out.iter_mut().find(|(a, _)| *a == addr) {
+            // Once done, a step stays done.
+            Some((_, s)) if *s != "done" => *s = state,
+            Some(_) => {}
+            None => out.push((addr, state)),
+        }
+    }
+    out
+}
+
+/// What a set of states comes to, for a step that holds others or is
+/// played several times: the most pressing first.
+fn together(states: &[&str], ended: bool) -> &'static str {
+    let any = |s: &str| states.contains(&s);
+    let played: Vec<&&str> = states
+        .iter()
+        .filter(|s| !matches!(**s, "skipped" | "not played"))
+        .collect();
+    if states.is_empty() || states.iter().all(|s| *s == "not played") {
+        "not played"
+    } else if states.iter().all(|s| *s == "skipped") {
+        "skipped"
+    } else if any("failed") {
+        "failed"
+    } else if any("waiting") {
+        "waiting"
+    } else if any("running") || any("retrying") {
+        "running"
+    } else if any("cancelled") {
+        "cancelled"
+    } else if !played.is_empty() && (ended || !any("not played")) {
+        "done"
+    } else {
+        "running"
+    }
+}
+
+/// Fields of a step of `leash status` that the graph carries on its node.
+const CARRIED: [&str; 12] = [
+    "attempts",
+    "agent",
+    "model",
+    "turns",
+    "input_tokens",
+    "output_tokens",
+    "ms",
+    "ensures",
+    "output",
+    "failure",
+    "call",
+    "path",
+];
+
+/// Puts on every node of a plan's JSON (`Node::json`) what the run did
+/// there, from `leash status` and the run's events: its `state` (done,
+/// running, waiting, failed, cancelled, skipped or not played), and for a
+/// step played, its attempts, model, tokens, checks, output and open
+/// questions. A step played several times (in a loop) says how many times
+/// with `instances` and shows its last.
+pub fn played(node: &mut Value, status: &Value, events: &[Value]) {
+    let touched = touched(events);
+    let ended = matches!(
+        status["state"].as_str(),
+        Some("done" | "failed" | "cancelled")
+    );
+    mark(node, status, &touched, ended, false);
+}
+
+fn mark(
+    node: &mut Value,
+    status: &Value,
+    touched: &[(String, &'static str)],
+    ended: bool,
+    skip: bool,
+) -> &'static str {
+    let addr = node["addr"].as_str().unwrap_or("").to_string();
+    let kind = node["kind"].as_str().unwrap_or("").to_string();
+    let mut kids: Vec<&'static str> = vec![];
+    if matches!(kind.as_str(), "if" | "match arm") && !skip {
+        // Which branches were taken, wherever this `if` was decided.
+        let seq = node["seq"].clone();
+        let taken: Vec<String> = status["branches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["seq"] == seq && same_place(&addr, b["addr"].as_str().unwrap_or("")))
+            .filter_map(|b| b["taken"].as_str().map(String::from))
+            .collect();
+        let decided = !taken.is_empty();
+        if let Some(children) = node["children"].as_array_mut() {
+            for (i, c) in children.iter_mut().enumerate() {
+                let side = if i == 0 { "then" } else { "else" };
+                let off = decided && !taken.iter().any(|t| t == side);
+                kids.push(mark(c, status, touched, ended, off));
+            }
+        }
+        // Decided, and the branch taken holds nothing: it is played.
+        if decided && kids.iter().all(|k| *k == "skipped") {
+            kids.push("done");
+        }
+    } else if let Some(children) = node["children"].as_array_mut() {
+        for c in children.iter_mut() {
+            kids.push(mark(c, status, touched, ended, skip));
+        }
+    }
+    if skip {
+        node["state"] = json!("skipped");
+        return "skipped";
+    }
+    // Only a step with an address of its own was played at it: an `if`, a
+    // branch, a loop or a `parallel` share the address of what holds them.
+    let own = !matches!(
+        kind.as_str(),
+        "if" | "match arm"
+            | "branch"
+            | "for"
+            | "repeat"
+            | "parallel"
+            | "start"
+            | "break"
+            | "continue"
+    );
+    let steps: Vec<&Value> = if own {
+        status["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| same_place(&addr, s["addr"].as_str().unwrap_or("")))
+            .collect()
+    } else {
+        vec![]
+    };
+    let mut states: Vec<&str> = steps
+        .iter()
+        .map(|s| s["state"].as_str().unwrap_or(""))
+        .map(|s| if s == "retrying" { "running" } else { s })
+        .collect();
+    if own && states.is_empty() {
+        states = touched
+            .iter()
+            .filter(|(a, _)| same_place(&addr, a))
+            .map(|(_, s)| *s)
+            .collect();
+    }
+    let state = match (together(&states, true), together(&kids, ended)) {
+        ("not played", inside) => inside,
+        // Under way, and what it holds waits: it waits.
+        ("running", "waiting") => "waiting",
+        (own, _) => own,
+    };
+    node["state"] = json!(state);
+    if let Some(last) = steps.last() {
+        for k in CARRIED {
+            if !last[k].is_null() {
+                node[k] = last[k].clone();
+            }
+        }
+        node["played_addr"] = last["addr"].clone();
+        if last["state"] == "retrying" {
+            node["retrying"] = json!(true);
+        }
+    }
+    if steps.len() > 1 {
+        node["instances"] = json!(steps.len());
+    }
+    // The questions open at it, in every place it is played.
+    let asks: Vec<Value> = steps
+        .iter()
+        .flat_map(|s| s["asks"].as_array().cloned().unwrap_or_default())
+        .collect();
+    if !asks.is_empty() {
+        node["asks"] = json!(asks);
+    }
+    state
 }

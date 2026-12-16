@@ -1,8 +1,8 @@
 {
   "name": "leashlang",
   "displayName": "Leashlang",
-  "description": "Leash, the workflow language for agents: colours, snippets, and the analyzer as you type (errors, hover, go to definition, rename, completion, formatting).",
-  "version": "1.0.2",
+  "description": "Leash, the workflow language for agents: colours, snippets, the analyzer as you type (errors, hover, go to definition, rename, completion, formatting), and a program's workflows and runs drawn as a flow.",
+  "version": "1.1.0",
   "publisher": "nooticr",
   "license": "(MIT OR Apache-2.0)",
   "homepage": "https://nooticr.github.io/leash/",
@@ -24,7 +24,8 @@
     "agents",
     "workflow",
     "llm",
-    "language server"
+    "language server",
+    "visualization"
   ],
   "engines": {
     "vscode": "^1.82.0"
@@ -33,7 +34,8 @@
     "Programming Languages",
     "Snippets",
     "Linters",
-    "Formatters"
+    "Formatters",
+    "Visualization"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -95,6 +97,18 @@
         "command": "leash.showOutput",
         "title": "Show the language server's output",
         "category": "Leash"
+      },
+      {
+        "command": "leash.showWorkflow",
+        "title": "Show Workflow",
+        "category": "Leash",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "leash.showRun",
+        "title": "Show Run",
+        "category": "Leash",
+        "icon": "$(debug-alt)"
       }
     ],
     "menus": {
@@ -106,6 +120,31 @@
         {
           "command": "leash.test",
           "when": "editorLangId == leash"
+        },
+        {
+          "command": "leash.showWorkflow"
+        },
+        {
+          "command": "leash.showRun"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "leash.showWorkflow",
+          "when": "resourceLangId == leash",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "leash.showWorkflow",
+          "when": "resourceLangId == leash",
+          "group": "navigation@90"
+        },
+        {
+          "command": "leash.showRun",
+          "when": "resourceExtname == .jsonl",
+          "group": "navigation@91"
         }
       ]
     },

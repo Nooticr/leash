@@ -14,8 +14,8 @@ const { runTests } = require("@vscode/test-electron");
     "workbench.secondarySideBar.defaultVisibility": "hidden", "chat.disableAIFeatures": true,
   }));
   await runTests({
-    extensionDevelopmentPath: root, extensionTestsPath: path.join(__dirname, "shot.js"),
+    extensionDevelopmentPath: root, extensionTestsPath: path.join(__dirname, process.env.LEASH_SHOT_SCRIPT || "shot.js"),
     launchArgs: [work, "--disable-extensions", "--disable-workspace-trust", "--skip-welcome", `--user-data-dir=${data}`],
-    extensionTestsEnv: { PATH: `${path.dirname(bin)}:${process.env.PATH}`, LEASH_SHOT: process.env.LEASH_SHOT },
+    extensionTestsEnv: { PATH: `${path.dirname(bin)}:${process.env.PATH}`, LEASH_SHOT: process.env.LEASH_SHOT, LEASH_SHOT_VIEW: process.env.LEASH_SHOT_VIEW, LEASH_SHOT_JOURNAL: process.env.LEASH_SHOT_JOURNAL },
   });
 })().catch((e) => { console.error(e); process.exit(1); });

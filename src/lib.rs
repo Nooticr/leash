@@ -1839,6 +1839,36 @@ impl Program {
         Ok(plan::render(&self.file, self.workflow(workflow)?))
     }
 
+    /// The plan as data, for `leash plan --format json`: the workflow named,
+    /// or the one a start without a name picks and then every other
+    /// workflow of the program, each as it would be played started on its
+    /// own. Each step is a node with its address, kind, file and line, what
+    /// its kind says (a task's agent and checks, an ask's role), and the
+    /// steps it holds.
+    pub fn plan_json(&self, workflow: Option<&str>) -> Result<serde_json::Value, String> {
+        let first = self.workflow(workflow)?;
+        let mut all = vec![first];
+        if workflow.is_none() {
+            all.extend(self.file.workflows.iter().filter(|w| w.name != first.name));
+        }
+        let workflows: Vec<serde_json::Value> = all
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                // The workflow is the root of its tree: what it holds are
+                // its steps.
+                let mut tree = plan::tree(&self.file, w).json(&self.files);
+                if let Some(m) = tree.as_object_mut() {
+                    let steps = m.remove("children").unwrap_or_default();
+                    m.insert("default".into(), (i == 0).into());
+                    m.insert("steps".into(), steps);
+                }
+                tree
+            })
+            .collect();
+        Ok(serde_json::json!({"plan": self.plan, "workflows": workflows}))
+    }
+
     /// Reads a run's journal back against the plan: what was played, what is
     /// left, and anything that should not be there.
     pub fn audit(&self, journal: &str) -> Result<audit::Audit, String> {
@@ -2675,7 +2705,27 @@ pub fn status(journal: &str) -> Result<Value, String> {
         }
         state.insert(addr, (s, p));
     }
-    let pending: Vec<Value> = j.pending().iter().map(|e| e["data"].clone()).collect();
+    let open = j.pending();
+    let pending: Vec<Value> = open.iter().map(|e| e["data"].clone()).collect();
+    // What each step did, by address: its attempts, the model that worked
+    // and what it took, its checks and what it handed in.
+    let mut more = played(&j.events);
+    for e in &open {
+        if let Some(a) = e["addr"].as_str() {
+            let m = more.entry(a.to_string()).or_insert_with(|| json!({}));
+            match m["asks"].as_array_mut() {
+                Some(asks) => asks.push(e["data"].clone()),
+                None => m["asks"] = json!([e["data"]]),
+            }
+        }
+    }
+    // Which branch each `if` took, where it was decided.
+    let branches: Vec<Value> = j
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "branch.taken")
+        .map(|e| json!({"addr": e["addr"], "seq": e["data"]["seq"], "taken": e["data"]["taken"]}))
+        .collect();
     // A long `wait` parks the run on the journal: it waits for a moment, not
     // for a person. The earliest such moment still ahead is when it goes on.
     let wakes_at = j
@@ -2760,6 +2810,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
                                       "task_addr": c.task_addr, "agent": c.agent, "tool": c.tool,
                                       "made": c.made});
             }
+            if let Some(Value::Object(m)) = more.remove(a) {
+                for (k, v) in m {
+                    step[k] = v;
+                }
+            }
             step
         })
         .collect();
@@ -2841,8 +2896,117 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for,
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
-        "unchecked": unchecked, "calls": calls,
+        "unchecked": unchecked, "calls": calls, "branches": branches,
     }))
+}
+
+/// The plan of a run's workflow, each step with what the run did there
+/// (`plan::played`): what `leash status --format json` gives as `graph`
+/// when it knows the run's program. `program` is the version the run is on.
+pub fn status_graph(journal: &str, status: &Value, program: &Program) -> Result<Value, String> {
+    let j = Journal::existing(journal)?;
+    let name = status["workflow"].as_str();
+    let wf = program.workflow(name)?;
+    let mut tree = plan::tree(&program.file, wf).json(&program.files);
+    plan::played(&mut tree, status, &j.events);
+    // As `leash plan --format json` gives a workflow: what it holds are its steps.
+    if let Some(m) = tree.as_object_mut() {
+        let steps = m.remove("children").unwrap_or_default();
+        m.insert("steps".into(), steps);
+    }
+    Ok(tree)
+}
+
+/// The most of a step's output `leash status` shows, in characters.
+const OUTPUT_SHOWN: usize = 500;
+
+/// What each step of a run did, by its address, from the journal: how many
+/// attempts, the agent and model that worked and what they took (turns,
+/// tokens, milliseconds), each check with its verdict, and what the step
+/// handed in, cut to `OUTPUT_SHOWN` characters. A step that did none of
+/// these has no entry.
+fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
+    use serde_json::json;
+    let mut by: std::collections::HashMap<String, Value> = Default::default();
+    for e in events {
+        let Some(addr) = e["addr"].as_str() else {
+            continue;
+        };
+        let d = &e["data"];
+        let kind = e["kind"].as_str().unwrap_or("");
+        if !matches!(
+            kind,
+            "task.started"
+                | "task.attempt_failed"
+                | "agent.turn"
+                | "tool.returned"
+                | "ensure.passed"
+                | "ensure.failed"
+                | "task.done"
+                | "workflow.done"
+                | "ask.answered"
+                | "call.done"
+                | "signal.received"
+        ) {
+            continue;
+        }
+        let m = by.entry(addr.to_string()).or_insert_with(|| json!({}));
+        let add = |m: &mut Value, k: &str, n: u64| {
+            m[k] = json!(m[k].as_u64().unwrap_or(0) + n);
+        };
+        match kind {
+            "task.started" => {
+                let n = d["attempt"]
+                    .as_u64()
+                    .unwrap_or(1)
+                    .max(m["attempts"].as_u64().unwrap_or(0));
+                m["attempts"] = json!(n);
+                for k in ["agent", "model"] {
+                    if d[k].is_string() {
+                        m[k] = d[k].clone();
+                    }
+                }
+            }
+            "task.attempt_failed" => {
+                let n = d["attempt"]
+                    .as_u64()
+                    .unwrap_or(1)
+                    .max(m["attempts"].as_u64().unwrap_or(0));
+                m["attempts"] = json!(n);
+            }
+            "agent.turn" => {
+                add(m, "turns", 1);
+                add(m, "input_tokens", d["input_tokens"].as_u64().unwrap_or(0));
+                add(m, "output_tokens", d["output_tokens"].as_u64().unwrap_or(0));
+                add(m, "ms", d["ms"].as_u64().unwrap_or(0));
+            }
+            "tool.returned" => add(m, "ms", d["ms"].as_u64().unwrap_or(0)),
+            "ensure.passed" | "ensure.failed" => {
+                let mut r = json!({"ensure": d["ensure"], "passed": kind == "ensure.passed"});
+                if let Some(why) = d["why"].as_str().filter(|w| !w.is_empty()) {
+                    r["why"] = json!(why);
+                }
+                if let Some(n) = m["attempts"].as_u64() {
+                    r["attempt"] = json!(n);
+                }
+                match m["ensures"].as_array_mut() {
+                    Some(all) => all.push(r),
+                    None => m["ensures"] = json!([r]),
+                }
+            }
+            _ => {
+                let out = if kind == "ask.answered" {
+                    d.get("answer").or(d.get("choice")).or(d.get("value"))
+                } else {
+                    d.get("output").or(d.get("value"))
+                };
+                if let Some(v) = out.filter(|v| !v.is_null()) {
+                    m["output"] = json!(expr::short(v, OUTPUT_SHOWN));
+                }
+            }
+        }
+    }
+    by
 }
 
 /// The program a file belongs to: the nearest folder above it that holds a

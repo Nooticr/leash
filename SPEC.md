@@ -9049,6 +9049,8 @@ that holds the certificate.
 | `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
 | `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
+| `leash plan <program> [--workflow NAME] --format json` | the plan as data: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each step with its `addr`, `name`, `kind` (`task`, `ask`, `call`, `run`, `workflow`, `spawn`, `if`, `match arm`, `branch`, `for`, `repeat`, `parallel`, `start`, `follow`, `watch`, `say`, `wait`, `emit`, `keep`, `post`, `break`, `continue`), `file`, `line`, what its kind says (a task's `agent`, `ensure` count, `ensures` and `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children`; an `if` holds one `branch` for each side (below, *The plan and a run as data*) |
+| `leash status <journal> [program] --format json` | the state of a run as data: each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` (each with its verdict), `output` (cut to 500 characters) and the questions open at it (`asks`); with its program known, `graph`: the whole plan with each step's state, `skipped` for a branch not taken and `not played` for what the run has not reached |
 | `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11), and on a journal that is not chained or not checked; 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
@@ -9307,7 +9309,62 @@ put together, as it last could be.
 | in a text outside its `{...}`, in a comment, where a type or an enum gives its own names | nothing |
 
 `editors/vscode/` colours `.leash` files and starts the server for them; its
-README has the three lines that do the same in Neovim and in Helix.
+README has the three lines that do the same in Neovim and in Helix. It also
+draws a program's workflows as a flow of steps (*Leash: Show Workflow*) and
+a run on them, followed as its journal grows (*Leash: Show Run*), from what
+the two commands below give.
+
+### The plan and a run as data
+
+`leash plan <program> --format json` gives the plan to a program:
+
+```text
+{ "plan": "<fingerprint>",
+  "workflows": [ { "addr": "1", "name": "main", "kind": "workflow",
+                   "file": "...", "line": 5, "default": true,
+                   "agents": ["desk"], "steps": [ <step>, ... ] }, ... ] }
+```
+
+Without `--workflow`, the workflow a start without a name picks comes first
+(`"default": true`), then every other workflow of the program, each as it is
+played when started on its own. A step is `{"addr", "name", "kind", "file",
+"line", "children": [...]}`, with `note` (what the text says beside it) and
+what its kind holds:
+
+| `kind` | What it holds |
+|---|---|
+| `task` | `agent` (its own, or its workflow's), `ensure` (how many checks), `ensures` (their source), `tools`, `out`, `type`, `label`, `autonomy` |
+| `ask` | `role`, `type`, `label` |
+| `call` | `tool`, `type` |
+| `workflow`, `run` | `agents`, `label`; a `run` also `workflow` and `defined_line`; its steps as `children` |
+| `spawn` | `workflow` |
+| `if`, `match arm` | `condition`, `seq`, and for the arm before the last, `last_arm`; `children`: a `branch` named by the condition, then, if there is one, a `branch` named `else` |
+| `for` | `var`, `parallel`, `seq`; `repeat`: `until`, `max`, `seq` |
+| `parallel`, `start`, `follow` | their steps as `children` |
+| `wait` | `time`, or `signal` and `timeout` |
+| `emit`, `watch` | `signal`; `emit` also `listeners` |
+| `say`, `keep`, `post`, `break`, `continue` | `post`: `metric` |
+
+An `if`, a branch, a loop and a `parallel` have no address of their own:
+`addr` is the one of what holds them, and a step in a loop keeps its loop's
+letter (`1.2[i].1`), as in the text.
+
+`leash status <journal> [program] --format json` gives the run as data:
+`state`, `events`, `cost`, `pending` (the questions open), `branches` (each
+`if` decided: `addr`, `seq`, `taken`), and `steps`, each step reached with
+its `addr`, `path` and `state` (`running`, `retrying`, `waiting`, `done`,
+`failed`, `cancelled`) and, when it did them, `attempts`, `agent`, `model`,
+`turns`, `input_tokens`, `output_tokens`, `ms` (the model's and the tools'),
+`ensures` (`{"ensure", "passed", "why", "attempt"}`, each check made),
+`output` (what it handed in or was answered, its first 500 characters),
+`asks` (the questions open at it) and `failure` (`{"kind", "reason"}`). With
+the program named, or the one of the directory, on the version the run is
+on, it adds `graph`: the workflow the run plays, as `leash plan` gives it,
+each step with its `state` (`done`, `running`, `waiting`, `failed`,
+`cancelled`, `skipped` for the side of an `if` not taken, `not played` for
+what the run has not reached) and what the run did there; a step played more
+than once (in a loop) gives the number in `instances` and shows its last.
+The text of both commands is not changed by `--format`.
 
 ### At the prompt
 
