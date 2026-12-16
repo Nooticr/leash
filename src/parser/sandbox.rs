@@ -63,9 +63,11 @@ impl<'s> Parser<'s> {
                     {
                         s.timeout = Some(d)
                     }
-                    _ => return Err(format!(
+                    _ => {
+                        return Err(format!(
                         "line {at}: `sandbox`: `timeout` takes a duration from 1s to 10m: 30s, 2m"
-                    )),
+                    ))
+                    }
                 },
                 _ => {
                     return Err(format!(

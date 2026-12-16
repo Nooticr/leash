@@ -28,12 +28,15 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// What each judge says, verdict and reason, in turn.
+type Verdicts = Arc<Mutex<HashMap<String, Vec<(bool, String)>>>>;
+
 /// A writer that hands in what it is told to, in turn, and a set of judges
 /// that answer in turn; everything asked of either is noted.
 #[derive(Clone, Default)]
 struct Mock {
     writes: Arc<Mutex<Vec<String>>>,
-    said: Arc<Mutex<HashMap<String, Vec<(bool, String)>>>>,
+    said: Verdicts,
     asked: Arc<Mutex<Vec<(String, String)>>>,
     prompts: Arc<Mutex<Vec<String>>>,
     models: Arc<Mutex<usize>>,
@@ -901,7 +904,7 @@ fn a_criterion_goes_into_the_rubric_the_task_is_judged_by() {
     leash::learn::decide(&runs, &prop.id, true, "dana").unwrap();
     leash::learn::apply(&p, &runs, &prop.id).unwrap();
     let now = std::fs::read_to_string(prog.join("main.leash")).unwrap();
-    assert!(now.contains("rubric voice { \"speaks as we\" }") == false);
+    assert!(!now.contains("rubric voice { \"speaks as we\" }"));
     let q = Program::load(&prog.to_string_lossy()).unwrap();
     assert_eq!(q.file.rubric("voice").unwrap().criteria.len(), 2, "{now}");
 }

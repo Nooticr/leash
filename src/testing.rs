@@ -158,9 +158,9 @@ impl TestHost<'_> {
     /// Of the test's lines for this task or tool, the one that answers here:
     /// the first whose `when` holds (read in `scope`), else the one written
     /// without a `when`.
-    fn pick<'t>(
+    fn pick(
         &self,
-        lines: Vec<(usize, &'t Option<Expr>)>,
+        lines: Vec<(usize, &Option<Expr>)>,
         scope: &Value,
         what: &str,
     ) -> Result<Option<usize>, String> {

@@ -210,7 +210,7 @@ impl Servers {
     /// Every server started here is stopped, and its memory given back.
     pub fn stop_all(&self) {
         if let Ok(mut all) = self.running.lock() {
-            for (_, (_, child)) in all.iter_mut() {
+            for (_, child) in all.values_mut() {
                 stop(child);
             }
             all.clear();

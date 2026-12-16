@@ -389,8 +389,7 @@ pub fn rule_way(f: &File, full: &str) -> RuleWay {
         let bad = r
             .bounds
             .iter()
-            .filter(|b| loosened && b.applies(full) && b.up_to.rank() < 2 && !b.untrusted)
-            .next();
+            .find(|b| loosened && b.applies(full) && b.up_to.rank() < 2 && !b.untrusted);
         match bad {
             None => return RuleWay::Person(r.name.clone()),
             Some(b) if out == RuleWay::Nothing => {
@@ -437,7 +436,7 @@ fn param_source(private: bool, p: &Param) -> Option<(u8, Option<Spot>)> {
     if private {
         p.labels.private().then(|| (bits_of(&p.labels), None))
     } else {
-        p.untrusted.then(|| (0, p.labels.spot))
+        p.untrusted.then_some((0, p.labels.spot))
     }
 }
 
@@ -1322,10 +1321,7 @@ impl<'f> Taint<'f> {
                 Step::If(i) => {
                     self.line = i.line;
                     self.ev(&i.cond, &mut vec![]);
-                    let mut acc = match &i.bind {
-                        Some(_) => Some(V::default()),
-                        None => None,
-                    };
+                    let mut acc = i.bind.as_ref().map(|_| V::default());
                     let outer = acc.is_none();
                     if outer {
                         self.steps(&i.then, ret, yields);

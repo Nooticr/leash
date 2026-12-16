@@ -368,7 +368,7 @@ pub fn key_of(v: &Value) -> Result<String, String> {
 // ---- what the compiler refuses ----
 
 /// The steps of every workflow, nested ones too, with the tasks among them.
-pub fn tasks<'a>(f: &'a File) -> Vec<&'a Task> {
+pub fn tasks(f: &File) -> Vec<&Task> {
     fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a Task>) {
         for s in steps {
             match s {
@@ -389,7 +389,7 @@ pub fn tasks<'a>(f: &'a File) -> Vec<&'a Task> {
 }
 
 /// Every `ask` step of the program, nested ones too.
-pub fn asks<'a>(f: &'a File) -> Vec<&'a crate::ast::AskStep> {
+pub fn asks(f: &File) -> Vec<&crate::ast::AskStep> {
     fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a crate::ast::AskStep>) {
         for s in steps {
             match s {
@@ -731,7 +731,7 @@ fn now() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
-fn kind_of<'a>(file: &'a File, name: &str) -> Result<(bool, bool), String> {
+fn kind_of(file: &File, name: &str) -> Result<(bool, bool), String> {
     if let Some(m) = file.memory(name) {
         return Ok((true, m.erasable));
     }

@@ -46,6 +46,7 @@ SHA-256, puts it in `~/.leash/bin` and adds that folder to your `PATH`
 ```bash
 leash --version
 leash new hello && cd hello     # a program to start from
+leash new --list                # or start from one of the examples: leash new desk --from triage
 leash test                      # plays its test: no model, no key, no network
 leash run name=Ana              # plays its workflow `main`
 ```

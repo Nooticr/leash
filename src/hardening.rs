@@ -115,12 +115,9 @@ impl Spotlight {
                 out.push_str(&rest[i..]);
                 return out;
             };
-            match from_sentinel(&tail[..j]).and_then(|n| self.held.get(n)) {
-                Some((text, mode)) => {
-                    let masked = mask(text);
-                    out.push_str(&self.mark(&masked, *mode));
-                }
-                None => {}
+            if let Some((text, mode)) = from_sentinel(&tail[..j]).and_then(|n| self.held.get(n)) {
+                let masked = mask(text);
+                out.push_str(&self.mark(&masked, *mode));
             }
             rest = &tail[j + CLOSE.len_utf8()..];
         }

@@ -271,8 +271,7 @@ fn the_agents_of_an_against_can_be_replaced_from_outside() {
         ),
         "{e}"
     );
-    let plain =
-        comparison(&big, &small, "", "").replace("brain: Agent = big", "brain: Agent = big");
+    let plain = comparison(&big, &small, "", "");
     let p = accepted(&plain.replace(
         "run classify(text: case.text)",
         "run classify(text: case.text, brain: small)",

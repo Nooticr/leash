@@ -181,7 +181,7 @@ fn a_tenants_zone_wins_over_the_programs() {
     );
     assert_eq!(first["data"]["zone"], "Europe/Paris");
     // A profile whose zone is no zone refuses the run before it begins.
-    let e = run("bad", "2027-01-01T23:30:00Z").err().expect("refused");
+    let e = run("bad", "2027-01-01T23:30:00Z").expect_err("refused");
     assert!(
         e.contains("tenant `bad`") && e.contains("field `zone`") && e.contains("Mars/Olympus"),
         "{e}"

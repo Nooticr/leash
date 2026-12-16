@@ -5000,7 +5000,7 @@ impl<'a> Typer<'a> {
                     if let Some(c) = &w.cond {
                         let mut inner = scopes.clone();
                         inner.push(HashMap::from([(w.out_name.clone(), sig.clone())]));
-                        let cond = self.expr(c, &mut inner, &mut vec![], w.line);
+                        let cond = self.expr(c, &inner, &mut vec![], w.line);
                         self.boolean(&cond, w.line, &format!("`where {}`", w.cond_src));
                     }
                     bind(
@@ -5019,7 +5019,7 @@ impl<'a> Typer<'a> {
                             let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
                             let mut inner = scopes.clone();
                             inner.push(HashMap::from([(w.bind.clone(), sig)]));
-                            let cond = self.expr(c, &mut inner, &mut vec![], f.line);
+                            let cond = self.expr(c, &inner, &mut vec![], f.line);
                             self.boolean(&cond, f.line, &format!("`where {}`", w.cond_src));
                         }
                     }
@@ -5035,8 +5035,8 @@ impl<'a> Typer<'a> {
                     };
                     let mut inner = scopes.clone();
                     inner.push(HashMap::from([(w.item.clone(), item)]));
-                    self.expr(&w.key, &mut inner, &mut vec![], w.line);
-                    let got = self.expr(&w.value, &mut inner, &mut vec![], w.line);
+                    self.expr(&w.key, &inner, &mut vec![], w.line);
+                    let got = self.expr(&w.value, &inner, &mut vec![], w.line);
                     if let Some(sig) = self.f.signal(&w.signal) {
                         self.fits(
                             &got,

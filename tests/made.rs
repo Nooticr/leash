@@ -45,14 +45,20 @@ fn count(evs: &[Value], kind: &str) -> usize {
     evs.iter().filter(|e| e["kind"] == kind).count()
 }
 
+/// The scripted turns of each task: which tool it calls, with what.
+type Turns = Arc<Mutex<Vec<(&'static str, VecDeque<(&'static str, Value)>)>>>;
+
+/// The tools each turn was offered.
+type Offered = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
 /// Plays, for each task by name, its turns in order: one call a turn.
 /// Keeps what the agent was told after each call, and the tools sent.
 #[derive(Clone, Default)]
 struct Desk {
-    turns: Arc<Mutex<Vec<(&'static str, VecDeque<(&'static str, Value)>)>>>,
+    turns: Turns,
     told: Arc<Mutex<Vec<(String, String)>>>,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
-    offered: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+    offered: Offered,
 }
 
 impl Desk {

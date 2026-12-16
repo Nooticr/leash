@@ -210,8 +210,8 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     // at fault comes before a suggestion (`did you mean ...`).
     for q in message.split('`').skip(1).step_by(2) {
         let one = format!("`{q}`");
-        for i in line..end {
-            if let Some((c, e)) = quoted(lines[i], &one) {
+        for (i, l) in lines.iter().enumerate().take(end).skip(line) {
+            if let Some((c, e)) = quoted(l, &one) {
                 return (i + 1, c, e);
             }
         }

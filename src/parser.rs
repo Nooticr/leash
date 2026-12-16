@@ -848,6 +848,17 @@ fn next_num(n: &mut usize) -> usize {
     *n
 }
 
+/// What a limit is counted over: its window, per run, its key and its agent.
+type LimitScope = (
+    Option<Window>,
+    bool,
+    Option<(String, Expr, String)>,
+    Option<String>,
+);
+
+/// The kinds a failure section is for, with its line, and its actions.
+type FailSection = (Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>);
+
 impl<'s> Parser<'s> {
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
@@ -2704,9 +2715,11 @@ impl<'s> Parser<'s> {
                             "line {l}: persona `{field}` is a text: `{field}: \"…\"`"
                         ))
                     }
-                    _ => return Err(format!(
+                    _ => {
+                        return Err(format!(
                         "line {l}: a persona holds `role`, `voice` and `language`, not `{field}`"
-                    )),
+                    ))
+                    }
                 };
                 h.persona.push(PersonaItem {
                     field,
@@ -2796,10 +2809,8 @@ impl<'s> Parser<'s> {
             let l = self.line();
             let must = if self.eat_kw("must") {
                 true
-            } else if self.eat_kw("should") {
-                false
             } else {
-                true
+                !self.eat_kw("should")
             };
             if !matches!(self.peek(), Tok::Str(_)) {
                 return Err(format!(
@@ -3109,8 +3120,7 @@ impl<'s> Parser<'s> {
             loop {
                 if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     self.once_word(&mut t)?;
-                } else if self.contract_mark(&mut t)? {
-                } else if self.fails_clause(&mut t)? {
+                } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
                 } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     let g = self.guard()?;
                     t.guards.push(g);
@@ -3153,8 +3163,7 @@ impl<'s> Parser<'s> {
                 t.output = Some(self.ty()?);
             } else if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 self.once_word(&mut t)?;
-            } else if self.contract_mark(&mut t)? {
-            } else if self.fails_clause(&mut t)? {
+            } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
             } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 let g = self.guard()?;
                 t.guards.push(g);
@@ -6430,14 +6439,7 @@ impl<'s> Parser<'s> {
     /// A limit of the policy, after `limit`: the plain ones as ever, and
     /// those over a window, a key or an agent.
     fn limit_line(&mut self, line: usize, scope: Option<&str>) -> PResult<Policy> {
-        let counted = |what: Counting,
-                       most: i64,
-                       (window, _run, key, agent): (
-            Option<Window>,
-            bool,
-            Option<(String, Expr, String)>,
-            Option<String>,
-        )| {
+        let counted = |what: Counting, most: i64, (window, _run, key, agent): LimitScope| {
             Policy::Counted(Box::new(Counted {
                 what,
                 most,
@@ -6597,9 +6599,11 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("timeout") {
                 limit = Some(match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
-                    _ => return Err(format!(
+                    _ => {
+                        return Err(format!(
                         "line {line}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
-                    )),
+                    ))
+                    }
                 });
                 // `skip "why"`: past the timeout the call is let go, not refused.
                 if self.eat_kw("skip") {
@@ -6933,9 +6937,7 @@ impl<'s> Parser<'s> {
 
     /// What follows `on fail`: nothing (the plain block), or the kinds it is
     /// for, `auth` or `quota, transient`. Then the block.
-    fn fail_block(
-        &mut self,
-    ) -> PResult<(Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>)> {
+    fn fail_block(&mut self) -> PResult<FailSection> {
         let line = self.line();
         let mut kinds = vec![];
         while matches!(self.peek(), Tok::Ident(_)) {

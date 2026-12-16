@@ -29,6 +29,9 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The other servers of a workspace, by name, set once they are all made.
+type Peers = Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>;
+
 struct Server {
     program: Arc<Program>,
     runs: String,
@@ -79,7 +82,7 @@ struct Server {
     /// member's runs emit is handed to the others. Empty for a program served
     /// alone.
     me: String,
-    peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+    peers: Peers,
     /// The signals this program has a workflow that begins on, or a run that
     /// waits for: what another member's emit is worth handing over for.
     hears: HashSet<String>,
@@ -756,7 +759,7 @@ fn build(
     token: Option<String>,
     loopback: bool,
     me: String,
-    peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+    peers: Peers,
     remote: Option<Remote>,
 ) -> Result<Arc<Server>, String> {
     let here = crate::tenant::of_dir(
@@ -821,7 +824,7 @@ fn build_for(
     token: Option<String>,
     loopback: bool,
     me: String,
-    peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+    peers: Peers,
     remote: Option<Remote>,
     tenant: &str,
     tenants: Arc<Tenants>,
@@ -973,7 +976,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         }
         // What the policy says of how long journals live (`keep journals`,
         // `redact`): carried out at the start and then every hour.
-        if sweeps % hourly == 0 {
+        if sweeps.is_multiple_of(hourly) {
             let rules = crate::retention::Rules::of(&sweeper.program.file);
             let done = crate::retention::sweep(std::path::Path::new(&sweeper.runs), &rules, false);
             for p in &done.deleted {
@@ -2448,8 +2451,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
     text.lines()
         .filter(|l| l.contains("\"ask.answered\""))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
-        .last()
+        .rfind(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
         .map(|e| {
             (
                 e["data"]["answer"].as_str().unwrap_or("").to_string(),

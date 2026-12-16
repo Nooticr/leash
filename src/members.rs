@@ -661,9 +661,7 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     return Err(format!("`.{name}` fills with one character, not {fill:?}"));
                 };
                 let len = t.chars().count();
-                let pad: String = std::iter::repeat(c)
-                    .take(width.saturating_sub(len))
-                    .collect();
+                let pad: String = std::iter::repeat_n(c, width.saturating_sub(len)).collect();
                 Value::String(if name == "pad_start" {
                     pad + t
                 } else {
@@ -1107,6 +1105,87 @@ impl DigitsOnly for str {
     }
 }
 
+/// A pattern, as the `regex` crate reads it, held to a size: a pattern is
+/// a program's or a model's, and its search must stay in proportion to the
+/// text. The last few are kept, compiled.
+pub fn pattern(p: &str) -> Result<regex::Regex, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static KEPT: std::sync::OnceLock<Mutex<HashMap<String, regex::Regex>>> =
+        std::sync::OnceLock::new();
+    let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(re) = kept.lock().ok().and_then(|k| k.get(p).cloned()) {
+        return Ok(re);
+    }
+    let re = regex::RegexBuilder::new(p)
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 22)
+        .build()
+        .map_err(|e| pattern_error(p, &e))?;
+    if let Ok(mut k) = kept.lock() {
+        if k.len() > 256 {
+            k.clear();
+        }
+        k.insert(p.to_string(), re.clone());
+    }
+    Ok(re)
+}
+
+/// Why a pattern cannot be read, in a line.
+pub fn pattern_error(p: &str, e: &regex::Error) -> String {
+    let why = match e {
+        regex::Error::CompiledTooBig(_) => "it is too large".to_string(),
+        other => other
+            .to_string()
+            .lines()
+            .filter(|l| l.trim_start().starts_with("error:"))
+            .map(|l| {
+                l.trim_start()
+                    .trim_start_matches("error:")
+                    .trim()
+                    .to_string()
+            })
+            .next()
+            .unwrap_or_else(|| other.to_string()),
+    };
+    format!("the pattern {p:?} cannot be read: {why} (a regular expression, as Rust's regex reads it: no look-around, no back-references)")
+}
+
+/// The text `%XX` and `+` stand for, if it is UTF-8 once read.
+fn url_decode(t: &str) -> Option<String> {
+    let b = t.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The members that read their first value as a pattern.
+pub const PATTERNS: [&str; 6] = [
+    "matches",
+    "find_all",
+    "capture",
+    "captures",
+    "replace_all",
+    "split_by",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1247,84 +1326,3 @@ mod tests {
         assert_eq!(ask("to_text", json!(12), &[]), json!("12"));
     }
 }
-
-/// A pattern, as the `regex` crate reads it, held to a size: a pattern is
-/// a program's or a model's, and its search must stay in proportion to the
-/// text. The last few are kept, compiled.
-pub fn pattern(p: &str) -> Result<regex::Regex, String> {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    static KEPT: std::sync::OnceLock<Mutex<HashMap<String, regex::Regex>>> =
-        std::sync::OnceLock::new();
-    let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(re) = kept.lock().ok().and_then(|k| k.get(p).cloned()) {
-        return Ok(re);
-    }
-    let re = regex::RegexBuilder::new(p)
-        .size_limit(1 << 20)
-        .dfa_size_limit(1 << 22)
-        .build()
-        .map_err(|e| pattern_error(p, &e))?;
-    if let Ok(mut k) = kept.lock() {
-        if k.len() > 256 {
-            k.clear();
-        }
-        k.insert(p.to_string(), re.clone());
-    }
-    Ok(re)
-}
-
-/// Why a pattern cannot be read, in a line.
-pub fn pattern_error(p: &str, e: &regex::Error) -> String {
-    let why = match e {
-        regex::Error::CompiledTooBig(_) => "it is too large".to_string(),
-        other => other
-            .to_string()
-            .lines()
-            .filter(|l| l.trim_start().starts_with("error:"))
-            .map(|l| {
-                l.trim_start()
-                    .trim_start_matches("error:")
-                    .trim()
-                    .to_string()
-            })
-            .next()
-            .unwrap_or_else(|| other.to_string()),
-    };
-    format!("the pattern {p:?} cannot be read: {why} (a regular expression, as Rust's regex reads it: no look-around, no back-references)")
-}
-
-/// The text `%XX` and `+` stand for, if it is UTF-8 once read.
-fn url_decode(t: &str) -> Option<String> {
-    let b = t.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'%' => {
-                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-                out.push(u8::from_str_radix(h, 16).ok()?);
-                i += 3;
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-/// The members that read their first value as a pattern.
-pub const PATTERNS: [&str; 6] = [
-    "matches",
-    "find_all",
-    "capture",
-    "captures",
-    "replace_all",
-    "split_by",
-];

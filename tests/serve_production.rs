@@ -138,12 +138,10 @@ fn serve(dir: &Path, runs: &Path, extra: &[&str], env: &[(&str, &str)]) -> Serve
     }
 }
 
-fn try_call(
-    method: &str,
-    url: &str,
-    headers: &[(&str, &str)],
-    body: Option<Value>,
-) -> Result<(u16, Value, Vec<(String, String)>), String> {
+/// A response: status, body and headers, or why there was none.
+type Answer = Result<(u16, Value, Vec<(String, String)>), String>;
+
+fn try_call(method: &str, url: &str, headers: &[(&str, &str)], body: Option<Value>) -> Answer {
     let mut req = ureq::request(method, url).timeout(Duration::from_secs(20));
     for (k, v) in headers {
         req = req.set(k, v);

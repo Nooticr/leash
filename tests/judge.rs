@@ -40,10 +40,13 @@ workflow main() -> Text {{
     )
 }
 
+/// What each judge says, verdict and reason, in turn.
+type Verdicts = Arc<Mutex<HashMap<String, Vec<(bool, String)>>>>;
+
 #[derive(Clone, Default)]
 struct Mock {
     /// What each judge answers, in turn.
-    said: Arc<Mutex<HashMap<String, Vec<(bool, String)>>>>,
+    said: Verdicts,
     /// Who was asked, in order, and what the model saw.
     asked: Arc<Mutex<Vec<(String, String)>>>,
     turns: Arc<Mutex<Vec<String>>>,

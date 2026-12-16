@@ -300,18 +300,16 @@ fn refresh_locks(dir: &Path, root: &Path) {
         match now {
             Some(bytes) => {
                 let sum = sha(&bytes);
-                if manifest["files"][lock] != sum {
-                    if crate::private::write(&kept, &bytes).is_ok() {
-                        manifest["files"][lock] = json!(sum);
-                        changed = true;
-                    }
-                }
-            }
-            None if manifest["files"].get(lock).is_some() => {
-                if std::fs::remove_file(&kept).is_ok() {
-                    manifest["files"].as_object_mut().map(|m| m.remove(lock));
+                if manifest["files"][lock] != sum && crate::private::write(&kept, &bytes).is_ok() {
+                    manifest["files"][lock] = json!(sum);
                     changed = true;
                 }
+            }
+            None if manifest["files"].get(lock).is_some()
+                && std::fs::remove_file(&kept).is_ok() =>
+            {
+                manifest["files"].as_object_mut().map(|m| m.remove(lock));
+                changed = true;
             }
             None => {}
         }

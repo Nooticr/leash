@@ -145,6 +145,27 @@ money), each step, and the questions open. In a terminal it draws the same
 tree as `leash run`; `--watch yes` keeps it up to date until the run ends,
 which is how you follow a run that another process plays.
 
+## What runs cost: `leash costs`
+
+`leash status` gives what one run spent. `leash costs` adds up every run in a
+folder of runs, grouped as you ask:
+
+```console
+$ leash costs . --by step
+step                                     runs  turns  input  output  cache read  tools  money
+support/answer [task] ./main.leash:26       1      1    142      52           0      0  no price
+support/classify [task] ./main.leash:21     1      1    151       7           0      0  no price
+------------------------------------------------------------------------------------------------
+total                                       1      2    293      59           0      0  no price
+```
+
+`--by` takes `workflow` (the default, with the mean and the 90th percentile per
+run), `step`, `agent`, `model`, `version`, `tenant` or `day`; `--since` and
+`--until` take a date or a duration ago (`7d`); `--format` takes `text`, `json`
+or `csv`. Money is counted only for agents with a `price`, each currency apart;
+an agent with none shows its tokens and "no price", as above. Nothing is
+called: the journals are only read.
+
 ## Answering: `leash answer`
 
 ```bash

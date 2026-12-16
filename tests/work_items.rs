@@ -255,7 +255,7 @@ fn ready_work_comes_urgent_first_then_due_first_then_oldest_and_two_at_a_time() 
         "intake",
         json!({"scan": [fix("low", "x"), fix("late", "late"), fix("hot", "urgent")]}),
     );
-    assert_eq!(d.item("fixes", "late")["due"].as_u64().unwrap() > 0, true);
+    assert!(d.item("fixes", "late")["due"].as_u64().unwrap() > 0);
     // `at most 2 taken`: the urgent one, then the one past its date.
     assert_eq!(d.go("desk", json!({})), "hot:urgent:false,late:normal:true");
     assert_eq!(d.item("fixes", "low")["state"], "ready");

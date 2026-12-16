@@ -693,7 +693,7 @@ fn the_command_line_plays_lists_moves_and_prunes_versions() {
     assert!(said.contains("version: an earlier one"), "{said}");
     let (_, said) = leash_cmd(&["versions", &prog, "--runs", &runs]);
     assert!(
-        said.contains("1 live, 0 ended") && said.contains("newest") == false,
+        said.contains("1 live, 0 ended") && !said.contains("newest"),
         "{said}"
     );
     let (code, said) = leash_cmd(&["answer", &j, "1.1", "approve", "--as", "owner"]);

@@ -617,7 +617,7 @@ pub struct Facts {
 /// What each workflow of a program says, hears, asks and runs.
 pub fn facts(file: &File) -> Facts {
     let mut f = Facts::default();
-    fn walk(steps: &[Step], wf: &str, f: &mut Facts, file: &File) {
+    fn walk(steps: &[Step], wf: &str, f: &mut Facts) {
         for s in steps {
             match s {
                 Step::Emit(e) => f.says.push(Says {
@@ -670,10 +670,10 @@ pub fn facts(file: &File) -> Facts {
                 _ => {}
             }
             if let Step::Workflow(w) = s {
-                walk(&w.body.steps, wf, f, file);
+                walk(&w.body.steps, wf, f);
             }
             for b in s.blocks() {
-                walk(b, wf, f, file);
+                walk(b, wf, f);
             }
         }
     }
@@ -693,7 +693,7 @@ pub fn facts(file: &File) -> Facts {
                 v.push(a.name.clone());
             }
         }
-        walk(&w.body.steps, &w.name, &mut f, file);
+        walk(&w.body.steps, &w.name, &mut f);
         if let Some(a) = &w.body.autonomy {
             if *a == ast::Autonomy::Ask {
                 f.asks.push(Asks {

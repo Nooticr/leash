@@ -8,7 +8,7 @@ use leash::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequ
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 fn accepted(src: &str) -> Program {
@@ -136,7 +136,7 @@ workflow main(order: Text = "A-1") -> Text {
 }
 "#;
 
-fn run(p: &Program, host: &Desk, d: &PathBuf, n: usize, inputs: Value) -> (Outcome, Vec<Value>) {
+fn run(p: &Program, host: &Desk, d: &Path, n: usize, inputs: Value) -> (Outcome, Vec<Value>) {
     let j = d.join(format!("run{n}.jsonl"));
     let r = Engine::new(p, host.clone())
         .journal(&j.to_string_lossy())

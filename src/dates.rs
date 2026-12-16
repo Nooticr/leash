@@ -192,7 +192,7 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
             let mut n = weeks * 5;
             let mut d = from + Duration::days(weeks * 7);
             while d < to {
-                d = d + Duration::days(1);
+                d += Duration::days(1);
                 if !weekend(d) {
                     n += 1;
                 }

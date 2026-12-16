@@ -68,6 +68,9 @@ workflow twice(ticket: Ticket) -> Text {
 }
 "#;
 
+/// What happens once, on the side, while the run goes on.
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 /// A model that hands in a fixed reply, and notes what it was told.
 #[derive(Clone)]
 struct Care {
@@ -76,7 +79,7 @@ struct Care {
     inputs: Arc<Mutex<Vec<Value>>>,
     turns: Arc<Mutex<usize>>,
     /// Played at the model's first turn: somebody else writes meanwhile.
-    meanwhile: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    meanwhile: Meanwhile,
     refuse: bool,
 }
 

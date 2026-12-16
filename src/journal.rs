@@ -873,7 +873,7 @@ impl Journal {
         let Some(began) = mine()
             .filter(|(_, e)| e["kind"] == "task.started")
             .map(|(i, _)| i)
-            .last()
+            .next_back()
         else {
             return false;
         };
@@ -884,7 +884,7 @@ impl Journal {
                 *i > began && (e["kind"] == "ask.waiting" || e["kind"] == "workflow.waiting")
             })
             .map(|(i, _)| i)
-            .last();
+            .next_back();
         let worked = mine()
             .filter(|(i, e)| {
                 *i > began
@@ -892,7 +892,7 @@ impl Journal {
                     && !e["kind"].as_str().unwrap_or("").starts_with("ask.")
             })
             .map(|(i, _)| i)
-            .last();
+            .next_back();
         match (asked, worked) {
             (Some(q), Some(w)) => q > w,
             (Some(_), None) => true,

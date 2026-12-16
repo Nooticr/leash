@@ -493,8 +493,7 @@ fn a_signed_journal_shows_a_rewrite_that_a_chain_alone_cannot() {
             &json!({"open": true}),
             "owner",
         )
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(err.contains(var), "{err}");
     let err = p
         .missing_keys()
@@ -1036,12 +1035,15 @@ fn live(extra: &str) -> String {
     )
 }
 
+/// What a scripted judge says to a task and its output.
+type Says = Box<dyn Fn(&str, &Value) -> Option<bool> + Send>;
+
 /// A judge that says what it is told to, and records what it was asked. It
 /// has no tool and no model of the program's: the only thing it can do is
 /// judge.
 struct Judge {
     asked: Arc<Mutex<Vec<(String, String)>>>,
-    says: Box<dyn Fn(&str, &Value) -> Option<bool> + Send>,
+    says: Says,
 }
 
 impl Host for Judge {

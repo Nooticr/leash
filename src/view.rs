@@ -1099,11 +1099,7 @@ impl<'v> Draw<'v> {
                 Status::Waiting => return Status::Waiting,
                 Status::Failed => return Status::Failed,
                 Status::Running => any = Status::Running,
-                Status::Done => {
-                    if any == Status::Pending {
-                        any = Status::Running
-                    }
-                }
+                Status::Done if any == Status::Pending => any = Status::Running,
                 _ => {}
             }
             if st.status != Status::Done {
@@ -1148,7 +1144,7 @@ impl<'v> Draw<'v> {
             // Not begun: the steps of one item, as the plan has them.
             let kids = &n.children;
             for (i, c) in kids.iter().enumerate() {
-                let shown = format!("{}", c.name);
+                let shown = c.name.to_string();
                 self.node(c, inner, i + 1 == kids.len(), subst, &shown);
             }
             return;

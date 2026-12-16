@@ -430,11 +430,7 @@ fn a_process_keeps_running_while_the_run_works_and_is_stopped_when_it_ends() {
     );
     // The journal has every call.
     let text = std::fs::read_to_string(scratch_path("procs.jsonl")).unwrap_or_default();
-    assert_eq!(
-        text.matches("leash.start_process").count() >= 2,
-        true,
-        "{text}"
-    );
+    assert!(text.matches("leash.start_process").count() >= 2, "{text}");
 }
 
 fn scratch_path(name: &str) -> String {

@@ -52,6 +52,9 @@ fn count(journal: &Path, kind: &str) -> usize {
     kinds(journal).iter().filter(|k| *k == kind).count()
 }
 
+/// What happens on the side while the run waits.
+type During = Arc<Mutex<Option<Box<dyn FnMut() + Send>>>>;
+
 /// A host with no model, whose tools answer from what the test holds.
 #[derive(Clone, Default)]
 struct Shop {
@@ -61,7 +64,7 @@ struct Shop {
     prs: Arc<Mutex<Vec<Value>>>,
     calls: Arc<AtomicUsize>,
     /// Something that happens while a tool is being called.
-    during: Arc<Mutex<Option<Box<dyn FnMut() + Send>>>>,
+    during: During,
 }
 
 impl Host for Shop {
@@ -1087,8 +1090,10 @@ fn a_follow_looks_again_after_each_interval_until_the_condition_holds() {
     let p = accepted(&format!("{HEAD}{FOLLOW}"));
     let d = dir("follow");
     let j = d.join("a.jsonl");
-    let mut shop = Shop::default();
-    shop.prs = prs(&["pending", "pending", "green"]);
+    let mut shop = Shop {
+        prs: prs(&["pending", "pending", "green"]),
+        ..Default::default()
+    };
     // The first look is at once; not green, so the run waits and says so.
     assert!(matches!(play(&p, &j, &mut shop, "main"), Outcome::Waiting));
     let s = leash::status(j.to_str().unwrap()).unwrap();
@@ -1145,8 +1150,10 @@ fn a_follow_gives_up_at_its_deadline_with_the_last_look() {
     let p = accepted(&format!("{HEAD}{FOLLOW}"));
     let d = dir("follow_deadline");
     let j = d.join("a.jsonl");
-    let mut shop = Shop::default();
-    shop.prs = prs(&["pending"]);
+    let mut shop = Shop {
+        prs: prs(&["pending"]),
+        ..Default::default()
+    };
     assert!(matches!(play(&p, &j, &mut shop, "main"), Outcome::Waiting));
     let day = 24 * 60 * MIN;
     // Played at long intervals, as a server that sweeps would.
@@ -1179,8 +1186,10 @@ fn a_signal_that_fits_brings_the_next_look_forward() {
     let p = accepted(&format!("{HEAD}{FOLLOW}"));
     let d = dir("follow_wake");
     let j = d.join("a.jsonl");
-    let mut shop = Shop::default();
-    shop.prs = prs(&["pending", "green"]);
+    let mut shop = Shop {
+        prs: prs(&["pending", "green"]),
+        ..Default::default()
+    };
     assert!(matches!(play(&p, &j, &mut shop, "main"), Outcome::Waiting));
     // Another pull request's update: nothing to do with this one.
     let other = send(
@@ -1212,8 +1221,10 @@ fn a_follow_stopped_while_it_waits_is_wound_up_and_no_longer_open() {
     let p = accepted(&format!("{HEAD}{FOLLOW}"));
     let d = dir("follow_stop");
     let j = d.join("a.jsonl");
-    let mut shop = Shop::default();
-    shop.prs = prs(&["pending"]);
+    let mut shop = Shop {
+        prs: prs(&["pending"]),
+        ..Default::default()
+    };
     play(&p, &j, &mut shop, "main");
     assert_eq!(
         leash::status(j.to_str().unwrap()).unwrap()["follows"]

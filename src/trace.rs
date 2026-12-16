@@ -18,6 +18,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+/// The events of a span: when, what, and their attributes.
+type SpanEvents = Vec<(u64, String, Vec<(String, Value)>)>;
+
 /// One span, before it is written.
 struct Span {
     id: String,
@@ -28,7 +31,7 @@ struct Span {
     start: u64,
     end: Option<u64>,
     attrs: Vec<(String, Value)>,
-    events: Vec<(u64, String, Vec<(String, Value)>)>,
+    events: SpanEvents,
     error: Option<String>,
 }
 

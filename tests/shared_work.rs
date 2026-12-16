@@ -408,7 +408,10 @@ fn the_compiler_holds_shared_notes_to_what_they_declare() {
         &format!("{head}workflow rep() -> Text {{ return \"x\" }}"),
         "choose another",
     );
-    refused(&format!("use roles {{ owner }}\nnotes rep {{ n: Int = \"x\" }}\nworkflow w() -> Text {{ return \"x\" }}"), "before it is written");
+    refused(
+        "use roles { owner }\nnotes rep { n: Int = \"x\" }\nworkflow w() -> Text { return \"x\" }",
+        "before it is written",
+    );
     // Untrusted text is held as for a workflow's own notes.
     let mail = "use roles { owner }\nnotes rep { seen: Text = \"\"\n kept: Text untrusted = \"\" }\nagent a { provider: http url: \"http://agent.invalid\" }\nworkflow w(mail: Text untrusted = \"\") -> Text {\n agent: a\n on fail { retry 0 then notify owner \"x\" then abort }\n STEP\n return \"x\"\n}\n";
     refused(

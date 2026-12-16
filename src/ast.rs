@@ -2489,6 +2489,9 @@ pub struct Repeat {
 }
 
 #[derive(Debug, Clone)]
+// A step is made once, when the program is read, and walked many times: boxing
+// the large variants would cost a pointer chase on every walk for no saving.
+#[allow(clippy::large_enum_variant)]
 pub enum Step {
     Task(Task),
     Workflow(Workflow),

@@ -839,7 +839,7 @@ fn ffmpeg_to(
     let to = dir.join(format!(
         "{}-{}.{ending}",
         std::process::id(),
-        sha256(path.to_string_lossy().as_bytes())[..12].to_string()
+        &sha256(path.to_string_lossy().as_bytes())[..12]
     ));
     let mut cmd = std::process::Command::new("ffmpeg");
     cmd.args(["-v", "error", "-y", "-i"])
@@ -899,7 +899,7 @@ fn ffmpeg_still(path: &Path, at: &str, root: Option<&Path>) -> Result<Vec<u8>, S
     let to = dir.join(format!(
         "{}-{}.png",
         std::process::id(),
-        sha256(format!("{}@{at}", path.display()).as_bytes())[..12].to_string()
+        &sha256(format!("{}@{at}", path.display()).as_bytes())[..12]
     ));
     let done = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-ss", at, "-i"])
@@ -1106,9 +1106,9 @@ impl Bounds {
             self.min = p;
             self.max = p;
         } else {
-            for i in 0..3 {
-                self.min[i] = self.min[i].min(p[i]);
-                self.max[i] = self.max[i].max(p[i]);
+            for (i, v) in p.iter().enumerate() {
+                self.min[i] = self.min[i].min(*v);
+                self.max[i] = self.max[i].max(*v);
             }
         }
         self.n += 1;

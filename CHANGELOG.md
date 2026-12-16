@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The code is formatted by `cargo fmt` and clippy finds nothing to say, on
+  the crate, its tests and `leash-client`; the CI holds both. `leash costs` has
+  its section in the book, beside `leash status`.
+
 - `leash costs <program>` reports what runs spent across every run in a runs
   folder: `--by workflow|step|agent|model|version|tenant|day`, `--since` and
   `--until` (a date or a duration ago), `--format text|json|csv`. Per group it

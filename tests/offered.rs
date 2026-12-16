@@ -8,7 +8,7 @@ use leash::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequ
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 fn accepted(src: &str) -> Program {
@@ -45,13 +45,19 @@ fn count(evs: &[Value], kind: &str) -> usize {
     evs.iter().filter(|e| e["kind"] == kind).count()
 }
 
+/// The scripted turns of each task: which tool it calls, with what.
+type Turns = Arc<Mutex<Vec<(&'static str, VecDeque<(&'static str, Value)>)>>>;
+
+/// The tools each turn was offered.
+type Offered = Arc<Mutex<Vec<(String, Vec<ToolSpec>)>>>;
+
 /// Plays, for each task by name, its turns in order: one call a turn. Keeps
 /// what each turn was offered, what the agent was told, and the tools sent.
 #[derive(Clone, Default)]
 struct Studio {
-    turns: Arc<Mutex<Vec<(&'static str, VecDeque<(&'static str, Value)>)>>>,
+    turns: Turns,
     asked: Arc<Mutex<Vec<String>>>,
-    offered: Arc<Mutex<Vec<(String, Vec<ToolSpec>)>>>,
+    offered: Offered,
     told: Arc<Mutex<Vec<String>>>,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
 }
@@ -156,7 +162,7 @@ workflow main(collection: Text = "autumn") -> Text {
 }
 "#;
 
-fn play(p: &Program, host: &Studio, j: &str, d: &PathBuf) -> Outcome {
+fn play(p: &Program, host: &Studio, j: &str, d: &Path) -> Outcome {
     Engine::new(p, host.clone())
         .journal(j)
         .board(FileBoard(d.join("board.json")))

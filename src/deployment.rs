@@ -921,7 +921,7 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
                 ));
             }
         }
-        for (k, _) in &m.config {
+        for k in m.config.keys() {
             if looks_secret(k) {
                 bad(format!(
                     "member.{}.config.{k}: keys go in `secrets.keys`, never with their value here",
@@ -1508,11 +1508,11 @@ fn compose(
             if let Some(url) = plan.transport(target) {
                 env.insert("LEASH_TRANSPORT".into(), json!(url));
             }
-            if n.deploy || n.ca_secret.is_some() || n.tls_secret.is_some() || n.issuer.is_some() {
-                if n.trust_ca || n.deploy {
-                    env.insert("LEASH_NATS_CA".into(), json!("/nats/ca.pem"));
-                    vols.push(json!("./nats/ca.pem:/nats/ca.pem:ro"));
-                }
+            if (n.deploy || n.ca_secret.is_some() || n.tls_secret.is_some() || n.issuer.is_some())
+                && (n.trust_ca || n.deploy)
+            {
+                env.insert("LEASH_NATS_CA".into(), json!("/nats/ca.pem"));
+                vols.push(json!("./nats/ca.pem:/nats/ca.pem:ro"));
             }
             if n.nkey_secret.is_some() || n.deploy {
                 env.insert(
@@ -2098,7 +2098,7 @@ fn kubernetes(
         secrets_example(plan, nkey_secret.as_deref(), tls_secret.as_deref()),
     ));
     let out = "<out>";
-    commands.push(format!("kubectl apply -f <out>/examples/secrets.example.yaml    # after replacing every REPLACE_ME, or make the Secrets as you keep yours"));
+    commands.push("kubectl apply -f <out>/examples/secrets.example.yaml    # after replacing every REPLACE_ME, or make the Secrets as you keep yours".to_string());
     commands.push(format!("kubectl apply -k {out}"));
     notes.push(format!(
         "Secrets are not here: the cluster must hold `{}` (keys {}){}. `examples/secrets.example.yaml` shows their shape with placeholders and is not part of the kustomization",

@@ -271,8 +271,7 @@ fn the_engine_will_not_keep_a_tenants_run_in_another_folder() {
         .journal(&there)
         .tenant("acme")
         .run(Some("main"), &json!({}), &json!({}), "owner")
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(
         e.contains("tenant `acme`") && e.contains("tenants/acme"),
         "{e}"
@@ -284,15 +283,13 @@ fn the_engine_will_not_keep_a_tenants_run_in_another_folder() {
         .journal(&s(&bolt.join("r1.jsonl")))
         .tenant("acme")
         .run(Some("main"), &json!({}), &json!({}), "owner")
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(e.contains("tenant `bolt`'s"), "{e}");
     // An id that is no identifier.
     let e = Engine::new(&p, Nothing)
         .tenant("../x")
         .run(Some("main"), &json!({}), &json!({}), "owner")
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(e.contains("not a tenant id"), "{e}");
 }
 
@@ -327,8 +324,7 @@ fn a_run_keeps_its_tenant_and_the_audit_says_when_a_journal_was_moved() {
         .journal(&journal)
         .tenant("bolt")
         .run(Some("main"), &json!({}), &json!({}), "owner")
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(
         e.contains("tenant `acme`") || e.contains("tenant `bolt`"),
         "{e}"
@@ -358,8 +354,7 @@ fn a_run_keeps_its_tenant_and_the_audit_says_when_a_journal_was_moved() {
     let e = Engine::new(&p, Nothing)
         .journal(&s(&bolt.join("r1.jsonl")))
         .run(Some("main"), &json!({}), &json!({}), "owner")
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(e.contains("belongs to tenant `acme`"), "{e}");
 }
 
@@ -407,8 +402,7 @@ fn the_profile_is_held_to_its_declaration_before_a_run_begins() {
     let e = Engine::new(&program, Nothing)
         .journal(&s(&journal))
         .run(Some("main"), &json!({}), &json!({}), "owner")
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(e.contains("lacks `name`"), "{e}");
     assert!(!journal.exists() || std::fs::read_to_string(&journal).unwrap().is_empty());
     // `leash check` holds every file of `tenants/` to the declaration.
@@ -732,12 +726,10 @@ fn nothing_of_a_tenant_is_reached_from_another_by_any_route() {
     };
     assert!(inbox("tenants/acme") >= 1);
     assert!(inbox("tenants/bolt") >= 1);
-    assert!(
-        runs.join("tenants/bolt")
-            .join(format!("{a}.jsonl"))
-            .exists()
-            == false
-    );
+    assert!(!runs
+        .join("tenants/bolt")
+        .join(format!("{a}.jsonl"))
+        .exists());
 }
 
 #[test]

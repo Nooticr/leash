@@ -680,13 +680,16 @@ fn cat_key(c: &Cat) -> String {
     }
 }
 
+/// A group with the tasks, the counts by field and the reasons it gathered.
+type Gathered = (
+    Group,
+    BTreeSet<String>,
+    BTreeMap<String, usize>,
+    BTreeSet<String>,
+);
+
 fn group(program: &Program, refusals: &[Refusal]) -> Vec<Group> {
-    let mut groups: Vec<(
-        Group,
-        BTreeSet<String>,
-        BTreeMap<String, usize>,
-        BTreeSet<String>,
-    )> = vec![];
+    let mut groups: Vec<Gathered> = vec![];
     for r in refusals {
         // A computed `ensure` is enforced by the program already: it is
         // counted, and shown, and no new check is proposed against it.
@@ -847,7 +850,6 @@ fn task_ensures(program: &Program, task: &str) -> (Option<String>, Option<usize>
             crate::ast::Ensure::Expr(_, src, _) => {
                 if let Some(rest) = src.split(".words <=").nth(1) {
                     if let Ok(n) = rest
-                        .trim()
                         .split_whitespace()
                         .next()
                         .unwrap_or("")

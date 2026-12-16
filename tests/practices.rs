@@ -459,7 +459,7 @@ fn a_journal_is_one_trace_of_nested_spans() {
         "{:?}",
         events_of(wf)
     );
-    let all: Vec<String> = spans.iter().flat_map(|s| events_of(s)).collect();
+    let all: Vec<String> = spans.iter().flat_map(events_of).collect();
     assert!(all.contains(&"leash.notify".to_string()));
 
     // The resource names the service and the version of the program that ran.

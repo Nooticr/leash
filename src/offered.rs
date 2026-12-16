@@ -346,16 +346,11 @@ pub fn cycles(file: &File) -> Vec<String> {
     if map.is_empty() {
         return vec![];
     }
-    fn next<'a>(
-        file: &'a File,
-        map: &'a [(String, String)],
-        steps: &'a [Step],
-        out: &mut Vec<String>,
-    ) {
+    fn next<'a>(map: &'a [(String, String)], steps: &'a [Step], out: &mut Vec<String>) {
         for s in steps {
             match s {
                 Step::Run(r) => out.push(r.target.clone()),
-                Step::Workflow(w) => next(file, map, &w.body.steps, out),
+                Step::Workflow(w) => next(map, &w.body.steps, out),
                 Step::Task(t) => {
                     for n in &t.tools {
                         if let Some((_, full)) = map.iter().find(|(x, _)| x == n) {
@@ -365,7 +360,7 @@ pub fn cycles(file: &File) -> Vec<String> {
                 }
                 _ => {
                     for b in s.blocks() {
-                        next(file, map, b, out);
+                        next(map, b, out);
                     }
                 }
             }
@@ -374,7 +369,7 @@ pub fn cycles(file: &File) -> Vec<String> {
     let mut graph: HashMap<String, Vec<String>> = HashMap::new();
     for w in &file.workflows {
         let mut out = vec![];
-        next(file, &map, &w.body.steps, &mut out);
+        next(&map, &w.body.steps, &mut out);
         let out = out
             .into_iter()
             .filter_map(|n| file.workflow(&n).map(|w| w.name.clone()))

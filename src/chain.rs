@@ -30,7 +30,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len())
@@ -478,9 +478,7 @@ pub fn verify_as(text: &str, key: Option<&[u8]>, required: bool) -> Verified {
                 .to_string(),
         );
     }
-    let mut line_no = 0;
-    for line in text[..complete].lines() {
-        line_no += 1;
+    for (line_no, line) in (1..).zip(text[..complete].lines()) {
         if line.trim().is_empty() {
             continue;
         }

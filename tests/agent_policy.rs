@@ -590,7 +590,7 @@ fn a_limit_over_an_hour_counts_every_run_and_starts_again_with_the_window() {
     assert_eq!(w.len(), 2, "{w:?}");
     assert_eq!(w[0]["ok"], true);
     assert_eq!(w[1]["ok"], false);
-    assert!(w[1]["start"].as_u64().unwrap() % 3_600_000 == 0);
+    assert!(w[1]["start"].as_u64().unwrap().is_multiple_of(3_600_000));
     // Two hours later the window is another one.
     let (c, _) = blast(&pl, &p, "bo@example.com", 3, 2 * 3_600_000);
     assert!(matches!(c, Outcome::Done(_)), "{c:?}");

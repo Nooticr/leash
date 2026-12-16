@@ -36,6 +36,9 @@ fn day(d: u64) -> u64 {
     1_772_323_200_000 + (d - 1) * 86_400_000 + 12 * 3_600_000
 }
 
+/// Turns of a hand-written journal: step, model, price, tokens in, out, cache read.
+type Turns<'a> = Vec<(&'a str, &'a str, Option<(&'a str, i64)>, u64, u64, u64)>;
+
 struct Run<'a> {
     id: &'a str,
     workflow: &'a str,
@@ -43,7 +46,7 @@ struct Run<'a> {
     day: u64,
     tenant: Option<&'a str>,
     /// (agent, model, money currency and micros, input, output, cache read)
-    turns: Vec<(&'a str, &'a str, Option<(&'a str, i64)>, u64, u64, u64)>,
+    turns: Turns<'a>,
     calls: usize,
 }
 

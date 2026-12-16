@@ -694,7 +694,7 @@ pub fn text(r: &Value) -> String {
                     c["made"], c["dropped"], c["picks"]
                 ));
             }
-            if let Some(m) = s["accepted_by"].as_object().filter(|m| m.len() > 0) {
+            if let Some(m) = s["accepted_by"].as_object().filter(|m| !m.is_empty()) {
                 let by: Vec<String> = m.iter().map(|(a, n)| format!("{a} {n}")).collect();
                 out.push_str(&format!("    accepted from: {}\n", by.join(", ")));
             }

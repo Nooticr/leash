@@ -886,6 +886,9 @@ pub struct Runtime<'a, 'h> {
     relied: Arc<std::sync::OnceLock<std::collections::HashSet<(usize, String)>>>,
 }
 
+/// What plays when the attempts are spent: the actions, their inputs and where they come from.
+type Spent<'a> = Option<(&'a [Action], Option<HashMap<String, Value>>, &'static str)>;
+
 impl<'a, 'h> Runtime<'a, 'h> {
     pub fn new(
         file: &'a File,
@@ -1888,7 +1891,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 conform(&v, &held, self.file)
                     .map_err(|m| fail(format!("it is not a {}: {m}", expr::type_name(&held))))?;
-                let start = self.eval(&decl.default).map_err(|m| fail(m))?;
+                let start = self.eval(&decl.default).map_err(&fail)?;
                 let expect = if *anyway {
                     None
                 } else {
@@ -1910,10 +1913,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     start,
                     run: self.run_id.clone(),
                 };
-                let res =
-                    crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
                 // What the note holds is held to its type once added to.
-                conform(&res["value"], &decl.ty, self.file).map_err(|m| fail(m))?;
+                conform(&res["value"], &decl.ty, self.file).map_err(&fail)?;
                 self.emit(
                     &a,
                     &p,
@@ -2013,8 +2015,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     by: self.kept_wf.clone(),
                     work: work_v.clone(),
                 };
-                let res =
-                    crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
                     "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def});
                 if !work.is_empty() {
@@ -2042,8 +2043,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     by: self.kept_wf.clone(),
                     work: work_v.clone(),
                 };
-                let res =
-                    crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def});
                 if !work.is_empty() {
                     data["work"] = work_v;
@@ -2170,7 +2170,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 because,
                 ..
             } => {
-                let r = crate::autonomy::rule(self.file, rule).map_err(|m| fail(m))?;
+                let r = crate::autonomy::rule(self.file, rule).map_err(&fail)?;
                 let mut roles: Vec<String> = r.bounds.iter().map(|b| b.role.clone()).collect();
                 roles.dedup();
                 let why = expr::text(&self.ev(because)?);
@@ -2218,7 +2218,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 },
                                 self.clock(),
                             )
-                            .map_err(|m| fail(m))?;
+                            .map_err(&fail)?;
                             data["accepted"] = json!(true);
                             data["version"] = done["version"].clone();
                             data["to"] = done["to"].clone();
@@ -2240,7 +2240,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     },
                     now,
                 )
-                .map_err(|m| fail(m))?;
+                .map_err(&fail)?;
                 let mut ready = vec![];
                 let mut later = 0;
                 let mut unsure = vec![];
@@ -2287,7 +2287,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 // The most pressing first, then the soonest due, then the oldest.
-                ready.sort_by(|x, y| x.2.cmp(&y.2));
+                ready.sort_by_key(|x| x.2);
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let own: Vec<String> = match &q.ty {
                     crate::ast::Type::Named(base) => self
@@ -2307,7 +2307,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     owner: q.owner.clone().unwrap_or_default(),
                     own,
                 };
-                let taken = crate::board::kept(&*board, &key, &op, now).map_err(|m| fail(m))?;
+                let taken = crate::board::kept(&*board, &key, &op, now).map_err(fail)?;
                 let mut data = json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def});
                 if !escalated.is_empty() {
                     data["escalated"] = json!(escalated);
@@ -5422,8 +5422,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut hold: Option<(FailKind, u32, u64)> = None;
             // What plays when the attempts of its kind are spent: the
             // section, or the plain policy.
-            let mut spent: Option<(&'a [Action], Option<HashMap<String, Value>>, &'static str)> =
-                None;
+            let mut spent: Spent<'a> = None;
             match section {
                 Some((k, sect, agent_owned)) => {
                     let n = kinds.iter().filter(|x| **x == k).count() as u32;
@@ -6253,7 +6252,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
             }
-            raw.sort_by(|x, y| y.0.len().cmp(&x.0.len()));
+            raw.sort_by_key(|x| std::cmp::Reverse(x.0.len()));
             raw.dedup_by(|x, y| x.0 == y.0);
             let mut g = goal.clone();
             for (text, mode) in raw {
@@ -6267,9 +6266,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             goal.clone()
         };
         let can_read = format!(
-            "\n\nWhat you can read:\n{}{}",
+            "\n\nWhat you can read:\n{}{}{}",
             serde_json::to_string_pretty(&read).unwrap_or_default(),
-            format!("{}{}", self.know_text(), self.lessons_text(t))
+            self.know_text(),
+            self.lessons_text(t)
         );
         let mut prompt = if plain {
             can_read.trim_start().to_string()
@@ -8227,7 +8227,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         && e["data"]["ok"] == true
                 })
                 .map(|e| e["data"]["output"].clone())
-                .last();
+                .next_back();
             let ended: Vec<&Value> = mine()
                 .filter(|e| e["kind"] == "workflow.returned")
                 .map(|e| &e["data"]["child"])
@@ -8406,7 +8406,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         && e["data"]["ok"] == true
                 })
                 .map(|e| e["data"]["output"].clone())
-                .last();
+                .next_back();
             let mut keys: Vec<&Value> = mine()
                 .filter(|e| matches!(e["kind"].as_str(), Some("task.made" | "workflow.made")))
                 .map(|e| &e["data"]["key"])

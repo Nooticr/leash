@@ -46,21 +46,30 @@ workflow main(frame: Image = "frame.png", words: Text = "a spoken line") -> Text
     )
 }
 
+/// What was judged: judge, output, criteria, verdict.
+type Judged = Arc<Mutex<Vec<(String, String, Vec<String>, bool)>>>;
+
+/// The choices each pick was made among.
+type PickedFrom = Arc<Mutex<Vec<(String, Vec<Value>)>>>;
+
+/// The pictures each task was shown.
+type TaskMedia = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
 #[derive(Clone, Default)]
 struct Mock {
     /// What the writer hands in, in turn.
     texts: Arc<Mutex<Vec<String>>>,
     /// What each judge answers, in turn: verdict, why, sure.
-    said: Arc<Mutex<HashMap<String, Vec<(bool, String, Option<bool>)>>>>,
+    said: Verdicts,
     /// Who judged, what they saw (the result), and what pictures.
-    judged: Arc<Mutex<Vec<(String, String, Vec<String>, bool)>>>,
+    judged: Judged,
     /// The picks, in turn, and what the picker was shown each time.
     picks: Arc<Mutex<Vec<(usize, String)>>>,
-    picked_from: Arc<Mutex<Vec<(String, Vec<Value>)>>>,
+    picked_from: PickedFrom,
     models: Arc<Mutex<usize>>,
     prompts: Arc<Mutex<Vec<String>>>,
     /// The pictures each model turn was sent, by agent.
-    task_media: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+    task_media: TaskMedia,
 }
 
 impl Mock {
@@ -1302,6 +1311,9 @@ fn the_example_passes_its_own_tests() {
         );
     }
 }
+
+/// What each judge says, verdict, reason and whether it is sure, in turn.
+type Verdicts = Arc<Mutex<HashMap<String, Vec<(bool, String, Option<bool>)>>>>;
 
 #[allow(dead_code)]
 fn unused(_: Attachment) {}

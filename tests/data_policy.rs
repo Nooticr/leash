@@ -298,10 +298,7 @@ fn a_check_and_a_require_read_the_restored_value() {
     let j = journal("require2");
     let _ = run(&p, host, &j, json!({"email": "ana@elsewhere.org"}));
     assert!(tools.lock().unwrap().is_empty());
-    assert_eq!(
-        of_kind(&j, "tool.denied")[0]["contract"].as_str().is_some(),
-        true
-    );
+    assert!(of_kind(&j, "tool.denied")[0]["contract"].as_str().is_some());
 }
 
 #[test]
@@ -400,7 +397,6 @@ fn what_may_not_go_to_a_model_is_not_sent() {
 #[test]
 fn a_door_that_stays_on_this_machine_is_an_exception() {
     let src = flow("policy {\n  deny pii to model *\n  allow pii(iban) to model local\n}")
-        .replace("task work", "task work")
         .replace("agent: bot", "agent: small");
     let p = accepted(&src);
     let iban = "pay GB82 WEST 1234 5698 7654 32 today";
@@ -557,10 +553,7 @@ workflow pay(id: Text) -> Text {{
     );
     refused(&src, "is given iban");
     // The email is not the iban: nothing is shut out.
-    accepted(
-        &src.replace("text: c.iban", "text: c.email")
-            .replace("deny ibans", "deny ibans"),
-    );
+    accepted(&src.replace("text: c.iban", "text: c.email"));
     // A task that reads the iban and is offered the tool.
     let src = format!(
         r#"{LABELLED}
@@ -826,8 +819,7 @@ fn a_quarantined_agent_has_no_tool_and_answers_in_the_programs_words() {
             .replace(
                 "workflow go(mail: Text untrusted = \"refund A-1\") -> Wish",
                 "workflow go(mail: Text untrusted = \"refund A-1\") -> Text",
-            )
-            .replace("ensure wish.exists", "ensure wish.exists"),
+            ),
         "a Text can hold any text",
     );
     // A record: its open fields are the untrusted ones.
