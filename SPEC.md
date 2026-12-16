@@ -5130,7 +5130,9 @@ again under a policy is given to a task (`tools:`).
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
 goes to the named agent, and is given everything that was refused so far.
 That agent has as many attempts, unless it has an `on fail` of its own,
-which is then played from there (§2, the climb). It may be given its inputs
+which is then played from there (§2, the climb). Each hand-up is on record once
+(`task.escalated`: `from`, `to`, and `after`, the attempts refused before it),
+so a test can `expect event task.escalated`. It may be given its inputs
 where it is named: `escalate to senior(company, "high")`. Several can be
 written, each the next one up. It is how a
 small model does what it can and a larger one takes what it could not: the

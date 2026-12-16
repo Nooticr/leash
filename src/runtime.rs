@@ -5559,6 +5559,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 at += 1;
             }
             let up = rungs[at].agent.clone();
+            // The task goes up a rung: on record once, so a test, `leash
+            // status` and the coverage can tell that it was handed up.
+            if at > 0
+                && failed_plain == before
+                && self
+                    .journal
+                    .recorded(&a, "task.escalated", at as u32)
+                    .is_none()
+            {
+                self.emit(
+                    &a,
+                    &p,
+                    "task.escalated",
+                    at as u32,
+                    json!({"from": rungs[at - 1].agent.agent.name, "to": up.agent.name,
+                        "rung": at, "after": failed}),
+                );
+            }
             let policy: &'a [Action] = rungs[at].policy;
             let told_with: Option<HashMap<String, Value>> =
                 rungs[at].owner.as_ref().map(|o| o.values.clone());

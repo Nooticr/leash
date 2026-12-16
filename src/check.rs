@@ -83,7 +83,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 92] = [
+pub const EVENT_KINDS: [&str; 93] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -146,6 +146,7 @@ pub const EVENT_KINDS: [&str; 92] = [
     "task.attempt_failed",
     "task.attempt_interrupted",
     "task.attempt_resumed",
+    "task.escalated",
     "task.done",
     "task.failed",
     "agent.turn",

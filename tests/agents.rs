@@ -490,6 +490,15 @@ main(company: Text = "Nord") {{
         who,
         ["Junior at Nord.", "Junior at Nord.", "Senior at Nord."]
     );
+    // The hand-up is on record once, saying from whom to whom.
+    let up: Vec<serde_json::Value> = events(&j)
+        .into_iter()
+        .filter(|e| e["kind"] == "task.escalated")
+        .collect();
+    assert_eq!(up.len(), 1, "{up:?}");
+    assert_eq!(up[0]["data"]["from"], "junior");
+    assert_eq!(up[0]["data"]["to"], "senior");
+    assert_eq!(up[0]["data"]["after"], 2);
     assert!(
         !events(&j).iter().any(|e| e["kind"] == "notify.sent"),
         "nobody had to be told"

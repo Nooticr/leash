@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A task handed up by `escalate to` is on record (`task.escalated`, from, to, after), so tests can `expect event task.escalated` and coverage counts it.
+
 - **A step debugger: `leash dap`.** It speaks the Debug Adapter Protocol on
   standard input and output, so an editor steps through a Leash run as
   through a program of another language. A test is played with its script

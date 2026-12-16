@@ -1636,6 +1636,12 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.attempt_resumed" => {
             format!("attempt {} goes on after a person's answer", d["attempt"])
         }
+        "task.escalated" => format!(
+            "handed up from {} to {} after {} refused attempt(s)",
+            s(&d["from"]),
+            s(&d["to"]),
+            d["after"]
+        ),
         "branch.taken" => format!("{}  ({} branch)", s(&d["condition"]), s(&d["taken"])),
         "repeat.round" if d["of"].is_null() => format!(
             "round {}: {}",
