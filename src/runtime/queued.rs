@@ -71,8 +71,14 @@ pub(super) fn rule_may_queue(file: &File, full: &str, agent: Option<&str>) -> bo
 }
 
 /// What names a call among the calls still waiting, across runs: the tool
-/// and its `once by` input when it has one, else the tool and its inputs.
+/// and its `pending: [... by input]`, else its `once by` input, when it has
+/// one, else the tool and its inputs.
 fn board_key(file: &File, full: &str, args: &Value) -> String {
+    if let Some(by) = file.pending_of(full) {
+        if let Some(v) = crate::once::value_text(&args[by]) {
+            return format!("{full} {by}={v}");
+        }
+    }
     match file
         .once_of(full)
         .flatten()
@@ -208,7 +214,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
             "rule": rule.cloned().unwrap_or(Value::Null), "asked": asked, "agent": agent, "task": task,
-            "board": bkey, "parent": self.run_id, "untrusted": rule.is_some_and(|d| d["untrusted"] == true)});
+            "board": bkey, "child": child, "parent": self.run_id, "untrusted": rule.is_some_and(|d| d["untrusted"] == true)});
         let req = Spawn {
             id: child.clone(),
             workflow: self.kept_wf.clone(),
@@ -412,7 +418,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "result": result, "run": spec["parent"]});
         self.emit(a, p, "approval.decided", 0, data.clone());
         if let (Some(board), Some(bkey)) = (self.board.clone(), spec["board"].as_str()) {
-            let me = self.run_id.clone();
+            // The child's name as the board holds it: the one it was begun
+            // under, whatever id the run that plays it was given.
+            let me = spec["child"]
+                .as_str()
+                .map_or_else(|| self.run_id.clone(), str::to_string);
             let _ = board.keep(&mut |doc| {
                 if doc[SECTION][bkey]["child"] == me.as_str() {
                     if let Some(m) = doc[SECTION].as_object_mut() {

@@ -3084,6 +3084,11 @@ pub struct Endpoint {
     /// a contract, that do a thing once (as `once` says in a contract), each
     /// with the input that names the thing, when `by` gives one.
     pub once: Vec<(String, Option<String>)>,
+    /// `pending: [send_reply by thread]`: while a call to the tool waits for
+    /// its approval (`queued`), another call with the same value of that
+    /// input joins it instead of being queued too. Unlike `once by`, nothing
+    /// is kept once the call is decided: a later call is a call of its own.
+    pub pending: Vec<(String, String)>,
     /// The set the compiler makes of the workflows offered to agents as
     /// tools (`tools: [workflows::design::make_banner]`), named `workflow`:
     /// one contract for each, built from its inputs and its result. `remote`
@@ -3763,6 +3768,17 @@ impl File {
     /// Whether a tool does a thing once, by its full or short name: `once`
     /// in its contract, or named in its set's `once:`. `Some(by)` when it
     /// does, with the input that names the thing when `by` says one.
+    /// The input that names a waiting call of this tool (`pending: [tool by
+    /// input]` in its set), by its full or short name.
+    pub fn pending_of(&self, name: &str) -> Option<&str> {
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let set = name.rsplit_once('.').map(|(s, _)| s);
+        self.tools
+            .iter()
+            .filter(|e| set.is_none_or(|s| s == e.name))
+            .find_map(|e| e.pending.iter().find(|(n, _)| n == short))
+            .map(|(_, by)| by.as_str())
+    }
     pub fn once_of(&self, name: &str) -> Option<Option<&str>> {
         if let Some(c) = self.contract(name) {
             return c.once.then_some(c.once_by.as_deref());

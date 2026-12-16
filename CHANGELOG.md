@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`pending: [tool by input]`** on a set of tools names a call that waits for
+  a queued approval: a second call with the same value joins the first, and
+  nothing is kept once it is decided (unlike `once by`, which stops every
+  later call). A decided call now always leaves the board, whatever id the
+  run that played it was given.
+
 - A rule's arms after one that speaks of every call to a tool (a `for` arm with
   no `when`) no longer count for that tool: a `call` step may use a tool an
   earlier arm decides, even when the `otherwise` arm after it is `queued` or

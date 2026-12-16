@@ -404,8 +404,10 @@ test "the run ends at once; the owner says yes later" {
   with the run that asks and where it stands.
 - The same call queued twice, by one run or by the run played again, is
   one question. A later run that asks for it while it waits is told it
-  already waits, and queues nothing: with `once by thread`, two drafts for
-  the same thread are the same call.
+  already waits, and queues nothing. To make two drafts for one thread the
+  same call while it waits, name the input in the set:
+  `pending: [send_reply by thread]`. Once decided, the next draft for the
+  thread is asked about again; `once by thread` would stop it for good.
 - `signal approval_decided` raised by the run of the call wakes the
   workflows that listen: a reply made closes its item, a post refused is
   drafted again.

@@ -5760,14 +5760,19 @@ policy {
 - *Once.* The child's id is made from the run's id and the call, so the same
   call (tool and inputs) queued twice by one run, or by the run played again
   from its journal, begins one child. Across runs, the board keeps the calls
-  that wait, by tool and by what names the call: its `once by` input when
-  the tool has one, its inputs otherwise. A later run that asks for the same
-  call while one waits begins nothing, writes `approval.queued` with
-  `collapsed: true` and the child that waits, and its agent is told the call
-  "already waits for the approval of owner". Give the tool `once by thread`
-  so that two drafts of a reply to one thread are one call. A call that is
-  decided leaves the board; one whose question has no timeout is held there
-  90 days at most.
+  that wait, by tool and by what names the call: its `pending` input when
+  its set names one, else its `once by` input when the tool has one, else its
+  inputs. A later run that asks for the same call while one waits begins
+  nothing, writes `approval.queued` with `collapsed: true` and the child that
+  waits, and its agent is told the call "already waits for the approval of
+  owner". A call that is decided leaves the board; one whose question has no
+  timeout is held there 90 days at most.
+- *What names a waiting call: `pending`.* `pending: [draft by thread]` in a
+  set of tools says that two calls of `draft` with the same `thread` are one
+  while the first waits for its approval: two drafts of a reply to one thread
+  are one question. Unlike `once by thread`, nothing is kept once the call is
+  decided: a later draft for the thread is a question of its own. Each tool
+  named is one of the set's, not in its `reads:`, and says the input `by`.
 - *What follows the answer.* When the program declares `signal
   approval_decided: T`, the run of the call raises it once the call is
   decided, and the workflows that listen (`on signal approval_decided as

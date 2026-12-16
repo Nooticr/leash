@@ -607,3 +607,86 @@ test "nobody answers" {
         "the policy queues no call to `mail.next`",
     );
 }
+
+#[test]
+fn a_pending_key_joins_waiting_calls_and_keeps_nothing_once_decided() {
+    // `pending: [draft by thread]`: two drafts for one thread while the
+    // first waits are one question; once it is decided, a new draft for that
+    // thread is asked about again (unlike `once by`, which would stop it).
+    let src = program(
+        r#"
+policy {
+  approve tool_call mail.send by owner timeout 24h queued
+  approve tool_call mail.reply by owner timeout 24h queued
+  approve tool_call desk.draft by owner timeout 24h queued
+}
+"#,
+        r#"
+tools desk {
+  url: "http://desk.invalid/mcp"
+  use: [draft]
+  pending: [draft by thread]
+}
+"#,
+    )
+    .replace("tools: [send, reply]", "tools: [send, reply, draft]");
+    let p = accepted(&src);
+    let at = place("pending");
+    let draft = |body: &str| Desk {
+        calls: vec![("draft".into(), json!({"thread": "t-1", "body": body}))],
+        ..Default::default()
+    };
+    let (first, second, third) = (draft("Hello"), draft("Hi there"), draft("Again"));
+    let begun: Begun = Arc::default();
+    at.parent(&p, &first, &at.path("r1"), &begun);
+    assert_eq!(begun.lock().unwrap().len(), 1);
+    let req = begun.lock().unwrap()[0].clone();
+    at.parent(&p, &second, &at.path("r2"), &begun);
+    assert_eq!(begun.lock().unwrap().len(), 1, "joined, not queued twice");
+    assert_eq!(
+        of_kind(&at.path("r2"), "approval.queued")[0]["collapsed"],
+        true
+    );
+    // Decided: the next draft for the thread is a question of its own.
+    at.child(&p, &first, &req, 0, &begun);
+    answer(&at.path(&req.id), "approve");
+    at.child(&p, &first, &req, 0, &begun);
+    assert_eq!(first.sent.lock().unwrap().len(), 1);
+    at.parent(&p, &third, &at.path("r3"), &begun);
+    let queued: Vec<_> = begun
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.origin["queued"].is_object())
+        .cloned()
+        .collect();
+    assert_eq!(
+        queued.len(),
+        2,
+        "asked again after the decision: {:?} {:?}",
+        events(&at.path("r3"))
+            .iter()
+            .map(|e| e["kind"].clone())
+            .collect::<Vec<_>>(),
+        third.told.lock().unwrap()
+    );
+    assert_ne!(queued[0].id, queued[1].id);
+    let q = of_kind(&at.path("r3"), "approval.queued");
+    assert_ne!(q[0]["collapsed"], true, "{q:?}");
+}
+
+#[test]
+fn pending_is_said_of_a_tool_of_the_set_by_an_input() {
+    let set = |line: &str| {
+        program(
+            QUEUED_RULE,
+            &format!("tools desk {{\n  url: \"http://desk.invalid/mcp\"\n  use: [draft, look]\n  reads: [look]\n{line}\n}}\n"),
+        )
+    };
+    accepted(&set("  pending: [draft by thread]"));
+    refused(&set("  pending: [draft]"), "`draft by <input>`");
+    refused(
+        &set("  pending: [look by thread]"),
+        "in `reads:` and in `pending:`",
+    );
+}

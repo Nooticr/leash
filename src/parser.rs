@@ -3415,6 +3415,35 @@ impl<'s> Parser<'s> {
                     }
                     short_line = short_line.max(key_line);
                 }
+                "pending" if !handlers => {
+                    if !e.pending.is_empty() {
+                        return Err(format!(
+                            "line {key_line}: tools `{}` has two `pending:`: write the tools in one list",
+                            e.name
+                        ));
+                    }
+                    // `pending: [send_reply by thread]`
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let n = self.ident()?;
+                        if !self.eat_kw("by") {
+                            return Err(format!(
+                                "line {key_line}: `pending: [{n}]`: say which input names the call, `{n} by <input>`"
+                            ));
+                        }
+                        let by = self.ident()?;
+                        e.pending.push((n, by));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                    if e.pending.is_empty() {
+                        return Err(format!(
+                            "line {key_line}: tools `{}`: `pending: []` names no tool; leave it out",
+                            e.name
+                        ));
+                    }
+                    short_line = short_line.max(key_line);
+                }
                 "acts" if !handlers => {
                     return Err(format!(
                         "line {key_line}: tools `{}`: name the tools that only read, in `reads: [...]`; every other tool of the set acts",
@@ -3496,10 +3525,20 @@ impl<'s> Parser<'s> {
                 ));
             }
         }
+        let pending: Vec<String> = e.pending.iter().map(|(n, _)| n.clone()).collect();
+        for n in &pending {
+            if reads.contains(n) {
+                return Err(format!(
+                    "line {short_line}: tools `{}` names `{n}` in `reads:` and in `pending:`: a tool that only reads is never asked about",
+                    e.name
+                ));
+            }
+        }
         for (key, list) in [
             ("reads", &reads),
             ("untrusted", &e.untrusted),
             ("once", &once),
+            ("pending", &pending),
         ] {
             let mut seen = std::collections::HashSet::new();
             for n in list {
