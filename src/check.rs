@@ -214,7 +214,19 @@ pub fn check(f: &File) -> Vec<String> {
     for t in &f.types {
         if matches!(
             t.name.as_str(),
-            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Video" | "Document" | "Model3D" | "File" | "Approval" | "List" | "Map"
+            "Text"
+                | "Int"
+                | "Bool"
+                | "Url"
+                | "Audio"
+                | "Image"
+                | "Video"
+                | "Document"
+                | "Model3D"
+                | "File"
+                | "Approval"
+                | "List"
+                | "Map"
         ) {
             c.err(
                 t.line,
@@ -474,15 +486,24 @@ impl<'a> Checker<'a> {
                 self.err(ev.line, format!("{what}: no workflow `{}`", ev.workflow));
             }
             if !self.f.agents.iter().any(|a| a.name == ev.judge) {
-                self.err(ev.line, format!("{what}: no agent `{}` to judge with", ev.judge));
+                self.err(
+                    ev.line,
+                    format!("{what}: no agent `{}` to judge with", ev.judge),
+                );
             }
             let mut names = HashSet::new();
             for c in &ev.criteria {
                 if !names.insert(&c.name) {
-                    self.err(ev.line, format!("{what}: score \"{}\" is given twice", c.name));
+                    self.err(
+                        ev.line,
+                        format!("{what}: score \"{}\" is given twice", c.name),
+                    );
                 }
                 if c.criterion.trim().is_empty() {
-                    self.err(ev.line, format!("{what}: score \"{}\" asks nothing", c.name));
+                    self.err(
+                        ev.line,
+                        format!("{what}: score \"{}\" asks nothing", c.name),
+                    );
                 }
             }
         }
@@ -656,13 +677,15 @@ impl<'a> Checker<'a> {
                                 format!("policy: `migrate waiting runs ... for {w}`: no workflow of that name{hint}"),
                             );
                         } else if !seen.insert(w.clone()) {
-                            self.err(*line, format!("policy: `migrate waiting runs` names `{w}` twice"));
+                            self.err(
+                                *line,
+                                format!("policy: `migrate waiting runs` names `{w}` twice"),
+                            );
                         }
                     }
                 }
                 // Looked at with the policy of agents (`policy_scope::check`).
-                | Policy::Counted(_)
-                | Policy::Duty(_) => {}
+                Policy::Counted(_) | Policy::Duty(_) => {}
                 Policy::Redact(kinds, _, line) => {
                     for k in kinds {
                         if crate::redact::Kind::of(k).is_none() {
@@ -730,7 +753,10 @@ impl<'a> Checker<'a> {
                     if *n < 1 {
                         self.err(
                             *line,
-                            format!("policy: `limit tokens` is at least 1 ({} tokens)", side.word()),
+                            format!(
+                                "policy: `limit tokens` is at least 1 ({} tokens)",
+                                side.word()
+                            ),
                         );
                     }
                 }
@@ -738,7 +764,10 @@ impl<'a> Checker<'a> {
                     if n.is_some_and(|n| n < 1) {
                         self.err(
                             *line,
-                            format!("policy: `limit {}` is at least 1, or `unlimited`", which.word()),
+                            format!(
+                                "policy: `limit {}` is at least 1, or `unlimited`",
+                                which.word()
+                            ),
                         );
                     }
                 }
@@ -1115,7 +1144,10 @@ impl<'a> Checker<'a> {
                 self.err(q.line, "`quota`: `concurrent` is 1 or more".to_string());
             }
             if q.runs.iter().any(|(_, n)| *n < 1) {
-                self.err(q.line, "`quota`: `runs` is 1 or more in a window".to_string());
+                self.err(
+                    q.line,
+                    "`quota`: `runs` is 1 or more in a window".to_string(),
+                );
             }
         }
         if let Some((z, line)) = &self.f.zone {
@@ -1127,15 +1159,18 @@ impl<'a> Checker<'a> {
             return;
         };
         if let Some(tool) = &d.tool {
-            let known = self.f.tools.iter().any(|e| {
-                e.names
-                    .iter()
-                    .any(|n| &format!("{}.{n}", e.name) == tool)
-            });
+            let known = self
+                .f
+                .tools
+                .iter()
+                .any(|e| e.names.iter().any(|n| &format!("{}.{n}", e.name) == tool));
             if !known {
                 self.err(
                     d.line,
-                    format!("`tenant {}`: `from tool {tool}` is no tool of the program", d.name),
+                    format!(
+                        "`tenant {}`: `from tool {tool}` is no tool of the program",
+                        d.name
+                    ),
                 );
             }
         }
@@ -1144,7 +1179,10 @@ impl<'a> Checker<'a> {
             if matches!(p.ty.solid(), Type::Agent) {
                 self.err(
                     d.line,
-                    format!("`tenant {}`: `{}` is an agent: a profile is data an operator writes", d.name, p.name),
+                    format!(
+                        "`tenant {}`: `{}` is an agent: a profile is data an operator writes",
+                        d.name, p.name
+                    ),
                 );
             }
             if let Some(def) = &p.default {
@@ -1158,20 +1196,29 @@ impl<'a> Checker<'a> {
                 match crate::expr::eval(def, &env, &mut Vec::new(), &mut crate::host::NoHost) {
                     Ok(v) => {
                         if let Err(m) = crate::expr::conform(&v, &p.ty, self.f) {
-                            self.err(d.line, format!("`tenant {}`: the default of `{}`: {m}", d.name, p.name));
+                            self.err(
+                                d.line,
+                                format!("`tenant {}`: the default of `{}`: {m}", d.name, p.name),
+                            );
                         }
                         // The profile's `zone` is the time zone of its runs' day.
                         if p.name == crate::zone::FIELD && matches!(p.ty.solid(), Type::Text) {
                             if let Some(z) = v.as_str().filter(|z| !z.trim().is_empty()) {
                                 if let Err(m) = crate::zone::parse(z.trim()) {
-                                    self.err(d.line, format!("`tenant {}`: the default of `zone`: {m}", d.name));
+                                    self.err(
+                                        d.line,
+                                        format!("`tenant {}`: the default of `zone`: {m}", d.name),
+                                    );
                                 }
                             }
                         }
                     }
                     Err(m) => self.err(
                         d.line,
-                        format!("`tenant {}`: the default of `{}` is a plain value: {m}", d.name, p.name),
+                        format!(
+                            "`tenant {}`: the default of `{}` is a plain value: {m}",
+                            d.name, p.name
+                        ),
                     ),
                 }
             }
@@ -1313,7 +1360,12 @@ impl<'a> Checker<'a> {
                     );
                 }
                 if let Some((bound, cond, _)) = &l.skip {
-                    self.names(cond, &vec![HashSet::from([bound.clone()])], &mut vec![], l.line);
+                    self.names(
+                        cond,
+                        &vec![HashSet::from([bound.clone()])],
+                        &mut vec![],
+                        l.line,
+                    );
                 }
                 if let Some((bound, cond, _)) = &l.urgent {
                     if l.gather.is_none() {
@@ -1322,7 +1374,12 @@ impl<'a> Checker<'a> {
                             format!("`on signal {} ... urgent`: without `gather` every signal begins its run at once already; `urgent` says which do not wait for the window (`gather 2m urgent e when ...`)", l.signal),
                         );
                     }
-                    self.names(cond, &vec![HashSet::from([bound.clone()])], &mut vec![], l.line);
+                    self.names(
+                        cond,
+                        &vec![HashSet::from([bound.clone()])],
+                        &mut vec![],
+                        l.line,
+                    );
                 }
                 if let Some(p) = w.params.iter().skip(1).find(|p| p.default.is_none()) {
                     self.err(
@@ -2135,7 +2192,13 @@ impl<'a> Checker<'a> {
         let mut seen: HashSet<&str> = HashSet::new();
         for s in &self.f.screens {
             if !seen.insert(&s.which) {
-                self.err(s.line, format!("`{}` is declared twice: a program has one backend for it", s.which));
+                self.err(
+                    s.line,
+                    format!(
+                        "`{}` is declared twice: a program has one backend for it",
+                        s.which
+                    ),
+                );
             }
             let what = &s.which;
             if what == "web_search" {
@@ -2165,8 +2228,17 @@ impl<'a> Checker<'a> {
             if s.tool.is_some() && (s.protocol.is_some() || s.model.is_some() || s.key.is_some()) {
                 self.err(s.line, format!("`{what}`: a `tool` is called as it is declared: `protocol`, `model` and `key` are for a `url`"));
             }
-            if s.model.is_some() && s.protocol.as_deref().unwrap_or(if what == "moderation" { "openai" } else { "json" }) != "openai" {
-                self.err(s.line, format!("`{what}`: `model` is sent with the `openai` protocol only"));
+            if s.model.is_some()
+                && s.protocol.as_deref().unwrap_or(if what == "moderation" {
+                    "openai"
+                } else {
+                    "json"
+                }) != "openai"
+            {
+                self.err(
+                    s.line,
+                    format!("`{what}`: `model` is sent with the `openai` protocol only"),
+                );
             }
             if let Some(t) = &s.tool {
                 match self.f.contract(&self.f.full_tool(t).unwrap_or_else(|| t.clone())) {
@@ -2186,7 +2258,12 @@ impl<'a> Checker<'a> {
     /// address, and the protocol it speaks, which the program names.
     fn search_block(&mut self, s: &crate::house::Screen) {
         if let Some(t) = &s.tool {
-            if s.url.is_some() || s.url_var.is_some() || s.protocol.is_some() || s.key.is_some() || s.model.is_some() {
+            if s.url.is_some()
+                || s.url_var.is_some()
+                || s.protocol.is_some()
+                || s.key.is_some()
+                || s.model.is_some()
+            {
                 self.err(s.line, "`web_search` has a `tool`, or a `url` with its `protocol` and `key`: its results come from one".to_string());
             }
             match self.f.contract(&self.f.full_tool(t).unwrap_or_else(|| t.clone())) {
@@ -2205,7 +2282,11 @@ impl<'a> Checker<'a> {
             self.err(s.line, "`web_search` needs a search service: `url: \"https://…\"` (or the NAME of a variable that holds it) with its `protocol`, or `tool: set.tool`".to_string());
         }
         if s.model.is_some() {
-            self.err(s.line, "`web_search` holds `url`, `key`, `protocol` and `timeout`, or a `tool`".to_string());
+            self.err(
+                s.line,
+                "`web_search` holds `url`, `key`, `protocol` and `timeout`, or a `tool`"
+                    .to_string(),
+            );
         }
         if let Some(u) = &s.url {
             if !(u.starts_with("https://") || crate::net::is_local(u)) {
@@ -2214,8 +2295,20 @@ impl<'a> Checker<'a> {
         }
         match s.protocol.as_deref() {
             Some(p) if crate::web::PROTOCOLS.contains(&p) => {}
-            Some(p) => self.err(s.line, format!("`web_search`: `protocol` is {} (it is `{p}`)", crate::web::PROTOCOLS.map(|p| format!("`{p}`")).join(", "))),
-            None => self.err(s.line, format!("`web_search` says which protocol its service speaks: `protocol: {}`", crate::web::PROTOCOLS.join(" | "))),
+            Some(p) => self.err(
+                s.line,
+                format!(
+                    "`web_search`: `protocol` is {} (it is `{p}`)",
+                    crate::web::PROTOCOLS.map(|p| format!("`{p}`")).join(", ")
+                ),
+            ),
+            None => self.err(
+                s.line,
+                format!(
+                    "`web_search` says which protocol its service speaks: `protocol: {}`",
+                    crate::web::PROTOCOLS.join(" | ")
+                ),
+            ),
         }
     }
 
@@ -3055,7 +3148,10 @@ impl<'a> Checker<'a> {
         let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
         let what = format!("`on fail {}`", names.join(", "));
         if acts.is_empty() {
-            self.err(line, format!("{what} says nothing: write `retry`, `notify`, `ask` or `abort`"));
+            self.err(
+                line,
+                format!("{what} says nothing: write `retry`, `notify`, `ask` or `abort`"),
+            );
         }
         let mut stage = 0;
         let (mut retries, mut backoffs, mut waits) = (0, 0, 0);
@@ -3090,7 +3186,10 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 Action::Log(_) | Action::Call(_) => {
-                    self.err(line, format!("{what}: `log` and `call` do not belong in `on fail`"));
+                    self.err(
+                        line,
+                        format!("{what}: `log` and `call` do not belong in `on fail`"),
+                    );
                     continue;
                 }
                 Action::Kind(..) => continue,
@@ -3439,7 +3538,11 @@ impl<'a> Checker<'a> {
             if let (Step::Break(line) | Step::Continue(line), true) =
                 (&steps[i], in_loop && i + 1 < steps.len())
             {
-                let word = if matches!(steps[i], Step::Break(_)) { "break" } else { "continue" };
+                let word = if matches!(steps[i], Step::Break(_)) {
+                    "break"
+                } else {
+                    "continue"
+                };
                 self.err(
                     *line,
                     format!("`{word}` ends the item here: the steps after it in this block would never be played"),
@@ -3652,7 +3755,10 @@ impl<'a> Checker<'a> {
                         let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
                         self.err(
                             w.line,
-                            format!("`wait for signal {}`: no signal of that name{hint}", w.signal),
+                            format!(
+                                "`wait for signal {}`: no signal of that name{hint}",
+                                w.signal
+                            ),
                         );
                     }
                     if let Some(c) = &w.cond {
@@ -3689,7 +3795,9 @@ impl<'a> Checker<'a> {
                     self.leave.pop();
                 }
                 Step::Watch(w) => {
-                    self.leave.push(Some("a `watch`: `break` and `continue` belong to a `for` or a `repeat`"));
+                    self.leave.push(Some(
+                        "a `watch`: `break` and `continue` belong to a `for` or a `repeat`",
+                    ));
                     self.steps(&w.look, scopes, inh, true);
                     self.leave.pop();
                     if self.f.signal(&w.signal).is_none() {
@@ -3708,7 +3816,10 @@ impl<'a> Checker<'a> {
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
                     if crate::made::NAMES.contains(&c.tool.as_str())
-                        && self.f.full_tool(&c.tool).is_some_and(|f| crate::made::is(&f))
+                        && self
+                            .f
+                            .full_tool(&c.tool)
+                            .is_some_and(|f| crate::made::is(&f))
                     {
                         self.err(
                             c.line,
@@ -3724,7 +3835,9 @@ impl<'a> Checker<'a> {
                     // A `call` step needs its answer: a call the policy lets
                     // go unanswered (`timeout ... skip`) is for agents.
                     if let Some(full) = self.f.full_tool(&c.tool) {
-                        if crate::policy_scope::needs(self.f, None, &full).iter().any(|n| n.skip.is_some())
+                        if crate::policy_scope::needs(self.f, None, &full)
+                            .iter()
+                            .any(|n| n.skip.is_some())
                             || crate::policy_scope::rule_skips(self.f, &full)
                         {
                             self.err(
@@ -3751,8 +3864,7 @@ impl<'a> Checker<'a> {
                     // when they are called.)
                     if let Some(t) = self.f.contract(&c.tool) {
                         for (name, _) in &t.inputs {
-                            if !c.args.iter().any(|(n, _)| n == name)
-                                && !t.optional.contains(name)
+                            if !c.args.iter().any(|(n, _)| n == name) && !t.optional.contains(name)
                             {
                                 self.err(c.line, format!("`call {}` needs `{name}`", c.tool));
                             }
@@ -3788,7 +3900,9 @@ impl<'a> Checker<'a> {
                 Step::Keep(k) => {
                     use crate::ast::{KeepOp, Until};
                     match &k.op {
-                        KeepOp::Note { value, .. } => self.names(value, scopes, &mut vec![], k.line),
+                        KeepOp::Note { value, .. } => {
+                            self.names(value, scopes, &mut vec![], k.line)
+                        }
                         KeepOp::Put {
                             item,
                             until,
@@ -3871,14 +3985,27 @@ impl<'a> Checker<'a> {
                                     let roles: Vec<&str> =
                                         r.bounds.iter().map(|b| b.role.as_str()).collect();
                                     let fits = roles.iter().any(|role| {
-                                        crate::autonomy::may_set(self.f, r, level, when.as_deref(), role).is_ok()
+                                        crate::autonomy::may_set(
+                                            self.f,
+                                            r,
+                                            level,
+                                            when.as_deref(),
+                                            role,
+                                        )
+                                        .is_ok()
                                     });
                                     if roles.is_empty() {
                                         self.err(k.line, format!("`propose rule {rule}`: no `may change` line names who would decide it"));
                                     } else if !fits {
-                                        let why = crate::autonomy::may_set(self.f, r, level, when.as_deref(), roles[0])
-                                            .err()
-                                            .unwrap_or_default();
+                                        let why = crate::autonomy::may_set(
+                                            self.f,
+                                            r,
+                                            level,
+                                            when.as_deref(),
+                                            roles[0],
+                                        )
+                                        .err()
+                                        .unwrap_or_default();
                                         self.err(k.line, format!("`propose rule {rule} {}`: nobody could say yes to it: {why}", level.word()));
                                     }
                                 }
@@ -4054,7 +4181,11 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::Break(line) | Step::Continue(line) => {
-                    let word = if matches!(s, Step::Break(_)) { "break" } else { "continue" };
+                    let word = if matches!(s, Step::Break(_)) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
                     match self.leave.last() {
                         None => self.err(
                             *line,
@@ -4127,7 +4258,10 @@ impl<'a> Checker<'a> {
             if a.does.is_some() {
                 self.err(
                     r.line,
-                    format!("agent `{}` is a {} model: it cannot judge a result in words", a.name, "media"),
+                    format!(
+                        "agent `{}` is a {} model: it cannot judge a result in words",
+                        a.name, "media"
+                    ),
                 );
             }
             if a.required() > 0 && r.args.is_empty() {
@@ -4141,12 +4275,22 @@ impl<'a> Checker<'a> {
                 );
             }
             if seen.contains(&r.name) {
-                self.err(r.line, format!("`{}` is named twice among the judges: a judge has one vote", r.name));
+                self.err(
+                    r.line,
+                    format!(
+                        "`{}` is named twice among the judges: a judge has one vote",
+                        r.name
+                    ),
+                );
             }
             seen.push(r.name.clone());
         }
         if by.listed && by.agents.len() < 2 {
-            self.err(by.line, "a list of judges has two at least: for one, write `judge by expert \"...\"`".into());
+            self.err(
+                by.line,
+                "a list of judges has two at least: for one, write `judge by expert \"...\"`"
+                    .into(),
+            );
         }
         if by.cascade {
             if by.quorum.is_some() {
@@ -4165,26 +4309,38 @@ impl<'a> Checker<'a> {
         if let Some((e, src)) = &by.with {
             self.names(e, scopes, &mut vec![], by.line);
             if crate::expr::has_check(e) {
-                self.err(by.line, format!("`with {src}` calls a tool: what a judge is shown is written out"));
+                self.err(
+                    by.line,
+                    format!("`with {src}` calls a tool: what a judge is shown is written out"),
+                );
             }
             for r in &by.agents {
                 if r.handed {
                     continue;
                 }
-                let Some(a) = self.f.agent(&r.name) else { continue };
+                let Some(a) = self.f.agent(&r.name) else {
+                    continue;
+                };
                 if let Some(why) = crate::media::cannot_see(self.f, a) {
-                    self.err(r.line, format!("judge `{}` is shown media (`with {src}`) and {why}", a.name));
+                    self.err(
+                        r.line,
+                        format!("judge `{}` is shown media (`with {src}`) and {why}", a.name),
+                    );
                 }
             }
         }
         match by.quorum {
             Some(_) if !by.listed => self.err(
                 by.line,
-                "`quorum` is for a list of judges: `judge by [expert, critic] quorum 2 \"...\"`".into(),
+                "`quorum` is for a list of judges: `judge by [expert, critic] quorum 2 \"...\"`"
+                    .into(),
             ),
             Some(q) if q as usize > by.agents.len() => self.err(
                 by.line,
-                format!("`quorum {q}` of {} judge(s): the quorum cannot be more than the judges", by.agents.len()),
+                format!(
+                    "`quorum {q}` of {} judge(s): the quorum cannot be more than the judges",
+                    by.agents.len()
+                ),
             ),
             _ => {}
         }
@@ -4313,7 +4469,8 @@ impl<'a> Checker<'a> {
         }
         // What its agent may make, and who may do it.
         let makes = t.tools.iter().any(|n| {
-            crate::made::NAMES.contains(&n.as_str()) && self.f.full_tool(n).is_some_and(|f| crate::made::is(&f))
+            crate::made::NAMES.contains(&n.as_str())
+                && self.f.full_tool(n).is_some_and(|f| crate::made::is(&f))
         });
         if !makes && (!t.delegates.is_empty() || t.makes.is_some()) {
             self.err(
@@ -4328,7 +4485,13 @@ impl<'a> Checker<'a> {
         for d in &t.delegates {
             if self.f.agent(d).is_none() {
                 let hint = near(d, self.f.agents.iter().map(|a| a.name.as_str()));
-                self.err(t.line, format!("task `{}` delegates to `{d}`, which is no agent of the program{hint}", t.name));
+                self.err(
+                    t.line,
+                    format!(
+                        "task `{}` delegates to `{d}`, which is no agent of the program{hint}",
+                        t.name
+                    ),
+                );
             } else if self.f.agent(d).is_some_and(|a| a.provider == "remote") {
                 self.err(
                     t.line,

@@ -269,9 +269,10 @@ impl<'a> Marker<'a> {
         }
         let mut walked: HashSet<String> = HashSet::new();
         for ev in events.iter().filter(|e| e["kind"] == "workflow.called") {
-            let (Some(child), Some(name)) =
-                (ev["data"]["child"].as_str(), ev["data"]["workflow"].as_str())
-            else {
+            let (Some(child), Some(name)) = (
+                ev["data"]["child"].as_str(),
+                ev["data"]["workflow"].as_str(),
+            ) else {
                 continue;
             };
             let child = strip(child);
@@ -390,11 +391,21 @@ impl<'a> Marker<'a> {
                 Step::For(f) => {
                     let inside = self.ix.entered.contains(&(addr.to_string(), f.seq as u64));
                     self.mark(key(f, BODY), inside);
-                    self.steps(&f.steps, addr, entered && inside, Some((f.seq as u64, true)));
+                    self.steps(
+                        &f.steps,
+                        addr,
+                        entered && inside,
+                        Some((f.seq as u64, true)),
+                    );
                 }
                 Step::Repeat(r) => {
                     let inside = self.ix.entered.contains(&(addr.to_string(), r.seq as u64));
-                    self.steps(&r.steps, addr, entered && inside, Some((r.seq as u64, false)));
+                    self.steps(
+                        &r.steps,
+                        addr,
+                        entered && inside,
+                        Some((r.seq as u64, false)),
+                    );
                 }
                 Step::Ensure(_, _, seq, _) => {
                     let made = self.ix.ensured.contains(&(addr.to_string(), *seq as u64));
@@ -458,8 +469,7 @@ impl<'a> Lister<'a, '_> {
 
     fn policy(&self, body: &Body, around: &Policy) -> Policy {
         Policy {
-            on_fail: around.on_fail
-                || body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..))),
+            on_fail: around.on_fail || body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..))),
             agent: body
                 .agents
                 .first()
@@ -507,7 +517,10 @@ impl<'a> Lister<'a, '_> {
                         self.push(
                             key(t, FAILED),
                             true,
-                            format!("`on fail` of task `{}`: no attempt was refused or failed", t.name),
+                            format!(
+                                "`on fail` of task `{}`: no attempt was refused or failed",
+                                t.name
+                            ),
                             t.line,
                         );
                     }
@@ -537,14 +550,24 @@ impl<'a> Lister<'a, '_> {
                     }
                 }
                 Step::Workflow(w) => {
-                    self.push(key(w, STEP), false, format!("workflow `{}`", w.name), w.line);
+                    self.push(
+                        key(w, STEP),
+                        false,
+                        format!("workflow `{}`", w.name),
+                        w.line,
+                    );
                     let inner = self.policy(&w.body, policy);
                     self.steps(&w.body.steps, &inner, false);
                     self.hooks(&w.body, &w.name, w.line);
                 }
                 Step::Run(r) => {
                     let what = if r.background { "spawn" } else { "run" };
-                    self.push(key(r, STEP), false, format!("{what} `{}`", r.target), r.line);
+                    self.push(
+                        key(r, STEP),
+                        false,
+                        format!("{what} `{}`", r.target),
+                        r.line,
+                    );
                 }
                 Step::Call(c) => {
                     self.push(key(c, STEP), false, format!("call `{}`", c.tool), c.line)
@@ -574,7 +597,10 @@ impl<'a> Lister<'a, '_> {
                     self.push(
                         key(w, TIMEOUT),
                         true,
-                        format!("wait for signal `{}`: its timeout {} never came", w.signal, w.timeout),
+                        format!(
+                            "wait for signal `{}`: its timeout {} never came",
+                            w.signal, w.timeout
+                        ),
                         w.line,
                     );
                 }
@@ -666,7 +692,9 @@ impl<'a> Lister<'a, '_> {
 
 /// The report as `leash test --coverage yes` prints it.
 pub fn text(c: &Coverage) -> String {
-    let mut out = String::from("coverage of the plan (steps played and branches taken by at least one test):\n");
+    let mut out = String::from(
+        "coverage of the plan (steps played and branches taken by at least one test):\n",
+    );
     let width = c.workflows.iter().map(|w| w.name.len()).max().unwrap_or(0);
     for w in &c.workflows {
         let (s, b) = (w.steps(), w.branches());

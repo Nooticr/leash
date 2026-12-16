@@ -7,9 +7,9 @@
 //! offered such a tool. A tool's `require`s hold the arguments of every call
 //! to what the program allows, whoever makes it.
 
-use serde_json::json;
 use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 
 fn refused(src: &str, why: &str) {
     match Program::parse(src) {
@@ -969,7 +969,10 @@ fn a_set_says_in_short_which_of_its_tools_only_read_and_which_answer_untrusted_t
     accepted(&care("list_threads, read_thread, recall, notion_fetch"));
     // A tool the set does not say reads acts, and the task reads the threads.
     let acting = care("list_threads, read_thread, send_reply");
-    refused(&acting, "the answer of `care.list_threads`, marked untrusted");
+    refused(
+        &acting,
+        "the answer of `care.list_threads`, marked untrusted",
+    );
     refused(&acting, "is offered `care.send_reply`, which acts");
     // Described in short, it is not asked for a contract.
     match Program::parse(&acting) {
@@ -995,7 +998,10 @@ fn a_set_says_in_short_which_of_its_tools_only_read_and_which_answer_untrusted_t
         )
         .replace("workflow main()", "workflow main(m: Text untrusted = \"\")")
         .replace("Answer the open threads.", "Answer {m}");
-    refused(&undescribed, "The program does not say what `care.recall` and `care.send_reply` do");
+    refused(
+        &undescribed,
+        "The program does not say what `care.recall` and `care.send_reply` do",
+    );
 }
 
 #[test]
@@ -1014,17 +1020,26 @@ fn a_short_contract_names_only_the_sets_own_tools() {
         "expected a name",
     );
     refused(
-        &care("recall").replace("recall, notion_fetch]", "recall, notion_fetch, read_thread]"),
+        &care("recall").replace(
+            "recall, notion_fetch]",
+            "recall, notion_fetch, read_thread]",
+        ),
         "names `read_thread` twice in `reads:`",
     );
     // `untrusted:` needs a `reads:` beside it.
     refused(
-        &care("recall").replace("  reads:     [list_threads, read_thread, recall, notion_fetch]\n", ""),
+        &care("recall").replace(
+            "  reads:     [list_threads, read_thread, recall, notion_fetch]\n",
+            "",
+        ),
         "write `reads: [...]` beside it",
     );
     // `acts:` is not a list: what the set does not say reads, acts.
     refused(
-        &care("recall").replace("untrusted: [list_threads, read_thread]", "acts: [send_reply]"),
+        &care("recall").replace(
+            "untrusted: [list_threads, read_thread]",
+            "acts: [send_reply]",
+        ),
         "every other tool of the set acts",
     );
     // A tool with a contract says it there.

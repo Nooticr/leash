@@ -98,7 +98,12 @@ pub fn layers(files: &[&crate::ast::File]) -> Layers {
     } else {
         ""
     };
-    Layers { models_env, servers_env, out_env, local }
+    Layers {
+        models_env,
+        servers_env,
+        out_env,
+        local,
+    }
 }
 
 pub fn container(program: &Program, name: &str, port: u16) -> Container {
@@ -222,7 +227,12 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         .iter()
         .map(|(var, _)| format!(" -e {var}"))
         .collect();
-    let Layers { models_env, servers_env, out_env, .. } = layers(&[file]);
+    let Layers {
+        models_env,
+        servers_env,
+        out_env,
+        ..
+    } = layers(&[file]);
     let makes = !out_env.is_empty();
 
     let dockerfile = format!(

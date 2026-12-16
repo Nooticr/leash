@@ -64,7 +64,10 @@ impl DataKind {
 }
 
 fn kinds_of(line: &DataLine) -> Vec<DataKind> {
-    line.kinds.iter().filter_map(|k| DataKind::parse(k)).collect()
+    line.kinds
+        .iter()
+        .filter_map(|k| DataKind::parse(k))
+        .collect()
 }
 
 /// Whether the model of an agent is the door a line speaks of.
@@ -110,19 +113,22 @@ pub fn masked(f: &File, agent: &str) -> Vec<Kind> {
     out
 }
 
-fn net_denied(
-    layer: &[&DataLine],
-    to: impl Fn(&DataTo) -> bool,
-) -> Vec<DataKind> {
+fn net_denied(layer: &[&DataLine], to: impl Fn(&DataTo) -> bool) -> Vec<DataKind> {
     let mut denied: Vec<DataKind> = vec![];
-    for l in layer.iter().filter(|l| l.verb == DataVerb::Deny && to(&l.to)) {
+    for l in layer
+        .iter()
+        .filter(|l| l.verb == DataVerb::Deny && to(&l.to))
+    {
         for k in kinds_of(l) {
             if !denied.contains(&k) {
                 denied.push(k);
             }
         }
     }
-    for l in layer.iter().filter(|l| l.verb == DataVerb::Allow && to(&l.to)) {
+    for l in layer
+        .iter()
+        .filter(|l| l.verb == DataVerb::Allow && to(&l.to))
+    {
         let ks = kinds_of(l);
         denied.retain(|k| !ks.contains(k));
     }
@@ -515,9 +521,7 @@ impl Sieve {
             let mut v = self.masker.value(inputs);
             let spot = &self.spot;
             let masker = &mut self.masker;
-            walk_values(&mut v, &mut |s| {
-                spot.finish(s, &mut |p| masker.text(p))
-            });
+            walk_values(&mut v, &mut |s| spot.finish(s, &mut |p| masker.text(p)));
             v
         };
         let given = self.masker.value(given);
@@ -712,7 +716,11 @@ impl Fence {
             if let Some(u) = crate::egress::tool_url(f, full) {
                 urls.push(u);
             }
-            urls.extend(crate::egress::url_args(f, full, args).into_iter().map(|(_, u)| u));
+            urls.extend(
+                crate::egress::url_args(f, full, args)
+                    .into_iter()
+                    .map(|(_, u)| u),
+            );
             let mut pin = None;
             for u in urls {
                 if crate::net::is_local(&u) || crate::net::host_of(&u).is_empty() {
@@ -793,7 +801,12 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             let same = |o: &&DataLine| {
                 o.verb == DataVerb::Deny && o.agent == l.agent && o.to_overlaps(&l.to)
             };
-            let covered = |k: &String| f.data_lines.iter().filter(same).any(|o| o.kinds.contains(k));
+            let covered = |k: &String| {
+                f.data_lines
+                    .iter()
+                    .filter(same)
+                    .any(|o| o.kinds.contains(k))
+            };
             if let Some(k) = l.kinds.iter().find(|k| !covered(k)) {
                 out.push(say(format!(
                     "`allow {k}` is an exception to a `deny`, and nothing {} is denied here: write the `deny` first",
@@ -815,7 +828,9 @@ impl DataLine {
     fn to_overlaps(&self, other: &DataTo) -> bool {
         match (&self.to, other) {
             (DataTo::Tool(a), DataTo::Tool(b)) => {
-                a == b || tool_matches(a, b.trim_end_matches('*')) || tool_matches(b, a.trim_end_matches('*'))
+                a == b
+                    || tool_matches(a, b.trim_end_matches('*'))
+                    || tool_matches(b, a.trim_end_matches('*'))
             }
             (DataTo::Model(a), DataTo::Model(b)) => a == b || *a == Door::All,
             _ => false,
@@ -879,7 +894,10 @@ mod tests {
             m.restore("write to [email#2] and [email#1]; [email#9] and [x] stay"),
             "write to bo@example.com and ana@example.com; [email#9] and [x] stay"
         );
-        assert_eq!(m.unknown_in("a [email#1] b [email#9] c [card#1]"), vec!["[email#9]"]);
+        assert_eq!(
+            m.unknown_in("a [email#1] b [email#9] c [card#1]"),
+            vec!["[email#9]"]
+        );
         let counts = m.take();
         assert_eq!(counts, vec![(Kind::Emails, 3, 2), (Kind::Cards, 1, 1)]);
         assert!(m.take().is_empty());

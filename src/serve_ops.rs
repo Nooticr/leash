@@ -99,7 +99,10 @@ pub fn settings() -> Settings {
 }
 
 pub fn set_max_connections(n: usize) {
-    SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).max_connections = n.max(1);
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .max_connections = n.max(1);
 }
 
 pub fn set_drain(d: Duration) {
@@ -136,14 +139,20 @@ pub fn parse_rate(text: &str, burst: Option<&str>) -> Result<Option<Rate>, Strin
         "s" | "sec" | "second" => 1.0,
         "m" | "min" | "minute" => 60.0,
         "h" | "hour" => 3600.0,
-        other => return Err(format!("--rate-limit {t}: per `s`, `min` or `h`, not `{other}`")),
+        other => {
+            return Err(format!(
+                "--rate-limit {t}: per `s`, `min` or `h`, not `{other}`"
+            ))
+        }
     };
     let n: f64 = n
         .trim()
         .parse()
         .ok()
         .filter(|n: &f64| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| format!("--rate-limit {t}: a number of calls, as `50/s` or `600/min`, or `off`"))?;
+        .ok_or_else(|| {
+            format!("--rate-limit {t}: a number of calls, as `50/s` or `600/min`, or `off`")
+        })?;
     let per_sec = n / secs;
     let burst = match burst {
         Some(b) => b
@@ -464,7 +473,14 @@ fn waits_to_be_read(stream: &TcpStream, within: Duration) -> Option<bool> {
     let mut b = [0u8; 1];
     match stream.peek(&mut b) {
         Ok(_) => Some(true),
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Some(false),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            Some(false)
+        }
         Err(_) => None,
     }
 }
@@ -530,9 +546,9 @@ thread_local! {
 fn sensible_id(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 128
-        && v
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'+' | b'='))
+        && v.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'+' | b'=')
+        })
 }
 
 fn new_id() -> String {
@@ -546,7 +562,11 @@ fn new_id() -> String {
     });
     let n = N.fetch_add(1, Ordering::SeqCst);
     let now = chrono::Utc::now().timestamp_millis() as u64;
-    format!("{:08x}{:08x}", (salt ^ now) as u32, (salt >> 32) as u32 ^ n as u32)
+    format!(
+        "{:08x}{:08x}",
+        (salt ^ now) as u32,
+        (salt >> 32) as u32 ^ n as u32
+    )
 }
 
 /// A request being answered: counted until it is dropped, then logged and
@@ -671,15 +691,26 @@ impl Histogram {
         for (b, c) in self.bounds.iter().zip(&self.counts) {
             out.push_str(&format!("{name}_bucket{{{labels}{sep}le=\"{b}\"}} {c}\n"));
         }
-        out.push_str(&format!("{name}_bucket{{{labels}{sep}le=\"+Inf\"}} {}\n", self.count));
-        let l = if labels.is_empty() { String::new() } else { format!("{{{labels}}}") };
+        out.push_str(&format!(
+            "{name}_bucket{{{labels}{sep}le=\"+Inf\"}} {}\n",
+            self.count
+        ));
+        let l = if labels.is_empty() {
+            String::new()
+        } else {
+            format!("{{{labels}}}")
+        };
         out.push_str(&format!("{name}_sum{l} {}\n", self.sum));
         out.push_str(&format!("{name}_count{l} {}\n", self.count));
     }
 }
 
-const HTTP_BOUNDS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0];
-const RUN_BOUNDS: &[f64] = &[1.0, 5.0, 15.0, 60.0, 300.0, 900.0, 3600.0, 14400.0, 86400.0, 604800.0];
+const HTTP_BOUNDS: &[f64] = &[
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
+];
+const RUN_BOUNDS: &[f64] = &[
+    1.0, 5.0, 15.0, 60.0, 300.0, 900.0, 3600.0, 14400.0, 86400.0, 604800.0,
+];
 
 #[derive(Default)]
 struct Registry {
@@ -774,7 +805,10 @@ pub(crate) fn walked(journal: &str, outcome: &str, written: &str, began_ms: Opti
                 for k in ["input_tokens", "output_tokens", "cache_read", "cache_write"] {
                     *tokens.entry(k).or_default() += d[k].as_u64().unwrap_or(0);
                 }
-                if let (Some(c), Some(m)) = (d["money"]["currency"].as_str(), d["money"]["micros"].as_i64()) {
+                if let (Some(c), Some(m)) = (
+                    d["money"]["currency"].as_str(),
+                    d["money"]["micros"].as_i64(),
+                ) {
                     *money.entry(c.to_string()).or_default() += m;
                 }
             }
@@ -822,7 +856,9 @@ pub(crate) fn walked(journal: &str, outcome: &str, written: &str, began_ms: Opti
 }
 
 fn label(v: &str) -> String {
-    v.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+    v.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 /// Everything measured, in the Prometheus text format (version 0.0.4).
@@ -834,20 +870,56 @@ pub fn metrics_text() -> String {
     with(|r| {
         // A journal deleted (kept long enough, a tenant removed) is no run.
         r.states.retain(|p, _| std::path::Path::new(p).exists());
-        head(&mut out, "leash_http_requests_total", "counter", "HTTP requests answered, by method and status.");
+        head(
+            &mut out,
+            "leash_http_requests_total",
+            "counter",
+            "HTTP requests answered, by method and status.",
+        );
         for ((m, s), n) in &r.http {
-            out.push_str(&format!("leash_http_requests_total{{method=\"{m}\",code=\"{s}\"}} {n}\n"));
+            out.push_str(&format!(
+                "leash_http_requests_total{{method=\"{m}\",code=\"{s}\"}} {n}\n"
+            ));
         }
-        head(&mut out, "leash_http_request_duration_seconds", "histogram", "How long requests took to answer.");
+        head(
+            &mut out,
+            "leash_http_request_duration_seconds",
+            "histogram",
+            "How long requests took to answer.",
+        );
         r.http_time
             .get_or_insert_with(|| Histogram::new(HTTP_BOUNDS))
             .render(&mut out, "leash_http_request_duration_seconds", "");
-        head(&mut out, "leash_http_requests_in_flight", "gauge", "Requests being answered (streams not counted).");
-        out.push_str(&format!("leash_http_requests_in_flight {}\n", IN_FLIGHT.load(Ordering::SeqCst).max(0)));
-        head(&mut out, "leash_http_connections", "gauge", "Connections open.");
-        out.push_str(&format!("leash_http_connections {}\n", CONNECTIONS.load(Ordering::SeqCst).max(0)));
-        head(&mut out, "leash_http_connection_reuses_total", "counter", "Requests answered on a connection kept open from an earlier one.");
-        out.push_str(&format!("leash_http_connection_reuses_total {}\n", r.reused));
+        head(
+            &mut out,
+            "leash_http_requests_in_flight",
+            "gauge",
+            "Requests being answered (streams not counted).",
+        );
+        out.push_str(&format!(
+            "leash_http_requests_in_flight {}\n",
+            IN_FLIGHT.load(Ordering::SeqCst).max(0)
+        ));
+        head(
+            &mut out,
+            "leash_http_connections",
+            "gauge",
+            "Connections open.",
+        );
+        out.push_str(&format!(
+            "leash_http_connections {}\n",
+            CONNECTIONS.load(Ordering::SeqCst).max(0)
+        ));
+        head(
+            &mut out,
+            "leash_http_connection_reuses_total",
+            "counter",
+            "Requests answered on a connection kept open from an earlier one.",
+        );
+        out.push_str(&format!(
+            "leash_http_connection_reuses_total {}\n",
+            r.reused
+        ));
         head(&mut out, "leash_http_refused_total", "counter", "Connections or calls refused: too many connections, no thread, the server stopping, or a caller over --rate-limit.");
         for why in ["connections", "draining", "rate", "threads"] {
             out.push_str(&format!(
@@ -855,11 +927,26 @@ pub fn metrics_text() -> String {
                 r.refused.get(why).copied().unwrap_or(0)
             ));
         }
-        head(&mut out, "leash_draining", "gauge", "1 while the server is stopping.");
+        head(
+            &mut out,
+            "leash_draining",
+            "gauge",
+            "1 while the server is stopping.",
+        );
         out.push_str(&format!("leash_draining {}\n", draining() as u8));
-        head(&mut out, "leash_runs_started_total", "counter", "Runs begun by this process.");
+        head(
+            &mut out,
+            "leash_runs_started_total",
+            "counter",
+            "Runs begun by this process.",
+        );
         out.push_str(&format!("leash_runs_started_total {}\n", r.started));
-        head(&mut out, "leash_runs_ended_total", "counter", "Runs that ended in this process, by outcome.");
+        head(
+            &mut out,
+            "leash_runs_ended_total",
+            "counter",
+            "Runs that ended in this process, by outcome.",
+        );
         for o in ["done", "failed", "cancelled"] {
             out.push_str(&format!(
                 "leash_runs_ended_total{{outcome=\"{o}\"}} {}\n",
@@ -877,25 +964,69 @@ pub fn metrics_text() -> String {
         for (s, n) in by {
             out.push_str(&format!("leash_runs{{state=\"{}\"}} {n}\n", label(s)));
         }
-        head(&mut out, "leash_sweep_watched_runs", "gauge", "Runs the sweeper looks at every 30 seconds: those not known to have ended.");
+        head(
+            &mut out,
+            "leash_sweep_watched_runs",
+            "gauge",
+            "Runs the sweeper looks at every 30 seconds: those not known to have ended.",
+        );
         out.push_str(&format!("leash_sweep_watched_runs {}\n", r.sweep_watched));
-        head(&mut out, "leash_sweep_full_scans_total", "counter", "Looks at every journal of the folder (at the start, then every 10 minutes).");
+        head(
+            &mut out,
+            "leash_sweep_full_scans_total",
+            "counter",
+            "Looks at every journal of the folder (at the start, then every 10 minutes).",
+        );
         out.push_str(&format!("leash_sweep_full_scans_total {}\n", r.sweep_full));
-        head(&mut out, "leash_runs_walking", "gauge", "Runs being played right now.");
-        out.push_str(&format!("leash_runs_walking {}\n", WALKING.load(Ordering::SeqCst).max(0)));
-        head(&mut out, "leash_runs_queued", "gauge", "Runs waiting for a place (--max-runs).");
-        out.push_str(&format!("leash_runs_queued {}\n", QUEUED.load(Ordering::SeqCst).max(0)));
+        head(
+            &mut out,
+            "leash_runs_walking",
+            "gauge",
+            "Runs being played right now.",
+        );
+        out.push_str(&format!(
+            "leash_runs_walking {}\n",
+            WALKING.load(Ordering::SeqCst).max(0)
+        ));
+        head(
+            &mut out,
+            "leash_runs_queued",
+            "gauge",
+            "Runs waiting for a place (--max-runs).",
+        );
+        out.push_str(&format!(
+            "leash_runs_queued {}\n",
+            QUEUED.load(Ordering::SeqCst).max(0)
+        ));
         head(&mut out, "leash_run_walks_total", "counter", "Walks of runs, by how they stopped (a run waiting on a person or a moment stops walking).");
         for (o, n) in &r.walks {
-            out.push_str(&format!("leash_run_walks_total{{outcome=\"{}\"}} {n}\n", label(o)));
+            out.push_str(&format!(
+                "leash_run_walks_total{{outcome=\"{}\"}} {n}\n",
+                label(o)
+            ));
         }
-        head(&mut out, "leash_run_duration_seconds", "histogram", "From a run's first line to its end, for runs that ended in this process.");
+        head(
+            &mut out,
+            "leash_run_duration_seconds",
+            "histogram",
+            "From a run's first line to its end, for runs that ended in this process.",
+        );
         r.run_time
             .get_or_insert_with(|| Histogram::new(RUN_BOUNDS))
             .render(&mut out, "leash_run_duration_seconds", "");
-        head(&mut out, "leash_model_turns_total", "counter", "Model turns taken.");
+        head(
+            &mut out,
+            "leash_model_turns_total",
+            "counter",
+            "Model turns taken.",
+        );
         out.push_str(&format!("leash_model_turns_total {}\n", r.turns));
-        head(&mut out, "leash_model_tokens_total", "counter", "Model tokens, by kind.");
+        head(
+            &mut out,
+            "leash_model_tokens_total",
+            "counter",
+            "Model tokens, by kind.",
+        );
         for k in ["input_tokens", "output_tokens", "cache_read", "cache_write"] {
             let kind = match k {
                 "input_tokens" => "input",
@@ -907,7 +1038,12 @@ pub fn metrics_text() -> String {
                 r.tokens.get(k).copied().unwrap_or(0)
             ));
         }
-        head(&mut out, "leash_model_cost_total", "counter", "What the model turns cost, by currency, where the agent declares a price.");
+        head(
+            &mut out,
+            "leash_model_cost_total",
+            "counter",
+            "What the model turns cost, by currency, where the agent declares a price.",
+        );
         for (c, m) in &r.money {
             out.push_str(&format!(
                 "leash_model_cost_total{{currency=\"{}\"}} {}\n",
@@ -915,13 +1051,29 @@ pub fn metrics_text() -> String {
                 *m as f64 / 1_000_000.0
             ));
         }
-        head(&mut out, "leash_tool_calls_total", "counter", "Tool calls, by tool.");
+        head(
+            &mut out,
+            "leash_tool_calls_total",
+            "counter",
+            "Tool calls, by tool.",
+        );
         for (t, (calls, _)) in &r.tools {
-            out.push_str(&format!("leash_tool_calls_total{{tool=\"{}\"}} {calls}\n", label(t)));
+            out.push_str(&format!(
+                "leash_tool_calls_total{{tool=\"{}\"}} {calls}\n",
+                label(t)
+            ));
         }
-        head(&mut out, "leash_tool_errors_total", "counter", "Tool calls that failed, by tool.");
+        head(
+            &mut out,
+            "leash_tool_errors_total",
+            "counter",
+            "Tool calls that failed, by tool.",
+        );
         for (t, (_, errors)) in &r.tools {
-            out.push_str(&format!("leash_tool_errors_total{{tool=\"{}\"}} {errors}\n", label(t)));
+            out.push_str(&format!(
+                "leash_tool_errors_total{{tool=\"{}\"}} {errors}\n",
+                label(t)
+            ));
         }
     });
     out
@@ -1049,7 +1201,10 @@ mod tests {
 
     #[test]
     fn a_bucket_lets_a_burst_in_then_the_rate() {
-        let rate = Rate { per_sec: 2.0, burst: 3.0 };
+        let rate = Rate {
+            per_sec: 2.0,
+            burst: 3.0,
+        };
         let mut b = None;
         let t0 = Instant::now();
         for _ in 0..3 {
@@ -1070,7 +1225,10 @@ mod tests {
         }
         assert!(take_from(&mut b, rate, "a", t2).is_err());
         // A slow rate says how long to wait.
-        let slow = Rate { per_sec: 1.0 / 60.0, burst: 1.0 };
+        let slow = Rate {
+            per_sec: 1.0 / 60.0,
+            burst: 1.0,
+        };
         let mut b = None;
         assert_eq!(take_from(&mut b, slow, "c", t0), Ok(()));
         assert_eq!(take_from(&mut b, slow, "c", t0), Err(60));

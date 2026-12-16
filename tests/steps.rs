@@ -13,13 +13,26 @@ struct Cast {
 
 impl Host for &mut Cast {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        let out = req.tools.iter().find(|t| t.name == "submit").unwrap().schema["required"][0]
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .unwrap()
+            .schema["required"][0]
             .as_str()
             .unwrap()
             .to_string();
-        let v = if req.agent.name == "small" && !self.good { "no" } else { "one two three four" };
+        let v = if req.agent.name == "small" && !self.good {
+            "no"
+        } else {
+            "one two three four"
+        };
         Ok(Turn {
-            calls: vec![ToolCall { id: "s".into(), name: "submit".into(), args: json!({out: v}) }],
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({out: v}),
+            }],
             input_tokens: 100,
             output_tokens: 10,
             ..Default::default()
@@ -71,7 +84,11 @@ fn play(p: &Program, runs: &std::path::Path, n: usize, good: bool) {
             .journal(path.to_str().unwrap())
             .run(None, &json!({}), &json!({}), "owner")
             .unwrap();
-        assert!(matches!(r.outcome, leash::Outcome::Done(_)), "{:?}", r.outcome);
+        assert!(
+            matches!(r.outcome, leash::Outcome::Done(_)),
+            "{:?}",
+            r.outcome
+        );
     }
 }
 
@@ -81,7 +98,13 @@ fn steps_reads_the_journals_of_real_runs() {
     let p = Program::load(main.to_str().unwrap()).unwrap();
     play(&p, &runs, 4, true);
     play(&p, &runs, 2, false);
-    let r = leash::steps::report(&p, &leash::steps::Options { runs: runs.clone(), ..Default::default() });
+    let r = leash::steps::report(
+        &p,
+        &leash::steps::Options {
+            runs: runs.clone(),
+            ..Default::default()
+        },
+    );
     let s = &r["versions"][0]["steps"][0];
     assert_eq!(s["step"], "main/draft");
     assert_eq!(s["executions"], 6);
@@ -94,7 +117,12 @@ fn steps_reads_the_journals_of_real_runs() {
     assert_eq!(s["judge"]["turns"], 6);
     assert_eq!(s["judge"]["refused"], 0);
     let spend = s["spend"].as_array().unwrap();
-    assert!(spend.iter().any(|x| x["agent"] == "big" && x["role"] == "escalation"), "{spend:?}");
+    assert!(
+        spend
+            .iter()
+            .any(|x| x["agent"] == "big" && x["role"] == "escalation"),
+        "{spend:?}"
+    );
     assert!(spend.iter().any(|x| x["role"] == "judge"));
     // 4 runs first try, 2 escalated (33%): not enough for either end.
     assert_eq!(s["verdict"], "needs the judge");
@@ -107,14 +135,35 @@ fn the_command_reads_the_runs_and_says_it_in_text_and_json() {
     play(&p, &runs, 5, true);
     let bin = env!("CARGO_BIN_EXE_leash");
     let out = std::process::Command::new(bin)
-        .args(["steps", main.to_str().unwrap(), "--runs", runs.to_str().unwrap()])
+        .args([
+            "steps",
+            main.to_str().unwrap(),
+            "--runs",
+            runs.to_str().unwrap(),
+        ])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(text.contains("main/draft") && text.contains("small model holds"), "{text}");
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("main/draft") && text.contains("small model holds"),
+        "{text}"
+    );
     let out = std::process::Command::new(bin)
-        .args(["steps", main.to_str().unwrap(), "--runs", runs.to_str().unwrap(), "--json", "yes", "--holds-first-try", "100"])
+        .args([
+            "steps",
+            main.to_str().unwrap(),
+            "--runs",
+            runs.to_str().unwrap(),
+            "--json",
+            "yes",
+            "--holds-first-try",
+            "100",
+        ])
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -122,7 +171,14 @@ fn the_command_reads_the_runs_and_says_it_in_text_and_json() {
     assert_eq!(v["versions"][0]["steps"][0]["verdict"], "small model holds");
     // A word that is no percentage is refused.
     let out = std::process::Command::new(bin)
-        .args(["steps", main.to_str().unwrap(), "--runs", runs.to_str().unwrap(), "--since", "soon"])
+        .args([
+            "steps",
+            main.to_str().unwrap(),
+            "--runs",
+            runs.to_str().unwrap(),
+            "--since",
+            "soon",
+        ])
         .output()
         .unwrap();
     assert!(!out.status.success());

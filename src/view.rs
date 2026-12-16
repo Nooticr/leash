@@ -443,13 +443,22 @@ impl View {
             // the task, where it is played.
             "workflow.called" => {
                 let child = s(&d["child"]);
-                let have = self.called.get(&addr).is_some_and(|k| k.iter().any(|n| n.addr == child));
+                let have = self
+                    .called
+                    .get(&addr)
+                    .is_some_and(|k| k.iter().any(|n| n.addr == child));
                 // One an agent made is drawn from its source on record.
                 let made = (!have && !child.is_empty() && d["source"].is_string())
                     .then(|| crate::made::of_journal(&self.made, d))
                     .flatten()
-                    .and_then(|m| m.file.workflow(&m.name).map(|w| workflow_node(m.file, w, NOWHERE.into(), 1)));
-                let plan = made.as_ref().or_else(|| self.offered.get(&s(&d["workflow"])));
+                    .and_then(|m| {
+                        m.file
+                            .workflow(&m.name)
+                            .map(|w| workflow_node(m.file, w, NOWHERE.into(), 1))
+                    });
+                let plan = made
+                    .as_ref()
+                    .or_else(|| self.offered.get(&s(&d["workflow"])));
                 if let (false, Some(plan)) = (have || child.is_empty(), plan) {
                     let mut n = readdress(plan, NOWHERE, &child);
                     n.name = crate::offered::written(&n.name).to_string();
@@ -1073,7 +1082,11 @@ impl<'v> Draw<'v> {
     }
 
     fn item_state(&self, n: &Node, subst: &[(char, u64)], l: &Loop, k: u64) -> Status {
-        if self.v.cut.contains(&(Self::concrete(&n.addr, subst), l.def, k)) {
+        if self
+            .v
+            .cut
+            .contains(&(Self::concrete(&n.addr, subst), l.def, k))
+        {
             return Status::Done;
         }
         let mut s = subst.to_vec();
@@ -1213,7 +1226,10 @@ impl<'v> Draw<'v> {
         let mut s = subst.to_vec();
         s.push((l.letter, k));
         // Left by `continue` or `break`: done, with the steps it played.
-        let cut = self.v.cut.contains(&(Self::concrete(&n.addr, subst), l.def, k));
+        let cut = self
+            .v
+            .cut
+            .contains(&(Self::concrete(&n.addr, subst), l.def, k));
         if n.children.len() == 1 && !cut {
             let c = &n.children[0];
             let shown = format!("{}[{k}]", c.name);
@@ -1798,7 +1814,10 @@ pub fn draw(view: &Mutex<View>, drawn: &Mutex<usize>, tick: usize, live: bool) {
             let spin = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][tick % 10];
             let t = since.elapsed().as_secs();
             let mut l = Line::default();
-            l.push(format!("   {spin} {what} · {} min {:02} s", t / 60, t % 60), C::Dim);
+            l.push(
+                format!("   {spin} {what} · {} min {:02} s", t / 60, t % 60),
+                C::Dim,
+            );
             let at = 1.min(lines.len());
             lines.splice(at..at, [l]);
         }

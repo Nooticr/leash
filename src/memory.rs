@@ -133,7 +133,9 @@ pub fn apply(m: &mut Map<String, Value>, op: &Mop, now: u64) -> Result<Value, St
         } => {
             let t = table(m, memory);
             let held = t.get(key).cloned();
-            let version = held.as_ref().map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+            let version = held
+                .as_ref()
+                .map_or(0, |h| h["version"].as_u64().unwrap_or(0));
             if *expect != version {
                 let by = held
                     .as_ref()
@@ -168,7 +170,9 @@ pub fn apply(m: &mut Map<String, Value>, op: &Mop, now: u64) -> Result<Value, St
         Mop::Erase { memory, key, by } => {
             let t = table(m, memory);
             let held = t.get(key).cloned();
-            let version = held.as_ref().map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+            let version = held
+                .as_ref()
+                .map_or(0, |h| h["version"].as_u64().unwrap_or(0));
             let existed = held
                 .as_ref()
                 .is_some_and(|h| h["erased"] != true && !h["value"].is_null());
@@ -300,8 +304,14 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
             docs: vec![
                 ("refused".into(), "the result that was refused".into()),
                 ("reason".into(), "why it was refused".into()),
-                ("source".into(), "who refused it: `judge`, `ensure` or `owner`".into()),
-                ("better".into(), "what the owner put in its place, if they did".into()),
+                (
+                    "source".into(),
+                    "who refused it: `judge`, `ensure` or `owner`".into(),
+                ),
+                (
+                    "better".into(),
+                    "what the owner put in its place, if they did".into(),
+                ),
             ],
             choices: vec![],
             // A model wrote the result and the judge's reason; a person
@@ -349,7 +359,9 @@ pub fn key_of(v: &Value) -> Result<String, String> {
         Value::String(s) if !s.is_empty() => Ok(s.clone()),
         Value::Number(n) => Ok(n.to_string()),
         Value::String(_) => Err("its key is empty, and a subject needs one".into()),
-        other => Err(format!("its key is {other}, which cannot name a subject (a text or a number does)")),
+        other => Err(format!(
+            "its key is {other}, which cannot name a subject (a text or a number does)"
+        )),
     }
 }
 
@@ -469,11 +481,22 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             kinds_ok(k, m.line, &mut out);
         }
         let Type::Named(base) = &m.ty else {
-            out.push((m.line, format!("memory `{}`: what is remembered of a subject is a record: a type with fields", m.name)));
+            out.push((
+                m.line,
+                format!(
+                    "memory `{}`: what is remembered of a subject is a record: a type with fields",
+                    m.name
+                ),
+            ));
             continue;
         };
         match f.type_decl(base) {
-            Some(t) if !t.fields.is_empty() && t.variants.is_empty() && t.choices.is_empty() && t.params.is_empty() => {
+            Some(t)
+                if !t.fields.is_empty()
+                    && t.variants.is_empty()
+                    && t.choices.is_empty()
+                    && t.params.is_empty() =>
+            {
                 match t.fields.iter().find(|(n, _)| n == &m.by) {
                     None => out.push((
                         m.line,
@@ -496,7 +519,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             }
             _ => out.push((
                 m.line,
-                format!("memory `{}`: `{base}` is not a record type declared in the program", m.name),
+                format!(
+                    "memory `{}`: `{base}` is not a record type declared in the program",
+                    m.name
+                ),
             )),
         }
     }
@@ -511,7 +537,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     // `ask ... { teaches: task }`: the task must learn from a `lessons`
     // store, or what the person says has nowhere to go.
     for a in asks(f) {
-        let Some((name, line)) = &a.teaches else { continue };
+        let Some((name, line)) = &a.teaches else {
+            continue;
+        };
         match tasks(f).into_iter().find(|t| &t.name == name) {
             None => out.push((
                 *line,
@@ -554,7 +582,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             } else if read.iter().any(|(n, _)| *n == r.name) {
                 out.push((
                     r.line,
-                    format!("task `{}` reads `{}` twice: a task reads one subject of each", t.name, r.name),
+                    format!(
+                        "task `{}` reads `{}` twice: a task reads one subject of each",
+                        t.name, r.name
+                    ),
                 ));
             } else {
                 read.push((&r.name, &r.src));
@@ -578,7 +609,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 )),
             }
             if t.ensures.is_empty() {
-                out.push((l.line, format!("task `{}` learns from refusals and has no `ensure` to refuse anything", t.name)));
+                out.push((
+                    l.line,
+                    format!(
+                        "task `{}` learns from refusals and has no `ensure` to refuse anything",
+                        t.name
+                    ),
+                ));
             }
         }
         for r in &k.remembers {
@@ -594,7 +631,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             if mem.is_none() && ses.is_none() {
                 out.push((
                     r.line,
-                    format!("task `{}`: `remembers: {}(...)`: no memory or session of that name", t.name, r.name),
+                    format!(
+                        "task `{}`: `remembers: {}(...)`: no memory or session of that name",
+                        t.name, r.name
+                    ),
                 ));
                 continue;
             }
@@ -618,7 +658,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             let mut seen: Vec<&str> = vec![];
             for (field, _, _) in &r.fields {
                 if seen.contains(&field.as_str()) {
-                    out.push((r.line, format!("`remembers: {}`: `{field}` is written twice", r.name)));
+                    out.push((
+                        r.line,
+                        format!("`remembers: {}`: `{field}` is written twice", r.name),
+                    ));
                 }
                 seen.push(field);
             }
@@ -634,7 +677,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                     format!(
                                         "`remembers: {}`: `{base}` has no field `{field}`{}",
                                         r.name,
-                                        crate::check::near(field, d.fields.iter().map(|(n, _)| n.as_str()))
+                                        crate::check::near(
+                                            field,
+                                            d.fields.iter().map(|(n, _)| n.as_str())
+                                        )
                                     ),
                                 ));
                             }
@@ -668,7 +714,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         let mut seen: Vec<&str> = vec![];
         for n in &k.knows {
             if seen.contains(&n.source.as_str()) {
-                out.push((n.line, format!("task `{}` knows `{}` twice", t.name, n.source)));
+                out.push((
+                    n.line,
+                    format!("task `{}` knows `{}` twice", t.name, n.source),
+                ));
             }
             seen.push(&n.source);
         }
@@ -722,8 +771,10 @@ pub fn show_one(
         }),
         now(),
     )?;
-    Ok(json!({"memory": memory, "key": key, "value": r["value"], "version": r["version"],
-        "erased": r["erased"], "at": r["at"].as_u64().map(crate::keep::show), "by": r["by"]}))
+    Ok(
+        json!({"memory": memory, "key": key, "value": r["value"], "version": r["version"],
+        "erased": r["erased"], "at": r["at"].as_u64().map(crate::keep::show), "by": r["by"]}),
+    )
 }
 
 /// Every subject of a memory.
@@ -797,8 +848,10 @@ pub fn erase(
             }
         }
     }
-    Ok(json!({"memory": memory, "key": key, "version": r["version"], "existed": r["existed"],
-        "journals": scrubbed}))
+    Ok(
+        json!({"memory": memory, "key": key, "version": r["version"], "existed": r["existed"],
+        "journals": scrubbed}),
+    )
 }
 
 fn is_subject(d: &Value, memory: &str, key: &str) -> bool {
@@ -810,7 +863,9 @@ fn is_subject(d: &Value, memory: &str, key: &str) -> bool {
 /// proposed to write. The events stay, their order and addresses too.
 fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
     fn journals(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let Ok(t) = e.file_type() else { continue };
             let p = e.path();
@@ -832,7 +887,9 @@ fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
             let new = serde_json::from_str::<Value>(line).ok().and_then(|mut ev| {
                 let mut touched = false;
                 match ev["kind"].as_str() {
-                    Some("memory.read" | "memory.written") if is_subject(&ev["data"], memory, key) => {
+                    Some("memory.read" | "memory.written")
+                        if is_subject(&ev["data"], memory, key) =>
+                    {
                         ev["data"]["value"] = gone.clone();
                         touched = true;
                     }
@@ -863,19 +920,30 @@ fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
     journals(dir, 3, &mut all);
     let mut n = 0;
     for path in all {
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
         let ended = text
             .lines()
             .rev()
             .find(|l| !l.trim().is_empty())
             .and_then(|l| serde_json::from_str::<Value>(l).ok())
-            .is_some_and(|ev| matches!(ev["kind"].as_str(), Some("run.done" | "run.failed" | "run.cancelled")));
+            .is_some_and(|ev| {
+                matches!(
+                    ev["kind"].as_str(),
+                    Some("run.done" | "run.failed" | "run.cancelled")
+                )
+            });
         if !ended || rewrite(&text).is_none() {
             continue;
         }
         let name = path.to_string_lossy().to_string();
-        let Ok(_turn) = crate::journal::take_turn(&name) else { continue };
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(_turn) = crate::journal::take_turn(&name) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
         let Some(new) = rewrite(&text) else { continue };
         let tmp = std::path::PathBuf::from(format!("{name}.scrubbing"));
         if crate::private::write(&tmp, new).is_ok() && std::fs::rename(&tmp, &path).is_ok() {

@@ -32,8 +32,18 @@ pub const NAMES: &[&str] = &[
 ];
 
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September",
-    "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 fn date(t: &str, name: &str) -> Result<NaiveDate, String> {
@@ -81,8 +91,9 @@ fn last_day(y: i32, m: u32) -> Option<u32> {
 }
 
 fn zone(z: &str, name: &str) -> Result<chrono_tz::Tz, String> {
-    z.parse::<chrono_tz::Tz>()
-        .map_err(|_| format!("`.{name}`: `{z}` is not a time zone of the IANA database (\"Europe/Paris\")"))
+    z.parse::<chrono_tz::Tz>().map_err(|_| {
+        format!("`.{name}`: `{z}` is not a time zone of the IANA database (\"Europe/Paris\")")
+    })
 }
 
 /// A date written another way: `YYYY`, `YY`, `MMMM` (the month's name, in
@@ -151,7 +162,9 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
     };
     Ok(match name {
         "add_months" => iso(months_on(date(t, name)?, bounded(int(0)?, 120_000)?).ok_or_else(far)?),
-        "add_years" => iso(months_on(date(t, name)?, bounded(int(0)?, 10_000)? * 12).ok_or_else(far)?),
+        "add_years" => {
+            iso(months_on(date(t, name)?, bounded(int(0)?, 10_000)? * 12).ok_or_else(far)?)
+        }
         "add_workdays" => {
             let mut d = date(t, name)?;
             let n = bounded(int(0)?, 100_000)?;
@@ -193,7 +206,9 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         }
         "month_end" => {
             let d = date(t, name)?;
-            iso(d.with_day(last_day(d.year(), d.month()).ok_or_else(far)?).ok_or_else(far)?)
+            iso(d
+                .with_day(last_day(d.year(), d.month()).ok_or_else(far)?)
+                .ok_or_else(far)?)
         }
         "week_start" => {
             let d = date(t, name)?;
@@ -207,11 +222,19 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         "is_moment" => Value::Bool(DateTime::parse_from_rfc3339(t.trim()).is_ok()),
         "add_minutes" => {
             let n = bounded(int(0)?, 5_000_000_000)?;
-            stamp(moment(t, name)?.checked_add_signed(Duration::minutes(n)).ok_or_else(far)?)
+            stamp(
+                moment(t, name)?
+                    .checked_add_signed(Duration::minutes(n))
+                    .ok_or_else(far)?,
+            )
         }
         "add_hours" => {
             let n = bounded(int(0)?, 100_000_000)?;
-            stamp(moment(t, name)?.checked_add_signed(Duration::hours(n)).ok_or_else(far)?)
+            stamp(
+                moment(t, name)?
+                    .checked_add_signed(Duration::hours(n))
+                    .ok_or_else(far)?,
+            )
         }
         "minutes_until" => {
             let a = moment(t, name)?;
@@ -224,7 +247,12 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
         }
         "time_in" => {
             let z = zone(text(0)?, name)?;
-            Value::String(moment(t, name)?.with_timezone(&z).format("%H:%M").to_string())
+            Value::String(
+                moment(t, name)?
+                    .with_timezone(&z)
+                    .format("%H:%M")
+                    .to_string(),
+            )
         }
         _ => return Err(format!("a text has no `.{name}`")),
     })
@@ -241,22 +269,55 @@ mod tests {
 
     #[test]
     fn months_keep_the_day_or_take_the_last() {
-        assert_eq!(ask("add_months", "2027-01-31", &[json!(1)]), json!("2027-02-28"));
-        assert_eq!(ask("add_months", "2028-01-31", &[json!(1)]), json!("2028-02-29"));
-        assert_eq!(ask("add_months", "2027-03-15", &[json!(-3)]), json!("2026-12-15"));
-        assert_eq!(ask("add_years", "2028-02-29", &[json!(1)]), json!("2029-02-28"));
+        assert_eq!(
+            ask("add_months", "2027-01-31", &[json!(1)]),
+            json!("2027-02-28")
+        );
+        assert_eq!(
+            ask("add_months", "2028-01-31", &[json!(1)]),
+            json!("2028-02-29")
+        );
+        assert_eq!(
+            ask("add_months", "2027-03-15", &[json!(-3)]),
+            json!("2026-12-15")
+        );
+        assert_eq!(
+            ask("add_years", "2028-02-29", &[json!(1)]),
+            json!("2029-02-28")
+        );
     }
 
     #[test]
     fn working_days_skip_the_weekend() {
         // 2027-03-05 is a Friday.
-        assert_eq!(ask("add_workdays", "2027-03-05", &[json!(1)]), json!("2027-03-08"));
-        assert_eq!(ask("add_workdays", "2027-03-08", &[json!(-1)]), json!("2027-03-05"));
-        assert_eq!(ask("add_workdays", "2027-03-06", &[json!(1)]), json!("2027-03-08"));
-        assert_eq!(ask("add_workdays", "2027-03-05", &[json!(10)]), json!("2027-03-19"));
-        assert_eq!(ask("workdays_until", "2027-03-05", &[json!("2027-03-19")]), json!(10));
-        assert_eq!(ask("workdays_until", "2027-03-19", &[json!("2027-03-05")]), json!(-10));
-        assert_eq!(ask("workdays_until", "2027-03-06", &[json!("2027-03-07")]), json!(0));
+        assert_eq!(
+            ask("add_workdays", "2027-03-05", &[json!(1)]),
+            json!("2027-03-08")
+        );
+        assert_eq!(
+            ask("add_workdays", "2027-03-08", &[json!(-1)]),
+            json!("2027-03-05")
+        );
+        assert_eq!(
+            ask("add_workdays", "2027-03-06", &[json!(1)]),
+            json!("2027-03-08")
+        );
+        assert_eq!(
+            ask("add_workdays", "2027-03-05", &[json!(10)]),
+            json!("2027-03-19")
+        );
+        assert_eq!(
+            ask("workdays_until", "2027-03-05", &[json!("2027-03-19")]),
+            json!(10)
+        );
+        assert_eq!(
+            ask("workdays_until", "2027-03-19", &[json!("2027-03-05")]),
+            json!(-10)
+        );
+        assert_eq!(
+            ask("workdays_until", "2027-03-06", &[json!("2027-03-07")]),
+            json!(0)
+        );
         assert_eq!(ask("is_weekend", "2027-03-06", &[]), json!(true));
     }
 
@@ -270,7 +331,11 @@ mod tests {
         assert_eq!(ask("month_of", "2027-03-08", &[]), json!(3));
         assert_eq!(ask("day_of", "2027-03-08", &[]), json!(8));
         assert_eq!(
-            ask("formatted", "2027-03-08", &[json!("dddd D MMMM YYYY, DD/MM/YY")]),
+            ask(
+                "formatted",
+                "2027-03-08",
+                &[json!("dddd D MMMM YYYY, DD/MM/YY")]
+            ),
             json!("Monday 8 March 2027, 08/03/27")
         );
     }
@@ -278,10 +343,22 @@ mod tests {
     #[test]
     fn moments_move_and_are_read_in_a_zone() {
         let m = "2027-01-01T23:30:00Z";
-        assert_eq!(ask("add_hours", m, &[json!(2)]), json!("2027-01-02T01:30:00Z"));
-        assert_eq!(ask("add_minutes", m, &[json!(-30)]), json!("2027-01-01T23:00:00Z"));
-        assert_eq!(ask("minutes_until", m, &[json!("2027-01-02T01:00:00Z")]), json!(90));
-        assert_eq!(ask("day_in", m, &[json!("Europe/Paris")]), json!("2027-01-02"));
+        assert_eq!(
+            ask("add_hours", m, &[json!(2)]),
+            json!("2027-01-02T01:30:00Z")
+        );
+        assert_eq!(
+            ask("add_minutes", m, &[json!(-30)]),
+            json!("2027-01-01T23:00:00Z")
+        );
+        assert_eq!(
+            ask("minutes_until", m, &[json!("2027-01-02T01:00:00Z")]),
+            json!(90)
+        );
+        assert_eq!(
+            ask("day_in", m, &[json!("Europe/Paris")]),
+            json!("2027-01-02")
+        );
         assert_eq!(ask("time_in", m, &[json!("Europe/Paris")]), json!("00:30"));
         assert_eq!(ask("is_moment", m, &[]), json!(true));
         assert_eq!(ask("is_moment", "2027-01-01", &[]), json!(false));

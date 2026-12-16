@@ -5,8 +5,8 @@
 
 #![cfg(unix)]
 
-use serde_json::json;
 use leash::{Engine, Outcome, Program};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -46,14 +46,19 @@ impl Mock {
         self
     }
     fn says(self, who: &str, v: &[(bool, &str)]) -> Self {
-        self.said
-            .lock()
-            .unwrap()
-            .insert(who.into(), v.iter().map(|(b, w)| (*b, w.to_string())).collect());
+        self.said.lock().unwrap().insert(
+            who.into(),
+            v.iter().map(|(b, w)| (*b, w.to_string())).collect(),
+        );
         self
     }
     fn asked_of(&self, who: &str) -> usize {
-        self.asked.lock().unwrap().iter().filter(|a| a.0 == who).count()
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.0 == who)
+            .count()
     }
 }
 
@@ -67,7 +72,11 @@ impl Host for Mock {
             self.prompts.lock().unwrap().push(u.clone());
         }
         let mut w = self.writes.lock().unwrap();
-        let text = if w.len() > 1 { w.pop().unwrap() } else { w.last().cloned().unwrap_or("a short note".into()) };
+        let text = if w.len() > 1 {
+            w.pop().unwrap()
+        } else {
+            w.last().cloned().unwrap_or("a short note".into())
+        };
         Ok(Turn {
             calls: vec![ToolCall {
                 id: "c".into(),
@@ -86,11 +95,20 @@ impl Host for Mock {
     fn judge(&mut self, a: &leash::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
         self.judge_why(a, t, p, o).map(|v| v.0)
     }
-    fn judge_why(&mut self, a: &leash::ast::AgentDecl, _: &str, p: &str, _: &Value) -> Option<(bool, String)> {
+    fn judge_why(
+        &mut self,
+        a: &leash::ast::AgentDecl,
+        _: &str,
+        p: &str,
+        _: &Value,
+    ) -> Option<(bool, String)> {
         if self.refuse {
             panic!("a judge was asked, and none should be");
         }
-        self.asked.lock().unwrap().push((a.name.clone(), p.to_string()));
+        self.asked
+            .lock()
+            .unwrap()
+            .push((a.name.clone(), p.to_string()));
         let mut said = self.said.lock().unwrap();
         let list = said.get_mut(&a.name)?;
         if list.len() > 1 {
@@ -113,7 +131,10 @@ fn events(path: &str) -> Vec<Value> {
 }
 
 fn kind(path: &str, k: &str) -> Vec<Value> {
-    events(path).into_iter().filter(|e| e["kind"] == k).collect()
+    events(path)
+        .into_iter()
+        .filter(|e| e["kind"] == k)
+        .collect()
 }
 
 const AGENTS: &str = r#"
@@ -146,7 +167,11 @@ workflow main() -> Text {{
 }
 
 fn go(p: &Program, host: Mock, j: &str) -> Outcome {
-    Engine::new(p, host).journal(j).run(None, &json!({}), &json!({}), "owner").unwrap().outcome
+    Engine::new(p, host)
+        .journal(j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome
 }
 
 fn jfile(dir: &Path, n: &str) -> String {
@@ -156,14 +181,19 @@ fn jfile(dir: &Path, n: &str) -> String {
 #[test]
 fn a_rubric_is_checked_when_it_is_named() {
     let e = refused(&rubric_program("ensure judge by expert rubric vioce"));
-    assert!(e.contains("no rubric of that name") && e.contains("did you mean `voice`"), "{e}");
+    assert!(
+        e.contains("no rubric of that name") && e.contains("did you mean `voice`"),
+        "{e}"
+    );
     let e = refused(&format!("{AGENTS}\nrubric r {{ should \"a\" }}\nworkflow main() -> Text {{ agent: writer return task \"x\" {{ ensure answer.words >= 1 }} }}"));
     assert!(e.contains("only `should`"), "{e}");
     let e = refused(&format!("{AGENTS}\nrubric r {{ }}\nworkflow main() -> Text {{ agent: writer return task \"x\" {{ ensure answer.words >= 1 }} }}"));
     assert!(e.contains("no criterion"), "{e}");
     parse(&rubric_program("ensure judge by expert rubric voice"));
     parse(&rubric_program("ensure judge rubric voice"));
-    parse(&rubric_program("ensure judge by [expert, critic] quorum 1 rubric voice"));
+    parse(&rubric_program(
+        "ensure judge by [expert, critic] quorum 1 rubric voice",
+    ));
 }
 
 #[test]
@@ -177,20 +207,41 @@ fn each_criterion_is_judged_and_the_refusal_names_the_ones_that_failed() {
         .writes(&["I made this", "We made this"])
         .says(
             "expert",
-            &[(false, "it says I"), (true, ""), (false, "two emoji"), (true, ""), (true, ""), (false, "two emoji")],
+            &[
+                (false, "it says I"),
+                (true, ""),
+                (false, "two emoji"),
+                (true, ""),
+                (true, ""),
+                (false, "two emoji"),
+            ],
         );
     assert!(matches!(go(&p, host.clone(), &j), Outcome::Done(_)));
     assert_eq!(host.asked_of("expert"), 6, "three criteria, twice");
     // The writer is shown the criteria up front, and what failed after.
     let prompts = host.prompts.lock().unwrap().clone();
-    assert!(prompts[0].contains("speaks as we") && prompts[0].contains("promises nothing"), "{}", prompts[0]);
-    assert!(prompts[0].contains("(preferably) one emoji at most"), "{}", prompts[0]);
+    assert!(
+        prompts[0].contains("speaks as we") && prompts[0].contains("promises nothing"),
+        "{}",
+        prompts[0]
+    );
+    assert!(
+        prompts[0].contains("(preferably) one emoji at most"),
+        "{}",
+        prompts[0]
+    );
     let failed = kind(&j, "task.attempt_failed");
     let why = failed[0]["data"]["reason"].as_str().unwrap();
     assert!(why.contains("rubric voice not met"), "{why}");
     assert!(why.contains("fails \"speaks as we\" (it says I)"), "{why}");
-    assert!(why.contains("should \"one emoji at most\" (two emoji)"), "{why}");
-    assert!(!why.contains("promises nothing"), "a criterion that held is not named: {why}");
+    assert!(
+        why.contains("should \"one emoji at most\" (two emoji)"),
+        "{why}"
+    );
+    assert!(
+        !why.contains("promises nothing"),
+        "a criterion that held is not named: {why}"
+    );
     // One vote on the journal, with each criterion in it.
     let votes = kind(&j, "judge.voted");
     assert_eq!(votes.len(), 2);
@@ -213,13 +264,18 @@ fn each_criterion_is_judged_and_the_refusal_names_the_ones_that_failed() {
 
 #[test]
 fn a_quorum_is_read_for_each_criterion() {
-    let p = parse(&rubric_program("ensure judge by [expert, critic, checker] quorum 2 rubric voice"));
+    let p = parse(&rubric_program(
+        "ensure judge by [expert, critic, checker] quorum 2 rubric voice",
+    ));
     let d = scratch("quorum");
     let host = Mock::default()
         .says("expert", &[(true, "")])
         .says("critic", &[(true, "")])
         .says("checker", &[(false, "never asked")]);
-    assert!(matches!(go(&p, host.clone(), &jfile(&d, "q")), Outcome::Done(_)));
+    assert!(matches!(
+        go(&p, host.clone(), &jfile(&d, "q")),
+        Outcome::Done(_)
+    ));
     assert_eq!(host.asked_of("expert"), 3);
     assert_eq!(host.asked_of("critic"), 3);
     assert_eq!(host.asked_of("checker"), 0);
@@ -230,7 +286,10 @@ fn a_rubric_without_by_is_judged_by_the_writer() {
     let p = parse(&rubric_program("ensure judge rubric voice"));
     let d = scratch("writer");
     let host = Mock::default().says("writer", &[(true, "")]);
-    assert!(matches!(go(&p, host.clone(), &jfile(&d, "w")), Outcome::Done(_)));
+    assert!(matches!(
+        go(&p, host.clone(), &jfile(&d, "w")),
+        Outcome::Done(_)
+    ));
     assert_eq!(host.asked_of("writer"), 3);
 }
 
@@ -268,11 +327,17 @@ fn turns(d: &Path, key: &str) -> Vec<Value> {
     let got = leash::board::kept(
         &board(d),
         "",
-        &leash::keep::Op::Memory(leash::memory::Mop::Get { memory: "notes".into(), key: key.into() }),
+        &leash::keep::Op::Memory(leash::memory::Mop::Get {
+            memory: "notes".into(),
+            key: key.into(),
+        }),
         0,
     )
     .unwrap();
-    got["value"]["turns"].as_array().cloned().unwrap_or_default()
+    got["value"]["turns"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn run_on(d: &Path, p: &Program, host: Mock, n: &str) -> (Outcome, String) {
@@ -298,7 +363,13 @@ fn a_refusal_is_kept_and_shown_to_the_writer_on_the_next_run() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0]["refused"], "one two three four five six seven");
     assert_eq!(kept[0]["source"], "ensure");
-    assert!(kept[0]["reason"].as_str().unwrap().contains("at most five words"), "{kept:?}");
+    assert!(
+        kept[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("at most five words"),
+        "{kept:?}"
+    );
     let written = kind(&j1, "memory.written");
     assert_eq!(written.len(), 1);
     assert_eq!(written[0]["data"]["lesson"], true);
@@ -314,14 +385,20 @@ fn a_refusal_is_kept_and_shown_to_the_writer_on_the_next_run() {
     assert!(told.contains("one two three four five six seven"), "{told}");
     assert!(told.contains("at most five words"), "{told}");
     let read = &kind(&j2, "memory.read")[0]["data"];
-    assert_eq!(read["value"]["turns"][0]["refused"], "one two three four five six seven");
+    assert_eq!(
+        read["value"]["turns"][0]["refused"],
+        "one two three four five six seven"
+    );
     // A run that passes its checks adds no lesson.
     assert_eq!(turns(&d, "describe").len(), 1);
 
     // Played again from the journal: no model, no store read, the same prompt
     // is not asked for again, and the audit holds.
     std::fs::remove_file(d.join("board.json")).unwrap();
-    let silent = Mock { refuse: true, ..Default::default() };
+    let silent = Mock {
+        refuse: true,
+        ..Default::default()
+    };
     let (o, _) = run_on(&d, &p, silent, "r2");
     assert!(matches!(o, Outcome::Done(_)), "{o:?}");
     assert!(turns(&d, "describe").is_empty(), "a replay writes nothing");
@@ -333,7 +410,17 @@ fn a_refusal_is_kept_and_shown_to_the_writer_on_the_next_run() {
 fn the_same_refusal_twice_is_one_example_and_the_window_is_kept() {
     let p = parse(NOTES);
     let d = scratch("window");
-    for (i, text) in ["a b c d e f", "a b c d e f", "g h i j k l", "m n o p q r", "s t u v w x", "y z a b c d"].iter().enumerate() {
+    for (i, text) in [
+        "a b c d e f",
+        "a b c d e f",
+        "g h i j k l",
+        "m n o p q r",
+        "s t u v w x",
+        "y z a b c d",
+    ]
+    .iter()
+    .enumerate()
+    {
         run_on(&d, &p, Mock::default().writes(&[text]), &format!("w{i}"));
     }
     let kept = turns(&d, "describe");
@@ -346,7 +433,12 @@ fn the_same_refusal_twice_is_one_example_and_the_window_is_kept() {
     let seen = host.prompts.clone();
     run_on(&d, &p, host, "w-next");
     let told = seen.lock().unwrap()[0].clone();
-    assert!(!told.contains("m n o p q r") && told.contains("s t u v w x") && told.contains("y z a b c d"), "{told}");
+    assert!(
+        !told.contains("m n o p q r")
+            && told.contains("s t u v w x")
+            && told.contains("y z a b c d"),
+        "{told}"
+    );
 }
 
 #[test]
@@ -354,8 +446,16 @@ fn what_the_writer_is_shown_is_masked_by_its_policy() {
     let src = format!("{NOTES}\npolicy for writer {{ mask emails before model }}\n");
     let p = parse(&src);
     let d = scratch("masked");
-    run_on(&d, &p, Mock::default().writes(&["mail ana@example.com about the order now please"]), "m1");
-    assert!(turns(&d, "describe")[0]["refused"].as_str().unwrap().contains("ana@example.com"));
+    run_on(
+        &d,
+        &p,
+        Mock::default().writes(&["mail ana@example.com about the order now please"]),
+        "m1",
+    );
+    assert!(turns(&d, "describe")[0]["refused"]
+        .as_str()
+        .unwrap()
+        .contains("ana@example.com"));
     let host = Mock::default().writes(&["ok"]);
     let seen = host.prompts.clone();
     run_on(&d, &p, host, "m2");
@@ -392,20 +492,32 @@ workflow main() -> Text {{
     );
     parse(&ok);
     let e = refused(&ok.replace("learns: notes", ""));
-    assert!(e.contains("`teaches: describe`") && e.contains("does not learn"), "{e}");
+    assert!(
+        e.contains("`teaches: describe`") && e.contains("does not learn"),
+        "{e}"
+    );
     let e = refused(&ok.replace("teaches: describe", "teaches: descirbe"));
-    assert!(e.contains("no task of that name") && e.contains("describe"), "{e}");
+    assert!(
+        e.contains("no task of that name") && e.contains("describe"),
+        "{e}"
+    );
 }
 
 #[test]
 fn what_is_learned_from_is_declared() {
-    let e = refused(&NOTES.replace("lessons notes { window 3  keep 90d  redact emails after 30d  erase on request }", "session notes by ticket { window 3 }"));
+    let e = refused(&NOTES.replace(
+        "lessons notes { window 3  keep 90d  redact emails after 30d  erase on request }",
+        "session notes by ticket { window 3 }",
+    ));
     assert!(e.contains("not `lessons`"), "{e}");
     let e = refused(&NOTES.replace("learns: notes last 2", "learns: nots"));
     assert!(e.contains("no `lessons` of that name"), "{e}");
     let e = refused(&NOTES.replace("learns: notes last 2", "learns: notes last 99"));
     assert!(e.contains("from 1 to 20"), "{e}");
-    let e = refused(&NOTES.replace("learns: notes last 2", "remembers: notes(\"a\") { user: copy, assistant: copy }"));
+    let e = refused(&NOTES.replace(
+        "learns: notes last 2",
+        "remembers: notes(\"a\") { user: copy, assistant: copy }",
+    ));
     assert!(e.contains("written by the engine"), "{e}");
 }
 
@@ -415,7 +527,12 @@ fn the_example_passes_its_own_tests() {
     let reports = program.test();
     assert_eq!(reports.len(), 4);
     for r in reports {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }
 
@@ -444,13 +561,25 @@ struct J {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
 }
 
 impl J {
     fn new(plan: &str, id: &str) -> J {
-        let mut j = J { lines: vec![], plan: plan.into(), ts: now() };
-        j.at("1", "main", "run.started", json!({"workflow": "main", "id": id}));
+        let mut j = J {
+            lines: vec![],
+            plan: plan.into(),
+            ts: now(),
+        };
+        j.at(
+            "1",
+            "main",
+            "run.started",
+            json!({"workflow": "main", "id": id}),
+        );
         j
     }
     fn at(&mut self, addr: &str, path: &str, kind: &str, data: Value) {
@@ -470,29 +599,58 @@ impl J {
     /// An attempt refused by the judge, with its reason.
     fn refused(&mut self, n: u32, why: &str, output: &str) {
         self.start(n);
-        self.ev("ensure.passed", json!({"ensure": "copy.words >= 1", "why": ""}));
+        self.ev(
+            "ensure.passed",
+            json!({"ensure": "copy.words >= 1", "why": ""}),
+        );
         self.ev("agent.turn", json!({"judge": true, "agent": "critic", "text": "it is kind", "verdict": false, "why": why}));
-        self.ev("ensure.failed", json!({"ensure": "judge by critic \"it is kind\"", "why": why, "output": output}));
+        self.ev(
+            "ensure.failed",
+            json!({"ensure": "judge by critic \"it is kind\"", "why": why, "output": output}),
+        );
         self.ev("task.attempt_failed", json!({"attempt": n, "reason": format!("ensure failed: judge by critic \"it is kind\" ({why})")}));
     }
     /// An attempt the judge let through.
     fn accepted(&mut self, n: u32, output: &str) {
         self.start(n);
-        self.ev("ensure.passed", json!({"ensure": "copy.words >= 1", "why": ""}));
+        self.ev(
+            "ensure.passed",
+            json!({"ensure": "copy.words >= 1", "why": ""}),
+        );
         self.ev("agent.turn", json!({"judge": true, "agent": "critic", "text": "it is kind", "verdict": true, "why": ""}));
-        self.ev("ensure.passed", json!({"ensure": "judge by critic \"it is kind\"", "why": ""}));
-        self.ev("task.done", json!({"output": output, "attempt": n, "by": "small"}));
+        self.ev(
+            "ensure.passed",
+            json!({"ensure": "judge by critic \"it is kind\"", "why": ""}),
+        );
+        self.ev(
+            "task.done",
+            json!({"output": output, "attempt": n, "by": "small"}),
+        );
     }
     /// The owner is shown a result, and answers.
     fn owner(&mut self, show: &str, answer: &str, value: Value) {
-        self.at("1.2", "main/ok", "ask.waiting", json!({"id": "1.2", "n": 0, "context": {"show": show}, "message": "Publish?"}));
-        self.at("1.2", "main/ok", "ask.answered", json!({"id": "1.2", "answer": answer, "value": value, "by": "owner"}));
+        self.at(
+            "1.2",
+            "main/ok",
+            "ask.waiting",
+            json!({"id": "1.2", "n": 0, "context": {"show": show}, "message": "Publish?"}),
+        );
+        self.at(
+            "1.2",
+            "main/ok",
+            "ask.answered",
+            json!({"id": "1.2", "answer": answer, "value": value, "by": "owner"}),
+        );
     }
     fn end(&mut self) {
         self.at("1", "main", "run.done", json!({"output": "x"}));
     }
     fn save(&self, dir: &Path, name: &str) {
-        std::fs::write(dir.join(format!("{name}.jsonl")), self.lines.join("\n") + "\n").unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.jsonl")),
+            self.lines.join("\n") + "\n",
+        )
+        .unwrap();
     }
 }
 
@@ -513,7 +671,10 @@ fn desk(name: &str) -> (Program, PathBuf, PathBuf) {
 
 fn learn_opts(runs: &Path, min: usize) -> leash::learn::Options {
     leash::learn::Options {
-        scan: leash::learn::Scan { runs: runs.to_path_buf(), ..Default::default() },
+        scan: leash::learn::Scan {
+            runs: runs.to_path_buf(),
+            ..Default::default()
+        },
         min,
     }
 }
@@ -523,7 +684,15 @@ fn a_recurring_too_long_becomes_a_computed_ensure() {
     let (p, _, runs) = desk("learn-long");
     // Four runs: the judge says "too long" in four ways, and what it let
     // through is twenty words.
-    for (i, why) in ["too long", "way too many words", "please shorten it", "it is too wordy"].iter().enumerate() {
+    for (i, why) in [
+        "too long",
+        "way too many words",
+        "please shorten it",
+        "it is too wordy",
+    ]
+    .iter()
+    .enumerate()
+    {
         let mut j = J::new(&p.plan, &format!("r{i}"));
         j.refused(1, why, &words(60, "word"));
         j.accepted(2, &words(20, "word"));
@@ -531,7 +700,11 @@ fn a_recurring_too_long_becomes_a_computed_ensure() {
         j.save(&runs, &format!("r{i}"));
     }
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
-    let prop = r.groups.iter().find_map(|(_, p)| p.clone()).expect("a proposal");
+    let prop = r
+        .groups
+        .iter()
+        .find_map(|(_, p)| p.clone())
+        .expect("a proposal");
     assert_eq!(prop.kind, "ensure");
     assert_eq!(prop.line, "ensure copy.words <= 20", "{prop:?}");
     assert_eq!(prop.count, 4);
@@ -559,7 +732,10 @@ fn what_is_not_mechanical_becomes_a_criterion() {
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
     let prop = r.groups[0].1.clone().expect("a proposal");
     assert_eq!(prop.kind, "criterion");
-    assert_eq!(prop.line, "ensure judge \"the result is free of this fault: it sounds pushy\"");
+    assert_eq!(
+        prop.line,
+        "ensure judge \"the result is free of this fault: it sounds pushy\""
+    );
     assert!(prop.rubric.is_none());
 }
 
@@ -581,9 +757,19 @@ fn a_forbidden_word_and_a_missing_term_are_mechanical() {
         j.save(&runs, &format!("m{i}"));
     }
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
-    let lines: Vec<String> = r.groups.iter().filter_map(|(_, p)| p.as_ref().map(|p| p.line.clone())).collect();
-    assert!(lines.contains(&"ensure !copy.lower.contains(\"revolutionary\")".to_string()), "{lines:?}");
-    assert!(lines.contains(&"ensure copy.lower.contains(\"refund\")".to_string()), "{lines:?}");
+    let lines: Vec<String> = r
+        .groups
+        .iter()
+        .filter_map(|(_, p)| p.as_ref().map(|p| p.line.clone()))
+        .collect();
+    assert!(
+        lines.contains(&"ensure !copy.lower.contains(\"revolutionary\")".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"ensure copy.lower.contains(\"refund\")".to_string()),
+        "{lines:?}"
+    );
 }
 
 #[test]
@@ -598,8 +784,15 @@ fn the_owner_taking_a_word_out_is_a_reason_too() {
         j.save(&runs, &format!("o{i}"));
     }
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
-    let prop = r.groups.iter().find_map(|(_, p)| p.clone()).expect("a proposal");
-    assert_eq!(prop.line, "ensure !copy.lower.contains(\"revolutionary\")", "{prop:?}");
+    let prop = r
+        .groups
+        .iter()
+        .find_map(|(_, p)| p.clone())
+        .expect("a proposal");
+    assert_eq!(
+        prop.line, "ensure !copy.lower.contains(\"revolutionary\")",
+        "{prop:?}"
+    );
 }
 
 #[test]
@@ -614,11 +807,17 @@ fn a_proposal_changes_nothing_until_it_is_approved_and_applied() {
     }
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
     leash::learn::record(&r, &runs, &p.plan).unwrap();
-    let id = leash::learn::list(&runs)[0]["id"].as_str().unwrap().to_string();
+    let id = leash::learn::list(&runs)[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // Not approved: refused, the file untouched.
     let e = leash::learn::apply(&p, &runs, &id).unwrap_err();
     assert!(e.contains("only an approved one"), "{e}");
-    assert_eq!(std::fs::read_to_string(prog.join("main.leash")).unwrap(), DESK);
+    assert_eq!(
+        std::fs::read_to_string(prog.join("main.leash")).unwrap(),
+        DESK
+    );
     // The patch can be read first.
     let patch = leash::learn::patch_text(&p, &leash::learn::proposal(&runs, &id).unwrap()).unwrap();
     assert!(patch.contains("+    ensure copy.words <= 20"), "{patch}");
@@ -636,7 +835,9 @@ fn a_proposal_changes_nothing_until_it_is_approved_and_applied() {
     assert!(runs.join(".versions").join(&to).exists());
     let log = leash::learn::read_log(&runs);
     assert_eq!(leash::learn::status_of(&log, &id), "applied");
-    assert!(log.iter().any(|e| e["event"] == "approved" && e["by"] == "dana"));
+    assert!(log
+        .iter()
+        .any(|e| e["event"] == "approved" && e["by"] == "dana"));
     // Applied once.
     assert!(leash::learn::apply(&q, &runs, &id).is_err());
 }
@@ -653,15 +854,23 @@ fn a_rejected_proposal_is_not_proposed_again() {
     }
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
     leash::learn::record(&r, &runs, &p.plan).unwrap();
-    let id = leash::learn::list(&runs)[0]["id"].as_str().unwrap().to_string();
+    let id = leash::learn::list(&runs)[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     leash::learn::decide(&runs, &id, false, "dana").unwrap();
     assert_eq!(leash::learn::record(&r, &runs, &p.plan).unwrap(), 0);
-    assert!(leash::learn::apply(&p, &runs, &id).unwrap_err().contains("rejected"));
+    assert!(leash::learn::apply(&p, &runs, &id)
+        .unwrap_err()
+        .contains("rejected"));
 }
 
 #[test]
 fn a_criterion_goes_into_the_rubric_the_task_is_judged_by() {
-    let src = DESK.replace("ensure judge by critic \"it is kind\"", "ensure judge by critic \"it is kind\"\n    ensure judge by critic rubric voice");
+    let src = DESK.replace(
+        "ensure judge by critic \"it is kind\"",
+        "ensure judge by critic \"it is kind\"\n    ensure judge by critic rubric voice",
+    );
     let d = scratch("learn-rubric");
     let prog = d.join("prog");
     std::fs::create_dir_all(&prog).unwrap();
@@ -677,9 +886,17 @@ fn a_criterion_goes_into_the_rubric_the_task_is_judged_by() {
         j.save(&runs, &format!("k{i}"));
     }
     let r = leash::learn::analyze(&p, &learn_opts(&runs, 3));
-    let prop = r.groups.iter().find_map(|(_, p)| p.clone()).expect("a proposal");
+    let prop = r
+        .groups
+        .iter()
+        .find_map(|(_, p)| p.clone())
+        .expect("a proposal");
     assert_eq!(prop.rubric.as_deref(), Some("voice"));
-    assert!(prop.line.starts_with("should \"is free of this fault"), "{}", prop.line);
+    assert!(
+        prop.line.starts_with("should \"is free of this fault"),
+        "{}",
+        prop.line
+    );
     leash::learn::record(&r, &runs, &p.plan).unwrap();
     leash::learn::decide(&runs, &prop.id, true, "dana").unwrap();
     leash::learn::apply(&p, &runs, &prop.id).unwrap();
@@ -704,14 +921,28 @@ fn a_model_may_word_a_criterion_and_it_is_on_the_log() {
     let n = leash::learn::phrase(&mut host, &p, &runs, &mut r, "critic").unwrap();
     assert_eq!(n, 1);
     let prop = r.groups[0].1.clone().unwrap();
-    assert_eq!(prop.line, "ensure judge \"the result avoids pushy wording\"");
+    assert_eq!(
+        prop.line,
+        "ensure judge \"the result avoids pushy wording\""
+    );
     let log = leash::learn::read_log(&runs);
-    let phrased = log.iter().find(|e| e["event"] == "phrased").expect("on the log");
+    let phrased = log
+        .iter()
+        .find(|e| e["event"] == "phrased")
+        .expect("on the log");
     assert_eq!(phrased["agent"], "critic");
-    assert!(phrased["question"].as_str().unwrap().contains("it sounds pushy"));
+    assert!(phrased["question"]
+        .as_str()
+        .unwrap()
+        .contains("it sounds pushy"));
     // No model is needed to group, propose or apply.
     let again = leash::learn::analyze(&p, &learn_opts(&runs, 3));
-    assert!(again.groups[0].1.as_ref().unwrap().line.contains("free of this fault"));
+    assert!(again.groups[0]
+        .1
+        .as_ref()
+        .unwrap()
+        .line
+        .contains("free of this fault"));
 }
 
 // ------------------------------------------------------------- judges
@@ -738,7 +969,17 @@ fn a_judge_is_set_beside_what_the_owner_decided() {
         j.save(&runs, &format!("j{i}"));
     }
     // 10 yeses: approve 7 + provide-same 1 = 8 approved; reject 1 + edit 1 = 2 rejected.
-    let r = leash::judges::report(&p, &leash::judges::Options { scan: leash::learn::Scan { runs: runs.clone(), ..Default::default() }, max_false_yes: 10.0, min: 5 });
+    let r = leash::judges::report(
+        &p,
+        &leash::judges::Options {
+            scan: leash::learn::Scan {
+                runs: runs.clone(),
+                ..Default::default()
+            },
+            max_false_yes: 10.0,
+            min: 5,
+        },
+    );
     let critic = &r["judges"][0];
     assert_eq!(critic["judge"], "critic");
     assert_eq!(critic["ruled"], 10);
@@ -749,17 +990,52 @@ fn a_judge_is_set_beside_what_the_owner_decided() {
     assert_eq!(critic["flagged"], true);
     assert_eq!(r["flagged"], json!(["critic"]));
     // A looser threshold, or too few rulings, flags nothing.
-    let r = leash::judges::report(&p, &leash::judges::Options { scan: leash::learn::Scan { runs: runs.clone(), ..Default::default() }, max_false_yes: 25.0, min: 5 });
+    let r = leash::judges::report(
+        &p,
+        &leash::judges::Options {
+            scan: leash::learn::Scan {
+                runs: runs.clone(),
+                ..Default::default()
+            },
+            max_false_yes: 25.0,
+            min: 5,
+        },
+    );
     assert_eq!(r["flagged"], json!([]));
-    let r = leash::judges::report(&p, &leash::judges::Options { scan: leash::learn::Scan { runs: runs.clone(), ..Default::default() }, max_false_yes: 10.0, min: 20 });
+    let r = leash::judges::report(
+        &p,
+        &leash::judges::Options {
+            scan: leash::learn::Scan {
+                runs: runs.clone(),
+                ..Default::default()
+            },
+            max_false_yes: 10.0,
+            min: 20,
+        },
+    );
     assert_eq!(r["flagged"], json!([]));
-    let t = leash::judges::text(&leash::judges::report(&p, &leash::judges::Options { scan: leash::learn::Scan { runs, ..Default::default() }, ..Default::default() }));
-    assert!(t.contains("critic") && t.contains("FLAGGED") && t.contains("false yes 2/10"), "{t}");
+    let t = leash::judges::text(&leash::judges::report(
+        &p,
+        &leash::judges::Options {
+            scan: leash::learn::Scan {
+                runs,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    assert!(
+        t.contains("critic") && t.contains("FLAGGED") && t.contains("false yes 2/10"),
+        "{t}"
+    );
 }
 
 #[test]
 fn a_no_the_owner_overruled_is_a_false_no_and_criteria_are_told_apart() {
-    let src = DESK.replace("ensure judge by critic \"it is kind\"", "ensure judge by critic rubric voice");
+    let src = DESK.replace(
+        "ensure judge by critic \"it is kind\"",
+        "ensure judge by critic rubric voice",
+    );
     let d = scratch("judges-fn");
     let prog = d.join("prog");
     std::fs::create_dir_all(&prog).unwrap();
@@ -776,19 +1052,43 @@ fn a_no_the_owner_overruled_is_a_false_no_and_criteria_are_told_apart() {
         j.ev("ensure.failed", json!({"ensure": "judge by critic rubric voice", "why": "no 'we'", "output": "Our mug."}));
         j.ev("task.attempt_failed", json!({"attempt": 1, "reason": "ensure failed: judge by critic rubric voice (no 'we')"}));
         j.at("1.1", "main/describe", "ask.waiting", json!({"id": "1.1", "n": 0, "context": {"task": "describe", "last_error": "x", "kind": "output"}, "message": "stuck"}));
-        j.at("1.1", "main/describe", "ask.answered", json!({"id": "1.1", "answer": "provide", "value": "Our mug.", "by": "owner"}));
+        j.at(
+            "1.1",
+            "main/describe",
+            "ask.answered",
+            json!({"id": "1.1", "answer": "provide", "value": "Our mug.", "by": "owner"}),
+        );
         j.end();
         j.save(&runs, &format!("n{i}"));
     }
-    let r = leash::judges::report(&p, &leash::judges::Options { scan: leash::learn::Scan { runs, ..Default::default() }, ..Default::default() });
+    let r = leash::judges::report(
+        &p,
+        &leash::judges::Options {
+            scan: leash::learn::Scan {
+                runs,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
     let critic = &r["judges"][0];
     assert_eq!(critic["false_no"], 2, "{r}");
     assert_eq!(critic["false_no_rate"], 100.0);
     let crit = critic["criteria"].as_array().unwrap();
-    let we = crit.iter().find(|c| c["criterion"] == "speaks as we").unwrap();
-    assert_eq!((we["no"].clone(), we["false_no"].clone()), (json!(2), json!(2)));
+    let we = crit
+        .iter()
+        .find(|c| c["criterion"] == "speaks as we")
+        .unwrap();
+    assert_eq!(
+        (we["no"].clone(), we["false_no"].clone()),
+        (json!(2), json!(2))
+    );
     let emoji = crit.iter().find(|c| c["criterion"] == "one emoji").unwrap();
-    assert_eq!((emoji["yes"].clone(), emoji["false_yes"].clone()), (json!(2), json!(0)), "the owner took the result, so its yes was right: {emoji}");
+    assert_eq!(
+        (emoji["yes"].clone(), emoji["false_yes"].clone()),
+        (json!(2), json!(0)),
+        "the owner took the result, so its yes was right: {emoji}"
+    );
 }
 
 // ------------------------------------------------------------- a workspace
@@ -830,14 +1130,22 @@ workflow main() -> Text {
 fn a_rubric_is_public_in_a_workspace_and_used_by_name() {
     let d = tree(
         "ws-rubric",
-        &[("workspace.leash", WS), ("voice/main.leash", VOICE), ("desk/main.leash", DESK_MEMBER)],
+        &[
+            ("workspace.leash", WS),
+            ("voice/main.leash", VOICE),
+            ("desk/main.leash", DESK_MEMBER),
+        ],
     );
-    let p = Program::load(&d.join("desk").to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let p = Program::load(&d.join("desk").to_string_lossy())
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert_eq!(p.file.rubric("brand_voice").unwrap().criteria.len(), 2);
     assert!(p.file.rubric("private_notes").is_none());
     // The judges are the member's own.
     let host = Mock::default().says("expert", &[(true, "")]);
-    assert!(matches!(go(&p, host.clone(), &jfile(&d, "ws")), Outcome::Done(_)));
+    assert!(matches!(
+        go(&p, host.clone(), &jfile(&d, "ws")),
+        Outcome::Done(_)
+    ));
     assert_eq!(host.asked_of("expert"), 2);
 }
 
@@ -848,11 +1156,22 @@ fn a_private_rubric_is_not_for_the_others() {
         &[
             ("workspace.leash", WS),
             ("voice/main.leash", VOICE),
-            ("desk/main.leash", &DESK_MEMBER.replace("use voice { brand_voice }", "use voice { private_notes }").replace("rubric brand_voice", "rubric private_notes")),
+            (
+                "desk/main.leash",
+                &DESK_MEMBER
+                    .replace("use voice { brand_voice }", "use voice { private_notes }")
+                    .replace("rubric brand_voice", "rubric private_notes"),
+            ),
         ],
     );
-    let e = Program::load(&d.join("desk").to_string_lossy()).err().expect("refused").join("\n");
-    assert!(e.contains("private_notes") && e.contains("not public"), "{e}");
+    let e = Program::load(&d.join("desk").to_string_lossy())
+        .err()
+        .expect("refused")
+        .join("\n");
+    assert!(
+        e.contains("private_notes") && e.contains("not public"),
+        "{e}"
+    );
 }
 
 // ------------------------------------------------------------- house rules
@@ -873,9 +1192,15 @@ workflow main() -> Text {{
     let p = parse(&src);
     let d = scratch("house");
     let host = Mock::default().says("shop", &[(true, "")]);
-    assert!(matches!(go(&p, host.clone(), &jfile(&d, "h")), Outcome::Done(_)));
+    assert!(matches!(
+        go(&p, host.clone(), &jfile(&d, "h")),
+        Outcome::Done(_)
+    ));
     assert_eq!(host.asked_of("shop"), 1);
-    let e = refused(&src.replace("ensure judge rubric voice", "ensure judge by expert rubric voice"));
+    let e = refused(&src.replace(
+        "ensure judge rubric voice",
+        "ensure judge by expert rubric voice",
+    ));
     assert!(e.contains("leave out `by`"), "{e}");
 }
 
@@ -896,7 +1221,11 @@ fn a_program_named_by_a_relative_path_gets_its_proposal() {
         .current_dir(runs.parent().unwrap())
         .output()
         .unwrap();
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(out.status.success(), "{said}");
     assert!(said.contains("ensure copy.words <= 20"), "{said}");
     assert!(said.contains("1 proposal(s) written"), "{said}");

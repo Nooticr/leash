@@ -235,7 +235,10 @@ pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             return;
         }
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if matches!(name, ".git" | "target" | "node_modules" | ".leash" | ".versions") {
+        if matches!(
+            name,
+            ".git" | "target" | "node_modules" | ".leash" | ".versions"
+        ) {
             continue;
         }
         // A link is not followed: it could lead anywhere.

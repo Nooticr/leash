@@ -2,9 +2,9 @@
 //! sends, and who may reach it. Stand-ins for the hub and for services are
 //! a few lines of sockets; no model, no key, no network beyond this machine.
 
+use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use leash::{Engine, Outcome, Program};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;

@@ -170,7 +170,12 @@ impl Rules {
             && self.lists.iter().all(|(list, _, _)| {
                 list.iter().any(|p| {
                     let p = p.trim_matches(['[', ']']).to_ascii_lowercase();
-                    p != "*" && if exact { p == host } else { host_matches(&p, &host) }
+                    p != "*"
+                        && if exact {
+                            p == host
+                        } else {
+                            host_matches(&p, &host)
+                        }
                 })
             })
     }
@@ -409,7 +414,10 @@ pub fn tool_url(f: &File, full: &str) -> Option<String> {
 
 /// The address a handler is reached at.
 pub fn handler_url(f: &File, name: &str) -> Option<String> {
-    let e = f.handler_sets.iter().find(|e| e.name == name || e.names.iter().any(|n| n == name))?;
+    let e = f
+        .handler_sets
+        .iter()
+        .find(|e| e.name == name || e.names.iter().any(|n| n == name))?;
     match (&e.url, &e.url_var) {
         (Some(u), _) => Some(u.clone()),
         (None, Some(v)) => std::env::var(v).ok().filter(|u| !u.trim().is_empty()),
@@ -594,13 +602,30 @@ mod tests {
     #[test]
     fn private_addresses_are_seen_whatever_their_form() {
         for ip in [
-            "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1",
-            "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fe80::1", "fc00::1",
-            "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::7f00:1",
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::7f00:1",
         ] {
             assert!(is_private_ip(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["8.8.8.8", "1.1.1.1", "172.32.0.1", "2606:4700::1111", "100.128.0.1"] {
+        for ip in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "172.32.0.1",
+            "2606:4700::1111",
+            "100.128.0.1",
+        ] {
             assert!(!is_private_ip(ip.parse().unwrap()), "{ip}");
         }
         assert!(private_host("localhost").is_some());
@@ -623,11 +648,21 @@ mod tests {
         assert!(r.refuses_url("https://kb.example/x").is_none());
         let why = r.refuses_url("https://a.shop.example/x").unwrap();
         assert!(why.contains("policy for care"), "{why}");
-        assert!(r.refuses_url("https://evil.example/").unwrap().contains("egress allow"));
-        let only_private = Rules { deny_private: true, ..Default::default() };
+        assert!(r
+            .refuses_url("https://evil.example/")
+            .unwrap()
+            .contains("egress allow"));
+        let only_private = Rules {
+            deny_private: true,
+            ..Default::default()
+        };
         assert!(only_private.refuses_url("http://127.0.0.1:9/").is_some());
-        assert!(only_private.refuses_url("http://127.0.0.1@evil.example/").is_none());
-        assert!(only_private.refuses_url("http://169.254.169.254/latest").is_some());
+        assert!(only_private
+            .refuses_url("http://127.0.0.1@evil.example/")
+            .is_none());
+        assert!(only_private
+            .refuses_url("http://169.254.169.254/latest")
+            .is_some());
     }
 
     #[test]

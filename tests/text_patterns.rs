@@ -12,7 +12,12 @@ fn plays(src: &str) {
     let reports = p.test();
     assert!(!reports.is_empty(), "no test block in:\n{src}");
     for r in reports {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }
 

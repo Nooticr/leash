@@ -289,7 +289,10 @@ pub fn text(ws: &Workspace) -> String {
             for st in w["starts"].as_array().into_iter().flatten() {
                 out.push_str(&format!(
                     "    starts:   agent {} can start workflow {}\n",
-                    st["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("(the task's)"),
+                    st["agent"]
+                        .as_str()
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or("(the task's)"),
                     st["workflow"].as_str().unwrap_or("")
                 ));
             }
@@ -407,7 +410,11 @@ pub fn mermaid(ws: &Workspace) -> String {
         if workflows.is_empty() {
             continue;
         }
-        out.push_str(&format!("  subgraph {}[\"{}\"]\n", id(name, "member"), label(name)));
+        out.push_str(&format!(
+            "  subgraph {}[\"{}\"]\n",
+            id(name, "member"),
+            label(name)
+        ));
         for w in &workflows {
             let wn = w["name"].as_str().unwrap_or("");
             let mut text = wn.to_string();
@@ -415,7 +422,10 @@ pub fn mermaid(ws: &Workspace) -> String {
                 text.push_str(&format!("<br/>{}", label(&s)));
             }
             for a in w["asks"].as_array().into_iter().flatten() {
-                text.push_str(&format!("<br/>asks {}", label(a["role"].as_str().unwrap_or(""))));
+                text.push_str(&format!(
+                    "<br/>asks {}",
+                    label(a["role"].as_str().unwrap_or(""))
+                ));
             }
             out.push_str(&format!("    {}[\"{text}\"]\n", id(name, wn)));
         }
@@ -426,7 +436,10 @@ pub fn mermaid(ws: &Workspace) -> String {
             if let Some(o) = q["owner"].as_str() {
                 text.push_str(&format!("<br/>owned by {}", label(o)));
             }
-            out.push_str(&format!("    {}[(\"{text}\")]\n", id(name, &format!("queue_{qn}"))));
+            out.push_str(&format!(
+                "    {}[(\"{text}\")]\n",
+                id(name, &format!("queue_{qn}"))
+            ));
         }
         out.push_str("  end\n");
     }

@@ -92,13 +92,19 @@ fn embed_examples() {
     // (`.leash/`, a run's keeping), `runs/`, `.env` and journals are what a
     // program makes or keeps secret: none of them is part of an example.
     fn walk(dir: &Path, rel: &str, files: &mut Vec<String>) {
-        let Ok(read) = std::fs::read_dir(dir) else { return };
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().to_string();
             let Ok(kind) = e.file_type() else { continue };
-            let here = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let here = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
             if kind.is_dir() {
                 if name.starts_with('.') || name == "runs" {
                     continue;
@@ -130,12 +136,19 @@ fn embed_examples() {
         walk(&d.path(), "", &mut files);
         for f in files {
             let abs = d.path().join(&f);
-            let _ = writeln!(src, "    ({name:?}, {f:?}, include_bytes!({:?})),", abs.to_string_lossy());
+            let _ = writeln!(
+                src,
+                "    ({name:?}, {f:?}, include_bytes!({:?})),",
+                abs.to_string_lossy()
+            );
         }
     }
     src.push_str("];\n");
     // Not rewritten when it is the same: the compiler has nothing to redo.
-    if std::fs::read_to_string(&out).map(|old| old != src).unwrap_or(true) {
+    if std::fs::read_to_string(&out)
+        .map(|old| old != src)
+        .unwrap_or(true)
+    {
         std::fs::write(&out, src).expect("write templates.rs");
     }
 }

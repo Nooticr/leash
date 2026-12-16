@@ -59,7 +59,9 @@ pub(crate) fn read_runs(program: &Program, s: &Scan) -> (Vec<RunLog>, usize) {
         .unwrap_or(0);
     let (mut out, mut skipped) = (vec![], 0);
     for f in files(&s.runs) {
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
         let events: Vec<Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -82,7 +84,10 @@ pub(crate) fn read_runs(program: &Program, s: &Scan) -> (Vec<RunLog>, usize) {
             skipped += 1;
             continue;
         }
-        out.push(RunLog { id: crate::scoring::run_id(first), events });
+        out.push(RunLog {
+            id: crate::scoring::run_id(first),
+            events,
+        });
     }
     (out, skipped)
 }
@@ -211,7 +216,13 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
         let mut turns: Vec<Vote> = vec![];
         let mut whys: Vec<(String, String)> = vec![];
         let mut attempt: Vec<Vote> = vec![];
-        let mut ex = Exec { task: task.clone(), step: step.clone(), accepted: None, last_refused: None, done_at: None };
+        let mut ex = Exec {
+            task: task.clone(),
+            step: step.clone(),
+            accepted: None,
+            last_refused: None,
+            done_at: None,
+        };
         for e in evs {
             let d = &e["data"];
             match e["kind"].as_str().unwrap_or("") {
@@ -227,7 +238,14 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                             criterion: d["text"].as_str().unwrap_or("").to_string(),
                             verdict: v,
                         });
-                        whys.push((d["agent"].as_str().unwrap_or("").to_string(), d["why"].as_str().or(d["reason"].as_str()).unwrap_or("").to_string()));
+                        whys.push((
+                            d["agent"].as_str().unwrap_or("").to_string(),
+                            d["why"]
+                                .as_str()
+                                .or(d["reason"].as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        ));
                     }
                 }
                 "ensure.passed" | "ensure.failed" => {
@@ -239,7 +257,8 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                         let said = std::mem::take(&mut whys);
                         attempt.extend(votes.iter().cloned());
                         if !passed {
-                            let refusing: Vec<usize> = (0..votes.len()).filter(|i| !votes[*i].verdict).collect();
+                            let refusing: Vec<usize> =
+                                (0..votes.len()).filter(|i| !votes[*i].verdict).collect();
                             if refusing.is_empty() {
                                 into.refusals.push(Refusal {
                                     task: task.clone(),
@@ -277,7 +296,11 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                             task: task.clone(),
                             step: step.clone(),
                             source: "ensure",
-                            reason: if words.is_empty() { format!("{src} {measure}").trim().to_string() } else { words },
+                            reason: if words.is_empty() {
+                                format!("{src} {measure}").trim().to_string()
+                            } else {
+                                words
+                            },
                             ensure: src.clone(),
                             criterion: measure,
                             output: output.clone(),
@@ -296,9 +319,13 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
             }
         }
         if let Some((out, _)) = &ex.accepted {
-            into.accepted.push((task.clone(), step.clone(), out.clone()));
+            into.accepted
+                .push((task.clone(), step.clone(), out.clone()));
         }
-        ex.done_at = evs.iter().rposition(|e| e["kind"] == "task.done").map(|_| 0);
+        ex.done_at = evs
+            .iter()
+            .rposition(|e| e["kind"] == "task.done")
+            .map(|_| 0);
         execs.insert(addr, ex);
     }
     // What the owner said, step by step: the questions and their answers.
@@ -316,7 +343,12 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
             "task.done" => {
                 let addr = e["addr"].as_str().unwrap_or("").to_string();
                 if let Some(x) = execs.get(addr.as_str()) {
-                    done_so_far.push((addr, x.task.clone(), x.step.clone(), text_of(&e["data"]["output"])));
+                    done_so_far.push((
+                        addr,
+                        x.task.clone(),
+                        x.step.clone(),
+                        text_of(&e["data"]["output"]),
+                    ));
                 }
             }
             "ask.waiting" => {
@@ -347,7 +379,11 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                             into.rulings.push(Ruling {
                                 task: x.task.clone(),
                                 votes: refused.1,
-                                decision: if same { Decision::Approved } else { Decision::Rejected },
+                                decision: if same {
+                                    Decision::Approved
+                                } else {
+                                    Decision::Rejected
+                                },
                             });
                         }
                     }
@@ -359,17 +395,23 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                 if show.trim().is_empty() {
                     continue;
                 }
-                let Some((addr, task, step, out)) = done_so_far.iter().rev().find(|(_, _, _, out)| {
-                    let o = out.trim();
-                    !o.is_empty() && (show.trim() == o || show.contains(o))
-                }) else {
+                let Some((addr, task, step, out)) =
+                    done_so_far.iter().rev().find(|(_, _, _, out)| {
+                        let o = out.trim();
+                        !o.is_empty() && (show.trim() == o || show.contains(o))
+                    })
+                else {
                     continue;
                 };
                 let decision = match choice {
                     "approve" => Some(Decision::Approved),
                     "reject" => Some(Decision::Rejected),
                     // Wrote something in its place, or the same.
-                    "provide" => Some(if value.trim() == out.trim() { Decision::Approved } else { Decision::Rejected }),
+                    "provide" => Some(if value.trim() == out.trim() {
+                        Decision::Approved
+                    } else {
+                        Decision::Rejected
+                    }),
                     _ => None,
                 };
                 let Some(decision) = decision else { continue };
@@ -378,17 +420,30 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
                         task: task.clone(),
                         step: step.clone(),
                         source: "owner",
-                        reason: if choice == "provide" { "the owner changed it".into() } else { "the owner rejected it".into() },
+                        reason: if choice == "provide" {
+                            "the owner changed it".into()
+                        } else {
+                            "the owner rejected it".into()
+                        },
                         ensure: String::new(),
                         criterion: String::new(),
                         output: out.clone(),
-                        better: if choice == "provide" { value.clone() } else { String::new() },
+                        better: if choice == "provide" {
+                            value.clone()
+                        } else {
+                            String::new()
+                        },
                         run: run.id.clone(),
                     });
                 }
-                if let Some((_, votes)) = execs.get(addr.as_str()).and_then(|x| x.accepted.as_ref()) {
+                if let Some((_, votes)) = execs.get(addr.as_str()).and_then(|x| x.accepted.as_ref())
+                {
                     if !votes.is_empty() {
-                        into.rulings.push(Ruling { task: task.clone(), votes: votes.clone(), decision });
+                        into.rulings.push(Ruling {
+                            task: task.clone(),
+                            votes: votes.clone(),
+                            decision,
+                        });
                     }
                 }
             }
@@ -400,16 +455,24 @@ pub(crate) fn facts(run: &RunLog, into: &mut Facts) {
 // ---- grouping ------------------------------------------------------------
 
 const STOP: &[&str] = &[
-    "the", "and", "for", "that", "this", "with", "are", "was", "has", "have", "its", "not", "but", "too", "very", "more",
-    "than", "from", "you", "your", "our", "can", "should", "would", "could", "reply", "text", "result", "answer",
-    "ensure", "failed", "which", "when", "does", "did", "make", "made", "into", "any", "all", "one", "out", "set",
+    "the", "and", "for", "that", "this", "with", "are", "was", "has", "have", "its", "not", "but",
+    "too", "very", "more", "than", "from", "you", "your", "our", "can", "should", "would", "could",
+    "reply", "text", "result", "answer", "ensure", "failed", "which", "when", "does", "did",
+    "make", "made", "into", "any", "all", "one", "out", "set",
 ];
 
 fn tokens(s: &str) -> BTreeSet<String> {
     s.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 3 && !STOP.contains(w) && !w.chars().all(|c| c.is_ascii_digit()))
-        .map(|w| w.strip_suffix('s').filter(|x| x.len() >= 3).unwrap_or(w).to_string())
+        .filter(|w| {
+            w.chars().count() >= 3 && !STOP.contains(w) && !w.chars().all(|c| c.is_ascii_digit())
+        })
+        .map(|w| {
+            w.strip_suffix('s')
+                .filter(|x| x.len() >= 3)
+                .unwrap_or(w)
+                .to_string()
+        })
         .collect()
 }
 
@@ -468,13 +531,18 @@ fn safe_term(t: &str) -> bool {
     let t = t.trim();
     t.chars().count() >= 3
         && t.chars().count() <= 40
-        && !t.chars().any(|c| matches!(c, '"' | '\\' | '{' | '}' | '\n'))
+        && !t
+            .chars()
+            .any(|c| matches!(c, '"' | '\\' | '{' | '}' | '\n'))
 }
 
 /// The number written before `words` or `characters` in a reason, if any.
 fn bound_in(reason: &str) -> Option<usize> {
     let l = reason.to_lowercase();
-    let ws: Vec<&str> = l.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let ws: Vec<&str> = l
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
     for (i, w) in ws.iter().enumerate() {
         if let Ok(n) = w.parse::<usize>() {
             if ws.get(i + 1).is_some_and(|x| x.starts_with("word")) && n >= 1 {
@@ -488,18 +556,53 @@ fn bound_in(reason: &str) -> Option<usize> {
 pub(crate) fn classify(reason: &str, fields: &[String]) -> Cat {
     let l = reason.to_lowercase();
     let long = [
-        "too long", "too many words", "too wordy", "too lengthy", "shorter", "more concise", "be concise", "too verbose",
-        "exceeds", "at most", "no more than", "fewer words", "trim", "shorten", "too much text", "too big",
+        "too long",
+        "too many words",
+        "too wordy",
+        "too lengthy",
+        "shorter",
+        "more concise",
+        "be concise",
+        "too verbose",
+        "exceeds",
+        "at most",
+        "no more than",
+        "fewer words",
+        "trim",
+        "shorten",
+        "too much text",
+        "too big",
     ];
     if long.iter().any(|k| l.contains(k)) && !l.contains("at least") {
         return Cat::Length(bound_in(reason));
     }
     let q = quoted(reason);
     let ban = [
-        "avoid", "do not use", "don't use", "never use", "remove", "drop ", "replace", "forbidden", "banned", "prohibited",
-        "not allowed", "should not say", "should not use", "should not contain", "should not include", "should not mention",
-        "must not", "uses the word", "uses the phrase", "contains the word", "contains the phrase", "mentions the word",
-        "says the word", "the word", "the phrase",
+        "avoid",
+        "do not use",
+        "don't use",
+        "never use",
+        "remove",
+        "drop ",
+        "replace",
+        "forbidden",
+        "banned",
+        "prohibited",
+        "not allowed",
+        "should not say",
+        "should not use",
+        "should not contain",
+        "should not include",
+        "should not mention",
+        "must not",
+        "uses the word",
+        "uses the phrase",
+        "contains the word",
+        "contains the phrase",
+        "mentions the word",
+        "says the word",
+        "the word",
+        "the phrase",
     ];
     if ban.iter().any(|k| l.contains(k)) {
         if let Some(w) = q.iter().find(|w| safe_term(w)) {
@@ -507,8 +610,21 @@ pub(crate) fn classify(reason: &str, fields: &[String]) -> Cat {
         }
     }
     let miss = [
-        "missing", "lacks", "omits", "without", "does not mention", "doesn't mention", "does not include", "doesn't include",
-        "does not say", "doesn't say", "does not state", "does not contain", "no mention of", "never mentions", "forgot",
+        "missing",
+        "lacks",
+        "omits",
+        "without",
+        "does not mention",
+        "doesn't mention",
+        "does not include",
+        "doesn't include",
+        "does not say",
+        "doesn't say",
+        "does not state",
+        "does not contain",
+        "no mention of",
+        "never mentions",
+        "forgot",
     ];
     if miss.iter().any(|k| l.contains(k)) {
         if let Some(w) = q.iter().find(|w| safe_term(w)) {
@@ -520,7 +636,10 @@ pub(crate) fn classify(reason: &str, fields: &[String]) -> Cat {
             }
         }
     }
-    if ["empty", "blank", "is none", "has no value"].iter().any(|k| l.contains(k)) {
+    if ["empty", "blank", "is none", "has no value"]
+        .iter()
+        .any(|k| l.contains(k))
+    {
         for f in fields {
             if l.contains(&f.to_lowercase()) {
                 return Cat::Empty(f.clone());
@@ -562,12 +681,21 @@ fn cat_key(c: &Cat) -> String {
 }
 
 fn group(program: &Program, refusals: &[Refusal]) -> Vec<Group> {
-    let mut groups: Vec<(Group, BTreeSet<String>, BTreeMap<String, usize>, BTreeSet<String>)> = vec![];
+    let mut groups: Vec<(
+        Group,
+        BTreeSet<String>,
+        BTreeMap<String, usize>,
+        BTreeSet<String>,
+    )> = vec![];
     for r in refusals {
         // A computed `ensure` is enforced by the program already: it is
         // counted, and shown, and no new check is proposed against it.
         let fields = out_fields(program, &r.task);
-        let mut cat = if r.reason.trim().is_empty() { Cat::Other } else { classify(&r.reason, &fields) };
+        let mut cat = if r.reason.trim().is_empty() {
+            Cat::Other
+        } else {
+            classify(&r.reason, &fields)
+        };
         // An owner who rewrites a result much shorter says it was too long.
         if r.source == "owner"
             && cat == Cat::Other
@@ -580,7 +708,12 @@ fn group(program: &Program, refusals: &[Refusal]) -> Vec<Group> {
         let at = groups.iter().position(|(g, t, _, _)| {
             g.task == r.task
                 && match (&g.cat, &cat) {
-                    (Cat::Other, Cat::Other) => jaccard(t, &toks) >= 0.5 || (r.source == "owner" && g.by_source.contains_key("owner") && g.reason == r.reason),
+                    (Cat::Other, Cat::Other) => {
+                        jaccard(t, &toks) >= 0.5
+                            || (r.source == "owner"
+                                && g.by_source.contains_key("owner")
+                                && g.reason == r.reason)
+                    }
                     (a, b) => cat_key(a) == cat_key(b),
                 }
         });
@@ -628,7 +761,10 @@ fn group(program: &Program, refusals: &[Refusal]) -> Vec<Group> {
         runs.insert(r.run.clone());
         g.runs = runs.len();
         // The reason said most often stands for the group.
-        if let Some((best, _)) = said.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.len().cmp(&a.0.len()))) {
+        if let Some((best, _)) = said
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.len().cmp(&a.0.len())))
+        {
             g.reason = best.clone();
         }
     }
@@ -641,7 +777,9 @@ fn group(program: &Program, refusals: &[Refusal]) -> Vec<Group> {
 /// and not in what they wrote, and that several rewrites took out.
 fn removed_words(refusals: &[Refusal], task: &str) -> BTreeMap<String, usize> {
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-    for r in refusals.iter().filter(|r| r.task == task && r.source == "owner" && !r.better.is_empty() && !r.output.is_empty()) {
+    for r in refusals.iter().filter(|r| {
+        r.task == task && r.source == "owner" && !r.better.is_empty() && !r.output.is_empty()
+    }) {
         let after = tokens(&r.better);
         for w in tokens(&r.output).difference(&after) {
             // A word of the shop's own is not one to forbid.
@@ -663,7 +801,10 @@ fn round_up5(n: usize) -> usize {
 
 /// The fields of what a task hands in, when it is a record.
 fn out_fields(program: &Program, task: &str) -> Vec<String> {
-    let Some(t) = crate::memory::tasks(&program.file).into_iter().find(|t| t.name == task) else {
+    let Some(t) = crate::memory::tasks(&program.file)
+        .into_iter()
+        .find(|t| t.name == task)
+    else {
         return vec![];
     };
     match &t.out_type {
@@ -678,13 +819,18 @@ fn out_fields(program: &Program, task: &str) -> Vec<String> {
 
 /// The name a task's result goes by, and whether it is a text.
 fn out_of(program: &Program, task: &str) -> Option<(String, bool)> {
-    let t = crate::memory::tasks(&program.file).into_iter().find(|t| t.name == task)?;
+    let t = crate::memory::tasks(&program.file)
+        .into_iter()
+        .find(|t| t.name == task)?;
     Some((t.out_name.clone(), t.out_type == crate::ast::Type::Text))
 }
 
 /// The rubric a task is judged by, and the words bound it already has.
 fn task_ensures(program: &Program, task: &str) -> (Option<String>, Option<usize>, bool) {
-    let Some(t) = crate::memory::tasks(&program.file).into_iter().find(|t| t.name == task) else {
+    let Some(t) = crate::memory::tasks(&program.file)
+        .into_iter()
+        .find(|t| t.name == task)
+    else {
         return (None, None, false);
     };
     let mut rubric = None;
@@ -700,7 +846,13 @@ fn task_ensures(program: &Program, task: &str) -> (Option<String>, Option<usize>
             }
             crate::ast::Ensure::Expr(_, src, _) => {
                 if let Some(rest) = src.split(".words <=").nth(1) {
-                    if let Ok(n) = rest.trim().split_whitespace().next().unwrap_or("").parse::<usize>() {
+                    if let Ok(n) = rest
+                        .trim()
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .parse::<usize>()
+                    {
                         bound = Some(bound.map_or(n, |b| b.min(n)));
                     }
                 }
@@ -743,14 +895,25 @@ fn id_of(task: &str, line: &str) -> String {
 
 fn criterion_text(reason: &str) -> String {
     let one: String = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    let one = one.trim().trim_end_matches('.').replace(['"', '\\', '{', '}'], "'");
+    let one = one
+        .trim()
+        .trim_end_matches('.')
+        .replace(['"', '\\', '{', '}'], "'");
     let mut cs = one.chars();
-    let first = cs.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
+    let first = cs
+        .next()
+        .map(|c| c.to_lowercase().collect::<String>())
+        .unwrap_or_default();
     cut(&format!("{first}{}", cs.as_str()), 160)
 }
 
 /// What to propose for one group, if a change would be concrete.
-fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, String, String)]) -> Option<Proposal> {
+fn propose(
+    program: &Program,
+    g: &Group,
+    all: &[Refusal],
+    accepted: &[(String, String, String)],
+) -> Option<Proposal> {
     // What the program already enforces is not proposed again.
     if g.by_source.len() == 1 && g.by_source.contains_key("ensure") {
         return None;
@@ -760,24 +923,39 @@ fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, S
     let mut ensure: Option<(String, String)> = None; // line, because
     match &g.cat {
         Cat::Length(said) if is_text => {
-            let acc: Vec<usize> = accepted.iter().filter(|(t, _, _)| *t == g.task).map(|(_, _, o)| words_of(o)).collect();
+            let acc: Vec<usize> = accepted
+                .iter()
+                .filter(|(t, _, _)| *t == g.task)
+                .map(|(_, _, o)| words_of(o))
+                .collect();
             let refused: Vec<usize> = g.refused.iter().map(|o| words_of(o)).collect();
             let owner_edits: Vec<usize> = g.better.iter().map(|o| words_of(o)).collect();
             let n = if let Some(n) = said {
                 Some((*n, format!("the reason says {n} words")))
             } else if !owner_edits.is_empty() {
                 let m = *owner_edits.iter().max().unwrap();
-                Some((round_up5(m), format!("the owner's rewrites are at most {m} words")))
+                Some((
+                    round_up5(m),
+                    format!("the owner's rewrites are at most {m} words"),
+                ))
             } else if !acc.is_empty() {
                 let top = *acc.iter().max().unwrap();
                 let low = refused.iter().min().copied();
                 match low {
-                    Some(l) if top < l => Some((round_up5(top).min(l - 1), format!("accepted results are at most {top} words, refused ones at least {l}"))),
+                    Some(l) if top < l => Some((
+                        round_up5(top).min(l - 1),
+                        format!(
+                            "accepted results are at most {top} words, refused ones at least {l}"
+                        ),
+                    )),
                     _ => {
                         let mut a = acc.clone();
                         a.sort();
                         let med = a[a.len() / 2];
-                        Some((round_up5(med), format!("the median accepted result is {med} words")))
+                        Some((
+                            round_up5(med),
+                            format!("the median accepted result is {med} words"),
+                        ))
                     }
                 }
             } else {
@@ -790,20 +968,33 @@ fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, S
             }
         }
         Cat::Forbidden(w) if is_text && safe_term(w) => {
-            ensure = Some((format!("ensure !{out}.lower.contains(\"{w}\")"), format!("it is refused for saying \"{w}\"")));
+            ensure = Some((
+                format!("ensure !{out}.lower.contains(\"{w}\")"),
+                format!("it is refused for saying \"{w}\""),
+            ));
         }
         Cat::Missing(w) if is_text && safe_term(w) => {
-            ensure = Some((format!("ensure {out}.lower.contains(\"{w}\")"), format!("it is refused for not saying \"{w}\"")));
+            ensure = Some((
+                format!("ensure {out}.lower.contains(\"{w}\")"),
+                format!("it is refused for not saying \"{w}\""),
+            ));
         }
         Cat::Empty(f) => {
-            if let Some(t) = crate::memory::tasks(&program.file).into_iter().find(|t| t.name == g.task) {
+            if let Some(t) = crate::memory::tasks(&program.file)
+                .into_iter()
+                .find(|t| t.name == g.task)
+            {
                 if let crate::ast::Type::Named(n) = &t.out_type {
-                    let text_field = program
-                        .file
-                        .type_decl(n)
-                        .is_some_and(|d| d.fields.iter().any(|(fname, ty)| fname == f && *ty == crate::ast::Type::Text));
+                    let text_field = program.file.type_decl(n).is_some_and(|d| {
+                        d.fields
+                            .iter()
+                            .any(|(fname, ty)| fname == f && *ty == crate::ast::Type::Text)
+                    });
                     if text_field {
-                        ensure = Some((format!("ensure {out}.{f}.words >= 1"), format!("`{f}` keeps coming back empty")));
+                        ensure = Some((
+                            format!("ensure {out}.{f}.words >= 1"),
+                            format!("`{f}` keeps coming back empty"),
+                        ));
                     }
                 }
             }
@@ -814,9 +1005,16 @@ fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, S
     if ensure.is_none() && is_text && g.by_source.contains_key("owner") {
         let removed = removed_words(all, &g.task);
         // The most often removed word, if enough rewrites took it out.
-        if let Some((w, n)) = removed.iter().filter(|(w, _)| safe_term(w)).max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))) {
+        if let Some((w, n)) = removed
+            .iter()
+            .filter(|(w, _)| safe_term(w))
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+        {
             if *n >= 3 && *n * 2 >= g.better.len() {
-                ensure = Some((format!("ensure !{out}.lower.contains(\"{w}\")"), format!("the owner took \"{w}\" out of {n} rewrites")));
+                ensure = Some((
+                    format!("ensure !{out}.lower.contains(\"{w}\")"),
+                    format!("the owner took \"{w}\" out of {n} rewrites"),
+                ));
             }
         }
     }
@@ -828,7 +1026,13 @@ fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, S
             kind: "ensure",
             line,
             rubric: None,
-            because: format!("{} (\"{}\", {}x in {} run(s)); {because}", g.task, cut(&g.reason, 80), g.count, g.runs),
+            because: format!(
+                "{} (\"{}\", {}x in {} run(s)); {because}",
+                g.task,
+                cut(&g.reason, 80),
+                g.count,
+                g.runs
+            ),
             count: g.count,
             runs: g.runs,
             evidence,
@@ -851,7 +1055,10 @@ fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, S
         };
         // The rubric already says it.
         if let Some(r) = rubric.as_ref().and_then(|r| program.file.rubric(r)) {
-            if r.criteria.iter().any(|c| c.text.to_lowercase() == text.to_lowercase()) {
+            if r.criteria
+                .iter()
+                .any(|c| c.text.to_lowercase() == text.to_lowercase())
+            {
                 return None;
             }
         }
@@ -861,7 +1068,13 @@ fn propose(program: &Program, g: &Group, all: &[Refusal], accepted: &[(String, S
             kind: "criterion",
             line,
             rubric,
-            because: format!("{} (\"{}\", {}x in {} run(s))", g.task, cut(&g.reason, 80), g.count, g.runs),
+            because: format!(
+                "{} (\"{}\", {}x in {} run(s))",
+                g.task,
+                cut(&g.reason, 80),
+                g.count,
+                g.runs
+            ),
             count: g.count,
             runs: g.runs,
             evidence,
@@ -912,7 +1125,12 @@ pub fn analyze(program: &Program, o: &Options) -> Report {
             }
         }
     }
-    Report { groups, runs: runs.len(), skipped, min }
+    Report {
+        groups,
+        runs: runs.len(),
+        skipped,
+        min,
+    }
 }
 
 pub fn text(r: &Report, log: &[Value]) -> String {
@@ -924,7 +1142,11 @@ pub fn text(r: &Report, log: &[Value]) -> String {
         ));
     }
     for (g, p) in &r.groups {
-        let by: Vec<String> = g.by_source.iter().map(|(k, n)| format!("{n} by {k}")).collect();
+        let by: Vec<String> = g
+            .by_source
+            .iter()
+            .map(|(k, n)| format!("{n} by {k}"))
+            .collect();
         s.push_str(&format!(
             "{}: \"{}\"  {}x in {} run(s) ({})\n",
             g.task,
@@ -951,7 +1173,10 @@ pub fn text(r: &Report, log: &[Value]) -> String {
         }
     }
     if r.skipped > 0 {
-        s.push_str(&format!("{} run(s) of other versions of the program were left out (--all-versions yes)\n", r.skipped));
+        s.push_str(&format!(
+            "{} run(s) of other versions of the program were left out (--all-versions yes)\n",
+            r.skipped
+        ));
     }
     s
 }
@@ -1039,7 +1264,10 @@ pub fn list(runs: &Path) -> Vec<Value> {
     }
     ids.iter()
         .filter_map(|id| {
-            let mut p = log.iter().find(|e| e["event"] == "proposed" && e["id"] == id.as_str())?.clone();
+            let mut p = log
+                .iter()
+                .find(|e| e["event"] == "proposed" && e["id"] == id.as_str())?
+                .clone();
             p["status"] = json!(status_of(&log, id));
             Some(p)
         })
@@ -1066,7 +1294,9 @@ pub fn decide(runs: &Path, id: &str, approve: bool, who: &str) -> Result<(), Str
 /// Where in which file a proposal goes, and the file as it would be.
 fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), String> {
     for f in &program.files {
-        let Ok(src) = std::fs::read_to_string(f) else { continue };
+        let Ok(src) = std::fs::read_to_string(f) else {
+            continue;
+        };
         if let Some(new) = insert(&src, p) {
             // It must still be a program, and a better one: the same
             // checks as any change.
@@ -1074,7 +1304,11 @@ fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), 
             // proposals with one id) must not share one.
             static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let n = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let probe = std::env::temp_dir().join(format!("leash-learn-{}-{}-{n}", std::process::id(), p.id));
+            let probe = std::env::temp_dir().join(format!(
+                "leash-learn-{}-{}-{n}",
+                std::process::id(),
+                p.id
+            ));
             let _ = std::fs::remove_dir_all(&probe);
             let ok = (|| -> Result<(), String> {
                 copy_tree(&program.root, &probe)?;
@@ -1086,18 +1320,30 @@ fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), 
                 let root = whole(&program.root);
                 let rel = file.strip_prefix(&root).map_err(|e| format!("{f}: {e}"))?;
                 std::fs::write(probe.join(rel), &new).map_err(|e| e.to_string())?;
-                Program::load(&probe.to_string_lossy()).map(|_| ()).map_err(|e| e.join("; "))
+                Program::load(&probe.to_string_lossy())
+                    .map(|_| ())
+                    .map_err(|e| e.join("; "))
             })();
             let _ = std::fs::remove_dir_all(&probe);
             return ok.map(|_| (f.clone(), src, new));
         }
     }
-    Err(format!("the program has no place for it: no task `{}`{}", p.task, p.rubric.as_ref().map(|r| format!(" or rubric `{r}`")).unwrap_or_default()))
+    Err(format!(
+        "the program has no place for it: no task `{}`{}",
+        p.task,
+        p.rubric
+            .as_ref()
+            .map(|r| format!(" or rubric `{r}`"))
+            .unwrap_or_default()
+    ))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+    for e in std::fs::read_dir(from)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let p = e.path();
         let name = e.file_name();
         let n = name.to_string_lossy();
@@ -1154,7 +1400,8 @@ fn find_decl(src: &str, head: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = src[from..].find(head) {
         let at = from + i;
-        let before_ok = at == 0 || !src.as_bytes()[at - 1].is_ascii_alphanumeric() && src.as_bytes()[at - 1] != b'_';
+        let before_ok = at == 0
+            || !src.as_bytes()[at - 1].is_ascii_alphanumeric() && src.as_bytes()[at - 1] != b'_';
         let after = src[at + head.len()..].chars().next();
         let after_ok = after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
         let line_start = src[..at].rfind('\n').map(|n| n + 1).unwrap_or(0);
@@ -1179,15 +1426,27 @@ fn insert(src: &str, p: &Proposal) -> Option<String> {
     let close = closing(src, open)?;
     let body = &src[open + 1..close];
     let line_of = |i: usize| src[..i].rfind('\n').map(|n| n + 1).unwrap_or(0);
-    let indent_of = |from: usize| -> String { src[from..].chars().take_while(|c| *c == ' ' || *c == '\t').collect() };
+    let indent_of = |from: usize| -> String {
+        src[from..]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect()
+    };
     let at_idx;
     let indent;
     if anchor_criterion {
         // Before the closing brace, in the indentation of the last criterion.
         let last_line = body.trim_end().rsplit('\n').next().unwrap_or("");
-        indent = last_line.chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>();
+        indent = last_line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect::<String>();
         let ls = line_of(close);
-        at_idx = if src[ls..close].trim().is_empty() { ls } else { close };
+        at_idx = if src[ls..close].trim().is_empty() {
+            ls
+        } else {
+            close
+        };
     } else {
         // Before the first `ensure` of the task: a check the runtime computes
         // is asked before one that costs a model turn.
@@ -1208,7 +1467,11 @@ fn insert(src: &str, p: &Proposal) -> Option<String> {
             None => {
                 let ls = line_of(close);
                 indent = format!("{}  ", indent_of(ls));
-                at_idx = if src[ls..close].trim().is_empty() { ls } else { close };
+                at_idx = if src[ls..close].trim().is_empty() {
+                    ls
+                } else {
+                    close
+                };
             }
         }
     }
@@ -1229,8 +1492,15 @@ pub fn patch_text(program: &Program, p: &Proposal) -> Result<String, String> {
     let (file, old, new) = patched(program, p)?;
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let at = (0..a.len()).find(|i| a.get(*i) != b.get(*i)).unwrap_or(0);
-    let name = Path::new(&file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(file.clone());
-    let mut s = format!("--- {name}\n+++ {name} (proposal {})\n@@ line {} @@\n", p.id, at + 1);
+    let name = Path::new(&file)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or(file.clone());
+    let mut s = format!(
+        "--- {name}\n+++ {name} (proposal {})\n@@ line {} @@\n",
+        p.id,
+        at + 1
+    );
     for l in &b[at.saturating_sub(2)..at] {
         s.push_str(&format!(" {l}\n"));
     }
@@ -1244,11 +1514,17 @@ pub fn patch_text(program: &Program, p: &Proposal) -> Result<String, String> {
 /// A proposal as the log holds it.
 pub fn proposal(runs: &Path, id: &str) -> Option<Proposal> {
     let log = read_log(runs);
-    let e = log.iter().find(|e| e["event"] == "proposed" && e["id"] == id)?;
+    let e = log
+        .iter()
+        .find(|e| e["event"] == "proposed" && e["id"] == id)?;
     Some(Proposal {
         id: id.to_string(),
         task: e["task"].as_str().unwrap_or("").to_string(),
-        kind: if e["kind"] == "ensure" { "ensure" } else { "criterion" },
+        kind: if e["kind"] == "ensure" {
+            "ensure"
+        } else {
+            "criterion"
+        },
         line: e["line"].as_str().unwrap_or("").to_string(),
         rubric: e["rubric"].as_str().map(String::from),
         because: e["because"].as_str().unwrap_or("").to_string(),

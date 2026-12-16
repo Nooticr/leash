@@ -178,13 +178,24 @@ pub(crate) fn else_words(reason: &str, src: &str) -> Option<String> {
 #[cfg(test)]
 #[test]
 fn else_words_after_a_measure_with_colons_and_brackets() {
-    let r = "ensure failed: judge by critic \"no promise\" (avoid the word (best): we cannot prove it)";
+    let r =
+        "ensure failed: judge by critic \"no promise\" (avoid the word (best): we cannot prove it)";
     assert_eq!(else_words(r, "judge by critic \"no promise\""), None);
     let r = "ensure failed: note.words >= 3 (note.words is 2): at least three words (a sentence)";
-    assert_eq!(else_words(r, "note.words >= 3").as_deref(), Some("at least three words (a sentence)"));
-    let r = "ensure failed: note.contains(name) (note is \"Hi: x\"): it names them; ensure failed: x";
-    assert_eq!(else_words(r, "note.contains(name)").as_deref(), Some("it names them"));
-    assert_eq!(else_words("ensure failed: a.b: words", "a.b").as_deref(), Some("words"));
+    assert_eq!(
+        else_words(r, "note.words >= 3").as_deref(),
+        Some("at least three words (a sentence)")
+    );
+    let r =
+        "ensure failed: note.contains(name) (note is \"Hi: x\"): it names them; ensure failed: x";
+    assert_eq!(
+        else_words(r, "note.contains(name)").as_deref(),
+        Some("it names them")
+    );
+    assert_eq!(
+        else_words("ensure failed: a.b: words", "a.b").as_deref(),
+        Some("words")
+    );
 }
 
 pub(crate) fn cut(s: &str, n: usize) -> String {
@@ -203,13 +214,20 @@ struct Exec<'a> {
 }
 
 fn add_money(into: &mut BTreeMap<String, i64>, d: &Value) {
-    if let (Some(c), Some(m)) = (d["money"]["currency"].as_str(), d["money"]["micros"].as_i64()) {
+    if let (Some(c), Some(m)) = (
+        d["money"]["currency"].as_str(),
+        d["money"]["micros"].as_i64(),
+    ) {
         *into.entry(c.to_string()).or_default() += m;
     }
 }
 
 fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
-    let started: Vec<&&Value> = ex.events.iter().filter(|e| e["kind"] == "task.started").collect();
+    let started: Vec<&&Value> = ex
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "task.started")
+        .collect();
     if started.is_empty() {
         return;
     }
@@ -223,7 +241,10 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
     step.executions += 1;
     let attempts = started.len() as u64;
     step.attempts.push(attempts);
-    let first = started[0]["data"]["agent"].as_str().unwrap_or("").to_string();
+    let first = started[0]["data"]["agent"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
     let mut current = first.clone();
     let mut changed = false;
     let t0 = started[0]["ts"].as_u64().unwrap_or(0);
@@ -254,7 +275,8 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
             "task.attempt_failed" => last_reason = d["reason"].as_str().unwrap_or("").to_string(),
             "agent.turn" => {
                 // A pick (`best of`) is a judge's turn that says no yes or no.
-                let is_pick = d["pick"].is_u64() || (d["judge"] == true && d["candidates"].is_array());
+                let is_pick =
+                    d["pick"].is_u64() || (d["judge"] == true && d["candidates"].is_array());
                 let is_judge = d["judge"] == true && !is_pick;
                 let who = d["agent"].as_str().unwrap_or(&current).to_string();
                 let role = if is_pick {
@@ -275,7 +297,11 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
                 step.busy_ms += d["ms"].as_u64().unwrap_or(0);
                 if is_judge {
                     step.judge_turns += 1;
-                    let reason = d["reason"].as_str().or(d["why"].as_str()).unwrap_or("").to_string();
+                    let reason = d["reason"]
+                        .as_str()
+                        .or(d["why"].as_str())
+                        .unwrap_or("")
+                        .to_string();
                     judged.push((d["verdict"].as_bool(), reason));
                 }
             }
@@ -316,7 +342,11 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
     // words of the ensures of this execution once more, now it is known.
     for (src, slot) in step.ensures.iter_mut() {
         if slot.1.is_empty() {
-            for e in ex.events.iter().filter(|e| e["kind"] == "task.attempt_failed") {
+            for e in ex
+                .events
+                .iter()
+                .filter(|e| e["kind"] == "task.attempt_failed")
+            {
                 if let Some(w) = else_words(e["data"]["reason"].as_str().unwrap_or(""), src) {
                     slot.1 = w;
                     break;
@@ -374,13 +404,20 @@ fn micros(m: i64) -> String {
 }
 
 fn money_json(m: &BTreeMap<String, i64>) -> Value {
-    json!(m.iter().map(|(c, v)| (c.clone(), json!(micros(*v)))).collect::<BTreeMap<_, _>>())
+    json!(m
+        .iter()
+        .map(|(c, v)| (c.clone(), json!(micros(*v))))
+        .collect::<BTreeMap<_, _>>())
 }
 
 fn step_json(name: &str, s: &Step, t: &Thresholds) -> Value {
     let mut att = s.attempts.clone();
     att.sort();
-    let mean = if att.is_empty() { 0.0 } else { att.iter().sum::<u64>() as f64 / att.len() as f64 };
+    let mean = if att.is_empty() {
+        0.0
+    } else {
+        att.iter().sum::<u64>() as f64 / att.len() as f64
+    };
     let first_try = pct(s.first_try, s.executions);
     let escalation = pct(s.escalated, s.executions);
     let mut ensures: Vec<_> = s.ensures.iter().collect();
@@ -451,7 +488,9 @@ pub fn report(program: &Program, o: &Options) -> Value {
         .unwrap_or(0);
     let mut versions: BTreeMap<String, Version> = BTreeMap::new();
     for f in files(&o.runs) {
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
         let events: Vec<Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -479,9 +518,17 @@ pub fn report(program: &Program, o: &Options) -> Value {
             if !matches!(
                 e["kind"].as_str(),
                 Some(
-                    "task.started" | "task.attempt_failed" | "task.done" | "task.failed"
-                        | "agent.turn" | "tool.returned" | "ensure.passed" | "ensure.failed"
-                        | "judge.sampled" | "task.candidate" | "candidate.dropped"
+                    "task.started"
+                        | "task.attempt_failed"
+                        | "task.done"
+                        | "task.failed"
+                        | "agent.turn"
+                        | "tool.returned"
+                        | "ensure.passed"
+                        | "ensure.failed"
+                        | "judge.sampled"
+                        | "task.candidate"
+                        | "candidate.dropped"
                 )
             ) {
                 continue;
@@ -490,7 +537,10 @@ pub fn report(program: &Program, o: &Options) -> Value {
             let path = e["path"].as_str().unwrap_or("");
             by_addr
                 .entry(addr)
-                .or_insert(Exec { path, events: vec![] })
+                .or_insert(Exec {
+                    path,
+                    events: vec![],
+                })
                 .events
                 .push(e);
         }
@@ -529,7 +579,15 @@ fn money_text(v: &Value) -> String {
         return "-".into();
     };
     m.iter()
-        .map(|(c, a)| format!("{} {c}", a.as_str().unwrap_or("0").trim_end_matches('0').trim_end_matches('.')))
+        .map(|(c, a)| {
+            format!(
+                "{} {c}",
+                a.as_str()
+                    .unwrap_or("0")
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -542,14 +600,23 @@ pub fn text(r: &Value) -> String {
         out.push_str("no finished task of this program in these runs\n");
     }
     for v in &versions {
-        let tag = if v["current"] == true { "this version" } else { "an earlier version" };
+        let tag = if v["current"] == true {
+            "this version"
+        } else {
+            "an earlier version"
+        };
         out.push_str(&format!(
             "version {} ({tag}), {} run(s)\n",
             short_plan(v["plan"].as_str().unwrap_or("")),
             v["runs"]
         ));
         let steps = v["steps"].as_array().cloned().unwrap_or_default();
-        let w = steps.iter().map(|s| s["step"].as_str().unwrap_or("").len()).max().unwrap_or(4).max(4);
+        let w = steps
+            .iter()
+            .map(|s| s["step"].as_str().unwrap_or("").len())
+            .max()
+            .unwrap_or(4)
+            .max(4);
         out.push_str(&format!(
             "  {:<w$}  {:>4}  {:>16}  {:>9}  {:>5}  {:>5}  {:>12}  {}\n",
             "step", "runs", "attempts m/50/90", "1st-try", "judge", "esc.", "money", "verdict"
@@ -561,7 +628,12 @@ pub fn text(r: &Value) -> String {
                 "  {:<w$}  {:>4}  {:>16}  {:>8.0}%  {:>5}  {:>4.0}%  {:>12}  {}\n",
                 s["step"].as_str().unwrap_or(""),
                 s["executions"],
-                format!("{:.1}/{}/{}", a["mean"].as_f64().unwrap_or(0.0), a["p50"], a["p90"]),
+                format!(
+                    "{:.1}/{}/{}",
+                    a["mean"].as_f64().unwrap_or(0.0),
+                    a["p50"],
+                    a["p90"]
+                ),
                 s["first_try_rate"].as_f64().unwrap_or(0.0),
                 if judge["turns"].as_u64().unwrap_or(0) == 0 {
                     "-".to_string()
@@ -579,17 +651,33 @@ pub fn text(r: &Value) -> String {
                 "    {} run(s), {} execution(s): {} first try, {} failed, {} still open; {} escalated\n",
                 s["runs"], s["executions"], s["first_try_pass"], s["failed"], s["open"], s["escalations"]
             ));
-            for e in s["ensure_failures"].as_array().into_iter().flatten().take(3) {
+            for e in s["ensure_failures"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(3)
+            {
                 let words = e["else"].as_str().unwrap_or("");
                 let src = e["ensure"].as_str().unwrap_or("");
-                let label = if words.is_empty() { src.to_string() } else { format!("{words}  [{src}]") };
+                let label = if words.is_empty() {
+                    src.to_string()
+                } else {
+                    format!("{words}  [{src}]")
+                };
                 out.push_str(&format!("    ensure refused {}x: {label}\n", e["count"]));
             }
             let j = &s["judge"];
             if j["turns"].as_u64().unwrap_or(0) > 0 {
-                out.push_str(&format!("    judge: {} turn(s), {} refused\n", j["turns"], j["refused"]));
+                out.push_str(&format!(
+                    "    judge: {} turn(s), {} refused\n",
+                    j["turns"], j["refused"]
+                ));
                 for r in j["reasons"].as_array().into_iter().flatten() {
-                    out.push_str(&format!("      {}x {}\n", r["count"], r["reason"].as_str().unwrap_or("")));
+                    out.push_str(&format!(
+                        "      {}x {}\n",
+                        r["count"],
+                        r["reason"].as_str().unwrap_or("")
+                    ));
                 }
             }
             let sm = &s["sampling"];
@@ -661,8 +749,18 @@ workflow main(n: Text = "a") -> Text {
 
     impl Journal {
         fn new(plan: &str, id: &str, ts: u64) -> Journal {
-            let mut j = Journal { lines: vec![], plan: plan.into(), ts, addr: "1.1".into() };
-            j.at("1", "main", "run.started", json!({"workflow": "main", "id": id}));
+            let mut j = Journal {
+                lines: vec![],
+                plan: plan.into(),
+                ts,
+                addr: "1.1".into(),
+            };
+            j.at(
+                "1",
+                "main",
+                "run.started",
+                json!({"workflow": "main", "id": id}),
+            );
             j
         }
         fn at(&mut self, addr: &str, path: &str, kind: &str, data: Value) {
@@ -681,8 +779,11 @@ workflow main(n: Text = "a") -> Text {
             self.ev("task.started", json!({"attempt": attempt, "agent": agent}));
         }
         fn turn(&mut self, tin: u64, tout: u64, micros: i64) {
-            self.ev("agent.turn", json!({"turn": 0, "ms": 5, "input_tokens": tin, "output_tokens": tout,
-                "money": {"currency": "USD", "micros": micros}}));
+            self.ev(
+                "agent.turn",
+                json!({"turn": 0, "ms": 5, "input_tokens": tin, "output_tokens": tout,
+                "money": {"currency": "USD", "micros": micros}}),
+            );
         }
         fn judge(&mut self, verdict: Value, extra: Value) {
             let mut d = json!({"judge": true, "text": "polite?", "calls": [], "ms": 3, "verdict": verdict,
@@ -693,19 +794,32 @@ workflow main(n: Text = "a") -> Text {
             self.ev("agent.turn", d);
         }
         fn fail_words(&mut self, attempt: u32) {
-            self.ev("ensure.failed", json!({"ensure": "note.words >= 3", "why": "", "credits": 0}));
+            self.ev(
+                "ensure.failed",
+                json!({"ensure": "note.words >= 3", "why": "", "credits": 0}),
+            );
             self.ev("task.attempt_failed", json!({"attempt": attempt, "kind": "output", "cost": 1,
                 "reason": "ensure failed: note.words >= 3 (note.words is 1): at least three words"}));
         }
         fn pass_words(&mut self) {
-            self.ev("ensure.passed", json!({"ensure": "note.words >= 3", "why": "", "credits": 0}));
+            self.ev(
+                "ensure.passed",
+                json!({"ensure": "note.words >= 3", "why": "", "credits": 0}),
+            );
         }
         fn done(&mut self, attempt: u32, by: &str) {
-            self.ev("task.done", json!({"output": "x", "attempt": attempt, "by": by, "cost": 1}));
+            self.ev(
+                "task.done",
+                json!({"output": "x", "attempt": attempt, "by": by, "cost": 1}),
+            );
             self.at("1", "main", "run.done", json!({"output": "x"}));
         }
         fn save(&self, dir: &Path, name: &str) {
-            std::fs::write(dir.join(format!("{name}.jsonl")), self.lines.join("\n") + "\n").unwrap();
+            std::fs::write(
+                dir.join(format!("{name}.jsonl")),
+                self.lines.join("\n") + "\n",
+            )
+            .unwrap();
         }
     }
 
@@ -733,7 +847,10 @@ workflow main(n: Text = "a") -> Text {
         j.turn(100, 10, 120);
         j.pass_words();
         j.judge(json!(true), json!({}));
-        j.ev("ensure.passed", json!({"ensure": "judge \"polite?\"", "why": ""}));
+        j.ev(
+            "ensure.passed",
+            json!({"ensure": "judge \"polite?\"", "why": ""}),
+        );
         j.done(1, "small");
         j.save(dir, "r1");
 
@@ -752,14 +869,23 @@ workflow main(n: Text = "a") -> Text {
         j.turn(100, 10, 120);
         j.pass_words();
         j.judge(json!(false), json!({"reason": "too curt"}));
-        j.ev("ensure.failed", json!({"ensure": "judge \"polite?\"", "why": "", "credits": 0}));
-        j.ev("task.attempt_failed", json!({"attempt": 1, "kind": "output", "cost": 1,
-            "reason": "ensure failed: judge \"polite?\""}));
+        j.ev(
+            "ensure.failed",
+            json!({"ensure": "judge \"polite?\"", "why": "", "credits": 0}),
+        );
+        j.ev(
+            "task.attempt_failed",
+            json!({"attempt": 1, "kind": "output", "cost": 1,
+            "reason": "ensure failed: judge \"polite?\""}),
+        );
         j.start(2, "small");
         j.turn(100, 10, 120);
         j.pass_words();
         j.judge(json!(true), json!({}));
-        j.ev("ensure.passed", json!({"ensure": "judge \"polite?\"", "why": ""}));
+        j.ev(
+            "ensure.passed",
+            json!({"ensure": "judge \"polite?\"", "why": ""}),
+        );
         j.done(2, "small");
         j.save(dir, "r3");
 
@@ -773,7 +899,10 @@ workflow main(n: Text = "a") -> Text {
         j.turn(100, 10, 1300);
         j.pass_words();
         j.judge(json!(true), json!({"agent": "reviewer"}));
-        j.ev("ensure.passed", json!({"ensure": "judge \"polite?\"", "why": ""}));
+        j.ev(
+            "ensure.passed",
+            json!({"ensure": "judge \"polite?\"", "why": ""}),
+        );
         j.done(3, "big");
         j.save(dir, "r4");
 
@@ -785,7 +914,14 @@ workflow main(n: Text = "a") -> Text {
     }
 
     fn opts(dir: &Path) -> Options {
-        Options { runs: dir.to_path_buf(), thresholds: Thresholds { min_runs: 2, ..Default::default() }, ..Default::default() }
+        Options {
+            runs: dir.to_path_buf(),
+            thresholds: Thresholds {
+                min_runs: 2,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -815,10 +951,17 @@ workflow main(n: Text = "a") -> Text {
         assert_eq!(s["judge"]["turns"], 4);
         assert_eq!(s["judge"]["refused"], 1);
         assert_eq!(s["judge"]["refusal_rate"], 25.0);
-        assert_eq!(s["judge"]["reasons"][0], json!({"reason": "too curt", "count": 1}));
+        assert_eq!(
+            s["judge"]["reasons"][0],
+            json!({"reason": "too curt", "count": 1})
+        );
         let spend = s["spend"].as_array().unwrap();
         let find = |agent: &str, role: &str| {
-            spend.iter().find(|x| x["agent"] == agent && x["role"] == role).cloned().unwrap_or_else(|| panic!("{agent} {role}: {spend:?}"))
+            spend
+                .iter()
+                .find(|x| x["agent"] == agent && x["role"] == role)
+                .cloned()
+                .unwrap_or_else(|| panic!("{agent} {role}: {spend:?}"))
         };
         assert_eq!(find("small", "producer")["turns"], 7);
         assert_eq!(find("small", "producer")["input_tokens"], 700);
@@ -844,17 +987,26 @@ workflow main(n: Text = "a") -> Text {
         j.start(1, "small");
         j.ev("task.candidate", json!({"candidate": 1, "of": 2}));
         j.turn(100, 10, 120);
-        j.ev("candidate.dropped", json!({"candidate": 1, "reason": "too long"}));
+        j.ev(
+            "candidate.dropped",
+            json!({"candidate": 1, "reason": "too long"}),
+        );
         j.ev("task.candidate", json!({"candidate": 2, "of": 2}));
         j.turn(100, 10, 120);
-        j.ev("judge.sampled", json!({"ensure": "judge by e \"x\"", "decision": "skipped", "why": "trusted"}));
+        j.ev(
+            "judge.sampled",
+            json!({"ensure": "judge by e \"x\"", "decision": "skipped", "why": "trusted"}),
+        );
         j.pass_words();
         j.done(1, "small");
         j.save(&dir, "s1");
         let mut j = Journal::new(&p.plan, "s2", t);
         j.start(1, "small");
         j.turn(100, 10, 120);
-        j.ev("judge.sampled", json!({"ensure": "judge by e \"x\"", "decision": "judged", "why": "sampled"}));
+        j.ev(
+            "judge.sampled",
+            json!({"ensure": "judge by e \"x\"", "decision": "judged", "why": "sampled"}),
+        );
         j.judge(json!(true), json!({"agent": "e"}));
         j.ev("agent.turn", json!({"judge": true, "pick": 2, "agent": "e", "candidates": [1, 2],
             "input_tokens": 10, "output_tokens": 1, "ms": 1, "money": {"currency": "USD", "micros": 50}}));
@@ -864,11 +1016,19 @@ workflow main(n: Text = "a") -> Text {
         let r = report(&p, &opts(&dir));
         let s = &r["versions"][0]["steps"][0];
         assert_eq!(s["sampling"], json!({"judged": 1, "skipped": 1}));
-        assert_eq!(s["candidates"], json!({"made": 2, "dropped": 1, "picks": 1}));
+        assert_eq!(
+            s["candidates"],
+            json!({"made": 2, "dropped": 1, "picks": 1})
+        );
         // The pick is the picker's turn, not a judge's: one judge turn, one pick.
         assert_eq!(s["judge"]["turns"], 1);
         let spend = s["spend"].as_array().unwrap();
-        assert!(spend.iter().any(|x| x["agent"] == "e" && x["role"] == "picker" && x["turns"] == 1), "{spend:?}");
+        assert!(
+            spend
+                .iter()
+                .any(|x| x["agent"] == "e" && x["role"] == "picker" && x["turns"] == 1),
+            "{spend:?}"
+        );
         let said = text(&r);
         assert!(said.contains("1 run(s) judged, 1 passed over"), "{said}");
         assert!(said.contains("2 candidate(s) made, 1 dropped"), "{said}");
@@ -879,7 +1039,13 @@ workflow main(n: Text = "a") -> Text {
         let p = Program::parse(PROGRAM).unwrap();
         let dir = scratch("versions");
         fixture(&dir, &p.plan);
-        let r = report(&p, &Options { all_versions: true, ..opts(&dir) });
+        let r = report(
+            &p,
+            &Options {
+                all_versions: true,
+                ..opts(&dir)
+            },
+        );
         let v = r["versions"].as_array().unwrap();
         assert_eq!(v.len(), 2);
         assert_eq!(v[0]["current"], true);
@@ -893,13 +1059,25 @@ workflow main(n: Text = "a") -> Text {
         let p = Program::parse(PROGRAM).unwrap();
         let dir = scratch("narrow");
         fixture(&dir, &p.plan);
-        let r = report(&p, &Options { workflow: Some("other".into()), ..opts(&dir) });
+        let r = report(
+            &p,
+            &Options {
+                workflow: Some("other".into()),
+                ..opts(&dir)
+            },
+        );
         assert!(r["versions"].as_array().unwrap().is_empty());
         let mut old = Journal::new(&p.plan, "old", now() - 10 * 86_400_000);
         old.start(1, "small");
         old.done(1, "small");
         old.save(&dir, "old");
-        let r = report(&p, &Options { since_ms: Some(86_400_000), ..opts(&dir) });
+        let r = report(
+            &p,
+            &Options {
+                since_ms: Some(86_400_000),
+                ..opts(&dir)
+            },
+        );
         assert_eq!(r["versions"][0]["steps"][0]["executions"], 4);
         let r = report(&p, &opts(&dir));
         assert_eq!(r["versions"][0]["steps"][0]["executions"], 5);
@@ -914,7 +1092,11 @@ workflow main(n: Text = "a") -> Text {
         assert_eq!(verdict(&t, 20, 60.0, 50.0), "hand to the big model");
         assert_eq!(verdict(&t, 20, 10.0, 0.0), "hand to the big model");
         assert_eq!(verdict(&t, 3, 100.0, 0.0), "too few runs");
-        let lax = Thresholds { holds_first_try: 50.0, holds_escalation: 30.0, ..Default::default() };
+        let lax = Thresholds {
+            holds_first_try: 50.0,
+            holds_escalation: 30.0,
+            ..Default::default()
+        };
         assert_eq!(verdict(&lax, 20, 60.0, 20.0), "small model holds");
     }
 
@@ -935,7 +1117,14 @@ workflow main(n: Text = "a") -> Text {
         std::fs::write(dir.join("junk.jsonl"), "{\"kind\":\"said\"}\n{").unwrap();
         let r = report(&p, &opts(&dir));
         let s = &r["versions"][0]["steps"][0];
-        assert_eq!((s["open"].clone(), s["failed"].clone(), s["executions"].clone()), (json!(1), json!(1), json!(1)));
+        assert_eq!(
+            (
+                s["open"].clone(),
+                s["failed"].clone(),
+                s["executions"].clone()
+            ),
+            (json!(1), json!(1), json!(1))
+        );
         assert_eq!(s["verdict"], "too few runs");
     }
 
@@ -948,6 +1137,9 @@ workflow main(n: Text = "a") -> Text {
         assert!(t.contains("main/draft"), "{t}");
         assert!(t.contains("hand to the big model"), "{t}");
         assert!(t.contains("ensure refused 3x: at least three words"), "{t}");
-        assert!(t.contains("1 run(s) of 1 other version(s) of the program were left out"), "{t}");
+        assert!(
+            t.contains("1 run(s) of 1 other version(s) of the program were left out"),
+            "{t}"
+        );
     }
 }

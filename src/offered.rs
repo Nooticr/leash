@@ -147,7 +147,9 @@ pub fn link(file: &mut File) -> Vec<String> {
                     if tools.contains(name.as_str()) {
                         continue;
                     }
-                    let Some(full) = file_workflow(name) else { continue };
+                    let Some(full) = file_workflow(name) else {
+                        continue;
+                    };
                     found.push((full.clone(), t.line));
                     *name = short(&full).to_string();
                 }
@@ -215,7 +217,9 @@ pub fn link(file: &mut File) -> Vec<String> {
         ..Default::default()
     };
     for (name, full) in &map {
-        let Some(wf) = file.workflow(full) else { continue };
+        let Some(wf) = file.workflow(full) else {
+            continue;
+        };
         let mut inputs = vec![];
         let mut optional = vec![];
         for p in &wf.params {
@@ -286,9 +290,15 @@ pub fn acts(
     steps_act(file, map, &wf.body.steps, seen)
 }
 
-fn tool_acts(file: &File, map: &[(String, String)], name: &str, seen: &mut HashSet<String>) -> Option<String> {
+fn tool_acts(
+    file: &File,
+    map: &[(String, String)],
+    name: &str,
+    seen: &mut HashSet<String>,
+) -> Option<String> {
     if let Some((_, full)) = map.iter().find(|(n, _)| n == name) {
-        return acts(file, map, full, seen).map(|why| format!("`{name}` starts `{full}`, where {why}"));
+        return acts(file, map, full, seen)
+            .map(|why| format!("`{name}` starts `{full}`, where {why}"));
     }
     let full = file.full_tool(name).unwrap_or_else(|| name.to_string());
     let does = match file.contract(&full) {
@@ -298,19 +308,28 @@ fn tool_acts(file: &File, map: &[(String, String)], name: &str, seen: &mut HashS
     does.then(|| format!("`{full}` acts"))
 }
 
-fn steps_act(file: &File, map: &[(String, String)], steps: &[Step], seen: &mut HashSet<String>) -> Option<String> {
+fn steps_act(
+    file: &File,
+    map: &[(String, String)],
+    steps: &[Step],
+    seen: &mut HashSet<String>,
+) -> Option<String> {
     for s in steps {
         let why = match s {
-            Step::Task(t) => t
-                .tools
-                .iter()
-                .find_map(|n| tool_acts(file, map, n, seen).map(|w| format!("task `{}` is offered {w}", t.name))),
+            Step::Task(t) => t.tools.iter().find_map(|n| {
+                tool_acts(file, map, n, seen).map(|w| format!("task `{}` is offered {w}", t.name))
+            }),
             Step::Call(c) => tool_acts(file, map, &c.tool, seen).map(|w| format!("it calls {w}")),
-            Step::Run(r) if r.background => Some(format!("it begins a run of `{}` (`spawn`)", r.target)),
+            Step::Run(r) if r.background => {
+                Some(format!("it begins a run of `{}` (`spawn`)", r.target))
+            }
             Step::Run(r) => acts(file, map, &r.target, seen),
             Step::Emit(e) => Some(format!("it says the signal `{}`", e.signal)),
             Step::Workflow(w) => steps_act(file, map, &w.body.steps, seen),
-            _ => s.blocks().into_iter().find_map(|b| steps_act(file, map, b, seen)),
+            _ => s
+                .blocks()
+                .into_iter()
+                .find_map(|b| steps_act(file, map, b, seen)),
         };
         if why.is_some() {
             return why;
@@ -327,7 +346,12 @@ pub fn cycles(file: &File) -> Vec<String> {
     if map.is_empty() {
         return vec![];
     }
-    fn next<'a>(file: &'a File, map: &'a [(String, String)], steps: &'a [Step], out: &mut Vec<String>) {
+    fn next<'a>(
+        file: &'a File,
+        map: &'a [(String, String)],
+        steps: &'a [Step],
+        out: &mut Vec<String>,
+    ) {
         for s in steps {
             match s {
                 Step::Run(r) => out.push(r.target.clone()),
@@ -359,7 +383,9 @@ pub fn cycles(file: &File) -> Vec<String> {
     }
     let mut errs = vec![];
     for (_, full) in &map {
-        let Some(wf) = file.workflow(full) else { continue };
+        let Some(wf) = file.workflow(full) else {
+            continue;
+        };
         let mut stack = vec![(wf.name.clone(), vec![wf.name.clone()])];
         let mut seen = HashSet::new();
         while let Some((at, path)) = stack.pop() {
@@ -408,7 +434,11 @@ pub fn starts(file: &File) -> Vec<(String, String, String)> {
         for s in steps {
             match s {
                 Step::Task(t) => {
-                    let who = t.by.as_ref().map(|b| b.name.as_str()).or(agent).unwrap_or("");
+                    let who =
+                        t.by.as_ref()
+                            .map(|b| b.name.as_str())
+                            .or(agent)
+                            .unwrap_or("");
                     for n in &t.tools {
                         if let Some((_, full)) = map.iter().find(|(x, _)| x == n) {
                             let row = (wf.to_string(), who.to_string(), full.clone());
@@ -469,7 +499,11 @@ pub fn described(words: &str) -> String {
     if words.is_empty() {
         return STARTS.to_string();
     }
-    let stop = if words.ends_with(['.', '!', '?']) { "" } else { "." };
+    let stop = if words.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
     format!("{words}{stop} {STARTS}")
 }
 
@@ -551,7 +585,9 @@ impl Called {
             ),
             "task" => format!(
                 "task {} at {}, made by agent {by} in task {task}, call {}: {}{result}",
-                self.workflow.strip_prefix("made_").unwrap_or(&self.workflow),
+                self.workflow
+                    .strip_prefix("made_")
+                    .unwrap_or(&self.workflow),
                 self.child,
                 self.key,
                 self.state_said()
@@ -637,7 +673,10 @@ pub fn calls(events: &[serde_json::Value]) -> Vec<Called> {
                 }
             }
             "workflow.waiting" => {
-                if let Some(c) = out.iter_mut().find(|c| c.child == child && c.state == "running") {
+                if let Some(c) = out
+                    .iter_mut()
+                    .find(|c| c.child == child && c.state == "running")
+                {
                     c.state = "waiting".into();
                 }
             }
@@ -655,7 +694,10 @@ pub fn calls(events: &[serde_json::Value]) -> Vec<Called> {
     }
     // A run that ended with one still open ended it as it ended.
     if let Some(end) = run_end {
-        for c in out.iter_mut().filter(|c| matches!(c.state.as_str(), "running" | "waiting")) {
+        for c in out
+            .iter_mut()
+            .filter(|c| matches!(c.state.as_str(), "running" | "waiting"))
+        {
             c.state = end.into();
         }
     }
@@ -693,7 +735,9 @@ impl Found {
 pub fn across(runs: &std::path::Path, name: Option<&str>, since: Option<u64>) -> Vec<Found> {
     let mut out = vec![];
     for f in crate::steps::files(runs) {
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
         let events: Vec<serde_json::Value> = text
             .lines()
             .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -707,7 +751,12 @@ pub fn across(runs: &std::path::Path, name: Option<&str>, since: Option<u64>) ->
             .find(|e| e["kind"] == "run.started")
             .and_then(|e| e["data"]["id"].as_str())
             .map(String::from)
-            .unwrap_or_else(|| f.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string());
+            .unwrap_or_else(|| {
+                f.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            });
         for c in calls(&events) {
             if name.is_some_and(|n| !is_of(&c, n)) || since.is_some_and(|s| c.at < s) {
                 continue;

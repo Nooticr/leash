@@ -32,18 +32,16 @@ pub trait Board: Send + Sync {
     /// section of the board that holds notes and carried work. A board that
     /// keeps nothing says so, and a program that keeps something cannot be
     /// played on it.
-    fn keep(&self, _f: &mut dyn FnMut(&mut Value) -> Result<Value, String>) -> Result<Value, String> {
+    fn keep(
+        &self,
+        _f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
         Err("this board keeps nothing between runs".into())
     }
 }
 
 /// Carries a kept operation out on a board.
-pub fn kept(
-    board: &dyn Board,
-    key: &str,
-    op: &crate::keep::Op,
-    now: u64,
-) -> Result<Value, String> {
+pub fn kept(board: &dyn Board, key: &str, op: &crate::keep::Op, now: u64) -> Result<Value, String> {
     board.keep(&mut |doc| crate::keep::apply(doc, key, op, now))
 }
 
@@ -67,10 +65,7 @@ fn moved(now: Option<&Value>, add: bool, value: &Value, from: &Value) -> Result<
 
 /// A board that lives as long as the engine that holds it.
 #[derive(Default)]
-pub struct MemoryBoard(
-    Mutex<(Map<String, Value>, HashSet<String>)>,
-    Mutex<Value>,
-);
+pub struct MemoryBoard(Mutex<(Map<String, Value>, HashSet<String>)>, Mutex<Value>);
 
 impl Board for MemoryBoard {
     fn read(&self) -> Result<Map<String, Value>, String> {
@@ -92,7 +87,10 @@ impl Board for MemoryBoard {
         b.0.insert(metric.to_string(), now.clone());
         Ok(now)
     }
-    fn keep(&self, f: &mut dyn FnMut(&mut Value) -> Result<Value, String>) -> Result<Value, String> {
+    fn keep(
+        &self,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
         f(&mut self.1.lock().unwrap())
     }
 }
@@ -163,7 +161,10 @@ impl Board for FileBoard {
             Ok(now)
         })
     }
-    fn keep(&self, f: &mut dyn FnMut(&mut Value) -> Result<Value, String>) -> Result<Value, String> {
+    fn keep(
+        &self,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
         self.locked(|| {
             let mut doc = self.load()?;
             let before = doc["kept"].clone();

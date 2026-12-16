@@ -12,14 +12,14 @@ use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod kept;
-mod once;
 mod learn;
+mod once;
 mod rubric;
 
 pub enum Stop {
@@ -311,7 +311,14 @@ impl Host for Guard<'_> {
             None
         } else {
             let writes = self.inner.writes_files();
-            crate::builtin::call_reading_in(full, args, &Value::Null, self.root, writes, self.file.sandbox.as_ref())
+            crate::builtin::call_reading_in(
+                full,
+                args,
+                &Value::Null,
+                self.root,
+                writes,
+                self.file.sandbox.as_ref(),
+            )
         };
         let r = match own {
             Some(own) => own,
@@ -345,7 +352,13 @@ impl Host for Guard<'_> {
     ) -> Option<crate::host::Said> {
         self.inner.judge_kit(a, t, p, o, kit)
     }
-    fn pick_one(&mut self, a: &AgentDecl, t: &str, p: &str, c: &[Value]) -> Option<(usize, String)> {
+    fn pick_one(
+        &mut self,
+        a: &AgentDecl,
+        t: &str,
+        p: &str,
+        c: &[Value],
+    ) -> Option<(usize, String)> {
         self.inner.pick_one(a, t, p, c)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -491,10 +504,8 @@ struct Level<'a> {
 /// The plain part of a level's `on fail`, if the level has one: a level
 /// that holds only sections for kinds of failure says nothing of the rest.
 fn plain_level(l: Option<&[Action]>) -> Option<&[Action]> {
-    l.filter(|l| {
-        !failure::plain(l).is_empty() || !l.iter().any(|a| matches!(a, Action::Kind(..)))
-    })
-    .map(failure::plain)
+    l.filter(|l| !failure::plain(l).is_empty() || !l.iter().any(|a| matches!(a, Action::Kind(..))))
+        .map(failure::plain)
 }
 
 /// What is written for a kind of failure: the section of the nearest level
@@ -1310,7 +1321,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut shared = serde_json::Map::new();
         if self.fresh {
             for name in &wf.body.shared {
-                let Some(set) = self.file.shared(name) else { continue };
+                let Some(set) = self.file.shared(name) else {
+                    continue;
+                };
                 match self.read_notes(&set.name, &set.notes, &format!("{}.", set.name)) {
                     Ok(n) => {
                         shared.insert(set.name.clone(), Value::Object(n));
@@ -1386,7 +1399,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .journal
                 .with(|j| j.events.first().map(|e| e["data"]["origin"].clone()))
                 .unwrap_or(Value::Null);
-            self.globals.insert("received".into(), received_of(self.file, &origin));
+            self.globals
+                .insert("received".into(), received_of(self.file, &origin));
         }
         // Each shared set reads as a record of its notes (`care.last_run`);
         // its versions are kept by the note's full name.
@@ -1770,7 +1784,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         .map_err(|m| format!("the notes of `{holder}`: {m}"))?;
         let mut out = serde_json::Map::new();
         for n in decls {
-            let n_held = held.get(&n.name).filter(|h| !h["value"].is_null() || h.is_object());
+            let n_held = held
+                .get(&n.name)
+                .filter(|h| !h["value"].is_null() || h.is_object());
             let (value, version) = match n_held {
                 Some(h) => {
                     let v = h["value"].clone();
@@ -1790,8 +1806,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let v = self
                         .eval(&n.default)
                         .map_err(|m| format!("note `{prefix}{}`: its start: {m}", n.name))?;
-                    conform(&v, &n.ty, self.file)
-                        .map_err(|m| format!("note `{prefix}{}`: its start is not a {}: {m}", n.name, crate::expr::type_name(&n.ty)))?;
+                    conform(&v, &n.ty, self.file).map_err(|m| {
+                        format!(
+                            "note `{prefix}{}`: its start is not a {}: {m}",
+                            n.name,
+                            crate::expr::type_name(&n.ty)
+                        )
+                    })?;
                     (v, 0)
                 }
             };
@@ -1812,7 +1833,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(ev) = self.journal.recorded(&a, event, 0) {
             match &k.op {
                 KeepOp::Note { set, name, .. } => {
-                    self.noted(set.as_deref(), name, ev["data"]["now"].clone(), ev["data"]["version"].as_u64().unwrap_or(0));
+                    self.noted(
+                        set.as_deref(),
+                        name,
+                        ev["data"]["now"].clone(),
+                        ev["data"]["version"].as_u64().unwrap_or(0),
+                    );
                 }
                 KeepOp::Look { bind, .. } => {
                     self.bind(bind, ev["data"]["status"].clone());
@@ -1832,10 +1858,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(());
         }
         self.stop_here()?;
-        let board = self
-            .board
-            .clone()
-            .ok_or_else(|| Stop::Failed(format!("`{}`: this run has nowhere to keep it", k.label())))?;
+        let board = self.board.clone().ok_or_else(|| {
+            Stop::Failed(format!("`{}`: this run has nowhere to keep it", k.label()))
+        })?;
         let key = format!("{}:{a}", self.run_id);
         let fail = |m: String| Stop::Failed(format!("`{}`: {m}", k.label()));
         match &k.op {
@@ -1856,12 +1881,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 let v = self.ev(value)?;
                 let held = match (&decl.ty, add, &v) {
-                    (crate::ast::Type::List(inner), true, one) if !one.is_array() => (**inner).clone(),
+                    (crate::ast::Type::List(inner), true, one) if !one.is_array() => {
+                        (**inner).clone()
+                    }
                     (t, _, _) => t.clone(),
                 };
-                conform(&v, &held, self.file).map_err(|m| {
-                    fail(format!("it is not a {}: {m}", expr::type_name(&held)))
-                })?;
+                conform(&v, &held, self.file)
+                    .map_err(|m| fail(format!("it is not a {}: {m}", expr::type_name(&held))))?;
                 let start = self.eval(&decl.default).map_err(|m| fail(m))?;
                 let expect = if *anyway {
                     None
@@ -1884,7 +1910,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     start,
                     run: self.run_id.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let res =
+                    crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
                 // What the note holds is held to its type once added to.
                 conform(&res["value"], &decl.ty, self.file).map_err(|m| fail(m))?;
                 self.emit(
@@ -1900,12 +1927,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         d
                     },
                 );
-                self.noted(set.as_deref(), name, res["value"].clone(), res["version"].as_u64().unwrap_or(0));
+                self.noted(
+                    set.as_deref(),
+                    name,
+                    res["value"].clone(),
+                    res["version"].as_u64().unwrap_or(0),
+                );
             }
             KeepOp::Look { queue, key, bind } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let kv = self.ev(key)?;
-                let id = crate::keep::identity(&json!({ q.by.clone(): kv }), &q.by).map_err(&fail)?;
+                let id =
+                    crate::keep::identity(&json!({ q.by.clone(): kv }), &q.by).map_err(&fail)?;
                 let res = crate::board::kept(
                     &*board,
                     "",
@@ -1919,7 +1952,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut status = res;
                 status["owner"] = json!(q.owner.clone().unwrap_or_default());
                 let assignee = status["assignee"].as_str().unwrap_or("").to_string();
-                status["responsible"] = if assignee.is_empty() { status["owner"].clone() } else { json!(assignee) };
+                status["responsible"] = if assignee.is_empty() {
+                    status["owner"].clone()
+                } else {
+                    json!(assignee)
+                };
                 self.emit(
                     &a,
                     &p,
@@ -1976,7 +2013,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     by: self.kept_wf.clone(),
                     work: work_v.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let res =
+                    crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
                     "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def});
                 if !work.is_empty() {
@@ -2004,7 +2042,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     by: self.kept_wf.clone(),
                     work: work_v.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                let res =
+                    crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def});
                 if !work.is_empty() {
                     data["work"] = work_v;
@@ -2031,7 +2070,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"queue": queue, "id": id, "state": res["state"], "work": work_v, "def": k.def}),
                 );
             }
-            KeepOp::Refuse { queue, item, reason } => {
+            KeepOp::Refuse {
+                queue,
+                item,
+                reason,
+            } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, _) = self.item(q, item).map_err(&fail)?;
                 let why = expr::text(&self.ev(reason)?);
@@ -2138,9 +2181,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let message = format!(
                     "The agent proposes to set rule `{rule}` to {what}, because: {why}. Approve to set it."
                 );
-                let ctx = json!({"propose": rule, "level": level.word(), "when": when, "because": why});
+                let ctx =
+                    json!({"propose": rule, "level": level.word(), "when": when, "because": why});
                 let id = format!("{a}#propose");
-                let ans = self.ask(&id, &a, &p, 0, &roles, &message, &["approve", "reject"], ctx)?;
+                let ans = self.ask(
+                    &id,
+                    &a,
+                    &p,
+                    0,
+                    &roles,
+                    &message,
+                    &["approve", "reject"],
+                    ctx,
+                )?;
                 let by = ans["by"].as_str().unwrap_or("").to_string();
                 let mut data = json!({"rule": rule, "level": level.word(), "when": when, "because": why,
                     "by": by, "accepted": false, "def": k.def});
@@ -2174,11 +2227,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 self.emit(&a, &p, event, 0, data);
             }
-            KeepOp::Take {
-                queue,
-                bind,
-                limit,
-            } => {
+            KeepOp::Take { queue, bind, limit } => {
                 let now = self.clock();
                 // A handoff whose time has passed says so before work is
                 // taken: an escalated item is urgent, and taken first.
@@ -2228,7 +2277,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         _ => false,
                     };
                     if go {
-                        ready.push((it["id"].as_str().unwrap_or("").to_string(), until, crate::keep::order(it)));
+                        ready.push((
+                            it["id"].as_str().unwrap_or("").to_string(),
+                            until,
+                            crate::keep::order(it),
+                        ));
                     } else if it["state"] == "deferred" {
                         later += 1;
                     }
@@ -2330,7 +2383,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             None => {}
         }
-        for (k, e) in [("assignee", &w.assign), ("stage", &w.stage), ("next", &w.next), ("comment", &w.comment)] {
+        for (k, e) in [
+            ("assignee", &w.assign),
+            ("stage", &w.stage),
+            ("next", &w.next),
+            ("comment", &w.comment),
+        ] {
             if let Some(e) = e {
                 let v = self.ev(e)?;
                 out.insert(k.into(), json!(expr::text(&v)));
@@ -2339,8 +2397,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(e) = &w.evidence {
             let v = self.ev(e)?;
             let want = q.evidence.clone().unwrap_or(crate::ast::Type::Text);
-            conform(&v, &want, self.file)
-                .map_err(|m| Stop::Failed(format!("the evidence is not a {}: {m}", expr::type_name(&want))))?;
+            conform(&v, &want, self.file).map_err(|m| {
+                Stop::Failed(format!(
+                    "the evidence is not a {}: {m}",
+                    expr::type_name(&want)
+                ))
+            })?;
             out.insert("evidence".into(), v);
         }
         Ok(Value::Object(out))
@@ -2580,7 +2642,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Part::Lit(t) => text.push_str(t),
                         Part::Expr(e) => match self.eval(e) {
                             Ok(v) => text.push_str(&expr::text(&v)),
-                            Err(m) => return Err(format!("{}, persona `{}`: {m}", p.origin, p.field)),
+                            Err(m) => {
+                                return Err(format!("{}, persona `{}`: {m}", p.origin, p.field))
+                            }
                         },
                     }
                 }
@@ -2732,7 +2796,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let n = self.trigger ^ key_of(&[origin, name]);
                     if self.emit_new(addr, path, "handler.called", n, data) {
                         // Where the handler is: held to the egress policy.
-                        let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
+                        let fence =
+                            crate::data_policy::Fence::new(self.file, None, self.host.live());
                         let _pin = match crate::egress::handler_url(self.file, name) {
                             Some(u) if crate::egress::said(self.file) => {
                                 match fence.url(&format!("handler `{name}`"), &u) {
@@ -2879,7 +2944,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 e["kind"] == "ask.waiting" && e["data"]["id"] == id && e["data"]["n"] == idx
             })
         });
-        if put && !self.journal.with(|j| j.recorded(addr, "ask.waiting", key_of(&[id]).wrapping_add(idx)).is_some()) {
+        if put
+            && !self.journal.with(|j| {
+                j.recorded(addr, "ask.waiting", key_of(&[id]).wrapping_add(idx))
+                    .is_some()
+            })
+        {
             return Err(Stop::Waiting);
         }
         self.emit(
@@ -3166,13 +3236,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Done once: by an input, whichever run did it; without
                     // one, sent and answered before this process died.
                     // What it answered is the step's, and nothing is sent.
-                    let once_by: Option<String> = self.file.once_of(&full).flatten().map(String::from);
+                    let once_by: Option<String> =
+                        self.file.once_of(&full).flatten().map(String::from);
                     let mut once_key: Option<(String, String, String)> = None;
                     let mut found: Option<String> = None;
                     if let Some(by) = &once_by {
                         match self.once_ahead(&a, &p, 0, &c.tool, &full, by, &args) {
-                            once::Ahead::Send { key, by, value } => once_key = Some((key, by, value)),
-                            once::Ahead::Done { answer, fit: true, .. } => found = Some(answer),
+                            once::Ahead::Send { key, by, value } => {
+                                once_key = Some((key, by, value))
+                            }
+                            once::Ahead::Done {
+                                answer, fit: true, ..
+                            } => found = Some(answer),
                             once::Ahead::Done { told, .. } | once::Ahead::Refused(told) => {
                                 return Err(Stop::Failed(format!("`call {}`: {told}", c.tool)));
                             }
@@ -3194,14 +3269,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if let Some(answer) = found {
                         let answer = serde_json::from_str::<Value>(answer.trim())
                             .unwrap_or_else(|_| Value::from(answer));
-                        let value = expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
-                            Stop::Failed(format!(
-                                "`call {}`: what it answered when it was done is not a {}: {m}",
-                                c.tool,
-                                expr::type_name(&c.out_type)
-                            ))
-                        })?;
-                        self.emit(&a, &p, "call.done", 0, json!({"output": value, "def": c.def, "once": true}));
+                        let value =
+                            expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+                                Stop::Failed(format!(
+                                    "`call {}`: what it answered when it was done is not a {}: {m}",
+                                    c.tool,
+                                    expr::type_name(&c.out_type)
+                                ))
+                            })?;
+                        self.emit(
+                            &a,
+                            &p,
+                            "call.done",
+                            0,
+                            json!({"output": value, "def": c.def, "once": true}),
+                        );
                         self.bind(&c.out_name, value);
                         continue;
                     }
@@ -3225,7 +3307,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     // Not connected earlier in this run: not asked again.
                     if let Some(said) = self.journal.tool_broken(&full) {
-                        self.emit(&a, &p, "tool.denied", 0, json!({"tool": full, "broken": true}));
+                        self.emit(
+                            &a,
+                            &p,
+                            "tool.denied",
+                            0,
+                            json!({"tool": full, "broken": true}),
+                        );
                         return Err(Stop::Failed(format!(
                             "`call {}`: not connected in this run ({said}); it is not called again",
                             c.tool
@@ -3268,7 +3356,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .first()
                         .filter(|n| n.people == 1 && !n.not_starter)
                         .map(|n| n.roles[0].clone());
-                    if !needs.is_empty() || !crate::autonomy::rules_for(self.file, &full).is_empty() {
+                    if !needs.is_empty() || !crate::autonomy::rules_for(self.file, &full).is_empty()
+                    {
                         self.expire_approvals(&a);
                     }
                     for need in &needs {
@@ -3278,7 +3367,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             // Checked at compile time: a `call` step needs
                             // its answer, so its approval is not skipped.
                             Ok(Some(why)) => {
-                                return Err(Stop::Failed(format!("`call {}`: nobody answered in time ({why})", c.tool)))
+                                return Err(Stop::Failed(format!(
+                                    "`call {}`: nobody answered in time ({why})",
+                                    c.tool
+                                )))
                             }
                             Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
                             Err(Held::Refused(m)) => {
@@ -3296,27 +3388,53 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     let context = json!({"step": c.out_name});
-                    match self.rule_check(&a, &p, &key, &full, &args, context, asked.as_deref(), None, c.line) {
+                    match self.rule_check(
+                        &a,
+                        &p,
+                        &key,
+                        &full,
+                        &args,
+                        context,
+                        asked.as_deref(),
+                        None,
+                        c.line,
+                    ) {
                         Ok(None) => {}
                         // Checked at compile time, as for `approve`.
                         Ok(Some(why)) => {
-                            return Err(Stop::Failed(format!("`call {}`: nobody answered in time ({why})", c.tool)))
+                            return Err(Stop::Failed(format!(
+                                "`call {}`: nobody answered in time ({why})",
+                                c.tool
+                            )))
                         }
                         Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
                         Err(Held::Refused(_)) => {
-                            return Err(Stop::Failed(format!("`call {}`: a person refused it", c.tool)))
+                            return Err(Stop::Failed(format!(
+                                "`call {}`: a person refused it",
+                                c.tool
+                            )))
                         }
                         Err(Held::Stop(stop)) => return Err(stop),
                     }
                     if let Some((k, by, value)) = &once_key {
                         match self.once_take(&a, &p, 0, &c.tool, &full, by, value, k, &args) {
                             once::Ahead::Send { .. } => {}
-                            once::Ahead::Done { answer, fit: true, .. } => {
+                            once::Ahead::Done {
+                                answer, fit: true, ..
+                            } => {
                                 let answer = serde_json::from_str::<Value>(answer.trim())
                                     .unwrap_or_else(|_| Value::from(answer));
                                 let value = expr::conform_answer(&answer, &c.out_type, self.file)
-                                    .map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
-                                self.emit(&a, &p, "call.done", 0, json!({"output": value, "def": c.def, "once": true}));
+                                    .map_err(|m| {
+                                    Stop::Failed(format!("`call {}`: {m}", c.tool))
+                                })?;
+                                self.emit(
+                                    &a,
+                                    &p,
+                                    "call.done",
+                                    0,
+                                    json!({"output": value, "def": c.def, "once": true}),
+                                );
                                 self.bind(&c.out_name, value);
                                 continue;
                             }
@@ -3841,7 +3959,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if !tried.is_empty() {
                             note.push_str(" No round so far met it. They produced:");
                             if dropped > 0 {
-                                note.push_str(&format!("\n- (the {dropped} rounds before these are not shown)"));
+                                note.push_str(&format!(
+                                    "\n- (the {dropped} rounds before these are not shown)"
+                                ));
                             }
                             for t in &tried {
                                 note.push_str(&format!("\n- {}", expr::one_line(t)));
@@ -4489,7 +4609,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let need = if cascade {
                     1
                 } else {
-                    by.as_ref().map(|b| b.needed()).unwrap_or(1).clamp(1, judges.len())
+                    by.as_ref()
+                        .map(|b| b.needed())
+                        .unwrap_or(1)
+                        .clamp(1, judges.len())
                 };
                 let (mut yes, mut no) = (0usize, 0usize);
                 let mut votes: Vec<Value> = vec![];
@@ -4510,7 +4633,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let next = i + 1 < judges.len();
                     kit.sure = cascade && next;
-                    let (said, why, sure) = match self.ask_judge(j, i, task, &prompt, output, &kit) {
+                    let (said, why, sure) = match self.ask_judge(j, i, task, &prompt, output, &kit)
+                    {
                         Ok(s) => s,
                         Err(why) => {
                             // Not paid for, not asked: counts as a no.
@@ -4549,8 +4673,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 decided_by = Some(j.name.clone());
                             }
                             votes.push(v);
-                            let who = if judges.len() > 1 { format!("{}: ", j.name) } else { String::new() };
-                            let line = if why.is_empty() { String::new() } else { format!("{who}{why}") };
+                            let who = if judges.len() > 1 {
+                                format!("{}: ", j.name)
+                            } else {
+                                String::new()
+                            };
+                            let line = if why.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{who}{why}")
+                            };
                             if cascade {
                                 // The last asked decides, and says why.
                                 reasons.clear();
@@ -4595,7 +4727,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     });
                     if cascade {
                         vote["cascade"] = json!(true);
-                        vote["decided_by"] = json!(decided_by.or_else(|| judges.last().map(|j| j.name.clone())));
+                        vote["decided_by"] =
+                            json!(decided_by.or_else(|| judges.last().map(|j| j.name.clone())));
                         vote.as_object_mut().map(|m| m.remove("quorum"));
                     }
                     self.last_vote = Some(vote);
@@ -4632,7 +4765,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // another question: not one an earlier answer stands for.
             for m in &kit.media {
                 if let crate::host::Attachment::File { bytes, .. } = m {
-                    n.push_str(&format!("\u{0}media:{:08x}", crate::journal::key_of(&[&String::from_utf8_lossy(bytes)])));
+                    n.push_str(&format!(
+                        "\u{0}media:{:08x}",
+                        crate::journal::key_of(&[&String::from_utf8_lossy(bytes)])
+                    ));
                 } else {
                     n.push_str(&format!("\u{0}media:{}", m.name()));
                 }
@@ -4690,7 +4826,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A judge is a model that reads the words too: masked as its own
         // turns are, and not asked at all what its policy does not let that
         // model have.
-        let mut masker = crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
+        let mut masker =
+            crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
         let prompt = masker.text(prompt);
         let output = masker.value(output);
         let deny = crate::data_policy::denied_to_model(self.file, j);
@@ -4698,12 +4835,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for (k, n) in crate::data_policy::count_in_value(&output, &deny) {
             *counts.entry(k).or_insert(0) += n;
         }
-        let held_back = if counts.is_empty() { None } else { Some(counts) };
+        let held_back = if counts.is_empty() {
+            None
+        } else {
+            Some(counts)
+        };
         let began = Instant::now();
         let said = match &held_back {
-            None if kit.media.is_empty() && !kit.sure => {
-                self.host.judge_why(j, task, &prompt, &output).map(|(pass, why)| Said { pass, why, sure: None })
-            }
+            None if kit.media.is_empty() && !kit.sure => self
+                .host
+                .judge_why(j, task, &prompt, &output)
+                .map(|(pass, why)| Said {
+                    pass,
+                    why,
+                    sure: None,
+                }),
             None => self.host.judge_kit(j, task, &prompt, &output, kit),
             Some(_) => None,
         };
@@ -4713,7 +4859,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What a quarantined judge says in words is not carried to anyone:
         // its yes or no is all that leaves it.
         let (verdict, why, sure) = match said {
-            Some(s) => (Some(s.pass), if j.quarantined { String::new() } else { reason_line(&s.why) }, s.sure),
+            Some(s) => (
+                Some(s.pass),
+                if j.quarantined {
+                    String::new()
+                } else {
+                    reason_line(&s.why)
+                },
+                s.sure,
+            ),
             None => (None, String::new(), None),
         };
         let mut turn = json!({
@@ -4727,7 +4881,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             turn["sure"] = json!(sure);
         }
         if !kit.media.is_empty() {
-            turn["media"] = json!(kit.media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>());
+            turn["media"] = json!(kit
+                .media
+                .iter()
+                .map(|m| m.name().to_string())
+                .collect::<Vec<_>>());
         }
         self.judge_turns.push(turn);
         let _ = i;
@@ -4741,7 +4899,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         e: &Expr,
         src: &str,
     ) -> Result<(Vec<crate::host::Attachment>, Vec<String>), String> {
-        let v = self.eval(e).map_err(|m| format!("judge: `with {src}`: {m}"))?;
+        let v = self
+            .eval(e)
+            .map_err(|m| format!("judge: `with {src}`: {m}"))?;
         let items: Vec<Value> = match v {
             Value::Array(items) => items,
             Value::Null => vec![],
@@ -4842,14 +5002,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 halt: &self.halt.clone(),
                 media: &[],
             })
-            .map_err(|e| format!("`{}` could not write down {}: {e}", ear.name, path.display()))?;
+            .map_err(|e| {
+                format!(
+                    "`{}` could not write down {}: {e}",
+                    ear.name,
+                    path.display()
+                )
+            })?;
         let text = turn
             .calls
             .first()
             .and_then(|c| c.args["text"].as_str())
             .map(String::from)
             .unwrap_or(turn.text);
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         let p = a.to_string();
         self.emit(
             a,
@@ -4876,7 +5045,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let src = en.src();
         let nk = crate::journal::key_of(&[&src, &n.to_string()]);
         let id = crate::sampling::id(&task, def, &src);
-        let key = format!("{}:{a}:{n}:{:08x}", self.run_id, crate::journal::key_of(&[&src]));
+        let key = format!(
+            "{}:{a}:{n}:{:08x}",
+            self.run_id,
+            crate::journal::key_of(&[&src])
+        );
         // Decided already for this attempt: not decided again.
         if let Some(ev) = self.journal.recorded(&a, "judge.sampled", nk) {
             return (ev["data"]["decision"] == "judged").then_some((id, key));
@@ -4887,18 +5060,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .iter()
                 .rev()
                 .find(|e| {
-                    e["addr"] == a.as_str() && e["kind"] == "judge.sampled" && e["data"]["ensure"] == src.as_str()
+                    e["addr"] == a.as_str()
+                        && e["kind"] == "judge.sampled"
+                        && e["data"]["ensure"] == src.as_str()
                 })
                 .map(|e| e["data"]["decision"].clone())
         });
-        let rec = board.as_ref().map(|b| crate::sampling::read(&**b, &id)).unwrap_or_default();
+        let rec = board
+            .as_ref()
+            .map(|b| crate::sampling::read(&**b, &id))
+            .unwrap_or_default();
         let (judged, why) = match (&before, &board) {
-            (_, None) => (true, "nothing keeps a record of judged runs here".to_string()),
-            (Some(d), _) if d == "skipped" => (false, "not judged for this run in an earlier attempt".to_string()),
+            (_, None) => (
+                true,
+                "nothing keeps a record of judged runs here".to_string(),
+            ),
+            (Some(d), _) if d == "skipped" => (
+                false,
+                "not judged for this run in an earlier attempt".to_string(),
+            ),
             _ => crate::sampling::decide(s, &rec, &self.run_id, &format!("{a}:{src}")),
         };
         let p = self.picking.path.clone();
-        self.emit(&a, &p, "judge.sampled", nk, crate::sampling::event(&src, s, &rec, judged, &why));
+        self.emit(
+            &a,
+            &p,
+            "judge.sampled",
+            nk,
+            crate::sampling::event(&src, s, &rec, judged, &why),
+        );
         if let (Some(b), true) = (&board, before.as_ref().is_none_or(|d| d != "skipped")) {
             crate::sampling::decided(&**b, &format!("{key}#decided"), &id, &rec, judged, n <= 1);
         }
@@ -5011,12 +5201,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Every level, nearest first, for a failure that has a kind.
         let mut levels: Vec<Level<'a>> = vec![];
         if let Some(l) = own_all {
-            levels.push(Level { acts: l, agent_owned: false });
+            levels.push(Level {
+                acts: l,
+                agent_owned: false,
+            });
         }
         if let Some(l) = theirs_all {
-            levels.push(Level { acts: l, agent_owned: true });
+            levels.push(Level {
+                acts: l,
+                agent_owned: true,
+            });
         }
-        levels.extend(around.iter().map(|l| Level { acts: l, agent_owned: false }));
+        levels.extend(around.iter().map(|l| Level {
+            acts: l,
+            agent_owned: false,
+        }));
         self.levels = levels.clone();
         // With none of them: tried again twice, then the run fails with
         // the reason, and whoever started it is told.
@@ -5281,12 +5480,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Action::Ask(r, m, c) => Some((r, m, c)),
                     _ => None,
                 }) else {
-                    return self.task_failed_as(
-                        &a,
-                        &p,
-                        &self.journal.last_error(&a),
-                        last_kind,
-                    );
+                    return self.task_failed_as(&a, &p, &self.journal.last_error(&a), last_kind);
                 };
                 let message = self.render_with(msg, told_with.as_ref());
                 let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
@@ -5509,7 +5703,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             if let Some((_, why)) = dropped.last().filter(|(c, _)| *c == k) {
                 let why = why.clone();
-                self.emit(a, p, "candidate.dropped", attempt, json!({"candidate": k, "reason": why}));
+                self.emit(
+                    a,
+                    p,
+                    "candidate.dropped",
+                    attempt,
+                    json!({"candidate": k, "reason": why}),
+                );
             }
         }
         self.picking.cand = 0;
@@ -5531,7 +5731,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // One left needs no judge: nothing is picked from one.
         let (choice, why) = if kept.len() == 1 {
-            (0usize, "the only candidate that passed the checks".to_string())
+            (
+                0usize,
+                "the only candidate that passed the checks".to_string(),
+            )
         } else {
             match self.pick(t, b, &kept, a, p, attempt) {
                 Ok(c) => c,
@@ -5581,13 +5784,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         attempt: u32,
     ) -> Result<(usize, String), String> {
-        let picker = self.bind_agent(&b.by).map_err(|why| format!("the picker: {why}"))?;
+        let picker = self
+            .bind_agent(&b.by)
+            .map_err(|why| format!("the picker: {why}"))?;
         let j = picker.agent.clone();
-        let prompt = self
-            .text_of(&b.prompt, "what the picker is told makes one candidate better")?;
+        let prompt = self.text_of(
+            &b.prompt,
+            "what the picker is told makes one candidate better",
+        )?;
         let values: Vec<Value> = kept.iter().map(|(_, v)| v.clone()).collect();
         let key = {
-            let n = format!("{}\u{0}pick\u{0}{prompt}\u{0}{}", j.name, Value::Array(values.clone()));
+            let n = format!(
+                "{}\u{0}pick\u{0}{prompt}\u{0}{}",
+                j.name,
+                Value::Array(values.clone())
+            );
             format!("{:08x}", crate::journal::key_of(&[&n]))
         };
         let back = self.journal.with(|jr| {
@@ -5610,14 +5821,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "input_tokens": 0, "output_tokens": 0, "money": money(&j, 0, 0),
             });
             self.flush_pick(a, p, attempt, again)?;
-            return Ok((idx.min(kept.len() - 1), d["why"].as_str().unwrap_or("").to_string()));
+            return Ok((
+                idx.min(kept.len() - 1),
+                d["why"].as_str().unwrap_or("").to_string(),
+            ));
         }
         if let Some(why) = self.over_limit() {
             return Err(why);
         }
         self.reserve().map_err(|why| why.to_string())?;
         // What the picker reads is masked and held back as for a judge.
-        let mut masker = crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
+        let mut masker =
+            crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
         let prompt_m = masker.text(&prompt);
         let shown: Vec<Value> = values.iter().map(|v| masker.value(v)).collect();
         let deny = crate::data_policy::denied_to_model(self.file, &j);
@@ -5647,7 +5862,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .cloned();
         let why = usable
             .as_ref()
-            .map(|(_, w)| if j.quarantined { String::new() } else { reason_line(w) })
+            .map(|(_, w)| {
+                if j.quarantined {
+                    String::new()
+                } else {
+                    reason_line(w)
+                }
+            })
             .unwrap_or_default();
         let mut turn = json!({
             "judge": true, "agent": j.name, "key": key, "text": prompt_m, "calls": [], "ms": ms,
@@ -5676,7 +5897,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// A pick's turn, counted against the budget and the agent's limits, and
     /// written down.
     fn flush_pick(&mut self, a: &str, p: &str, attempt: u32, turn: Value) -> Result<(), String> {
-        self.account(&format!("{a}:{attempt}:pick:{}", turn["key"].as_str().unwrap_or("")), &turn["money"])?;
+        self.account(
+            &format!("{a}:{attempt}:pick:{}", turn["key"].as_str().unwrap_or("")),
+            &turn["money"],
+        )?;
         self.emit(a, p, "agent.turn", attempt, turn);
         Ok(())
     }
@@ -5854,8 +6078,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .unwrap_or_default();
             let mut shown: Vec<String> = vec![];
             let picture = |v: &Value| {
-                v.as_str()
-                    .is_some_and(|s| crate::media::named_as(s.split(['?', '#']).next().unwrap_or(s), &crate::media::IMAGE))
+                v.as_str().is_some_and(|s| {
+                    crate::media::named_as(
+                        s.split(['?', '#']).next().unwrap_or(s),
+                        &crate::media::IMAGE,
+                    )
+                })
             };
             for n in &t.reads {
                 let v = scope.get(n);
@@ -5883,7 +6111,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 match self.show_files(agent, a, &shown, false) {
                     Ok(s) => s,
                     Err(e) => {
-                        return Err(Fault::Attempt(format!("task `{}` reads a file it cannot be shown: {e}", t.name), 0));
+                        return Err(Fault::Attempt(
+                            format!("task `{}` reads a file it cannot be shown: {e}", t.name),
+                            0,
+                        ));
                     }
                 }
             }
@@ -6585,11 +6816,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } else {
                 None
             };
-            let (system_s, goal_s, inputs_s, given_s, messages_s): (&str, &str, &Value, &Value, &[Msg]) =
-                match &sent {
-                    Some(x) => (&x.system, &x.goal, &x.inputs, &x.given, &x.messages),
-                    None => (&system, &goal, &inputs, given, &messages),
-                };
+            let (system_s, goal_s, inputs_s, given_s, messages_s): (
+                &str,
+                &str,
+                &Value,
+                &Value,
+                &[Msg],
+            ) = match &sent {
+                Some(x) => (&x.system, &x.goal, &x.inputs, &x.given, &x.messages),
+                None => (&system, &goal, &inputs, given, &messages),
+            };
             let print = turn_print(system_s, goal_s, messages_s, &tools, stuck);
             let replayed: Option<Value> = self.journal.with(|j| {
                 j.events
@@ -6620,7 +6856,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     json!({"tool": format!("agent {}", agent.name), "reason": r.reason, "why": r.why}),
                                 );
                                 return Err(Fault::Attempt(
-                                    format!("agent `{}` blocked by {}: {}", agent.name, r.by(), r.why),
+                                    format!(
+                                        "agent `{}` blocked by {}: {}",
+                                        agent.name,
+                                        r.by(),
+                                        r.why
+                                    ),
                                     turns,
                                 ));
                             }
@@ -6786,9 +7027,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.charge(0, ms);
                 // The day's total first, the turn's own record after: a process
                 // killed between the two has counted the turn, never missed it.
-                if let Err(why) =
-                    self.account(&format!("{a}:{attempt}{ctag}:{turn}"), &turn_money(agent, &reply))
-                {
+                if let Err(why) = self.account(
+                    &format!("{a}:{attempt}{ctag}:{turn}"),
+                    &turn_money(agent, &reply),
+                ) {
                     self.flying.fetch_sub(1, Ordering::SeqCst);
                     return Err(Fault::Policy(why));
                 }
@@ -6825,7 +7067,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The pictures it was shown, by file name, as for a judge;
                 // and every file it read, by its path, type, size and digest.
                 if !task_media.is_empty() {
-                    taken["media"] = json!(task_media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>());
+                    taken["media"] = json!(task_media
+                        .iter()
+                        .map(|m| m.name().to_string())
+                        .collect::<Vec<_>>());
                 }
                 if turn == 0 && !task_files.files.is_empty() {
                     taken["files"] = json!(task_files.files);
@@ -6919,21 +7164,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The inputs of a workflow an agent writes, given as an
                 // object: read as the JSON text the contract takes.
                 let objected;
-                let call = if call.name == crate::made::NEW_WORKFLOW && call.args["args"].is_object() {
-                    let mut args = call.args.clone();
-                    args["args"] = json!(call.args["args"].to_string());
-                    objected = crate::host::ToolCall {
-                        id: call.id.clone(),
-                        name: call.name.clone(),
-                        args,
+                let call =
+                    if call.name == crate::made::NEW_WORKFLOW && call.args["args"].is_object() {
+                        let mut args = call.args.clone();
+                        args["args"] = json!(call.args["args"].to_string());
+                        objected = crate::host::ToolCall {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            args,
+                        };
+                        &objected
+                    } else {
+                        call
                     };
-                    &objected
-                } else {
-                    call
-                };
                 // The engine's own tools for skills: read from the skills the
                 // program holds, never from the disk.
-                if !skills.is_empty() && (call.name == crate::skills::LOAD || call.name == crate::skills::READ) {
+                if !skills.is_empty()
+                    && (call.name == crate::skills::LOAD || call.name == crate::skills::READ)
+                {
                     if self.halted().is_some() {
                         return Err(Fault::Cancelled);
                     }
@@ -6995,8 +7243,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // attempt to step out of bounds: it is told so, with what it
                 // does have, and the attempt goes on.
                 if self.file.full_tool(&call.name).is_none() {
-                    let mut have: Vec<String> =
-                        task_tools.iter().map(|n| crate::offered::to_model(self.file, n)).collect();
+                    let mut have: Vec<String> = task_tools
+                        .iter()
+                        .map(|n| crate::offered::to_model(self.file, n))
+                        .collect();
                     if !skills.is_empty() {
                         have.push(crate::skills::LOAD.to_string());
                         have.push(crate::skills::READ.to_string());
@@ -7097,8 +7347,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let again = format!("{full} {}", canonical(&call.args));
                 // Required, done once, and done: whatever the
                 // arguments, it is not done a second time.
-                if once && t.requires.contains(&call.name) && answered_by.contains(&call.name)
-                {
+                if once && t.requires.contains(&call.name) && answered_by.contains(&call.name) {
                     self.emit(
                         a,
                         p,
@@ -7145,7 +7394,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // `once by` an input is the board's to say, below.
                 let once_by: Option<String> = self.file.once_of(&full).flatten().map(String::from);
                 if once && once_by.is_none() {
-                    if let Some((earlier, before, answer)) = self.done_before(a, &full, &again, attempt) {
+                    if let Some((earlier, before, answer)) =
+                        self.done_before(a, &full, &again, attempt)
+                    {
                         self.emit(
                             a,
                             p,
@@ -7308,7 +7559,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // the work, and a small model asking once more must not lose
                 // it. It is told once; asked again, or with no call of its own
                 // to stand on, the attempt fails as a shut gate does.
-                if let Some(why) = self.limits_say(a, p, &key, &full, &call.args, Some(&agent.name)) {
+                if let Some(why) = self.limits_say(a, p, &key, &full, &call.args, Some(&agent.name))
+                {
                     self.emit(
                         a,
                         p,
@@ -7399,11 +7651,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The rules of the policy: the strictest of them and of the
                 // lines above holds.
                 let mut context = json!({"task": t.name});
-                    // What an agent wrote is shown whole to whoever approves it.
-                    if let Some(src) = crate::made::shown(&full, &call.args) {
-                        context["show"] = json!(src);
-                    }
-                match self.rule_check(a, p, &key, &full, &call.args, context, policy_asked.as_deref(), Some(&agent.name), t.line) {
+                // What an agent wrote is shown whole to whoever approves it.
+                if let Some(src) = crate::made::shown(&full, &call.args) {
+                    context["show"] = json!(src);
+                }
+                match self.rule_check(
+                    a,
+                    p,
+                    &key,
+                    &full,
+                    &call.args,
+                    context,
+                    policy_asked.as_deref(),
+                    Some(&agent.name),
+                    t.line,
+                ) {
                     Ok(None) => {}
                     // Nobody answered in time, and the rule's arm lets the
                     // call go: the agent goes on without it.
@@ -7473,7 +7735,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Claimed for this run as it goes: a run beside this one
                     // may have done it meanwhile.
                     if let Some((k, by, value)) = &once_key {
-                        match self.once_take(a, p, attempt, &call.name, &full, by, value, k, &call.args) {
+                        match self
+                            .once_take(a, p, attempt, &call.name, &full, by, value, k, &call.args)
+                        {
                             once::Ahead::Send { .. } => {}
                             once::Ahead::Done { told, answer, fit } => {
                                 if fit {
@@ -7493,7 +7757,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 continue;
                             }
                             once::Ahead::Refused(why) => {
-                                self.emit(a, p, "tool.denied", attempt, json!({"tool": full, "once": true, "why": why}));
+                                self.emit(
+                                    a,
+                                    p,
+                                    "tool.denied",
+                                    attempt,
+                                    json!({"tool": full, "once": true, "why": why}),
+                                );
                                 results.push(ToolResult {
                                     id: call.id.clone(),
                                     name: call.name.clone(),
@@ -7529,7 +7799,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // A task or a workflow the agent made: compiled, then
                     // played here.
                     (None, _) if crate::made::is(&full) => {
-                        match self.made_tool(&full, &call.args, t, &task_tools, (a, p, &agent.name), &key, attempt) {
+                        match self.made_tool(
+                            &full,
+                            &call.args,
+                            t,
+                            &task_tools,
+                            (a, p, &agent.name),
+                            &key,
+                            attempt,
+                        ) {
                             Ok(v) => Ok(v),
                             Err(Stop::Failed(m)) => Err(m),
                             Err(Stop::Waiting) => return Err(Fault::Waiting),
@@ -7539,7 +7817,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     (Some(own), _) => own,
                     // A workflow offered as a tool is played here, not sent.
                     (None, Some(wf)) => {
-                        match self.workflow_tool(wf, &full, &call.args, (a, p, &t.name, &agent.name), &key, attempt) {
+                        match self.workflow_tool(
+                            wf,
+                            &full,
+                            &call.args,
+                            (a, p, &t.name, &agent.name),
+                            &key,
+                            attempt,
+                        ) {
                             Ok(v) => Ok(v),
                             Err(Stop::Failed(m)) => Err(m),
                             Err(Stop::Waiting) => return Err(Fault::Waiting),
@@ -7556,10 +7841,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .map(|c| c.fails.clone())
                     .unwrap_or_default();
                 let answered = match answered {
-                    Err(m) if !full.starts_with("leash.") => match failure::taken_as_done(&m, &rules) {
-                        Some(v) => Ok(v),
-                        None => Err(m),
-                    },
+                    Err(m) if !full.starts_with("leash.") => {
+                        match failure::taken_as_done(&m, &rules) {
+                            Some(v) => Ok(v),
+                            None => Err(m),
+                        }
+                    }
                     other => other,
                 };
                 let raw_err: Option<String> = answered.as_ref().err().cloned();
@@ -7628,9 +7915,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     certain = true;
                     calc_now |= full == "leash.calc";
                 }
-                let in_doubt = is_error
-                    && t.requires.contains(&call.name)
-                    && self.file.is_once(&full);
+                let in_doubt =
+                    is_error && t.requires.contains(&call.name) && self.file.is_once(&full);
                 if !is_error {
                     self.worked.push(content.clone());
                     if !answered_by.contains(&call.name) {
@@ -7659,16 +7945,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 };
                 let mut returned = match &unfit {
-                        Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
-                            "doubt": in_doubt}),
-                        // What a tool that does its thing once answered is
-                        // kept whole: no later attempt can ask it again.
-                        None if !is_error && self.file.is_once(&full) => {
-                            let kept: String = content.chars().take(20_000).collect();
-                            json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": kept, "ms": ms})
-                        }
-                        None if in_doubt => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms, "doubt": true}),
-                        None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
+                    Some(why) => {
+                        json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
+                            "doubt": in_doubt})
+                    }
+                    // What a tool that does its thing once answered is
+                    // kept whole: no later attempt can ask it again.
+                    None if !is_error && self.file.is_once(&full) => {
+                        let kept: String = content.chars().take(20_000).collect();
+                        json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": kept, "ms": ms})
+                    }
+                    None if in_doubt => {
+                        json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms, "doubt": true})
+                    }
+                    None => {
+                        json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms})
+                    }
                 };
                 if !tool_files.files.is_empty() {
                     returned["files"] = json!(tool_files.files);
@@ -7863,7 +8155,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for r in &mut results {
                 if !r.name.contains('.') && self.file.offered_workflow(&r.name).is_some() {
                     let shown = crate::offered::shown(&r.name);
-                    r.content = r.content.replace(&format!("`{}`", r.name), &format!("`{shown}`"));
+                    r.content = r
+                        .content
+                        .replace(&format!("`{}`", r.name), &format!("`{shown}`"));
                     r.name = shown;
                 }
             }
@@ -7927,7 +8221,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (done, open, open_count) = self.journal.with(|j| {
             let mine = || j.events.iter().filter(|e| e["addr"] == a);
             let done = mine()
-                .filter(|e| e["kind"] == "workflow.returned" && e["data"]["key"] == key && e["data"]["ok"] == true)
+                .filter(|e| {
+                    e["kind"] == "workflow.returned"
+                        && e["data"]["key"] == key
+                        && e["data"]["ok"] == true
+                })
                 .map(|e| e["data"]["output"].clone())
                 .last();
             let ended: Vec<&Value> = mine()
@@ -8102,7 +8400,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (done, made_before) = self.journal.with(|j| {
             let mine = || j.events.iter().filter(|e| e["addr"] == a);
             let done = mine()
-                .filter(|e| e["kind"] == "workflow.returned" && e["data"]["key"] == key && e["data"]["ok"] == true)
+                .filter(|e| {
+                    e["kind"] == "workflow.returned"
+                        && e["data"]["key"] == key
+                        && e["data"]["ok"] == true
+                })
                 .map(|e| e["data"]["output"].clone())
                 .last();
             let mut keys: Vec<&Value> = mine()
@@ -8151,7 +8453,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .get_or_init(|| crate::taint::sources(self.file))
             .get(&t.line)
             .is_some_and(|s| !s.is_empty());
-        let approved = !crate::policy_scope::needs(self.file, Some(agent), "leash.new_workflow").is_empty();
+        let approved =
+            !crate::policy_scope::needs(self.file, Some(agent), "leash.new_workflow").is_empty();
         let allowed = made::Allowed {
             tools,
             workflows,
@@ -8166,7 +8469,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut said = json!({"made": what, "depth": depth + 1});
         let (source, described, inputs) = if task {
             let d = made::Described::of(args, agent).map_err(Stop::Failed)?;
-            if let Some(x) = d.tools.iter().find(|x| !allowed.tools.iter().any(|y| y == *x)) {
+            if let Some(x) = d
+                .tools
+                .iter()
+                .find(|x| !allowed.tools.iter().any(|y| y == *x))
+            {
                 return Err(Stop::Failed(format!(
                     "`{x}` is not a tool you may hand on: a task you make uses tools among your own{}",
                     if allowed.tools.is_empty() {
@@ -8208,7 +8515,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let compiled = made::compile(self.file, &source, &allowed).and_then(|m| match &described {
             Some(d) if !d.holds(m.file, &m.name) => Err(vec![
-                "a check holds more than one condition on `result`: write each as one condition".to_string(),
+                "a check holds more than one condition on `result`: write each as one condition"
+                    .to_string(),
             ]),
             _ => Ok(m),
         });
@@ -8229,7 +8537,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Err(Stop::Failed(format!(
                     "the {what} was not made: the compiler refused it. {}{}",
                     errs.join("; "),
-                    if task { "" } else { ". Mend the source and send it again." }
+                    if task {
+                        ""
+                    } else {
+                        ". Mend the source and send it again."
+                    }
                 )));
             }
         };
@@ -8238,9 +8550,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Err(Stop::Failed(format!("the {what} was not made")));
         };
         let on_record = self.journal.with(|j| {
-            j.events
-                .iter()
-                .any(|e| e["addr"] == a && e["kind"] == format!("{what}.made").as_str() && e["data"]["key"] == key)
+            j.events.iter().any(|e| {
+                e["addr"] == a
+                    && e["kind"] == format!("{what}.made").as_str()
+                    && e["data"]["key"] == key
+            })
         });
         said["key"] = json!(key);
         said["workflow"] = json!(m.name);
@@ -9090,7 +9404,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !t.allow_empty
             && matches!(
                 t.out_type,
-                Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File
+                Type::Text
+                    | Type::Url
+                    | Type::Audio
+                    | Type::Image
+                    | Type::Video
+                    | Type::Document
+                    | Type::Model3D
+                    | Type::File
             )
             && v.as_str().is_some_and(|s| s.trim().is_empty())
         {
@@ -9189,7 +9510,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 let words = self.said(en);
                 if t.kept.learns.is_some() {
-                    let source = if matches!(en, Ensure::Judge(..)) { "judge" } else { "ensure" };
+                    let source = if matches!(en, Ensure::Judge(..)) {
+                        "judge"
+                    } else {
+                        "ensure"
+                    };
                     let reason = match en {
                         Ensure::Judge(..) if !why.is_empty() => why.clone(),
                         _ => format!("{}{was}{words}", en.src()),
@@ -9490,7 +9815,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut judges: Vec<String> = vec![];
                     let mut judge_by: Vec<(Vec<AgentDecl>, usize)> = vec![];
                     for en in &t.ensures {
-                        let Ensure::Judge(parts, _, by, _) = en else { continue };
+                        let Ensure::Judge(parts, _, by, _) = en else {
+                            continue;
+                        };
                         // A rubric is one question for each criterion.
                         let asked: Vec<String> = match by.as_ref().and_then(|b| b.rubric.as_ref()) {
                             Some(r) => self
@@ -9508,7 +9835,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 .collect(),
                             _ => agent.cloned().into_iter().collect(),
                         };
-                        let need = by.as_ref().filter(|b| !b.agents.is_empty()).map(|b| b.needed()).unwrap_or(1);
+                        let need = by
+                            .as_ref()
+                            .filter(|b| !b.agents.is_empty())
+                            .map(|b| b.needed())
+                            .unwrap_or(1);
                         for q in asked {
                             judges.push(q);
                             judge_by.push((named.clone(), need));
@@ -9722,14 +10053,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// it once); each workflow that listens begins a run of its own, as the
     /// role it listens as, unless its `skip` says this signal is not worth
     /// one, or it gathers signals (its runs are begun later, from the inbox).
-    fn send_signal(
-        &mut self,
-        a: &str,
-        p: &str,
-        name: &str,
-        v: Value,
-        def: u32,
-    ) -> R<()> {
+    fn send_signal(&mut self, a: &str, p: &str, name: &str, v: Value, def: u32) -> R<()> {
         if self.journal.recorded(a, "signal.emitted", 0).is_some() {
             return Ok(());
         }
@@ -9840,7 +10164,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut list = vec![];
         conjuncts(cond, &mut list);
         for c in list {
-            let Expr::Binary(l, "==", r) = c else { continue };
+            let Expr::Binary(l, "==", r) = c else {
+                continue;
+            };
             let side = |x: &Expr| match x {
                 Expr::Field(o, f) if matches!(&**o, Expr::Var(v) if v == bind) => Some(f.clone()),
                 _ => None,
@@ -9855,7 +10181,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if names.iter().any(|n| n == bind) {
                 continue;
             }
-            if let Some(t) = self.eval(other).ok().as_ref().and_then(crate::inbox::key_text) {
+            if let Some(t) = self
+                .eval(other)
+                .ok()
+                .as_ref()
+                .and_then(crate::inbox::key_text)
+            {
                 hints.insert(field, Value::String(t));
             }
         }
@@ -9869,13 +10200,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// that is played again reads the end back from its journal, whatever the
     /// inbox holds now. Parked, no process holds it: whoever plays it next
     /// looks in the inbox again.
-    fn await_signal(
-        &mut self,
-        a: &str,
-        p: &str,
-        round: u32,
-        w: &SigWait,
-    ) -> R<Option<Value>> {
+    fn await_signal(&mut self, a: &str, p: &str, round: u32, w: &SigWait) -> R<Option<Value>> {
         if let Some(got) = self.journal.recorded(a, "signal.received", round) {
             return Ok(Some(got["data"]["value"].clone()));
         }
@@ -10172,7 +10497,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.scopes.pop();
             self.send_signal(&ai, &format!("{p}[{i}]"), &w.signal, v?, w.def)?;
         }
-        self.emit(&a, &p, "watch.done", 0, json!({"sent": told.len(), "def": w.def}));
+        self.emit(
+            &a,
+            &p,
+            "watch.done",
+            0,
+            json!({"sent": told.len(), "def": w.def}),
+        );
         self.bind("sent", json!(told.len()));
         Ok(())
     }
@@ -10203,7 +10534,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &label,
                 choices,
                 match &s.backup {
-                    Some((to, after)) => json!({"show": show, "backup": {"to": to, "after": after}}),
+                    Some((to, after)) => {
+                        json!({"show": show, "backup": {"to": to, "after": after}})
+                    }
                     None => json!({"show": show}),
                 },
             );
@@ -10253,7 +10586,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             if let (Some((task, _)), false) = (&s.teaches, approval) {
                 if expr::text(&value).trim() != expr::text(&show).trim() && !show.is_null() {
-                    self.learn_owner(task, &a, &p, asked, &show, "the owner changed it", Some(&value));
+                    self.learn_owner(
+                        task,
+                        &a,
+                        &p,
+                        asked,
+                        &show,
+                        "the owner changed it",
+                        Some(&value),
+                    );
                 }
             }
             match conform(&value, &s.out_type, self.file) {

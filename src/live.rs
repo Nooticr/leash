@@ -411,7 +411,11 @@ impl LiveHost {
                 }
                 Err(e) if tries < 3 && !nobody_home(&url, &e) => self.nap(tries * 2),
                 Err(e) => {
-                    return Err(crate::redact::text(&unreachable(&url, &e).replacen(url.as_str(), &shown, 1)));
+                    return Err(crate::redact::text(&unreachable(&url, &e).replacen(
+                        url.as_str(),
+                        &shown,
+                        1,
+                    )));
                 }
             }
         }
@@ -423,8 +427,18 @@ impl LiveHost {
     fn screen(&mut self, which: &str, args: &Value) -> Result<Value, String> {
         let text = args["text"].as_str().unwrap_or("").to_string();
         // The tool is `moderate`; the program declares `moderation`.
-        let declared = if which == "moderate" { "moderation" } else { which };
-        let Some(cfg) = self.file.screens.iter().find(|s| s.which == declared).cloned() else {
+        let declared = if which == "moderate" {
+            "moderation"
+        } else {
+            which
+        };
+        let Some(cfg) = self
+            .file
+            .screens
+            .iter()
+            .find(|s| s.which == declared)
+            .cloned()
+        else {
             return Err(format!(
                 "`{which}` has no backend: declare `{declared} {{ url: \"https://…\" key: NAME }}` or `{declared} {{ tool: set.tool }}` in the program"
             ));
@@ -442,7 +456,12 @@ impl LiveHost {
                         .and_then(|v| std::env::var(v).ok())
                         .filter(|v| !v.trim().is_empty())
                 })
-                .ok_or_else(|| format!("`{which}`: its address is not set (`url: {}`)", cfg.url_var.as_deref().unwrap_or("…")))?;
+                .ok_or_else(|| {
+                    format!(
+                        "`{which}`: its address is not set (`url: {}`)",
+                        cfg.url_var.as_deref().unwrap_or("…")
+                    )
+                })?;
             let ep = Endpoint {
                 name: declared.to_string(),
                 url: Some(url),
@@ -457,7 +476,11 @@ impl LiveHost {
                 has_input: true,
                 ..Default::default()
             };
-            let protocol = cfg.protocol.as_deref().unwrap_or(if which == "moderate" { "openai" } else { "json" });
+            let protocol = cfg.protocol.as_deref().unwrap_or(if which == "moderate" {
+                "openai"
+            } else {
+                "json"
+            });
             let mut body = json!({"input": text});
             if protocol == "openai" {
                 if let Some(m) = &cfg.model {
@@ -482,7 +505,13 @@ impl LiveHost {
         }
         // `web_search { tool: set.tool }`: a search server the program
         // imported answers, as it would if called by name.
-        if let Some(t) = self.file.screens.iter().find(|s| s.which == "web_search").and_then(|s| s.tool.clone()) {
+        if let Some(t) = self
+            .file
+            .screens
+            .iter()
+            .find(|s| s.which == "web_search")
+            .and_then(|s| s.tool.clone())
+        {
             let full = self.file.full_tool(&t).unwrap_or(t);
             return self.tool(&full, &json!({ "query": query }));
         }
@@ -590,7 +619,11 @@ impl LiveHost {
                     }
                 }
                 Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => tries * 2,
-                Err(e) => return Err(crate::redact::text(&unreachable(url, &e).replacen(url, &shown, 1))),
+                Err(e) => {
+                    return Err(crate::redact::text(
+                        &unreachable(url, &e).replacen(url, &shown, 1),
+                    ))
+                }
             };
             self.nap(again);
         };
@@ -1199,7 +1232,8 @@ impl LiveHost {
                     }
                     // A tool's message holds words only: what the tools
                     // handed back as files follows, in a message of its own.
-                    let shown: Vec<&ToolResult> = rs.iter().filter(|r| !r.media.is_empty()).collect();
+                    let shown: Vec<&ToolResult> =
+                        rs.iter().filter(|r| !r.media.is_empty()).collect();
                     if !shown.is_empty() {
                         let mut blocks = vec![];
                         for r in shown {
@@ -1957,11 +1991,24 @@ impl LiveHost {
     }
 
     /// One call to a server started on this machine; started at the first.
-    fn rpc_stdio(&mut self, set: &str, command: &str, method: &str, params: Value) -> Result<Value, String> {
-        let ep = self.tools.get(set).ok_or_else(|| format!("no tool set `{set}`"))?.clone();
+    fn rpc_stdio(
+        &mut self,
+        set: &str,
+        command: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
+        let ep = self
+            .tools
+            .get(set)
+            .ok_or_else(|| format!("no tool set `{set}`"))?
+            .clone();
         let limit = call_limit(&ep);
         let server = {
-            let mut all = self.stdio.lock().map_err(|_| "a tool server failed".to_string())?;
+            let mut all = self
+                .stdio
+                .lock()
+                .map_err(|_| "a tool server failed".to_string())?;
             let dead = all
                 .get(set)
                 .is_some_and(|s| s.lock().map(|mut s| !s.alive()).unwrap_or(true));
@@ -1978,19 +2025,22 @@ impl LiveHost {
                         "`tools {set}`: its `root` goes through a link; give a folder of the program's directory"
                     ));
                 }
-                let s = std::sync::Arc::new(std::sync::Mutex::new(crate::mcp_stdio::Server::start(
-                    set,
-                    command,
-                    &ep.args,
-                    &ep.env,
-                    &base.join(root),
-                    limit.max(Duration::from_secs(60)),
-                )?));
+                let s =
+                    std::sync::Arc::new(std::sync::Mutex::new(crate::mcp_stdio::Server::start(
+                        set,
+                        command,
+                        &ep.args,
+                        &ep.env,
+                        &base.join(root),
+                        limit.max(Duration::from_secs(60)),
+                    )?));
                 all.insert(set.to_string(), s.clone());
                 s
             }
         };
-        let mut s = server.lock().map_err(|_| "a tool server failed".to_string())?;
+        let mut s = server
+            .lock()
+            .map_err(|_| "a tool server failed".to_string())?;
         s.request(method, params, limit)
     }
 
@@ -2265,7 +2315,13 @@ impl Host for LiveHost {
         })
     }
 
-    fn judge(&mut self, agent: &AgentDecl, task: &str, prompt: &str, output: &Value) -> Option<bool> {
+    fn judge(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        prompt: &str,
+        output: &Value,
+    ) -> Option<bool> {
         self.judge_why(agent, task, prompt, output).map(|v| v.0)
     }
 
@@ -2308,10 +2364,13 @@ impl Host for LiveHost {
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
-        turn.calls.iter().find(|c| c.name == "verdict").and_then(|c| {
-            let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
-            c.args["pass"].as_bool().map(|b| (b, why))
-        })
+        turn.calls
+            .iter()
+            .find(|c| c.name == "verdict")
+            .and_then(|c| {
+                let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
+                c.args["pass"].as_bool().map(|b| (b, why))
+            })
     }
 
     fn judge_kit(
@@ -2372,14 +2431,17 @@ impl Host for LiveHost {
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
-        turn.calls.iter().find(|c| c.name == "verdict").and_then(|c| {
-            let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
-            c.args["pass"].as_bool().map(|b| crate::host::Said {
-                pass: b,
-                why,
-                sure: c.args["sure"].as_bool(),
+        turn.calls
+            .iter()
+            .find(|c| c.name == "verdict")
+            .and_then(|c| {
+                let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
+                c.args["pass"].as_bool().map(|b| crate::host::Said {
+                    pass: b,
+                    why,
+                    sure: c.args["sure"].as_bool(),
+                })
             })
-        })
     }
 
     fn pick_one(
@@ -2413,7 +2475,8 @@ impl Host for LiveHost {
                 task,
                 attempt: 1,
                 turn: 0,
-                system: "You choose the best of several candidates against one criterion. Be strict.",
+                system:
+                    "You choose the best of several candidates against one criterion. Be strict.",
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Int,
@@ -2431,7 +2494,11 @@ impl Host for LiveHost {
         self.judged = (turn.input_tokens, turn.output_tokens);
         turn.calls.iter().find(|c| c.name == "pick").and_then(|c| {
             let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
-            let n = c.args["choice"].as_u64().or_else(|| c.args["choice"].as_str().and_then(|s| s.trim().parse().ok()))?;
+            let n = c.args["choice"].as_u64().or_else(|| {
+                c.args["choice"]
+                    .as_str()
+                    .and_then(|s| s.trim().parse().ok())
+            })?;
             Some((n as usize, why))
         })
     }
@@ -2943,7 +3010,9 @@ fn anthropic_part(m: &crate::host::Attachment) -> Value {
 fn openai_part(m: &crate::host::Attachment) -> Value {
     use crate::host::Attachment;
     match m {
-        Attachment::File { name, mime, bytes } if !mime.starts_with("image/") && !mime.starts_with("audio/") => {
+        Attachment::File { name, mime, bytes }
+            if !mime.starts_with("image/") && !mime.starts_with("audio/") =>
+        {
             json!({"type": "file", "file": {"filename": name,
                 "file_data": format!("data:{mime};base64,{}", crate::endpoint::base64(bytes))}})
         }

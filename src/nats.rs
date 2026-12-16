@@ -132,30 +132,28 @@ impl Conn {
         natsauth::check_cleartext(auth, tls, host, cfg.opts.allow_cleartext_auth, &cfg.shown)?;
         // Past INFO the server waits for the client: nothing is buffered.
         drop(first);
-        let (reader, mut writer): (BufReader<Box<dyn Read + Send>>, Box<dyn Write + Send>) =
-            if tls {
-                let name = natsauth::server_name(host)?;
-                let mut c = rustls::ClientConnection::new(cfg.tls()?, name)
-                    .map_err(|e| format!("{addr}: TLS: {e}"))?;
-                let mut sock = stream;
-                while c.is_handshaking() {
-                    c.complete_io(&mut sock)
-                        .map_err(|e| format!("{addr}: TLS handshake: {}", tls_error(&e)))?;
-                }
-                let _ = sock.set_read_timeout(Some(Duration::from_millis(20)));
-                let shared = Arc::new(Mutex::new(rustls::StreamOwned::new(c, sock)));
-                (
-                    BufReader::new(Box::new(Shared(shared.clone()))),
-                    Box::new(Shared(shared)),
-                )
-            } else {
-                (
-                    BufReader::new(Box::new(
-                        stream.try_clone().map_err(|e| e.to_string())?,
-                    )),
-                    Box::new(stream),
-                )
-            };
+        let (reader, mut writer): (BufReader<Box<dyn Read + Send>>, Box<dyn Write + Send>) = if tls
+        {
+            let name = natsauth::server_name(host)?;
+            let mut c = rustls::ClientConnection::new(cfg.tls()?, name)
+                .map_err(|e| format!("{addr}: TLS: {e}"))?;
+            let mut sock = stream;
+            while c.is_handshaking() {
+                c.complete_io(&mut sock)
+                    .map_err(|e| format!("{addr}: TLS handshake: {}", tls_error(&e)))?;
+            }
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(20)));
+            let shared = Arc::new(Mutex::new(rustls::StreamOwned::new(c, sock)));
+            (
+                BufReader::new(Box::new(Shared(shared.clone()))),
+                Box::new(Shared(shared)),
+            )
+        } else {
+            (
+                BufReader::new(Box::new(stream.try_clone().map_err(|e| e.to_string())?)),
+                Box::new(stream),
+            )
+        };
         let mut reader = reader;
         if info["headers"] != true || info["jetstream"] != true {
             return Err(format!(

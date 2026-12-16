@@ -76,7 +76,10 @@ impl Studio {
 impl Host for Studio {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         if let Some(Msg::ToolResults(rs)) = req.messages.last() {
-            self.told.lock().unwrap().extend(rs.iter().map(|r| r.content.clone()));
+            self.told
+                .lock()
+                .unwrap()
+                .extend(rs.iter().map(|r| r.content.clone()));
         }
         self.asked.lock().unwrap().push(req.task.to_string());
         self.offered
@@ -102,7 +105,10 @@ impl Host for Studio {
         open_spec(full)
     }
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
-        self.sent.lock().unwrap().push((full.to_string(), args.clone()));
+        self.sent
+            .lock()
+            .unwrap()
+            .push((full.to_string(), args.clone()));
         Ok(json!("posted"))
     }
     fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
@@ -171,7 +177,10 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     assert_eq!(schema["properties"]["size"]["type"], "string", "{schema}");
     // An input with a default may be left out.
     assert_eq!(schema["required"], json!(["theme"]), "{schema}");
-    assert_eq!(p.file.full_tool("make_banner").as_deref(), Some("workflow.make_banner"));
+    assert_eq!(
+        p.file.full_tool("make_banner").as_deref(),
+        Some("workflow.make_banner")
+    );
     // Drawing acts on nothing; posting acts.
     assert!(!leash::taint::acts(c));
     let d = dir("shown");
@@ -184,11 +193,30 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
     let offered = host.offered.lock().unwrap().clone();
     let tools = &offered.iter().find(|(t, _)| t == "produce").unwrap().1;
     // Shown to the model as a workflow: by its name and in its description.
-    let banner = tools.iter().find(|t| t.name == "workflow_make_banner").expect("offered");
+    let banner = tools
+        .iter()
+        .find(|t| t.name == "workflow_make_banner")
+        .expect("offered");
     assert!(!tools.iter().any(|t| t.name == "make_banner"));
-    assert!(banner.description.starts_with("Draws one banner, at the size given."), "{}", banner.description);
-    assert!(banner.description.ends_with(leash::offered::STARTS), "{}", banner.description);
-    assert!(banner.description.contains("may wait for a person's approval"), "{}", banner.description);
+    assert!(
+        banner
+            .description
+            .starts_with("Draws one banner, at the size given."),
+        "{}",
+        banner.description
+    );
+    assert!(
+        banner.description.ends_with(leash::offered::STARTS),
+        "{}",
+        banner.description
+    );
+    assert!(
+        banner
+            .description
+            .contains("may wait for a person's approval"),
+        "{}",
+        banner.description
+    );
     // Ordinary tools are shown as they are.
     assert!(tools.iter().any(|t| t.name == "read_products"));
     assert_eq!(banner.schema["required"], json!(["theme"]));
@@ -196,12 +224,26 @@ fn the_agent_is_offered_the_workflow_as_a_tool_with_a_schema_of_its_inputs() {
 
 #[test]
 fn a_workflow_that_reaches_a_tool_that_acts_acts() {
-    let src = STUDIO.replace("tools: [read_products, make_banner]", "tools: [read_products, make_banner, publish_visual]")
-        .replace("workflow main(", "policy { approve tool_call workflow.publish_visual by owner }\nworkflow main(")
-        .replace("  on fail { retry 1", "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1");
+    let src = STUDIO
+        .replace(
+            "tools: [read_products, make_banner]",
+            "tools: [read_products, make_banner, publish_visual]",
+        )
+        .replace(
+            "workflow main(",
+            "policy { approve tool_call workflow.publish_visual by owner }\nworkflow main(",
+        )
+        .replace(
+            "  on fail { retry 1",
+            "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1",
+        );
     let p = accepted(&src);
-    assert!(leash::taint::acts(p.file.contract("workflow.publish_visual").unwrap()));
-    assert!(!leash::taint::acts(p.file.contract("workflow.make_banner").unwrap()));
+    assert!(leash::taint::acts(
+        p.file.contract("workflow.publish_visual").unwrap()
+    ));
+    assert!(!leash::taint::acts(
+        p.file.contract("workflow.make_banner").unwrap()
+    ));
 }
 
 // ------------------------------------------------- a call, its answer, its failure
@@ -225,23 +267,45 @@ fn a_call_plays_the_workflow_and_hands_its_result_back() {
     let j = d.join("run.jsonl").to_string_lossy().to_string();
     let out = play(&p, &host, &j, &d);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
-    assert!(host.told().iter().any(|t| t.contains("out/b.png")), "{:?}", host.told());
+    assert!(
+        host.told().iter().any(|t| t.contains("out/b.png")),
+        "{:?}",
+        host.told()
+    );
     let evs = events(&j);
     let called = evs.iter().find(|e| e["kind"] == "workflow.called").unwrap();
     assert_eq!(called["data"]["workflow"], "make_banner");
     assert_eq!(called["data"]["tool"], "workflow.make_banner");
     let child = called["data"]["child"].as_str().unwrap();
     // The workflow's own steps are under the call's place, below the task.
-    assert!(child.starts_with(called["addr"].as_str().unwrap()), "{child}");
-    assert!(evs.iter().any(|e| e["kind"] == "task.done" && e["addr"].as_str().unwrap().starts_with(child)));
-    let ret = evs.iter().find(|e| e["kind"] == "workflow.returned").unwrap();
+    assert!(
+        child.starts_with(called["addr"].as_str().unwrap()),
+        "{child}"
+    );
+    assert!(evs
+        .iter()
+        .any(|e| e["kind"] == "task.done" && e["addr"].as_str().unwrap().starts_with(child)));
+    let ret = evs
+        .iter()
+        .find(|e| e["kind"] == "workflow.returned")
+        .unwrap();
     assert_eq!(ret["data"]["ok"], true);
     assert_eq!(ret["data"]["output"], "out/b.png");
     // A tool from end to end: called and returned under the policy's name.
-    assert!(evs.iter().any(|e| e["kind"] == "tool.called" && e["data"]["tool"] == "workflow.make_banner"));
+    assert!(evs
+        .iter()
+        .any(|e| e["kind"] == "tool.called" && e["data"]["tool"] == "workflow.make_banner"));
     // The default of the input the call left out.
-    assert!(evs.iter().any(|e| e["kind"] == "task.started" && e["path"].as_str().unwrap_or("").ends_with("draw")));
-    assert!(p.audit(&j).unwrap().problems.is_empty(), "{:?}", p.audit(&j).unwrap().problems);
+    assert!(
+        evs.iter()
+            .any(|e| e["kind"] == "task.started"
+                && e["path"].as_str().unwrap_or("").ends_with("draw"))
+    );
+    assert!(
+        p.audit(&j).unwrap().problems.is_empty(),
+        "{:?}",
+        p.audit(&j).unwrap().problems
+    );
 }
 
 #[test]
@@ -263,12 +327,18 @@ fn a_workflow_that_fails_is_a_tool_error_the_agent_reads() {
     let out = play(&p, &host, &j, &d);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     assert!(
-        host.told().iter().any(|t| t.contains("`workflow_make_banner` failed") && t.contains("no winter palette yet")),
+        host.told()
+            .iter()
+            .any(|t| t.contains("`workflow_make_banner` failed")
+                && t.contains("no winter palette yet")),
         "{:?}",
         host.told()
     );
     let evs = events(&j);
-    let ret = evs.iter().find(|e| e["kind"] == "workflow.returned").unwrap();
+    let ret = evs
+        .iter()
+        .find(|e| e["kind"] == "workflow.returned")
+        .unwrap();
     assert_eq!(ret["data"]["ok"], false);
 }
 
@@ -287,7 +357,13 @@ fn arguments_that_do_not_fit_the_inputs_start_nothing() {
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Done(_)));
     let evs = events(&j);
     assert_eq!(count(&evs, "workflow.called"), 0);
-    assert!(host.told().iter().any(|t| t.contains("`workflow_make_banner` was not called")), "{:?}", host.told());
+    assert!(
+        host.told()
+            .iter()
+            .any(|t| t.contains("`workflow_make_banner` was not called")),
+        "{:?}",
+        host.told()
+    );
 }
 
 // ------------------------------------------------- the journal, and a crash
@@ -331,11 +407,17 @@ fn a_crash_after_the_workflow_ended_does_not_start_it_again() {
     let out = play(&p, &host, &j2, &d);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     // The workflow's task was not asked again, and nothing began twice.
-    assert!(!host.asked().iter().any(|t| t == "draw"), "{:?}", host.asked());
+    assert!(
+        !host.asked().iter().any(|t| t == "draw"),
+        "{:?}",
+        host.asked()
+    );
     let evs = events(&j2);
     let begun: Vec<&Value> = evs
         .iter()
-        .filter(|e| e["kind"] == "workflow.started" && e["addr"].as_str().unwrap_or("").contains(".tool"))
+        .filter(|e| {
+            e["kind"] == "workflow.started" && e["addr"].as_str().unwrap_or("").contains(".tool")
+        })
         .collect();
     assert_eq!(begun.len(), 1, "{evs:?}");
 }
@@ -381,8 +463,16 @@ fn a_crash_while_the_workflow_runs_goes_on_where_it_stood() {
     ]);
     let out = play(&p, &host, &j2, &d);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
-    assert!(!host.asked().iter().any(|t| t == "draw"), "{:?}", host.asked());
-    assert!(host.asked().iter().any(|t| t == "second"), "{:?}", host.asked());
+    assert!(
+        !host.asked().iter().any(|t| t == "draw"),
+        "{:?}",
+        host.asked()
+    );
+    assert!(
+        host.asked().iter().any(|t| t == "second"),
+        "{:?}",
+        host.asked()
+    );
     let evs = events(&j2);
     assert_eq!(count(&evs, "workflow.returned"), 1, "{evs:?}");
 }
@@ -392,8 +482,14 @@ fn a_crash_while_the_workflow_runs_goes_on_where_it_stood() {
 #[test]
 fn the_policy_asks_a_person_before_the_workflow_starts() {
     let src = STUDIO
-        .replace("workflow main(", "policy { approve tool_call workflow.make_banner by owner }\nworkflow main(")
-        .replace("  on fail { retry 1", "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1");
+        .replace(
+            "workflow main(",
+            "policy { approve tool_call workflow.make_banner by owner }\nworkflow main(",
+        )
+        .replace(
+            "  on fail { retry 1",
+            "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1",
+        );
     let p = accepted(&src);
     let host = Studio::new(vec![
         (
@@ -409,9 +505,16 @@ fn the_policy_asks_a_person_before_the_workflow_starts() {
     let d = dir("approve");
     let j = d.join("run.jsonl").to_string_lossy().to_string();
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Waiting));
-    assert_eq!(count(&events(&j), "workflow.called"), 0, "nothing starts before the yes");
+    assert_eq!(
+        count(&events(&j), "workflow.called"),
+        0,
+        "nothing starts before the yes"
+    );
     let pend = leash::pending(&j).unwrap();
-    assert!(pend[0]["data"].to_string().contains("workflow.make_banner"), "{pend:?}");
+    assert!(
+        pend[0]["data"].to_string().contains("workflow.make_banner"),
+        "{pend:?}"
+    );
     let id = pend[0]["data"]["id"].as_str().unwrap().to_string();
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
     let out = play(&p, &host, &j, &d);
@@ -421,7 +524,10 @@ fn the_policy_asks_a_person_before_the_workflow_starts() {
 
 #[test]
 fn a_limit_counts_the_workflows_started() {
-    let src = STUDIO.replace("workflow main(", "policy { limit tool_call workflow.* to 1 }\nworkflow main(");
+    let src = STUDIO.replace(
+        "workflow main(",
+        "policy { limit tool_call workflow.* to 1 }\nworkflow main(",
+    );
     let p = accepted(&src);
     let host = Studio::new(vec![
         (
@@ -432,20 +538,31 @@ fn a_limit_counts_the_workflows_started() {
                 ("submit", json!({"out": "out/b.png"})),
             ],
         ),
-        ("draw", vec![("submit", json!({"out": "out/b.png"})), ("submit", json!({"out": "out/w.png"}))]),
+        (
+            "draw",
+            vec![
+                ("submit", json!({"out": "out/b.png"})),
+                ("submit", json!({"out": "out/w.png"})),
+            ],
+        ),
     ]);
     let d = dir("limit");
     let j = d.join("run.jsonl").to_string_lossy().to_string();
     let _ = play(&p, &host, &j, &d);
     let evs = events(&j);
     assert_eq!(count(&evs, "workflow.called"), 1, "{evs:?}");
-    assert!(evs.iter().any(|e| e["kind"] == "gate.blocked" && e["data"]["tool"] == "workflow.make_banner"));
+    assert!(evs
+        .iter()
+        .any(|e| e["kind"] == "gate.blocked" && e["data"]["tool"] == "workflow.make_banner"));
 }
 
 #[test]
 fn the_policy_names_the_workflow_as_a_tool_that_must_exist() {
     refused(
-        &STUDIO.replace("workflow main(", "policy { approve tool_call workflow.make_banners by owner }\nworkflow main("),
+        &STUDIO.replace(
+            "workflow main(",
+            "policy { approve tool_call workflow.make_banners by owner }\nworkflow main(",
+        ),
         "make_banners",
     );
 }
@@ -455,8 +572,14 @@ fn the_policy_names_the_workflow_as_a_tool_that_must_exist() {
 #[test]
 fn a_task_that_reads_untrusted_text_is_refused_a_workflow_that_acts() {
     let src = STUDIO
-        .replace("workflow main(collection: Text = \"autumn\")", "workflow main(collection: Text untrusted = \"autumn\")")
-        .replace("tools: [read_products, make_banner]", "tools: [read_products, make_banner, publish_visual]");
+        .replace(
+            "workflow main(collection: Text = \"autumn\")",
+            "workflow main(collection: Text untrusted = \"autumn\")",
+        )
+        .replace(
+            "tools: [read_products, make_banner]",
+            "tools: [read_products, make_banner, publish_visual]",
+        );
     refused(&src, "is offered `workflow.publish_visual`, which acts");
     // One that only draws may be offered.
     accepted(&STUDIO.replace(
@@ -471,10 +594,22 @@ fn what_the_agent_writes_from_untrusted_text_is_untrusted_inside_the_workflow() 
     // inside, the caption the agent wrote is untrusted, and the call that
     // posts it acts.
     let src = STUDIO
-        .replace("workflow main(collection: Text = \"autumn\")", "workflow main(collection: Text untrusted = \"autumn\")")
-        .replace("tools: [read_products, make_banner]", "tools: [read_products, make_banner, publish_visual]")
-        .replace("workflow main(", "policy { approve tool_call workflow.publish_visual by owner }\nworkflow main(")
-        .replace("  on fail { retry 1", "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1");
+        .replace(
+            "workflow main(collection: Text = \"autumn\")",
+            "workflow main(collection: Text untrusted = \"autumn\")",
+        )
+        .replace(
+            "tools: [read_products, make_banner]",
+            "tools: [read_products, make_banner, publish_visual]",
+        )
+        .replace(
+            "workflow main(",
+            "policy { approve tool_call workflow.publish_visual by owner }\nworkflow main(",
+        )
+        .replace(
+            "  on fail { retry 1",
+            "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1",
+        );
     refused(&src, "what the agent of task `produce` wrote");
     // With each post approved as well, it goes.
     accepted(&src.replace(
@@ -506,7 +641,10 @@ fn a_workflow_cannot_offer_itself() {
         "  task draw -> out: Text {\n    goal: \"A banner: {theme}, {size}.\"",
         "  task draw -> out: Text {\n    goal: \"A banner: {theme}, {size}.\"\n    tools: [make_banner]",
     );
-    refused(&src, "workflow `make_banner` is offered as a tool to a task it starts itself");
+    refused(
+        &src,
+        "workflow `make_banner` is offered as a tool to a task it starts itself",
+    );
 }
 
 #[test]
@@ -521,7 +659,10 @@ fn a_workflow_cannot_offer_itself_through_another() {
 #[test]
 fn a_workflow_offered_takes_no_agent_from_a_model_and_says_what_it_does() {
     refused(
-        &STUDIO.replace("workflow make_banner(theme: Text,", "workflow make_banner(who: Agent, theme: Text,"),
+        &STUDIO.replace(
+            "workflow make_banner(theme: Text,",
+            "workflow make_banner(who: Agent, theme: Text,",
+        ),
         "its input `who` holds an agent",
     );
     refused(
@@ -529,7 +670,10 @@ fn a_workflow_offered_takes_no_agent_from_a_model_and_says_what_it_does() {
         "says nothing of what it does",
     );
     refused(
-        &STUDIO.replace("tools: [read_products, make_banner]", "tools: [read_products, make_baner]"),
+        &STUDIO.replace(
+            "tools: [read_products, make_banner]",
+            "tools: [read_products, make_baner]",
+        ),
         "make_baner",
     );
 }
@@ -540,7 +684,10 @@ fn who_may_run_the_workflow_is_held() {
         "workflow make_banner(theme: Text, size: Text = \"1200x628\") -> Text {\n  agent: a",
         "workflow make_banner(theme: Text, size: Text = \"1200x628\") -> Text {\n  agent: a\n  access { run: [owner] }",
     );
-    refused(&src, "only owner may run it, but this workflow can be started by anyone");
+    refused(
+        &src,
+        "only owner may run it, but this workflow can be started by anyone",
+    );
     accepted(&src.replace(
         "  on fail { retry 1",
         "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1",
@@ -576,7 +723,10 @@ fn a_person_asked_inside_the_workflow_parks_the_task_until_answered() {
     let j = d.join("run.jsonl").to_string_lossy().to_string();
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Waiting));
     assert_eq!(count(&events(&j), "workflow.waiting"), 1);
-    let id = leash::pending(&j).unwrap()[0]["data"]["id"].as_str().unwrap().to_string();
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
     let out = play(&p, &host, &j, &d);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
@@ -586,12 +736,18 @@ fn a_person_asked_inside_the_workflow_parks_the_task_until_answered() {
     assert_eq!(count(&evs, "task.attempt_interrupted"), 0);
     assert_eq!(
         evs.iter()
-            .filter(|e| e["kind"] == "workflow.started" && e["addr"].as_str().unwrap_or("").contains(".tool"))
+            .filter(|e| e["kind"] == "workflow.started"
+                && e["addr"].as_str().unwrap_or("").contains(".tool"))
             .count(),
         1
     );
     // The turn that asked for the workflow was read back, not asked again.
-    assert_eq!(host.asked().iter().filter(|t| *t == "produce").count(), 2, "{:?}", host.asked());
+    assert_eq!(
+        host.asked().iter().filter(|t| *t == "produce").count(),
+        2,
+        "{:?}",
+        host.asked()
+    );
     assert!(host.told().iter().any(|t| t.contains("out/b.png")));
 }
 
@@ -651,7 +807,12 @@ fn the_example_toolbox_checks_and_its_tests_pass() {
     }
     // Which agent can start which workflow.
     let starts = leash::offered::starts(&p.file);
-    assert!(starts.iter().any(|(_, agent, wf)| agent == "producer" && wf.ends_with("make_banner")), "{starts:?}");
+    assert!(
+        starts
+            .iter()
+            .any(|(_, agent, wf)| agent == "producer" && wf.ends_with("make_banner")),
+        "{starts:?}"
+    );
 }
 
 // ------------------------------------------------- the name the model sees
@@ -675,13 +836,31 @@ test "called as the model sees it" {
     // What `leash explain` shows: the tools as the model is given them,
     // and the call as the model makes it.
     let produce = r.said.iter().find(|x| x.task == "produce").unwrap();
-    assert!(produce.tools.contains(&"workflow_make_banner".to_string()), "{:?}", produce.tools);
-    assert!(produce.tools.contains(&"read_products".to_string()), "{:?}", produce.tools);
-    assert!(produce.answer.contains("workflow_make_banner("), "{}", produce.answer);
+    assert!(
+        produce.tools.contains(&"workflow_make_banner".to_string()),
+        "{:?}",
+        produce.tools
+    );
+    assert!(
+        produce.tools.contains(&"read_products".to_string()),
+        "{:?}",
+        produce.tools
+    );
+    assert!(
+        produce.answer.contains("workflow_make_banner("),
+        "{}",
+        produce.answer
+    );
     // And the calls the test made, each with where it stands.
     assert_eq!(r.calls.len(), 1);
     assert_eq!(r.calls[0].state, "done");
-    assert!(r.calls[0].said().contains("started as a tool by task produce"), "{}", r.calls[0].said());
+    assert!(
+        r.calls[0]
+            .said()
+            .contains("started as a tool by task produce"),
+        "{}",
+        r.calls[0].said()
+    );
 }
 
 #[test]
@@ -702,7 +881,9 @@ fn the_answer_comes_back_under_the_name_the_call_was_made_by() {
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Done(_)));
     let evs = events(&j);
     // On record under the policy's name, as any tool.
-    assert!(evs.iter().any(|e| e["kind"] == "tool.called" && e["data"]["tool"] == "workflow.make_banner"));
+    assert!(evs
+        .iter()
+        .any(|e| e["kind"] == "tool.called" && e["data"]["tool"] == "workflow.make_banner"));
     assert_eq!(count(&evs, "workflow.called"), 1);
     assert_eq!(count(&evs, "tool.denied"), 0, "{evs:?}");
 }
@@ -742,7 +923,10 @@ fn played(name: &str, ask: bool) -> (Program, String, PathBuf) {
     std::fs::create_dir_all(j.parent().unwrap()).unwrap();
     let j = j.to_string_lossy().to_string();
     let out = play(&p, &host, &j, &d);
-    assert!(matches!(out, Outcome::Done(_) | Outcome::Waiting), "{out:?}");
+    assert!(
+        matches!(out, Outcome::Done(_) | Outcome::Waiting),
+        "{out:?}"
+    );
     (p, j, d)
 }
 
@@ -761,7 +945,9 @@ fn every_line_of_the_call_carries_the_workflow_and_the_key() {
     // The call, what it returned, and everything played inside it.
     assert!(mine.iter().any(|e| e["kind"] == "workflow.called"));
     assert!(mine.iter().any(|e| e["kind"] == "workflow.returned"));
-    assert!(mine.iter().any(|e| e["kind"] == "task.done" && e["path"].as_str().unwrap().ends_with("/draw")));
+    assert!(mine
+        .iter()
+        .any(|e| e["kind"] == "task.done" && e["path"].as_str().unwrap().ends_with("/draw")));
     for e in &evs {
         let addr = e["addr"].as_str().unwrap();
         if leash::offered::under(addr, child) {
@@ -779,7 +965,10 @@ fn every_line_of_the_call_carries_the_workflow_and_the_key() {
 
 /// The spans of a trace, by name.
 fn spans(trace: &Value) -> Vec<Value> {
-    trace["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array().unwrap().clone()
+    trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 fn attr(span: &Value, key: &str) -> Value {
@@ -790,7 +979,11 @@ fn attr(span: &Value, key: &str) -> Value {
         .find(|a| a["key"] == key)
         .map(|a| {
             let v = &a["value"];
-            v.get("stringValue").or(v.get("boolValue")).or(v.get("intValue")).cloned().unwrap()
+            v.get("stringValue")
+                .or(v.get("boolValue"))
+                .or(v.get("intValue"))
+                .cloned()
+                .unwrap()
         })
         .unwrap_or(Value::Null)
 }
@@ -803,7 +996,10 @@ fn the_trace_has_a_span_for_the_workflow_under_the_task_that_started_it() {
     let trace = leash::trace::otlp(&evs, "studio").unwrap();
     let all = spans(&trace);
     let by_id = |id: &Value| all.iter().find(|s| s["spanId"] == *id).unwrap().clone();
-    let wf = all.iter().find(|s| s["name"] == "workflow make_banner").expect("a span of its own");
+    let wf = all
+        .iter()
+        .find(|s| s["name"] == "workflow make_banner")
+        .expect("a span of its own");
     assert_eq!(attr(wf, "leash.offered"), true);
     assert_eq!(attr(wf, "leash.workflow"), "make_banner");
     assert_eq!(attr(wf, "leash.call.key"), key);
@@ -819,7 +1015,10 @@ fn the_trace_has_a_span_for_the_workflow_under_the_task_that_started_it() {
     let task = by_id(&attempt["parentSpanId"]);
     assert_eq!(task["name"], "invoke_agent produce");
     // Its own steps are under it.
-    let draw = all.iter().find(|s| s["name"] == "invoke_agent draw").unwrap();
+    let draw = all
+        .iter()
+        .find(|s| s["name"] == "invoke_agent draw")
+        .unwrap();
     assert_eq!(draw["parentSpanId"], wf["spanId"]);
 }
 
@@ -829,11 +1028,21 @@ fn the_trace_says_the_workflow_waits_on_a_person() {
     let evs = events(&j);
     let trace = leash::trace::otlp(&evs, "studio").unwrap();
     let all = spans(&trace);
-    let wf = all.iter().find(|s| s["name"] == "workflow make_banner").unwrap();
+    let wf = all
+        .iter()
+        .find(|s| s["name"] == "workflow make_banner")
+        .unwrap();
     assert_eq!(attr(wf, "leash.call.outcome"), "waiting");
     assert_eq!(attr(wf, "leash.call.waiting_on_person"), true);
-    assert!(wf["events"].as_array().unwrap().iter().any(|e| e["name"] == "leash.workflow.waiting"));
-    let ask = all.iter().find(|s| s["name"].as_str().unwrap().starts_with("ask ")).unwrap();
+    assert!(wf["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == "leash.workflow.waiting"));
+    let ask = all
+        .iter()
+        .find(|s| s["name"].as_str().unwrap().starts_with("ask "))
+        .unwrap();
     assert_eq!(ask["parentSpanId"], wf["spanId"]);
 }
 
@@ -851,7 +1060,13 @@ fn the_status_shows_the_workflow_under_the_task_with_its_state() {
     assert_eq!(step["path"], "main/produce/make_banner");
     assert_eq!(step["state"], "waiting");
     // So does the task that started it.
-    let task = s["steps"].as_array().unwrap().iter().find(|st| st["addr"] == "1.1").unwrap().clone();
+    let task = s["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|st| st["addr"] == "1.1")
+        .unwrap()
+        .clone();
     assert_eq!(task["state"], "waiting");
     assert_eq!(step["call"]["task"], "main/produce");
     assert_eq!(step["call"]["agent"], "a");
@@ -863,8 +1078,14 @@ fn the_status_shows_the_workflow_under_the_task_with_its_state() {
     view.load(&j);
     let drawn = leash::view::render(&view, 160, false);
     let lines: Vec<&str> = drawn.lines().collect();
-    let task = lines.iter().position(|l| l.contains("produce")).expect(&drawn);
-    let child = lines.iter().position(|l| l.contains("make_banner")).expect(&drawn);
+    let task = lines
+        .iter()
+        .position(|l| l.contains("produce"))
+        .expect(&drawn);
+    let child = lines
+        .iter()
+        .position(|l| l.contains("make_banner"))
+        .expect(&drawn);
     assert!(child > task, "{drawn}");
     let indent = |l: &str| l.find(|c: char| c.is_alphanumeric()).unwrap_or(0);
     assert!(indent(lines[child]) > indent(lines[task]), "{drawn}");
@@ -874,7 +1095,10 @@ fn the_status_shows_the_workflow_under_the_task_with_its_state() {
     assert!(lines[child..].iter().any(|l| l.contains("draw")), "{drawn}");
 
     // Answered, it goes on and ends.
-    let id = leash::pending(&j).unwrap()[0]["data"]["id"].as_str().unwrap().to_string();
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
     let host = Studio::new(vec![
         ("produce", vec![("submit", json!({"out": "out/b.png"}))]),
@@ -883,9 +1107,21 @@ fn the_status_shows_the_workflow_under_the_task_with_its_state() {
     let d = std::path::Path::new(&j).parent().unwrap().to_path_buf();
     assert!(matches!(play(&p, &host, &j, &d), Outcome::Done(_)));
     let s = leash::status(&j).unwrap();
-    let step = s["steps"].as_array().unwrap().iter().find(|st| st["call"].is_object()).unwrap().clone();
+    let step = s["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|st| st["call"].is_object())
+        .unwrap()
+        .clone();
     assert_eq!(step["state"], "done");
-    let task = s["steps"].as_array().unwrap().iter().find(|st| st["addr"] == "1.1").unwrap().clone();
+    let task = s["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|st| st["addr"] == "1.1")
+        .unwrap()
+        .clone();
     assert_eq!(task["state"], "done");
     let mut view = leash::view::View::new(&p.file, wf);
     view.load(&j);
@@ -903,15 +1139,24 @@ fn calls_are_found_across_runs_by_the_workflow_s_name() {
     std::fs::create_dir_all(&runs).unwrap();
     std::fs::copy(&done, runs.join("r1.jsonl")).unwrap();
     std::fs::copy(&waiting, runs.join("r2.jsonl")).unwrap();
-    for name in ["make_banner", "workflow_make_banner", "workflow.make_banner"] {
+    for name in [
+        "make_banner",
+        "workflow_make_banner",
+        "workflow.make_banner",
+    ] {
         let found = leash::offered::across(&runs, Some(name), None);
         assert_eq!(found.len(), 2, "{name}");
     }
     assert!(leash::offered::across(&runs, Some("publish_visual"), None).is_empty());
     let found = leash::offered::across(&runs, None, None);
     let states: Vec<&str> = found.iter().map(|f| f.call.state.as_str()).collect();
-    assert!(states.contains(&"done") && states.contains(&"waiting"), "{states:?}");
-    assert!(found.iter().all(|f| f.call.task == "main/produce" && f.call.agent == "a"));
+    assert!(
+        states.contains(&"done") && states.contains(&"waiting"),
+        "{states:?}"
+    );
+    assert!(found
+        .iter()
+        .all(|f| f.call.task == "main/produce" && f.call.agent == "a"));
     let done = found.iter().find(|f| f.call.state == "done").unwrap();
     assert_eq!(done.call.result, "out/b.png");
     assert!(!done.run.is_empty());
@@ -921,18 +1166,29 @@ fn calls_are_found_across_runs_by_the_workflow_s_name() {
     std::fs::create_dir_all(&prog).unwrap();
     std::fs::write(prog.join("main.leash"), STUDIO).unwrap();
     let leash = |args: &[&str]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash")).args(args).output().unwrap();
-        (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string()
-            + &String::from_utf8_lossy(&out.stderr))
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
     };
-    let (p, r) = (prog.to_string_lossy().to_string(), runs.to_string_lossy().to_string());
+    let (p, r) = (
+        prog.to_string_lossy().to_string(),
+        runs.to_string_lossy().to_string(),
+    );
     let (code, out) = leash(&["calls", &p, "--runs", &r, "--workflow", "make_banner"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&done.run), "{out}");
     assert!(out.contains("waiting on a person"), "{out}");
     assert!(out.contains("out/b.png"), "{out}");
     assert!(out.contains("2 call(s)"), "{out}");
-    let (code, out) = leash(&["calls", &p, "--runs", &r, "--state", "waiting", "--json", "yes"]);
+    let (code, out) = leash(&[
+        "calls", &p, "--runs", &r, "--state", "waiting", "--json", "yes",
+    ]);
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["calls"].as_array().unwrap().len(), 1);
@@ -944,7 +1200,10 @@ fn calls_are_found_across_runs_by_the_workflow_s_name() {
     // `leash status` says what started it; `leash audit` lists the calls.
     let r1 = runs.join("r1.jsonl").to_string_lossy().to_string();
     let (_, out) = leash(&["status", &r1, "--view", "lines"]);
-    assert!(out.contains("started as a tool by task produce, agent a"), "{out}");
+    assert!(
+        out.contains("started as a tool by task produce, agent a"),
+        "{out}"
+    );
     let (_, out) = leash(&["audit", &p, &r1]);
     assert!(out.contains("workflows started as tools:"), "{out}");
     assert!(out.contains("make_banner at 1.1.tool1"), "{out}");
@@ -956,7 +1215,11 @@ fn the_server_lists_the_runs_that_called_a_workflow() {
     let runs = d.join("served-runs");
     std::fs::create_dir_all(&runs).unwrap();
     std::fs::copy(&done, runs.join("r1.jsonl")).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let program = accepted(STUDIO);
     let r = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
@@ -982,7 +1245,10 @@ fn the_server_lists_the_runs_that_called_a_workflow() {
     assert_eq!(list.len(), 1, "{v}");
     assert_eq!(list[0]["calls"][0]["state"], "done");
     assert_eq!(list[0]["calls"][0]["task"], "main/produce");
-    assert!(get("&called=publish_visual")["runs"].as_array().unwrap().is_empty());
+    assert!(get("&called=publish_visual")["runs"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     // Without it, the runs as before.
     assert_eq!(get("")["runs"].as_array().unwrap().len(), 1);
 }

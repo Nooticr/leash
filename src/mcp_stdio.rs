@@ -26,9 +26,22 @@ const BASIC: [&str; 5] = ["PATH", "HOME", "LANG", "TERM", "TMPDIR"];
 /// so they are given too; they say where to go, not who goes. A proxy
 /// address that carries a password is passed as it is: the machine's to set.
 const NETWORK: [&str; 16] = [
-    "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
-    "ALL_PROXY", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS", "npm_config_https_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "PIP_CERT",
+    "UV_NATIVE_TLS",
+    "npm_config_https_proxy",
 ];
 
 /// The longest line read from a server: an answer past it is cut off.

@@ -183,7 +183,14 @@ const MEMBERS: &[M] = &[
 
 fn on_of(t: &Type) -> On {
     match t {
-        Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => On::Text,
+        Type::Text
+        | Type::Url
+        | Type::Audio
+        | Type::Image
+        | Type::Video
+        | Type::Document
+        | Type::Model3D
+        | Type::File => On::Text,
         Type::Int => On::Int,
         Type::List(_) => On::List,
         _ => On::Any,
@@ -201,8 +208,25 @@ fn find(name: &str, on: On) -> Option<&'static M> {
 /// as fields: each may be written with `()` or without, as the members
 /// are (`s.len` or `s.len()`).
 pub const FIELDS: [&str; 19] = [
-    "len", "words", "numbers", "lower", "upper", "trim", "lines", "paragraphs", "headings", "int",
-    "reverse", "unique", "sort", "first", "last", "sum", "host", "exists", "is",
+    "len",
+    "words",
+    "numbers",
+    "lower",
+    "upper",
+    "trim",
+    "lines",
+    "paragraphs",
+    "headings",
+    "int",
+    "reverse",
+    "unique",
+    "sort",
+    "first",
+    "last",
+    "sum",
+    "host",
+    "exists",
+    "is",
 ];
 
 /// Whether any value has a member of this name: for the checker, which
@@ -236,9 +260,29 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 /// The methods taking `x => ...` and those of a `Map`, which the checker
 /// knows apart from the table: offered by `leash repl` after a `.`.
 pub const LAMBDA_AND_MAP: [&str; 23] = [
-    "find", "position", "sum_by", "max_by", "min_by", "sort_by", "flat_map", "filter_map",
-    "group_by", "take_while", "skip_while", "unique_by", "partition", "keys", "values",
-    "entries", "get", "has_key", "with", "without", "merge", "map_values", "to_map",
+    "find",
+    "position",
+    "sum_by",
+    "max_by",
+    "min_by",
+    "sort_by",
+    "flat_map",
+    "filter_map",
+    "group_by",
+    "take_while",
+    "skip_while",
+    "unique_by",
+    "partition",
+    "keys",
+    "values",
+    "entries",
+    "get",
+    "has_key",
+    "with",
+    "without",
+    "merge",
+    "map_values",
+    "to_map",
 ];
 
 /// Every name `leash repl` offers after a `.`, once each and sorted.
@@ -491,7 +535,11 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     .iter()
                     .filter_map(Value::as_str)
                     .any(|w| !w.is_empty() && t.contains(w)),
-                other => return Err(format!("`.contains_any` takes a list of texts, not {other}")),
+                other => {
+                    return Err(format!(
+                        "`.contains_any` takes a list of texts, not {other}"
+                    ))
+                }
             }),
             "is_iban" => Value::Bool(iban(t).is_some()),
             "to_iban" => some(iban_in(t).map(Value::String)),
@@ -592,7 +640,12 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 if from < 1 {
                     return Err(format!("`.slice` counts from 1, not {from}"));
                 }
-                Value::String(t.chars().skip(from as usize - 1).take(n.max(0) as usize).collect())
+                Value::String(
+                    t.chars()
+                        .skip(from as usize - 1)
+                        .take(n.max(0) as usize)
+                        .collect(),
+                )
             }
             "first_chars" => Value::String(t.chars().take(int_arg(0)?.max(0) as usize).collect()),
             "last_chars" => {
@@ -608,8 +661,14 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     return Err(format!("`.{name}` fills with one character, not {fill:?}"));
                 };
                 let len = t.chars().count();
-                let pad: String = std::iter::repeat(c).take(width.saturating_sub(len)).collect();
-                Value::String(if name == "pad_start" { pad + t } else { format!("{t}{pad}") })
+                let pad: String = std::iter::repeat(c)
+                    .take(width.saturating_sub(len))
+                    .collect();
+                Value::String(if name == "pad_start" {
+                    pad + t
+                } else {
+                    format!("{t}{pad}")
+                })
             }
             "shortened" => {
                 let n = int_arg(0)?.max(0) as usize;
@@ -768,7 +827,13 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                             }
                         }
                     }
-                    "minus" => out = items.iter().filter(|x| !other.contains(x)).cloned().collect(),
+                    "minus" => {
+                        out = items
+                            .iter()
+                            .filter(|x| !other.contains(x))
+                            .cloned()
+                            .collect()
+                    }
                     _ => {
                         for x in items.iter().chain(other.iter()) {
                             if !out.contains(x) {
@@ -788,7 +853,11 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     let n = ns.len() as i128;
                     let q = total / n;
                     let r = total % n;
-                    let rounded = if 2 * r.abs() >= n { q + total.signum() } else { q };
+                    let rounded = if 2 * r.abs() >= n {
+                        q + total.signum()
+                    } else {
+                        q
+                    };
                     Value::from(rounded as i64)
                 }
             }
@@ -1185,7 +1254,8 @@ mod tests {
 pub fn pattern(p: &str) -> Result<regex::Regex, String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static KEPT: std::sync::OnceLock<Mutex<HashMap<String, regex::Regex>>> = std::sync::OnceLock::new();
+    static KEPT: std::sync::OnceLock<Mutex<HashMap<String, regex::Regex>>> =
+        std::sync::OnceLock::new();
     let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(re) = kept.lock().ok().and_then(|k| k.get(p).cloned()) {
         return Ok(re);
@@ -1212,7 +1282,12 @@ pub fn pattern_error(p: &str, e: &regex::Error) -> String {
             .to_string()
             .lines()
             .filter(|l| l.trim_start().starts_with("error:"))
-            .map(|l| l.trim_start().trim_start_matches("error:").trim().to_string())
+            .map(|l| {
+                l.trim_start()
+                    .trim_start_matches("error:")
+                    .trim()
+                    .to_string()
+            })
             .next()
             .unwrap_or_else(|| other.to_string()),
     };
@@ -1245,4 +1320,11 @@ fn url_decode(t: &str) -> Option<String> {
 }
 
 /// The members that read their first value as a pattern.
-pub const PATTERNS: [&str; 6] = ["matches", "find_all", "capture", "captures", "replace_all", "split_by"];
+pub const PATTERNS: [&str; 6] = [
+    "matches",
+    "find_all",
+    "capture",
+    "captures",
+    "replace_all",
+    "split_by",
+];

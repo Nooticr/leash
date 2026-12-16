@@ -266,7 +266,16 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             .any(|t| t.name == i.of && t.origin.is_none());
         let own = matches!(
             i.of.as_str(),
-            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Video" | "Document" | "Model3D" | "File"
+            "Text"
+                | "Int"
+                | "Bool"
+                | "Url"
+                | "Audio"
+                | "Image"
+                | "Video"
+                | "Document"
+                | "Model3D"
+                | "File"
         );
         if !declared && !own {
             errs.push(format!("line {}: type `{}` is not declared", i.line, i.of));

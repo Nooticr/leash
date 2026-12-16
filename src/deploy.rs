@@ -339,9 +339,8 @@ pub fn pass(program: &Program, runs: &Path, opts: &Options) -> Pass {
         match &v.state {
             State::Stays(_) => out.stayed.push(v),
             State::Movable(_) => {
-                let allowed = opts.approve_all
-                    || opts.only.is_some()
-                    || (opts.auto && v.mode == Mode::Auto);
+                let allowed =
+                    opts.approve_all || opts.only.is_some() || (opts.auto && v.mode == Mode::Auto);
                 if !allowed {
                     out.proposed.push(v);
                     continue;
@@ -417,7 +416,8 @@ fn append(runs: &Path, record: Value) -> Result<(), String> {
     };
     f.write_all(line.as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    f.sync_data().map_err(|e| format!("{}: {e}", path.display()))
+    f.sync_data()
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn now_ms() -> u64 {
@@ -481,7 +481,12 @@ pub struct Announce {
 /// whether this plan is new, moves what the policy says, and writes down what
 /// was found. Idempotent: done again on the same plan it moves what became
 /// movable since, and says nothing twice.
-pub fn deploy(program: &Program, runs: &Path, member: &str, opts: &Options) -> Result<Outcome, String> {
+pub fn deploy(
+    program: &Program,
+    runs: &Path,
+    member: &str,
+    opts: &Options,
+) -> Result<Outcome, String> {
     let mut out = Outcome::default();
     let plan = &program.plan;
     let recs = records(runs);
@@ -489,7 +494,10 @@ pub fn deploy(program: &Program, runs: &Path, member: &str, opts: &Options) -> R
     // Where this plan stands in the log.
     let (previous, state): (Option<String>, &str) = match &last {
         Some(l) if l["plan"] == json!(plan) => (
-            l["previous"].as_str().map(String::from).filter(|p| !p.is_empty()),
+            l["previous"]
+                .as_str()
+                .map(String::from)
+                .filter(|p| !p.is_empty()),
             l["event"].as_str().unwrap_or(""),
         ),
         Some(l) => (l["plan"].as_str().map(String::from), "new"),

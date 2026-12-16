@@ -5,9 +5,9 @@
 //! the data says, and, for each limit a run still has, that it says which one
 //! it hit.
 
-use serde_json::json;
 use leash::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 
 fn accepted(src: &str) -> Program {
     Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")))
@@ -44,10 +44,7 @@ fn events(journal: &str) -> Vec<Value> {
 }
 
 fn count(journal: &str, kind: &str) -> usize {
-    events(journal)
-        .iter()
-        .filter(|e| e["kind"] == kind)
-        .count()
+    events(journal).iter().filter(|e| e["kind"] == kind).count()
 }
 
 /// Plays `main` of a program with no agent, with these inputs, and says how
@@ -78,7 +75,12 @@ fn universal() -> String {
 #[test]
 fn a_brainfuck_interpreter_runs_hello_world() {
     let hello = "++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.";
-    let out = run_workflow(&universal(), Some("brainfuck"), json!({"program": hello, "input": ""})).unwrap();
+    let out = run_workflow(
+        &universal(),
+        Some("brainfuck"),
+        json!({"program": hello, "input": ""}),
+    )
+    .unwrap();
     assert_eq!(out, json!("Hello World!\n"));
 }
 
@@ -88,7 +90,12 @@ fn a_brainfuck_program_reads_its_input_and_loops_until_the_data_says_stop() {
     // input has letters, whatever their number, and the tape grows with it.
     let reverse = ">,[>,]<[.<]";
     for text in ["a", "leash", "a longer text, to reverse"] {
-        let out = run_workflow(&universal(), Some("brainfuck"), json!({"program": reverse, "input": text})).unwrap();
+        let out = run_workflow(
+            &universal(),
+            Some("brainfuck"),
+            json!({"program": reverse, "input": text}),
+        )
+        .unwrap();
         let back: String = text.chars().rev().collect();
         assert_eq!(out, json!(back));
     }
@@ -99,7 +106,12 @@ fn a_brainfuck_program_that_adds_two_numbers_the_data_gives() {
     // Cell 0 and cell 1 are read; cell 1 is emptied into cell 0.
     let add = ",>,[<+>-]<.";
     // The codes of "2" and "3" are 50 and 51: their sum is 101, an "e".
-    let out = run_workflow(&universal(), Some("brainfuck"), json!({"program": add, "input": "23"})).unwrap();
+    let out = run_workflow(
+        &universal(),
+        Some("brainfuck"),
+        json!({"program": add, "input": "23"}),
+    )
+    .unwrap();
     assert_eq!(out, json!("e"));
 }
 
@@ -251,15 +263,25 @@ workflow main() -> Int {{ return count(30000, 0) }}
     assert!(run(&src("limit steps 1000"), json!({}))
         .unwrap_err()
         .contains("limit steps"));
-    assert_eq!(run(&src("limit steps unlimited"), json!({})).unwrap(), json!(30000));
-    assert_eq!(run(&src("limit steps 100000000"), json!({})).unwrap(), json!(30000));
+    assert_eq!(
+        run(&src("limit steps unlimited"), json!({})).unwrap(),
+        json!(30000)
+    );
+    assert_eq!(
+        run(&src("limit steps 100000000"), json!({})).unwrap(),
+        json!(30000)
+    );
 }
 
 #[test]
 fn a_limit_of_nothing_is_refused() {
     let src = "policy { limit steps 0 }\nworkflow main() -> Int { return 1 }\n";
     let errs = Program::parse(src).err().expect("refused");
-    assert!(errs.iter().any(|e| e.contains("`limit steps` is at least 1")), "{errs:?}");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`limit steps` is at least 1")),
+        "{errs:?}"
+    );
 }
 
 // ------------------------------------------------------------ the workflow
@@ -443,7 +465,11 @@ impl Host for Says {
 fn asking(policy: &str, tasks: usize) -> String {
     let mut body = String::new();
     for i in 0..tasks {
-        let out = if i + 1 == tasks { "out".to_string() } else { format!("out{i}") };
+        let out = if i + 1 == tasks {
+            "out".to_string()
+        } else {
+            format!("out{i}")
+        };
         body.push_str(&format!(
             "    task t{i} -> {out}: Text {{ goal: \"Say done\" tools: [] ensure {out}.len > 0 }}\n"
         ));
@@ -500,7 +526,8 @@ fn the_program_raises_what_a_loop_may_spend() {
 #[test]
 fn model_turns_are_held_to_a_count_where_a_loop_has_no_ceiling() {
     // Two tasks a round: the thousandth turn comes before the thousandth round.
-    let (outcome, turns) = play_with_a_model("turns", &asking("policy { limit rounds unlimited }", 2));
+    let (outcome, turns) =
+        play_with_a_model("turns", &asking("policy { limit rounds unlimited }", 2));
     let Outcome::Failed(why) = outcome else {
         panic!("{outcome:?}")
     };
@@ -511,8 +538,10 @@ fn model_turns_are_held_to_a_count_where_a_loop_has_no_ceiling() {
 
 #[test]
 fn the_policys_own_turns_replace_the_default() {
-    let (outcome, turns) =
-        play_with_a_model("seven", &asking("policy { limit turns 7  limit rounds unlimited }", 1));
+    let (outcome, turns) = play_with_a_model(
+        "seven",
+        &asking("policy { limit turns 7  limit rounds unlimited }", 1),
+    );
     let Outcome::Failed(why) = outcome else {
         panic!("{outcome:?}")
     };
@@ -584,7 +613,11 @@ workflow main() -> Int {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
-    assert!(matches!(r.outcome, Outcome::Done(ref v) if *v == json!(4)), "{:?}", r.outcome);
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if *v == json!(4)),
+        "{:?}",
+        r.outcome
+    );
     assert_eq!(count(&j, "repeat.round"), 4);
     assert_eq!(said.len(), 4);
     let audit = p.audit(&j).unwrap();

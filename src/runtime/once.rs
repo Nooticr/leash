@@ -16,9 +16,17 @@ use crate::once::Taken;
 /// before anyone is asked about it.
 pub(super) enum Ahead {
     /// Not done by any run: sent, under this key.
-    Send { key: String, by: String, value: String },
+    Send {
+        key: String,
+        by: String,
+        value: String,
+    },
     /// Done: what it answered, as the agent or the step is told it.
-    Done { told: String, answer: String, fit: bool },
+    Done {
+        told: String,
+        answer: String,
+        fit: bool,
+    },
     /// Not sent, and why.
     Refused(String),
 }
@@ -44,7 +52,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mine: Vec<(&Value, u32)> = j.events[..since]
                 .iter()
                 .filter(|e| e["addr"] == a && e["data"]["by"].is_null())
-                .filter(|e| matches!(e["kind"].as_str(), Some("tool.called" | "tool.returned" | "once.found")))
+                .filter(|e| {
+                    matches!(
+                        e["kind"].as_str(),
+                        Some("tool.called" | "tool.returned" | "once.found")
+                    )
+                })
                 .filter_map(|e| {
                     let n = e["k"].as_str()?.rsplit('|').nth(1)?.parse::<u32>().ok()?;
                     (n <= attempt).then_some((e, n))
@@ -65,14 +78,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if e["kind"] != "tool.called" || !same(e) {
                     continue;
                 }
-                let Some((r, _)) = mine.get(i + 1) else { continue };
-                if r["kind"] == "tool.returned" && r["data"]["ok"] == true && r["data"]["tool"] == full {
+                let Some((r, _)) = mine.get(i + 1) else {
+                    continue;
+                };
+                if r["kind"] == "tool.returned"
+                    && r["data"]["ok"] == true
+                    && r["data"]["tool"] == full
+                {
                     let d = &r["data"];
-                    let answer = if d["answer"].is_string() { &d["answer"] } else { &d["result"] };
+                    let answer = if d["answer"].is_string() {
+                        &d["answer"]
+                    } else {
+                        &d["result"]
+                    };
                     return Some((
                         *n,
                         e["data"]["key"].as_str().unwrap_or("").to_string(),
-                        answer.as_str().map(String::from).unwrap_or_else(|| answer.to_string()),
+                        answer
+                            .as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| answer.to_string()),
                     ));
                 }
             }
@@ -100,11 +125,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ));
         };
         let Some(board) = self.board.clone() else {
-            return Ahead::Refused(format!("`{name}` is done once by `{by}`, and this run has nowhere to keep what was done"));
+            return Ahead::Refused(format!(
+                "`{name}` is done once by `{by}`, and this run has nowhere to keep what was done"
+            ));
         };
         let held = match crate::once::peek(&*board, full, &value) {
             Ok(h) => h,
-            Err(m) => return Ahead::Refused(format!("`{name}`: what was done once cannot be read: {m}")),
+            Err(m) => {
+                return Ahead::Refused(format!("`{name}`: what was done once cannot be read: {m}"))
+            }
         };
         match held {
             None => Ahead::Send {
@@ -139,7 +168,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Ahead {
         let answer = r["answer"].as_str().unwrap_or("").to_string();
         let fit = r["fit"] != false;
-        let when = r["updated"].as_u64().map(crate::keep::show).unwrap_or_default();
+        let when = r["updated"]
+            .as_u64()
+            .map(crate::keep::show)
+            .unwrap_or_default();
         let whose = match r["run"].as_str() {
             Some(run) if run == self.run_id => "earlier in this run".to_string(),
             Some(run) if !run.is_empty() => format!("by run {run}, {when}"),
@@ -178,7 +210,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         args: &Value,
     ) -> Ahead {
         let Some(board) = self.board.clone() else {
-            return Ahead::Refused(format!("`{name}`: this run has nowhere to keep what was done"));
+            return Ahead::Refused(format!(
+                "`{name}`: this run has nowhere to keep what was done"
+            ));
         };
         match crate::once::take(&*board, full, by, value, &self.run_id, key, args) {
             Ok(Taken::Go { key, version }) => {
@@ -189,7 +223,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     n,
                     json!({"tool": full, "input": by, "value": value, "key": key, "version": version}),
                 );
-                Ahead::Send { key, by: by.to_string(), value: value.to_string() }
+                Ahead::Send {
+                    key,
+                    by: by.to_string(),
+                    value: value.to_string(),
+                }
             }
             Ok(Taken::Found(r)) => self.once_found(a, p, n, name, full, by, value, &r),
             Ok(Taken::Busy(r)) => Ahead::Refused(busy(name, full, by, value, &r)),
@@ -198,7 +236,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// What the call answered, kept for every run after this one.
-    pub(super) fn once_settle(&mut self, full: &str, value: &str, answer: Result<(&str, bool), &str>) -> Value {
+    pub(super) fn once_settle(
+        &mut self,
+        full: &str,
+        value: &str,
+        answer: Result<(&str, bool), &str>,
+    ) -> Value {
         let Some(board) = self.board.clone() else {
             return Value::Null;
         };

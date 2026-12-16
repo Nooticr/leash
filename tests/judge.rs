@@ -52,10 +52,10 @@ struct Mock {
 
 impl Mock {
     fn says(self, who: &str, v: &[(bool, &str)]) -> Self {
-        self.said
-            .lock()
-            .unwrap()
-            .insert(who.into(), v.iter().map(|(b, w)| (*b, w.to_string())).collect());
+        self.said.lock().unwrap().insert(
+            who.into(),
+            v.iter().map(|(b, w)| (*b, w.to_string())).collect(),
+        );
         self
     }
 }
@@ -96,7 +96,10 @@ impl Host for Mock {
         _: &str,
         o: &Value,
     ) -> Option<(bool, String)> {
-        self.asked.lock().unwrap().push((a.name.clone(), o.to_string()));
+        self.asked
+            .lock()
+            .unwrap()
+            .push((a.name.clone(), o.to_string()));
         let mut said = self.said.lock().unwrap();
         let list = said.get_mut(&a.name)?;
         if list.len() > 1 {
@@ -137,14 +140,21 @@ fn run(p: &Program, host: Mock, j: &str) -> Outcome {
 #[test]
 fn an_unknown_judge_is_refused_with_a_hint() {
     let e = refused(&program(r#"ensure judge by expret "polite""#));
-    assert!(e.contains("expret") && e.contains("did you mean `expert`"), "{e}");
+    assert!(
+        e.contains("expret") && e.contains("did you mean `expert`"),
+        "{e}"
+    );
 }
 
 #[test]
 fn a_quorum_is_within_the_judges() {
-    let e = refused(&program(r#"ensure judge by [expert, critic] quorum 3 "polite""#));
+    let e = refused(&program(
+        r#"ensure judge by [expert, critic] quorum 3 "polite""#,
+    ));
     assert!(e.contains("quorum 3"), "{e}");
-    let e = refused(&program(r#"ensure judge by [expert, critic] quorum 0 "polite""#));
+    let e = refused(&program(
+        r#"ensure judge by [expert, critic] quorum 0 "polite""#,
+    ));
     assert!(e.contains("quorum"), "{e}");
     let e = refused(&program(r#"ensure judge by expert quorum 1 "polite""#));
     assert!(e.contains("list of judges"), "{e}");
@@ -176,7 +186,8 @@ fn the_same_agent_may_judge_its_own_work_and_the_old_form_stands() {
 
 // ------------------------------------------------------------- running
 
-const QUORUM: &str = r#"ensure judge by [expert, critic, checker] quorum 2 "it says when" else "say when""#;
+const QUORUM: &str =
+    r#"ensure judge by [expert, critic, checker] quorum 2 "it says when" else "say when""#;
 
 #[test]
 fn two_of_three_pass_and_the_third_is_not_asked() {
@@ -191,7 +202,10 @@ fn two_of_three_pass_and_the_third_is_not_asked() {
     let who: Vec<String> = asked.lock().unwrap().iter().map(|a| a.0.clone()).collect();
     assert_eq!(who, ["expert", "critic"]);
     let ev = events(&j);
-    let vote = ev.iter().find(|e| e["kind"] == "judge.voted").expect("a vote");
+    let vote = ev
+        .iter()
+        .find(|e| e["kind"] == "judge.voted")
+        .expect("a vote");
     assert_eq!(vote["data"]["yes"], 2);
     assert_eq!(vote["data"]["quorum"], 2);
     assert_eq!(vote["data"]["passed"], true);
@@ -246,7 +260,10 @@ fn a_judge_that_is_not_the_writer_says_why_it_says_no() {
     let j = journal("single");
     assert!(matches!(run(&p, host, &j), Outcome::Done(_)));
     let second = turns.lock().unwrap()[1].clone();
-    assert!(second.contains("too curt") && second.contains("kinder"), "{second}");
+    assert!(
+        second.contains("too curt") && second.contains("kinder"),
+        "{second}"
+    );
 }
 
 #[test]
@@ -271,7 +288,11 @@ fn the_judges_own_data_policy_masks_what_it_reads() {
     assert!(matches!(run(&p, host, &journal("mask")), Outcome::Done(_)));
     let seen = asked.lock().unwrap().clone();
     let of = |n: &str| seen.iter().find(|a| a.0 == n).unwrap().1.clone();
-    assert!(!of("expert").contains("ana@example.com"), "{}", of("expert"));
+    assert!(
+        !of("expert").contains("ana@example.com"),
+        "{}",
+        of("expert")
+    );
     assert!(of("critic").contains("ana@example.com"), "{}", of("critic"));
 }
 
@@ -281,6 +302,11 @@ fn the_example_passes_its_own_tests() {
     let reports = program.test();
     assert_eq!(reports.len(), 4);
     for r in reports {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }

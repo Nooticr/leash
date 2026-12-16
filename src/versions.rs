@@ -82,7 +82,9 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
         .files
         .iter()
         .filter(|f| {
-            let canon = Path::new(f).canonicalize().unwrap_or_else(|_| PathBuf::from(f));
+            let canon = Path::new(f)
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from(f));
             !program
                 .file
                 .packages_used
@@ -252,7 +254,10 @@ fn build(program: &Program, root: &Path, tmp: &Path) -> Result<(), String> {
                 copy(&format!("{home}/{rel}"), &bytes)?;
             }
         }
-        copy(&format!("{}/{}", crate::packages::CACHE, crate::packages::KEPT), b"kept by the engine\n")?;
+        copy(
+            &format!("{}/{}", crate::packages::CACHE, crate::packages::KEPT),
+            b"kept by the engine\n",
+        )?;
     }
     // The program changed under the copy: what was read is not what was
     // kept. Read back, the copy must be the plan it is kept under.

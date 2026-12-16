@@ -133,7 +133,8 @@ const VALUES: [&str; 9] = [
 
 /// The types the language has of its own.
 const TYPES: [&str; 13] = [
-    "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List", "Approval", "Agent",
+    "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List",
+    "Approval", "Agent",
 ];
 
 /// A bracket that is open where the editor stands.
@@ -522,7 +523,14 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
             }
             None => {}
         },
-        Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => text(out),
+        Type::Text
+        | Type::Url
+        | Type::Audio
+        | Type::Image
+        | Type::Video
+        | Type::Document
+        | Type::Model3D
+        | Type::File => text(out),
         Type::Int => own(out, &[("int", "Int")], &["or"]),
         Type::List(inner) => {
             let item = type_name(inner);
@@ -585,7 +593,11 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                         .replace("<T>", &format!("<{item}>"))
                         .replace(", T)", &format!(", {item})"))
                 };
-                let kind = if crate::maps::BARE.contains(&name) { FIELD } else { METHOD };
+                let kind = if crate::maps::BARE.contains(&name) {
+                    FIELD
+                } else {
+                    METHOD
+                };
                 out.add(name, kind, &gives);
             }
         }
@@ -687,7 +699,11 @@ fn steps(seen: &Names, out: &mut Out) {
 /// Whatever a value may be made of: what the program declares.
 fn values(f: &ast::File, out: &mut Out) {
     if let Some(t) = &f.tenant {
-        out.add("tenant", VARIABLE, &format!("profile of the client: {}", t.name));
+        out.add(
+            "tenant",
+            VARIABLE,
+            &format!("profile of the client: {}", t.name),
+        );
     }
     if let Some(team) = &f.team {
         for m in &team.metrics {
@@ -1101,7 +1117,11 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             return out.0;
         }
         "best" if !in_test => {
-            out.add("of", KEYWORD, "best of 3 by expert \"what makes one better\": several candidates, one picked");
+            out.add(
+                "of",
+                KEYWORD,
+                "best of 3 by expert \"what makes one better\": several candidates, one picked",
+            );
             return out.0;
         }
         "judge" if !in_test => {
@@ -1112,7 +1132,11 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
         // `ensure judge by expert rubric brand_voice`
         "rubric" if words(this_line).contains(&"judge") => {
             for r in &f.rubrics {
-                out.add(&r.name, CLASS, &format!("rubric of {} criteria", r.criteria.len()));
+                out.add(
+                    &r.name,
+                    CLASS,
+                    &format!("rubric of {} criteria", r.criteria.len()),
+                );
             }
             return out.0;
         }
@@ -1127,7 +1151,11 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
         // what is said after the criterion.
         "]" if !in_test && words(this_line).contains(&"judge") => {
             out.add("quorum", KEYWORD, "so many of them must say yes");
-            out.add("cascade", KEYWORD, "the cheap judge first; the next only on a no or when unsure");
+            out.add(
+                "cascade",
+                KEYWORD,
+                "the cheap judge first; the next only on a no or when unsure",
+            );
             return out.0;
         }
 
@@ -1216,8 +1244,8 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             (_, "policy") => {
                 out.words(&[
-                    "approve", "gate", "limit", "only", "timeout", "keep", "redact", "rule", "sign", "allow",
-                    "deny", "mask", "egress",
+                    "approve", "gate", "limit", "only", "timeout", "keep", "redact", "rule",
+                    "sign", "allow", "deny", "mask", "egress",
                 ]);
                 return out.0;
             }

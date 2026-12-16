@@ -371,8 +371,16 @@ fn when_it_fails(file: &File, by: Option<&str>, around: &[Level]) -> String {
             if names.is_empty() {
                 continue;
             }
-            let an = if names[0].starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-            text.push_str(&format!("; {an} {} failure: {}", names.join(" or "), said_kind(sect)));
+            let an = if names[0].starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            text.push_str(&format!(
+                "; {an} {} failure: {}",
+                names.join(" or "),
+                said_kind(sect)
+            ));
             if i != shown {
                 text.push_str(&format!(" ({name})"));
             }

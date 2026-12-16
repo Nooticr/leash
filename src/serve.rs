@@ -18,6 +18,7 @@
 
 use crate::ast::{Expose, Workflow};
 use crate::endpoint::{self, Incoming};
+use crate::serve_ops::lock;
 use crate::transport::{self, Transport};
 use crate::{Engine, Outcome, Program};
 use serde_json::{json, Value};
@@ -27,7 +28,6 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use crate::serve_ops::lock;
 
 struct Server {
     program: Arc<Program>,
@@ -337,13 +337,19 @@ pub fn serve_workspace_over(
         built.push((m.name, server));
     }
     if built.is_empty() {
-        return Err(format!("workspace {name}: no member has a workflow to serve"));
+        return Err(format!(
+            "workspace {name}: no member has a workflow to serve"
+        ));
     }
     let _ = peers.set(built.clone());
     println!(
         "leash: serving workspace {name}: {} member(s) on http://{addr}  runs in {runs}/<member>{}",
         built.len(),
-        if token.is_some() || built.iter().any(|(_, s)| !endpoint::all(&s.program.file).is_empty()) {
+        if token.is_some()
+            || built
+                .iter()
+                .any(|(_, s)| !endpoint::all(&s.program.file).is_empty())
+        {
             ""
         } else {
             "  (no LEASH_TOKEN: open to anyone who can reach it)"
@@ -357,7 +363,9 @@ pub fn serve_workspace_over(
         );
         start_member(server, addr);
     }
-    let exposes = built.iter().any(|(_, s)| !endpoint::all(&s.program.file).is_empty());
+    let exposes = built
+        .iter()
+        .any(|(_, s)| !endpoint::all(&s.program.file).is_empty());
     let front = Arc::new(Front {
         members: built,
         org,
@@ -377,7 +385,11 @@ pub fn serve_workspace_over(
 /// it (`create`): looking at one that does not exist is a 404, and creates
 /// nothing. Where the program asks for a profile kept in a file, a tenant
 /// with none is not made.
-fn tenant_server(server: &Arc<Server>, id: &str, create: bool) -> Result<Arc<Server>, (u16, String)> {
+fn tenant_server(
+    server: &Arc<Server>,
+    id: &str,
+    create: bool,
+) -> Result<Arc<Server>, (u16, String)> {
     crate::tenant::check(id).map_err(|m| (400, m))?;
     let Some(root) = server.tenants.root.get().cloned() else {
         return Err((500, "the server is not ready".into()));
@@ -444,7 +456,10 @@ fn start_tenants(server: &Arc<Server>) {
 /// is for, and the path left once the prefix is taken off. A call that says
 /// two tenants is refused.
 fn tenant_of_request(req: &Request) -> Result<Option<(String, String)>, String> {
-    let by_header = req.headers.get("x-leash-tenant").map(|h| h.trim().to_string());
+    let by_header = req
+        .headers
+        .get("x-leash-tenant")
+        .map(|h| h.trim().to_string());
     let segs: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     let by_path = match segs.as_slice() {
         ["tenants", id, rest @ ..] if !rest.is_empty() => {
@@ -476,10 +491,19 @@ fn strip_tenant_prefix(path: &str) -> String {
 /// profile, its runs by state, its quota used.
 fn tenant_json(root: &Arc<Server>, id: &str) -> Value {
     let (runs_dir, in_map) = match crate::tenant::dir_of(std::path::Path::new(&root.runs), id) {
-        Ok(d) => (d, id == "default" || lock(&root.tenants.map).contains_key(id)),
+        Ok(d) => (
+            d,
+            id == "default" || lock(&root.tenants.map).contains_key(id),
+        ),
         Err(m) => return json!({"id": id, "error": m}),
     };
-    crate::tenant::summary(&root.program.file, id, &runs_dir, crate::inbox::now_ms(), in_map)
+    crate::tenant::summary(
+        &root.program.file,
+        id,
+        &runs_dir,
+        crate::inbox::now_ms(),
+        in_map,
+    )
 }
 
 /// What answers on a workspace's address: the members, and the organization.
@@ -566,10 +590,7 @@ fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std
         );
     }
     let own = match &first.token {
-        Some(t) => req
-            .token
-            .as_deref()
-            .is_some_and(|x| server_token(x, t)),
+        Some(t) => req.token.as_deref().is_some_and(|x| server_token(x, t)),
         None if !front.exposes => open_route_ok(first, &req),
         None => from_here(&req),
     };
@@ -625,7 +646,9 @@ fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std
             let hearers: Vec<&(String, Arc<Server>)> = front
                 .members
                 .iter()
-                .filter(|(_, s)| s.hears.contains(signal) && s.program.file.signal(signal).is_some())
+                .filter(|(_, s)| {
+                    s.hears.contains(signal) && s.program.file.signal(signal).is_some()
+                })
                 .collect();
             if hearers.is_empty() {
                 return respond(
@@ -634,7 +657,10 @@ fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std
                     &json!({"error": format!("no member hears a signal `{signal}`")}),
                 );
             }
-            if !hearers.iter().any(|(_, s)| s.program.file.roles.iter().any(|r| r == by)) {
+            if !hearers
+                .iter()
+                .any(|(_, s)| s.program.file.roles.iter().any(|r| r == by))
+            {
                 return respond(
                     &stream,
                     403,
@@ -662,7 +688,11 @@ fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std
                 code = code.max(c);
                 told.insert(n.clone(), body);
             }
-            respond(&stream, code, &json!({"signal": signal, "id": id, "members": told}))
+            respond(
+                &stream,
+                code,
+                &json!({"signal": signal, "id": id, "members": told}),
+            )
         }
         _ => respond(&stream, 404, &json!({"error": "no such route"})),
     }
@@ -687,7 +717,9 @@ fn server_token(given: &str, token: &str) -> bool {
 /// is calling.
 fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), String> {
     let token = std::env::var("LEASH_TOKEN").ok().filter(|t| !t.is_empty());
-    let previous = std::env::var("LEASH_TOKEN_PREVIOUS").ok().filter(|t| !t.is_empty());
+    let previous = std::env::var("LEASH_TOKEN_PREVIOUS")
+        .ok()
+        .filter(|t| !t.is_empty());
     if previous.is_some() && token.is_none() {
         return Err("`LEASH_TOKEN_PREVIOUS` is the token being replaced, and there is no `LEASH_TOKEN` replacing it: set `LEASH_TOKEN` to the new one".into());
     }
@@ -748,10 +780,22 @@ fn build(
         }),
         addr: Mutex::new(String::new()),
     });
-    let server = build_for(program, runs, stream, token, loopback, me, peers, remote, "default", tenants.clone(), Arc::new(Secret {
-        runs: runs.to_string(),
-        cell: std::sync::OnceLock::new(),
-    }))?;
+    let server = build_for(
+        program,
+        runs,
+        stream,
+        token,
+        loopback,
+        me,
+        peers,
+        remote,
+        "default",
+        tenants.clone(),
+        Arc::new(Secret {
+            runs: runs.to_string(),
+            cell: std::sync::OnceLock::new(),
+        }),
+    )?;
     let _ = tenants.root.set(server.clone());
     Ok(server)
 }
@@ -857,7 +901,10 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     if is_default {
         *lock(&server.tenants.addr) = addr.to_string();
     }
-    for (w, e) in endpoint::all(&server.program.file).into_iter().filter(|_| is_default) {
+    for (w, e) in endpoint::all(&server.program.file)
+        .into_iter()
+        .filter(|_| is_default)
+    {
         println!(
             "leash: {tag}`{}` is exposed at http://{addr}{}{} as {}{}",
             w.name,
@@ -956,7 +1003,11 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                     &opts,
                 );
                 for (run, p) in &done.moved {
-                    eprintln!("leash: run {run} moved to version {}: {}", &sweeper.program.plan[..12], p.summary());
+                    eprintln!(
+                        "leash: run {run} moved to version {}: {}",
+                        &sweeper.program.plan[..12],
+                        p.summary()
+                    );
                 }
             }
             // The versions no journal is on any more go with the journals.
@@ -972,9 +1023,8 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                     &plan[..12.min(plan.len())]
                 );
             }
-            let board = crate::board::FileBoard(
-                std::path::Path::new(&sweeper.runs).join("board.json"),
-            );
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&sweeper.runs).join("board.json"));
             let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
             if let Ok(r) = crate::keep::sweep(&board, &rules, now, false) {
                 if r["dropped"].as_u64().unwrap_or(0) + r["scrubbed"].as_u64().unwrap_or(0) > 0 {
@@ -986,7 +1036,8 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         // `eval live`: a judge reads the share of finished runs the program
         // names. A judge that cannot be reached is said once, not every tick.
         if !sweeper.program.file.live_evals.is_empty() {
-            let judge = scorer.get_or_insert_with(|| crate::live::LiveHost::new(&sweeper.program.file));
+            let judge =
+                scorer.get_or_insert_with(|| crate::live::LiveHost::new(&sweeper.program.file));
             match crate::scoring::sweep(
                 &sweeper.program,
                 std::path::Path::new(&sweeper.runs),
@@ -1083,11 +1134,21 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     // up for; a moment it has already begun (same id) is not begun twice.
     // Not for a tenant the program cannot serve: with a profile to be found
     // in a file and none there, nothing could begin; it is said once.
-    let unserved = server.program.file.tenant.as_ref().filter(|d| d.tool.is_none()).and_then(|_| {
-        crate::tenant::from_file(&server.program.file, &server.tenant).err()
-    });
+    let unserved = server
+        .program
+        .file
+        .tenant
+        .as_ref()
+        .filter(|d| d.tool.is_none())
+        .and_then(|_| crate::tenant::from_file(&server.program.file, &server.tenant).err());
     if let Some(why) = &unserved {
-        if server.program.file.workflows.iter().any(|w| !w.body.schedules.is_empty()) {
+        if server
+            .program
+            .file
+            .workflows
+            .iter()
+            .any(|w| !w.body.schedules.is_empty())
+        {
             eprintln!("leash: {tag}its schedules do not run: {why}");
         }
     }
@@ -1264,8 +1325,11 @@ fn begin_ready(server: &Arc<Server>) {
                 let n = e.file_name().to_string_lossy().to_string();
                 n.starts_with(&prefix)
                     && n.ends_with(".jsonl")
-                    && crate::status(&e.path().to_string_lossy())
-                        .is_ok_and(|st| st["state"] != "done" && st["state"] != "failed" && st["state"] != "cancelled")
+                    && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
+                        st["state"] != "done"
+                            && st["state"] != "failed"
+                            && st["state"] != "cancelled"
+                    })
             })
         });
         if busy {
@@ -1366,9 +1430,14 @@ impl Read for Timed<'_> {
             self.early.drain(..n);
             return Ok(n);
         }
-        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        let left = self
+            .until
+            .saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "too slow"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "too slow",
+            ));
         }
         self.stream.set_read_timeout(Some(left))?;
         let mut s = self.stream;
@@ -1393,8 +1462,11 @@ fn read_request(
     let mut reader = BufReader::new(head);
     let mut line = String::new();
     let too_slow = |e: std::io::Error| -> Unread {
-        matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
-            .then_some((408, "the request did not arrive in time"))
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+        )
+        .then_some((408, "the request did not arrive in time"))
     };
     // A first line or a header of more than 16 KiB is not a request.
     let read_line = |reader: &mut BufReader<Timed>, into: &mut String| -> Result<usize, Unread> {
@@ -1689,9 +1761,11 @@ fn operations(
         let access = crate::serve_ops::settings().metrics;
         return Some(match access {
             MetricsAccess::Off => respond(stream, 404, &json!({"error": "no such route"})),
-            MetricsAccess::Token if !own(req) => {
-                respond(stream, 401, &json!({"error": "missing or wrong bearer token"}))
-            }
+            MetricsAccess::Token if !own(req) => respond(
+                stream,
+                401,
+                &json!({"error": "missing or wrong bearer token"}),
+            ),
             _ => respond_text(
                 stream,
                 200,
@@ -1714,7 +1788,12 @@ fn operations(
 }
 
 /// An answer that is not JSON (`/metrics`).
-fn respond_text(mut stream: &TcpStream, status: u16, kind: &str, text: &str) -> std::io::Result<()> {
+fn respond_text(
+    mut stream: &TcpStream,
+    status: u16,
+    kind: &str,
+    text: &str,
+) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
         text.len(),
@@ -1738,10 +1817,7 @@ fn respond_text(mut stream: &TcpStream, status: u16, kind: &str, text: &str) -> 
 fn own_ok(server: &Server, req: &Request) -> bool {
     let exposes = !endpoint::all(&server.program.file).is_empty();
     match &server.token {
-        Some(t) => req
-            .token
-            .as_deref()
-            .is_some_and(|x| server_token(x, t)),
+        Some(t) => req.token.as_deref().is_some_and(|x| server_token(x, t)),
         // A server with a door to the outside and no token of its own keeps
         // its own routes to the machine it runs on.
         None if !exposes => open_route_ok(server, req),
@@ -1753,41 +1829,59 @@ fn own_ok(server: &Server, req: &Request) -> bool {
 /// program is loaded, the transport (if any) is connected and the migration
 /// pass is done. No token: an orchestrator's probe carries none, and what is
 /// said holds nothing of the runs.
-fn probe(stream: &TcpStream, req: &Request, ready: Option<&[(String, u8)]>) -> Option<std::io::Result<()>> {
+fn probe(
+    stream: &TcpStream,
+    req: &Request,
+    ready: Option<&[(String, u8)]>,
+) -> Option<std::io::Result<()>> {
     if req.method != "GET" {
         return None;
     }
     match req.path.trim_matches('/') {
         "health" => Some(respond(stream, 200, &json!({"status": "ok"}))),
-        "ready" if crate::serve_ops::draining() => Some(respond(
-            stream,
-            503,
-            &json!({"status": "draining"}),
-        )),
+        "ready" if crate::serve_ops::draining() => {
+            Some(respond(stream, 503, &json!({"status": "draining"})))
+        }
         "ready" => {
             let waiting: Vec<String> = ready
                 .unwrap_or(&[])
                 .iter()
                 .filter(|(_, up)| up & 3 != 3)
                 .map(|(n, up)| {
-                    let what = if up & 1 == 0 { "migration pass" } else { "transport" };
+                    let what = if up & 1 == 0 {
+                        "migration pass"
+                    } else {
+                        "transport"
+                    };
                     format!("{n}: {what}")
                 })
                 .collect();
             if waiting.is_empty() {
                 Some(respond(stream, 200, &json!({"status": "ready"})))
             } else {
-                Some(respond(stream, 503, &json!({"status": "starting", "waiting_for": waiting})))
+                Some(respond(
+                    stream,
+                    503,
+                    &json!({"status": "starting", "waiting_for": waiting}),
+                ))
             }
         }
         _ => None,
     }
 }
 
-fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> std::io::Result<()> {
+fn handle_request(
+    server: &Arc<Server>,
+    stream: TcpStream,
+    mut req: Request,
+) -> std::io::Result<()> {
     let file = &server.program.file;
     if server.tenant == "default" && server.peers.get().is_none() {
-        let name = if server.me.is_empty() { "program".to_string() } else { server.me.clone() };
+        let name = if server.me.is_empty() {
+            "program".to_string()
+        } else {
+            server.me.clone()
+        };
         let state = [(name, server.up.load(Ordering::SeqCst))];
         if let Some(done) = probe(&stream, &req, Some(&state)) {
             return done;
@@ -1802,7 +1896,11 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             Ok(Some((id, rest))) => {
                 let is_door = endpoint::find(file, &rest).is_some();
                 if !is_door && !own_ok(server, &req) {
-                    return respond(&stream, 401, &json!({"error": "missing or wrong bearer token"}));
+                    return respond(
+                        &stream,
+                        401,
+                        &json!({"error": "missing or wrong bearer token"}),
+                    );
                 }
                 // Only a call that begins something makes a tenant: a run,
                 // a signal, or a call at one of its doors. An answer, a
@@ -2030,21 +2128,24 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
             let list: Vec<Value> = ids.iter().map(|i| tenant_json(server, i)).collect();
             respond(&stream, 200, &json!({"tenants": list}))
         }
-        ("GET", ["tenants", id]) if server.tenant == "default" => {
-            match crate::tenant::check(id) {
-                Err(m) => respond(&stream, 400, &json!({"error": m})),
-                Ok(()) => {
-                    let known = *id == "default"
-                        || std::path::Path::new(&server.runs).join(crate::tenant::FOLDER).join(id).is_dir()
-                        || crate::tenant::profile_ids(&server.program.file).iter().any(|p| p == id);
-                    if known {
-                        respond(&stream, 200, &tenant_json(server, id))
-                    } else {
-                        respond(&stream, 404, &json!({"error": format!("no tenant `{id}`")}))
-                    }
+        ("GET", ["tenants", id]) if server.tenant == "default" => match crate::tenant::check(id) {
+            Err(m) => respond(&stream, 400, &json!({"error": m})),
+            Ok(()) => {
+                let known = *id == "default"
+                    || std::path::Path::new(&server.runs)
+                        .join(crate::tenant::FOLDER)
+                        .join(id)
+                        .is_dir()
+                    || crate::tenant::profile_ids(&server.program.file)
+                        .iter()
+                        .any(|p| p == id);
+                if known {
+                    respond(&stream, 200, &tenant_json(server, id))
+                } else {
+                    respond(&stream, 404, &json!({"error": format!("no tenant `{id}`")}))
                 }
             }
-        }
+        },
         // Something happened outside: the application says so, and every
         // workflow that listens to that signal begins a run.
         ("POST", ["signals"]) => {
@@ -2081,7 +2182,9 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
                     if path.extension().is_none_or(|x| x != "jsonl") {
                         continue;
                     }
-                    let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                    let Ok(text) = std::fs::read_to_string(&path) else {
+                        continue;
+                    };
                     if !text.contains("\"follow.started\"") {
                         continue;
                     }
@@ -2207,9 +2310,8 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> 
                 Some(b["value"].clone())
             };
             let done = if b["always"] == true {
-                let board = crate::board::FileBoard(
-                    std::path::Path::new(&server.runs).join("board.json"),
-                );
+                let board =
+                    crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
                 crate::autonomy::answer_always(
                     &server.program.file,
                     &board,
@@ -2338,10 +2440,7 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
     if ask.is_empty() {
         return None;
     }
-    let open = crate::pending(journal)
-        .ok()?
-        .iter()
-        .any(|p| p["id"] == ask);
+    let open = crate::pending(journal).ok()?.iter().any(|p| p["id"] == ask);
     if open {
         return None;
     }
@@ -2585,14 +2684,23 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         .filter(|k| !k.is_empty());
     if let Some(key) = key {
         if key.len() > 256 {
-            return respond(stream, 400, &json!({"error": "an idempotency key is at most 256 characters"}));
+            return respond(
+                stream,
+                400,
+                &json!({"error": "an idempotency key is at most 256 characters"}),
+            );
         }
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
         h.update(server.secret.get());
         h.update(b"\0runs\0");
         h.update(key.as_bytes());
-        let id: String = h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect();
+        let id: String = h
+            .finalize()
+            .iter()
+            .take(12)
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let id = format!("k{id}");
         let path = format!("{}/{id}.jsonl", server.runs);
         // Two calls under one key at the same moment: one begins the run,
@@ -2602,7 +2710,11 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         if std::path::Path::new(&path).exists() {
             let first = std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|t| t.lines().next().and_then(|l| serde_json::from_str::<Value>(l).ok()))
+                .and_then(|t| {
+                    t.lines()
+                        .next()
+                        .and_then(|l| serde_json::from_str::<Value>(l).ok())
+                })
                 .map(|e| e["data"]["workflow"].clone())
                 .or_else(|| {
                     std::fs::read_to_string(launch_file(&path))
@@ -2678,7 +2790,9 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
 /// on one of them by its id: the memory does not grow with the keys.
 fn key_lock(id: &str) -> std::sync::MutexGuard<'static, ()> {
     static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
-    let n = id.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    let n = id
+        .bytes()
+        .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
     lock(&LOCKS[n % LOCKS.len()])
 }
 
@@ -2882,13 +2996,17 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
         let launch = launch.or_else(|| {
             // Accepted, and not begun before the server stopped.
             if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
-                let l: Value = serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?).ok()?;
+                let l: Value =
+                    serde_json::from_str(&std::fs::read_to_string(launch_file(&path)).ok()?)
+                        .ok()?;
                 if let Some(who) = l["who"].as_str() {
                     lock(&server.starters).insert(id.clone(), who.to_string());
                 }
                 if let Some(decl) = &server.program.file.tenant {
                     if decl.tool.is_none() {
-                        if let Ok(p) = crate::tenant::from_file(&server.program.file, &server.tenant) {
+                        if let Ok(p) =
+                            crate::tenant::from_file(&server.program.file, &server.tenant)
+                        {
                             lock(&server.profiles).insert(id.clone(), p);
                         }
                     }
@@ -3149,7 +3267,9 @@ fn deploy_start(server: &Arc<Server>, tag: &str) -> Option<crate::deploy::Announ
                 println!("leash: {tag}{line}");
             }
             if !out.pass.moved.is_empty() {
-                for plan in crate::versions::prune(runs, Some(&server.program.plan), false, false).removed {
+                for plan in
+                    crate::versions::prune(runs, Some(&server.program.plan), false, false).removed
+                {
                     println!(
                         "leash: {tag}no run is on version {} any more: removed",
                         &plan[..12.min(plan.len())]
@@ -3184,7 +3304,9 @@ fn say_deployed(server: &Arc<Server>, a: &crate::deploy::Announce) -> Result<(),
     let member = a.value["member"].as_str().unwrap_or("server").to_string();
     let signal = crate::deploy::SIGNAL;
     if server.program.file.signal(signal).is_some() {
-        deliver(server, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at)?;
+        deliver(
+            server, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at,
+        )?;
     }
     if let Some(r) = &server.remote {
         let env = transport::Envelope {
@@ -3196,14 +3318,19 @@ fn say_deployed(server: &Arc<Server>, a: &crate::deploy::Announce) -> Result<(),
             run: "deploy".into(),
             step: "deploy".into(),
         };
-        r.transport
-            .publish(&transport::subject_of(&r.workspace, signal), &a.id, &env.to_bytes())?;
+        r.transport.publish(
+            &transport::subject_of(&r.workspace, signal),
+            &a.id,
+            &env.to_bytes(),
+        )?;
     } else if let Some(peers) = server.peers.get() {
         for (name, other) in peers {
             if *name == server.me || !other.hears.contains(signal) {
                 continue;
             }
-            deliver(other, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at)?;
+            deliver(
+                other, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at,
+            )?;
         }
     }
     Ok(())
@@ -3360,8 +3487,15 @@ fn consume(server: &Arc<Server>, signal: &str) {
 fn take_remote(server: &Arc<Server>, env: &transport::Envelope) -> transport::Taken {
     use transport::Refusal;
     let by = format!("{}:{}", env.member, env.run);
-    crate::inbox::signal_for(&server.program.file, &env.signal, &env.value, &env.id, &by, env.at)
-        .map_err(Refusal::Dead)?;
+    crate::inbox::signal_for(
+        &server.program.file,
+        &env.signal,
+        &env.value,
+        &env.id,
+        &by,
+        env.at,
+    )
+    .map_err(Refusal::Dead)?;
     deliver(
         server,
         &env.member,
@@ -3780,8 +3914,7 @@ fn start_exposed(
         return Ok((id, false));
     }
     // Counted here: looking at a run costs nothing, beginning one does.
-    if let Err(secs) = lock(&server.limiter).take(e, who)
-    {
+    if let Err(secs) = lock(&server.limiter).take(e, who) {
         let (n, per) = e.limit.clone().unwrap_or((0, String::new()));
         return Err((
             429,

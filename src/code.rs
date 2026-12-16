@@ -143,14 +143,17 @@ pub fn call(
 /// program's directory, reached through no link, and holding none of the
 /// files an agent never writes.
 fn folder_of(root: Option<&Path>, given: &str) -> Result<PathBuf, String> {
-    let base = root.ok_or("the code would run on the program's files, and there is no program's directory here")?;
+    let base = root.ok_or(
+        "the code would run on the program's files, and there is no program's directory here",
+    )?;
     if crate::machine::arguments_in(&serde_json::json!({ "args": [given] }), Some(base)).is_err() {
         return Err(format!(
             "`sandbox`: its `root` \"{given}\" goes through a link or out of the program's directory"
         ));
     }
     let dir = base.join(given);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("`sandbox`: cannot make \"{given}\": {e}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("`sandbox`: cannot make \"{given}\": {e}"))?;
     let (dir_c, base_c) = (
         dir.canonicalize().map_err(|e| e.to_string())?,
         base.canonicalize().map_err(|e| e.to_string())?,
@@ -282,11 +285,7 @@ pub fn run(
     // Refused before anything is written, the same on every machine that
     // cannot hold the code.
     available()?;
-    let own = std::env::temp_dir().join(format!(
-        "leash-code-{}-{}",
-        std::process::id(),
-        stamp()
-    ));
+    let own = std::env::temp_dir().join(format!("leash-code-{}-{}", std::process::id(), stamp()));
     std::fs::create_dir_all(&own).map_err(|e| format!("cannot make a folder to run in: {e}"))?;
     let out = run_in(lang, &own, folder, code, inputs, limit);
     let _ = std::fs::remove_dir_all(&own);
@@ -339,7 +338,8 @@ fn run_in(
         serde_json::json!({})
     };
     let write = |name: &str, text: &str| {
-        std::fs::write(own.join(name), text).map_err(|e| format!("cannot write the code to run: {e}"))
+        std::fs::write(own.join(name), text)
+            .map_err(|e| format!("cannot write the code to run: {e}"))
     };
     write("inputs.json", &inputs.to_string())?;
     let program = which(lang.program()).ok_or_else(|| {
@@ -358,7 +358,8 @@ fn run_in(
         }
         Lang::Shell => {
             write("script.sh", code)?;
-            cmd.args(["--noprofile", "--norc"]).arg(own.join("script.sh"));
+            cmd.args(["--noprofile", "--norc"])
+                .arg(own.join("script.sh"));
         }
         Lang::Js => {
             write("code.js", code)?;
@@ -381,8 +382,14 @@ fn run_in(
         .stderr(Stdio::piped());
     // Node may live outside the usual folders: its own folder is on the
     // path, so that `npx` and the like find it.
-    if let Some(dir) = program.parent().filter(|d| !d.starts_with("/usr") && !d.starts_with("/bin")) {
-        cmd.env("PATH", format!("{}:/usr/local/bin:/usr/bin:/bin", dir.display()));
+    if let Some(dir) = program
+        .parent()
+        .filter(|d| !d.starts_with("/usr") && !d.starts_with("/bin"))
+    {
+        cmd.env(
+            "PATH",
+            format!("{}:/usr/local/bin:/usr/bin:/bin", dir.display()),
+        );
     }
     let mut writable = vec![own.to_path_buf()];
     writable.extend(folder.map(Path::to_path_buf));
@@ -624,7 +631,10 @@ fn processes_of_user() -> u64 {
     };
     let mut n = 0;
     for e in entries.flatten() {
-        if e.file_name().to_str().is_some_and(|s| s.parse::<u32>().is_ok()) {
+        if e.file_name()
+            .to_str()
+            .is_some_and(|s| s.parse::<u32>().is_ok())
+        {
             use std::os::unix::fs::MetadataExt;
             if std::fs::metadata(e.path()).is_ok_and(|m| m.uid() == me) {
                 n += 1;
@@ -728,17 +738,42 @@ mod landlock {
 
     /// The folders of the system the code reads and runs from.
     const SYSTEM: [&str; 11] = [
-        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/nix/store",
-        "/proc", "/sys/devices/system/cpu",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib32",
+        "/lib64",
+        "/libx32",
+        "/opt",
+        "/nix/store",
+        "/proc",
+        "/sys/devices/system/cpu",
     ];
     /// What of `/etc` a program reads to start and to tell the time.
     const ETC: [&str; 14] = [
-        "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/localtime",
-        "/etc/timezone", "/etc/zoneinfo", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf",
-        "/etc/locale.alias", "/etc/mime.types", "/etc/os-release", "/etc/alternatives",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.conf",
+        "/etc/ld.so.conf.d",
+        "/etc/localtime",
+        "/etc/timezone",
+        "/etc/zoneinfo",
+        "/etc/passwd",
+        "/etc/group",
+        "/etc/nsswitch.conf",
+        "/etc/locale.alias",
+        "/etc/mime.types",
+        "/etc/os-release",
+        "/etc/alternatives",
         "/etc/ssl/openssl.cnf",
     ];
-    const DEVICES: [&str; 5] = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"];
+    const DEVICES: [&str; 5] = [
+        "/dev/null",
+        "/dev/zero",
+        "/dev/full",
+        "/dev/random",
+        "/dev/urandom",
+    ];
 
     /// The rules, made: None where the kernel has no Landlock.
     pub fn rules(writable: &[PathBuf], program: &Path) -> Result<Option<OwnedFd>, String> {
@@ -759,7 +794,11 @@ mod landlock {
         let attr = RulesetAttr {
             fs: handled,
             net: 0,
-            scoped: if abi >= 6 { SCOPE_SIGNAL | SCOPE_ABSTRACT_UNIX } else { 0 },
+            scoped: if abi >= 6 {
+                SCOPE_SIGNAL | SCOPE_ABSTRACT_UNIX
+            } else {
+                0
+            },
         };
         let size = match abi {
             1..=3 => 8,
@@ -789,7 +828,11 @@ mod landlock {
             let pfd = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
             if pfd < 0 {
                 return if needed {
-                    Err(format!("cannot open {}: {}", path.display(), std::io::Error::last_os_error()))
+                    Err(format!(
+                        "cannot open {}: {}",
+                        path.display(),
+                        std::io::Error::last_os_error()
+                    ))
                 } else {
                     Ok(())
                 };
@@ -826,7 +869,11 @@ mod landlock {
             add(Path::new(p), read, false)?;
         }
         for p in DEVICES {
-            add(Path::new(p), READ_FILE | WRITE_FILE | TRUNCATE | IOCTL_DEV, false)?;
+            add(
+                Path::new(p),
+                READ_FILE | WRITE_FILE | TRUNCATE | IOCTL_DEV,
+                false,
+            )?;
         }
         // The program that runs the code, where it lives: node is often
         // in a folder of its own (`~/.nvm/versions/node/v22/bin/node`).

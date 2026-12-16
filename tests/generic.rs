@@ -4,9 +4,9 @@
 //! program in folders reaches, what an agent and a caller are told of the
 //! new types, and what the analyzer says.
 
-use serde_json::{json, Value};
 use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
 
 const HEAD: &str = r#"use roles { owner }
 type Lead { name: Text, size: Int, note: Text? }

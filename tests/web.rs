@@ -79,7 +79,10 @@ fn server(answer: impl Fn(&Asked, &str) -> Reply + Send + 'static) -> (String, S
             let (status, head, bytes) = answer(&asked, &me);
             sink.lock().unwrap().push(asked);
             let mut out = &stream;
-            let mut text = format!("HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n", bytes.len());
+            let mut text = format!(
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n",
+                bytes.len()
+            );
             for (k, v) in head {
                 text.push_str(&format!("{k}: {v}\r\n"));
             }
@@ -92,7 +95,11 @@ fn server(answer: impl Fn(&Asked, &str) -> Reply + Send + 'static) -> (String, S
 }
 
 fn html(body: &str) -> Reply {
-    (200, vec![("content-type", "text/html; charset=utf-8".into())], body.as_bytes().to_vec())
+    (
+        200,
+        vec![("content-type", "text/html; charset=utf-8".into())],
+        body.as_bytes().to_vec(),
+    )
 }
 
 /// A site: a page, a page that sends the request on, one that sends it on
@@ -106,12 +113,32 @@ fn site() -> (String, Seen) {
              <pre><code>leash test main.leash</code></pre></body></html>",
         ),
         "/moved" => (301, vec![("location", "/page".into())], vec![]),
-        "/away" => (302, vec![("location", "http://localhost:9/x".into())], vec![]),
+        "/away" => (
+            302,
+            vec![("location", "http://localhost:9/x".into())],
+            vec![],
+        ),
         "/loop" => (302, vec![("location", format!("{me}/loop"))], vec![]),
-        "/data.json" => (200, vec![("content-type", "application/json".into())], br#"{"a": [1, 2]}"#.to_vec()),
-        "/notes.txt" => (200, vec![("content-type", "text/plain".into())], b"line one\nline two".to_vec()),
-        "/cat.png" => (200, vec![("content-type", "image/png".into())], b"\x89PNG\r\n\x1a\n....".to_vec()),
-        "/huge" => (200, vec![("content-type", "text/plain".into())], vec![b'x'; 10_000_001]),
+        "/data.json" => (
+            200,
+            vec![("content-type", "application/json".into())],
+            br#"{"a": [1, 2]}"#.to_vec(),
+        ),
+        "/notes.txt" => (
+            200,
+            vec![("content-type", "text/plain".into())],
+            b"line one\nline two".to_vec(),
+        ),
+        "/cat.png" => (
+            200,
+            vec![("content-type", "image/png".into())],
+            b"\x89PNG\r\n\x1a\n....".to_vec(),
+        ),
+        "/huge" => (
+            200,
+            vec![("content-type", "text/plain".into())],
+            vec![b'x'; 10_000_001],
+        ),
         "/gone" => (404, vec![], b"no".to_vec()),
         _ => (404, vec![], vec![]),
     })
@@ -149,17 +176,30 @@ fn a_page_is_read_as_text_with_its_headings_lists_links_and_code() {
     assert!(!t.contains("steal"), "a script is no text: {t}");
     let asked = &seen.lock().unwrap()[0];
     assert_eq!(asked.method, "GET");
-    assert!(asked.headers.contains("user-agent: leash/"), "{}", asked.headers);
+    assert!(
+        asked.headers.contains("user-agent: leash/"),
+        "{}",
+        asked.headers
+    );
 }
 
 #[test]
 fn json_and_text_come_as_they_are_and_a_picture_is_refused() {
     let (base, _) = site();
     let p = allowed("");
-    assert_eq!(fetch(&p, &format!("{base}/data.json")).unwrap(), json!(r#"{"a": [1, 2]}"#));
-    assert_eq!(fetch(&p, &format!("{base}/notes.txt")).unwrap(), json!("line one\nline two"));
+    assert_eq!(
+        fetch(&p, &format!("{base}/data.json")).unwrap(),
+        json!(r#"{"a": [1, 2]}"#)
+    );
+    assert_eq!(
+        fetch(&p, &format!("{base}/notes.txt")).unwrap(),
+        json!("line one\nline two")
+    );
     let why = fetch(&p, &format!("{base}/cat.png")).unwrap_err();
-    assert!(why.contains("image/png") && why.contains("download_file"), "{why}");
+    assert!(
+        why.contains("image/png") && why.contains("download_file"),
+        "{why}"
+    );
     let why = fetch(&p, &format!("{base}/gone")).unwrap_err();
     assert!(why.contains("404"), "{why}");
 }
@@ -231,13 +271,24 @@ workflow main() -> Text {{
     );
     let p = parse(&src);
     let j = journal("fetch");
-    let out = Engine::live(&p).journal(&j).run(None, &json!({}), &json!({}), "owner").unwrap().outcome;
-    assert!(matches!(&out, Outcome::Done(v) if v.as_str().unwrap().contains("## Install")), "{out:?}");
+    let out = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(
+        matches!(&out, Outcome::Done(v) if v.as_str().unwrap().contains("## Install")),
+        "{out:?}"
+    );
     assert_eq!(of_kind(&j, "tool.called")[0]["tool"], "leash.fetch_page");
     // The same program, at an address of this machine it does not name.
     let p = parse(&src.replace("127.0.0.1:", "localhost:"));
     let j = journal("fetch-denied");
-    let out = Engine::live(&p).journal(&j).run(None, &json!({}), &json!({}), "owner").unwrap().outcome;
+    let out = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
     assert!(!matches!(out, Outcome::Done(_)), "{out:?}");
     let denied = of_kind(&j, "tool.denied");
     assert_eq!(denied[0]["reason"], "egress", "{denied:?}");
@@ -289,12 +340,27 @@ fn a_file_is_downloaded_into_the_programs_directory_and_nowhere_else() {
     .unwrap();
     let p = Program::load(main.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let mut host = leash::live::LiveHost::new(&p.file);
-    let mut get = |url: String, path: &str| host.tool("leash.download_file", &json!({"url": url, "path": path}));
+    let mut get = |url: String, path: &str| {
+        host.tool("leash.download_file", &json!({"url": url, "path": path}))
+    };
     let said = get(format!("{base}/notes.txt"), "in/notes.txt").unwrap();
     assert!(said.as_str().unwrap().contains("wrote 17 bytes"), "{said}");
-    assert_eq!(std::fs::read_to_string(dir.join("in/notes.txt")).unwrap(), "line one\nline two");
-    for path in ["../x.txt", "/tmp/x.txt", "main.leash", ".env", ".git/config", "in"] {
-        assert!(get(format!("{base}/notes.txt"), path).is_err(), "{path} was written");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("in/notes.txt")).unwrap(),
+        "line one\nline two"
+    );
+    for path in [
+        "../x.txt",
+        "/tmp/x.txt",
+        "main.leash",
+        ".env",
+        ".git/config",
+        "in",
+    ] {
+        assert!(
+            get(format!("{base}/notes.txt"), path).is_err(),
+            "{path} was written"
+        );
     }
     assert_eq!(std::fs::read_to_string(&main).unwrap().lines().count(), 3);
 }
@@ -304,7 +370,9 @@ fn download_file_acts_and_fetch_page_answers_untrusted_text() {
     let p = allowed("");
     let c = |n: &str| p.file.contract(&format!("leash.{n}")).unwrap().clone();
     assert!(c("download_file").acts && !c("fetch_page").acts && !c("web_search").acts);
-    assert!(c("fetch_page").untrusted && c("web_search").untrusted && !c("download_file").untrusted);
+    assert!(
+        c("fetch_page").untrusted && c("web_search").untrusted && !c("download_file").untrusted
+    );
     // A task that reads a page is not handed a tool that acts on its word.
     let why = refused(
         r#"
@@ -320,7 +388,10 @@ workflow main(topic: Text = "x") -> Text {
 }
 "#,
     );
-    assert!(why.contains("leash.fetch_page") && why.contains("`leash.download_file`, which acts"), "{why}");
+    assert!(
+        why.contains("leash.fetch_page") && why.contains("`leash.download_file`, which acts"),
+        "{why}"
+    );
 }
 
 // ---------------------------------------------------------------- web_search
@@ -338,7 +409,9 @@ fn a_searxng_service_is_asked_and_its_results_read() {
             {"title": "Other", "url": "https://other.example", "content": ""}
         ]}).to_string().into_bytes())
     });
-    let p = allowed(&format!("web_search {{ url: \"{base}/search\"  protocol: searxng }}"));
+    let p = allowed(&format!(
+        "web_search {{ url: \"{base}/search\"  protocol: searxng }}"
+    ));
     let t = search(&p, "leash language").unwrap();
     assert_eq!(
         t,
@@ -347,35 +420,65 @@ fn a_searxng_service_is_asked_and_its_results_read() {
     let asked = &seen.lock().unwrap()[0];
     assert_eq!(asked.method, "GET");
     assert!(asked.path.starts_with("/search?"), "{}", asked.path);
-    assert!(asked.path.contains("q=leash%20language") && asked.path.contains("format=json"), "{}", asked.path);
+    assert!(
+        asked.path.contains("q=leash%20language") && asked.path.contains("format=json"),
+        "{}",
+        asked.path
+    );
 }
 
 #[test]
 fn a_brave_service_gets_its_key_in_its_own_header() {
     let (base, seen) = server(|_, _| {
-        (200, vec![("content-type", "application/json".into())], json!({"type": "search", "web": {"results": [
-            {"title": "Leash", "url": "https://leash.example", "description": "docs"}
-        ]}}).to_string().into_bytes())
+        (
+            200,
+            vec![("content-type", "application/json".into())],
+            json!({"type": "search", "web": {"results": [
+                {"title": "Leash", "url": "https://leash.example", "description": "docs"}
+            ]}})
+            .to_string()
+            .into_bytes(),
+        )
     });
     std::env::set_var("WEB_TEST_BRAVE_KEY", "brave-s3cret");
     let p = allowed(&format!("web_search {{ url: \"{base}/res/v1/web/search\"  key: WEB_TEST_BRAVE_KEY  protocol: brave }}"));
-    assert_eq!(search(&p, "leash").unwrap(), json!("1. Leash\n   https://leash.example\n   docs"));
+    assert_eq!(
+        search(&p, "leash").unwrap(),
+        json!("1. Leash\n   https://leash.example\n   docs")
+    );
     let asked = &seen.lock().unwrap()[0];
-    assert!(asked.headers.contains("x-subscription-token: brave-s3cret"), "{}", asked.headers);
+    assert!(
+        asked.headers.contains("x-subscription-token: brave-s3cret"),
+        "{}",
+        asked.headers
+    );
     assert!(asked.path.contains("count=8"), "{}", asked.path);
 }
 
 #[test]
 fn a_tavily_service_is_sent_the_query_in_a_post() {
     let (base, seen) = server(|_, _| {
-        (200, vec![("content-type", "application/json".into())], json!({"results": []}).to_string().into_bytes())
+        (
+            200,
+            vec![("content-type", "application/json".into())],
+            json!({"results": []}).to_string().into_bytes(),
+        )
     });
     std::env::set_var("WEB_TEST_TAVILY_KEY", "tvly-s3cret");
-    let p = allowed(&format!("web_search {{ url: \"{base}/search\"  key: WEB_TEST_TAVILY_KEY  protocol: tavily }}"));
-    assert_eq!(search(&p, "nothing at all").unwrap(), json!("no results for \"nothing at all\""));
+    let p = allowed(&format!(
+        "web_search {{ url: \"{base}/search\"  key: WEB_TEST_TAVILY_KEY  protocol: tavily }}"
+    ));
+    assert_eq!(
+        search(&p, "nothing at all").unwrap(),
+        json!("no results for \"nothing at all\"")
+    );
     let asked = &seen.lock().unwrap()[0];
     assert_eq!(asked.method, "POST");
-    assert!(asked.headers.contains("authorization: bearer tvly-s3cret"), "{}", asked.headers);
+    assert!(
+        asked.headers.contains("authorization: bearer tvly-s3cret"),
+        "{}",
+        asked.headers
+    );
     let body: Value = serde_json::from_str(&asked.body).unwrap();
     assert_eq!(body, json!({"query": "nothing at all", "max_results": 8}));
 }
@@ -384,7 +487,10 @@ fn a_tavily_service_is_sent_the_query_in_a_post() {
 fn a_search_with_no_service_says_which_block_to_write() {
     let p = allowed("");
     let why = search(&p, "x").unwrap_err();
-    assert!(why.contains("web_search {") && why.contains("protocol"), "{why}");
+    assert!(
+        why.contains("web_search {") && why.contains("protocol"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -415,25 +521,40 @@ fn a_web_search_block_names_its_address_and_its_protocol() {
     assert!(refused(&odd).contains("`protocol` is"));
     let plain = format!("{base}web_search {{ url: \"http://s.example\"  protocol: searxng }}");
     assert!(refused(&plain).contains("https"));
-    let tool = format!("{base}web_search {{ url: \"https://s.example\"  protocol: brave  model: \"m\" }}");
+    let tool =
+        format!("{base}web_search {{ url: \"https://s.example\"  protocol: brave  model: \"m\" }}");
     assert!(refused(&tool).contains("holds `url`"));
     let walled = format!("{base}web_search {{ url: \"https://s.example\"  protocol: brave }}\npolicy {{ egress allow [other.example] }}");
     assert!(refused(&walled).contains("web_search is at https://s.example"));
-    parse(&format!("{base}web_search {{ url: \"https://s.example\"  key: K  protocol: brave  timeout: 20s }}"));
+    parse(&format!(
+        "{base}web_search {{ url: \"https://s.example\"  key: K  protocol: brave  timeout: 20s }}"
+    ));
 }
 
 #[test]
 fn a_search_tool_the_program_declares_can_answer_web_search() {
     let (base, seen) = server(|_, _| {
-        (200, vec![("content-type", "application/json".into())], json!("1. Leash\n   https://leash.example").to_string().into_bytes())
+        (
+            200,
+            vec![("content-type", "application/json".into())],
+            json!("1. Leash\n   https://leash.example")
+                .to_string()
+                .into_bytes(),
+        )
     });
     let p = allowed(&format!(
         "api finder {{\n  url: \"{base}\"\n  tool find(query: Text, count: Int?) -> Text  reads  post \"/find\"  \"Search the web.\"\n}}\nweb_search {{ tool: find }}"
     ));
-    assert_eq!(search(&p, "leash").unwrap(), json!("1. Leash\n   https://leash.example"));
+    assert_eq!(
+        search(&p, "leash").unwrap(),
+        json!("1. Leash\n   https://leash.example")
+    );
     let asked = &seen.lock().unwrap()[0];
     assert_eq!(asked.path, "/find");
-    assert_eq!(serde_json::from_str::<Value>(&asked.body).unwrap(), json!({"query": "leash"}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&asked.body).unwrap(),
+        json!({"query": "leash"})
+    );
 }
 
 #[test]
@@ -441,7 +562,10 @@ fn a_search_tool_takes_a_query_and_stands_alone() {
     let base = "use tools { web_search }\napi finder {\n  url: \"https://f.example\"\n  tool find(query: Text) -> Text  reads  post \"/f\"  \"Find.\"\n  tool odd(words: Text) -> Text  reads  post \"/o\"  \"Odd.\"\n}\nworkflow main() -> Text { return \"x\" }\n";
     parse(&format!("{base}web_search {{ tool: find }}"));
     assert!(refused(&format!("{base}web_search {{ tool: odd }}")).contains("takes `query: Text`"));
-    assert!(refused(&format!("{base}web_search {{ tool: find  protocol: brave }}")).contains("its results come from one"));
+    assert!(refused(&format!(
+        "{base}web_search {{ tool: find  protocol: brave }}"
+    ))
+    .contains("its results come from one"));
     assert!(refused(&format!("{base}web_search {{ tool: nowhere }}")).contains("not declared"));
 }
 

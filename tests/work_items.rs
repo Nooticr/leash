@@ -119,14 +119,21 @@ impl Desk {
         let dir = std::env::temp_dir().join(format!("leash-work-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Desk { dir, program: parse(PROGRAM), n: Default::default() }
+        Desk {
+            dir,
+            program: parse(PROGRAM),
+            n: Default::default(),
+        }
     }
     fn board(&self) -> FileBoard {
         FileBoard(self.dir.join("board.json"))
     }
     fn journal(&self) -> String {
         self.n.set(self.n.get() + 1);
-        self.dir.join(format!("run{}.jsonl", self.n.get())).to_string_lossy().to_string()
+        self.dir
+            .join(format!("run{}.jsonl", self.n.get()))
+            .to_string_lossy()
+            .to_string()
     }
     fn go_in(&self, journal: &str, workflow: &str, inputs: Value) -> String {
         let out = Engine::new(&self.program, Quiet)
@@ -136,7 +143,10 @@ impl Desk {
             .unwrap()
             .outcome;
         match out {
-            Outcome::Done(v) => v.as_str().map(String::from).unwrap_or_else(|| v.to_string()),
+            Outcome::Done(v) => v
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| v.to_string()),
             other => panic!("{workflow}: {other:?}"),
         }
     }
@@ -144,14 +154,24 @@ impl Desk {
         self.go_in(&self.journal(), workflow, inputs)
     }
     fn items(&self, queue: &str) -> Vec<Value> {
-        leash::board::kept(&self.board(), "", &Op::Items { queue: queue.into() }, 0)
-            .unwrap()
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
+        leash::board::kept(
+            &self.board(),
+            "",
+            &Op::Items {
+                queue: queue.into(),
+            },
+            0,
+        )
+        .unwrap()
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
     }
     fn item(&self, queue: &str, id: &str) -> Value {
-        self.items(queue).into_iter().find(|i| i["id"] == id).unwrap_or_else(|| panic!("no item {id} in {queue}"))
+        self.items(queue)
+            .into_iter()
+            .find(|i| i["id"] == id)
+            .unwrap_or_else(|| panic!("no item {id} in {queue}"))
     }
 }
 
@@ -162,7 +182,11 @@ fn parse(src: &str) -> Program {
 fn refused(src: &str, why: &str) {
     match Program::parse(src) {
         Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
-        Err(e) => assert!(e.iter().any(|m| m.contains(why)), "{}\nwanted: {why}", e.join("\n")),
+        Err(e) => assert!(
+            e.iter().any(|m| m.contains(why)),
+            "{}\nwanted: {why}",
+            e.join("\n")
+        ),
     }
 }
 
@@ -171,15 +195,28 @@ fn fix(store: &str, problem: &str) -> Value {
 }
 
 fn kinds(journal: &str) -> Vec<Value> {
-    std::fs::read_to_string(journal).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect()
+    std::fs::read_to_string(journal)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .collect()
 }
 
 fn history(item: &Value) -> Vec<String> {
-    item["history"].as_array().unwrap().iter().map(|h| h["event"].as_str().unwrap_or("").to_string()).collect()
+    item["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["event"].as_str().unwrap_or("").to_string())
+        .collect()
 }
 
 fn in_language(src: &str) -> Vec<(String, Vec<String>)> {
-    parse(src).test().into_iter().map(|r| (r.name.clone(), r.failures.clone())).collect()
+    parse(src)
+        .test()
+        .into_iter()
+        .map(|r| (r.name.clone(), r.failures.clone()))
+        .collect()
 }
 
 // ----------------------------------------------------- what an item says
@@ -200,7 +237,10 @@ fn an_item_says_its_priority_due_date_next_step_and_evidence() {
     assert_eq!(a["state"], "done");
     assert_eq!(a["evidence"], json!(["repaired a"]));
     // The evidence is on the journal's line, read back when played again.
-    let closed = kinds(&j).into_iter().find(|e| e["kind"] == "queue.closed").unwrap();
+    let closed = kinds(&j)
+        .into_iter()
+        .find(|e| e["kind"] == "queue.closed")
+        .unwrap();
     assert_eq!(closed["data"]["work"]["evidence"], "repaired a");
     let before = std::fs::read(d.dir.join("board.json")).unwrap();
     assert_eq!(d.go_in(&j, "desk", json!({})), "a:low:false");
@@ -211,7 +251,10 @@ fn an_item_says_its_priority_due_date_next_step_and_evidence() {
 fn ready_work_comes_urgent_first_then_due_first_then_oldest_and_two_at_a_time() {
     let d = Desk::new("order");
     // Put in this order: low, overdue, urgent, normal.
-    d.go("intake", json!({"scan": [fix("low", "x"), fix("late", "late"), fix("hot", "urgent")]}));
+    d.go(
+        "intake",
+        json!({"scan": [fix("low", "x"), fix("late", "late"), fix("hot", "urgent")]}),
+    );
     assert_eq!(d.item("fixes", "late")["due"].as_u64().unwrap() > 0, true);
     // `at most 2 taken`: the urgent one, then the one past its date.
     assert_eq!(d.go("desk", json!({})), "hot:urgent:false,late:normal:true");
@@ -222,14 +265,20 @@ fn ready_work_comes_urgent_first_then_due_first_then_oldest_and_two_at_a_time() 
 #[test]
 fn a_queue_holds_no_more_than_its_limit_across_runs() {
     let d = Desk::new("wip");
-    d.go("intake", json!({"scan": [fix("a", "x"), fix("b", "x"), fix("c", "x")]}));
+    d.go(
+        "intake",
+        json!({"scan": [fix("a", "x"), fix("b", "x"), fix("c", "x")]}),
+    );
     let take = |run: &str| {
         leash::board::kept(
             &d.board(),
             "",
             &Op::Take {
                 queue: "fixes".into(),
-                ids: ["a", "b", "c"].iter().map(|s| (s.to_string(), Value::Null)).collect(),
+                ids: ["a", "b", "c"]
+                    .iter()
+                    .map(|s| (s.to_string(), Value::Null))
+                    .collect(),
                 limit: Some(1),
                 wip: Some(2),
                 run: run.into(),
@@ -267,12 +316,21 @@ fn a_handoff_is_accepted_when_the_receiver_takes_it() {
     assert!(p["handoff"]["accept_by"].as_u64().unwrap() > p["handoff"]["at"].as_u64().unwrap());
     assert!(p["handoff"]["accepted_at"].is_null());
     // The sender reads where it stands.
-    assert_eq!(d.go("look", json!({"store": "north"})), "ready:desk:false:false:false");
+    assert_eq!(
+        d.go("look", json!({"store": "north"})),
+        "ready:desk:false:false:false"
+    );
     d.go("price", json!({}));
     let p = d.item("pricing", "north");
     assert!(p["handoff"]["accepted_at"].as_u64().is_some());
-    assert_eq!(history(&p), ["handed in", "taken", "accepted", "evidence", "done"]);
-    assert_eq!(d.go("look", json!({"store": "north"})), "done:desk:true:false:false");
+    assert_eq!(
+        history(&p),
+        ["handed in", "taken", "accepted", "evidence", "done"]
+    );
+    assert_eq!(
+        d.go("look", json!({"store": "north"})),
+        "done:desk:true:false:false"
+    );
 }
 
 #[test]
@@ -280,19 +338,31 @@ fn a_handoff_not_taken_in_time_escalates_once_and_becomes_urgent() {
     let d = Desk::new("escalate");
     d.go("intake", json!({"scan": [fix("north", "price")]}));
     d.go("desk", json!({}));
-    let at = d.item("pricing", "north")["handoff"]["at"].as_u64().unwrap();
+    let at = d.item("pricing", "north")["handoff"]["at"]
+        .as_u64()
+        .unwrap();
     // Before its day is out, nothing.
-    assert!(leash::keep::escalate_now(&d.board(), at + 3_600_000).unwrap().is_empty());
+    assert!(leash::keep::escalate_now(&d.board(), at + 3_600_000)
+        .unwrap()
+        .is_empty());
     let got = leash::keep::escalate_now(&d.board(), at + 25 * 3_600_000).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0]["notify"], "owner");
-    assert!(leash::keep::escalation_line(&got[0]).contains("pricing did not take north"), "{got:?}");
+    assert!(
+        leash::keep::escalation_line(&got[0]).contains("pricing did not take north"),
+        "{got:?}"
+    );
     // Once.
-    assert!(leash::keep::escalate_now(&d.board(), at + 26 * 3_600_000).unwrap().is_empty());
+    assert!(leash::keep::escalate_now(&d.board(), at + 26 * 3_600_000)
+        .unwrap()
+        .is_empty());
     let p = d.item("pricing", "north");
     assert_eq!(p["priority"], "urgent");
     assert_eq!(history(&p), ["handed in", "escalated"]);
-    assert_eq!(d.go("look", json!({"store": "north"})), "ready:desk:false:true:false");
+    assert_eq!(
+        d.go("look", json!({"store": "north"})),
+        "ready:desk:false:true:false"
+    );
     // Past its finish date, unfinished: once more, for that.
     let got = leash::keep::escalate_now(&d.board(), at + 80 * 3_600_000).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
@@ -307,13 +377,19 @@ fn a_refused_handoff_goes_back_reopened() {
     assert_eq!(d.go_in(&j, "price", json!({})), "outlet");
     let p = d.item("pricing", "outlet");
     assert_eq!(p["state"], "blocked");
-    assert_eq!(p["handoff"]["refused"]["reason"], "the outlet sets its own prices");
+    assert_eq!(
+        p["handoff"]["refused"]["reason"],
+        "the outlet sets its own prices"
+    );
     let back = d.item("fixes", "outlet");
     assert_eq!(back["state"], "ready");
     assert_eq!(back["reopened"], 1);
     assert_eq!(back["stage"], "refused by pricing");
     assert!(kinds(&j).iter().any(|e| e["kind"] == "queue.refused"));
-    assert_eq!(d.go("look", json!({"store": "outlet"})), "blocked:desk:true:false:true");
+    assert_eq!(
+        d.go("look", json!({"store": "outlet"})),
+        "blocked:desk:true:false:true"
+    );
     // The figures count it.
     assert_eq!(d.go("count", json!({})), "1/0/1/0");
 }
@@ -325,53 +401,106 @@ fn a_helper_adds_evidence_and_comments_and_reads_where_it_stands() {
     let d = Desk::new("helper");
     d.go("intake", json!({"scan": [fix("a", "x")]}));
     let j = d.journal();
-    assert_eq!(d.go_in(&j, "helper", json!({"f": fix("a", "x")})), "ready:low:ops");
+    assert_eq!(
+        d.go_in(&j, "helper", json!({"f": fix("a", "x")})),
+        "ready:low:ops"
+    );
     let a = d.item("fixes", "a");
     assert_eq!(a["evidence"], json!(["call log 12"]));
-    assert!(history(&a).contains(&"comment".to_string()), "{:?}", history(&a));
+    assert!(
+        history(&a).contains(&"comment".to_string()),
+        "{:?}",
+        history(&a)
+    );
     assert!(kinds(&j).iter().any(|e| e["kind"] == "queue.marked"));
 }
 
 #[test]
 fn the_compiler_holds_work_items_to_their_rules() {
     let head = "use roles { owner }\nagent a { provider: http url: \"http://agent.invalid\" }\nagent b { provider: http url: \"http://agent.invalid\" }\nagent c { provider: http url: \"http://agent.invalid\" }\ntype R { id: Text }\ntype S { id: Text, n: Int }\nqueue q: R by id owned by a helped by b\nqueue r: R by id owned by c\nqueue s: S by id\n";
-    let wf = |agent: &str, step: &str| format!("{head}workflow w(x: R = R {{ id: \"1\" }}) -> Text {{\n agent: {agent}\n {step}\n return \"x\"\n}}\n");
+    let wf = |agent: &str, step: &str| {
+        format!("{head}workflow w(x: R = R {{ id: \"1\" }}) -> Text {{\n agent: {agent}\n {step}\n return \"x\"\n}}\n")
+    };
     // A helper adds evidence and comments; it may not take, close, or steer.
-    refused(&wf("b", "close q x done"), "`close q` closes the items of `q`, which `a` owns");
+    refused(
+        &wf("b", "close q x done"),
+        "`close q` closes the items of `q`, which `a` owns",
+    );
     refused(&wf("b", "for y in q.ready { say y.id }"), "which `a` owns");
-    refused(&wf("b", "mark q x priority urgent"), "says what is to be done with the items of `q`");
-    refused(&wf("c", "mark q x comment \"hi\""), "its owner and its helpers");
+    refused(
+        &wf("b", "mark q x priority urgent"),
+        "says what is to be done with the items of `q`",
+    );
+    refused(
+        &wf("c", "mark q x comment \"hi\""),
+        "its owner and its helpers",
+    );
     parse(&wf("b", "mark q x comment \"hi\" evidence \"photo 3\""));
-    parse(&wf("a", "mark q x priority urgent due in 1d stage \"waiting\" next \"call\""));
+    parse(&wf(
+        "a",
+        "mark q x priority urgent due in 1d stage \"waiting\" next \"call\"",
+    ));
     // Words a priority is.
     refused(&wf("a", "add q x priority soon"), "`soon`");
     // A refusal says why; it is the receiver's.
     refused(&wf("c", "refuse r x"), "an item refused says why");
-    refused(&wf("a", "refuse r x \"no\""), "`refuse r` refuses the items of `r`");
+    refused(
+        &wf("a", "refuse r x \"no\""),
+        "`refuse r` refuses the items of `r`",
+    );
     parse(&wf("c", "refuse r x \"not ours\""));
     // A hand goes to another queue of the same type, from the owner.
     refused(&wf("a", "hand q x to s"), "a handoff carries the same work");
     refused(&wf("a", "hand q x to q"), "another queue than its own");
     refused(&wf("a", "hand q x to nowhere"), "nowhere");
-    refused(&wf("a", "hand q x to r within 1d else notify nobody \"x\""), "nobody");
-    refused(&wf("a", "hand q x to r else notify owner \"x\""), "`else notify` is for a time that passes");
-    refused(&wf("b", "hand q x to r"), "`hand q ... to r` closes, as handed, the items of `q`");
-    parse(&wf("a", "hand q x to r within 1d done within 3d else notify owner \"late {x.id}\""));
+    refused(
+        &wf("a", "hand q x to r within 1d else notify nobody \"x\""),
+        "nobody",
+    );
+    refused(
+        &wf("a", "hand q x to r else notify owner \"x\""),
+        "`else notify` is for a time that passes",
+    );
+    refused(
+        &wf("b", "hand q x to r"),
+        "`hand q ... to r` closes, as handed, the items of `q`",
+    );
+    parse(&wf(
+        "a",
+        "hand q x to r within 1d done within 3d else notify owner \"late {x.id}\"",
+    ));
     // Helpers are agents, and not the owner.
     refused(&format!("{head}queue z: R by id owned by a helped by a\nworkflow w() -> Text {{ agent: a\n return \"x\" }}"), "does not also help with it");
     refused(&format!("{head}queue z: R by id owned by a helped by nobody\nworkflow w() -> Text {{ agent: a\n return \"x\" }}"), "no agent of that name");
     // The engine's names are its own where queues exist.
-    refused(&format!("{head}type Priority {{ x: Int }}\nworkflow w() -> Text {{ agent: a\n return \"x\" }}"), "is the language's own");
+    refused(
+        &format!(
+            "{head}type Priority {{ x: Int }}\nworkflow w() -> Text {{ agent: a\n return \"x\" }}"
+        ),
+        "is the language's own",
+    );
     // Figures are numbers.
-    refused(&wf("a", "let f = q.figures()\n say f.nope"), "has no field `nope`");
-    parse(&wf("a", "let f = q.figures()\n say \"{f.open} {f.take_minutes}\""));
+    refused(
+        &wf("a", "let f = q.figures()\n say f.nope"),
+        "has no field `nope`",
+    );
+    parse(&wf(
+        "a",
+        "let f = q.figures()\n say \"{f.open} {f.take_minutes}\"",
+    ));
 }
 
 #[test]
 fn evidence_may_have_a_type_of_its_own() {
     let src = "use roles { owner }\nagent a { provider: http url: \"http://agent.invalid\" }\ntype R { id: Text }\ntype Photo { url: Text }\nqueue q: R by id owned by a evidence Photo\nworkflow w(x: R = R { id: \"1\" }) -> Text {\n agent: a\n STEP\n return \"x\"\n}\n";
-    parse(&src.replace("STEP", "close q x done evidence Photo { url: \"https://x.invalid/1\" }"));
-    refused(&src.replace("STEP", "close q x done evidence \"a text\""), "where a Photo is expected");
+    parse(&src.replace(
+        "STEP",
+        "close q x done evidence Photo { url: \"https://x.invalid/1\" }",
+    ));
+    refused(
+        &src.replace("STEP", "close q x done evidence \"a text\""),
+        "where a Photo is expected",
+    );
 }
 
 // ------------------------------------------------------------- the figures
@@ -379,7 +508,10 @@ fn evidence_may_have_a_type_of_its_own() {
 #[test]
 fn the_figures_of_the_work_per_queue_and_owner() {
     let d = Desk::new("figures");
-    d.go("intake", json!({"scan": [fix("late", "late"), fix("p", "price")]}));
+    d.go(
+        "intake",
+        json!({"scan": [fix("late", "late"), fix("p", "price")]}),
+    );
     assert_eq!(d.go("count", json!({})), "2/0/0/1");
     d.go("desk", json!({}));
     let f = leash::keep_admin::figures(&d.program.file, &d.board(), Some(&d.dir)).unwrap();
@@ -387,7 +519,15 @@ fn the_figures_of_the_work_per_queue_and_owner() {
     assert_eq!(f["queues"]["pricing"]["handed_in"], 1, "{f}");
     assert_eq!(f["owners"]["pricer"]["open"], 1, "{f}");
     // On the server too.
-    let (s, body) = leash::keep_admin::route(&d.program.file, &d.board(), Some(&d.dir), "GET", &["carried", "figures"], "", &Value::Null);
+    let (s, body) = leash::keep_admin::route(
+        &d.program.file,
+        &d.board(),
+        Some(&d.dir),
+        "GET",
+        &["carried", "figures"],
+        "",
+        &Value::Null,
+    );
     assert_eq!(s, 200, "{body}");
     assert_eq!(body["queues"]["fixes"]["done"], 2, "{body}");
     // A look at the figures is a step, read back when played again.
@@ -528,15 +668,28 @@ test "unanswered in a day, the note is let go" {
 "#;
     let got = in_language(&format!("{APPROVALS}\n{tests}"));
     assert!(got[0].1.is_empty(), "{:?}", got[0]);
-    assert!(!got[1].1.is_empty(), "admin answered before the backup's time: {:?}", got[1]);
+    assert!(
+        !got[1].1.is_empty(),
+        "admin answered before the backup's time: {:?}",
+        got[1]
+    );
     assert!(got[2].1.is_empty(), "{:?}", got[2]);
 }
 
 #[test]
 fn the_compiler_holds_backups_and_skips_to_their_rules() {
-    refused(&APPROVALS.replace("else admin after 4h", "else nobody after 4h"), "nobody");
-    refused(&APPROVALS.replace("else admin after 4h", "else finance after 4h"), "the backup is another role");
-    refused(&APPROVALS.replace("timeout 24h skip", "skip"), "once the `timeout` has passed");
+    refused(
+        &APPROVALS.replace("else admin after 4h", "else nobody after 4h"),
+        "nobody",
+    );
+    refused(
+        &APPROVALS.replace("else admin after 4h", "else finance after 4h"),
+        "the backup is another role",
+    );
+    refused(
+        &APPROVALS.replace("timeout 24h skip", "skip"),
+        "once the `timeout` has passed",
+    );
     // An engine's own call cannot be let go: what follows needs its answer.
     let call = APPROVALS.replace(
         "  task jot -> said: Text {\n    goal:  \"Note order {order}.\"\n    tools: [note]\n    ensure said.contains(order)\n    on fail { notify owner \"{order} was not noted\" }\n  }\n  return said",
@@ -557,7 +710,11 @@ fn leash_in(dir: &Path, args: &[&str]) -> (i32, String) {
         .unwrap();
     (
         out.status.code().unwrap_or(-1),
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
     )
 }
 
@@ -593,10 +750,30 @@ test "what began it" {
     .unwrap();
     let (code, said) = leash_in(&d, &["test", "."]);
     assert_eq!(code, 0, "{said}");
-    let (code, said) = leash_in(&d, &["emit", ".", "site_down", "--as", "owner", "--value", "\"api\"", "--id", "s-1", "--runs", "runs"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "emit",
+            ".",
+            "site_down",
+            "--as",
+            "owner",
+            "--value",
+            "\"api\"",
+            "--id",
+            "s-1",
+            "--runs",
+            "runs",
+        ],
+    );
     assert_eq!(code, 0, "{said}");
     // The run is begun on its own: wait for its journal to end.
-    let journal = d.join(said.split("began page as owner: ").nth(1).expect("began").trim());
+    let journal = d.join(
+        said.split("began page as owner: ")
+            .nth(1)
+            .expect("began")
+            .trim(),
+    );
     let mut lines = vec![];
     for _ in 0..200 {
         if journal.exists() {
@@ -611,9 +788,30 @@ test "what began it" {
     assert_eq!(signals[0]["id"], "s-1", "{}", lines[0]);
     assert!(signals[0]["at"].as_u64().is_some(), "{}", lines[0]);
     let said_line = lines.iter().find(|e| e["kind"] == "said").expect("said");
-    assert!(said_line["data"]["text"].as_str().unwrap().starts_with("s-1 urgent 20"), "{said_line}");
+    assert!(
+        said_line["data"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("s-1 urgent 20"),
+        "{said_line}"
+    );
     // Delivered again: the same event, with the moment it first came.
-    let (code, said) = leash_in(&d, &["emit", ".", "site_down", "--as", "owner", "--value", "\"api\"", "--id", "s-1", "--runs", "runs"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "emit",
+            ".",
+            "site_down",
+            "--as",
+            "owner",
+            "--value",
+            "\"api\"",
+            "--id",
+            "s-1",
+            "--runs",
+            "runs",
+        ],
+    );
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("already received at"), "{said}");
     assert!(said.contains("the same event"), "{said}");
@@ -625,7 +823,17 @@ fn the_command_line_shows_the_work_and_its_figures() {
     let d = scratch("carried");
     std::fs::write(d.join("main.leash"), PROGRAM).unwrap();
     let scan = serde_json::to_string(&json!([fix("north", "price"), fix("late", "late")])).unwrap();
-    let (code, said) = leash_in(&d, &["run", ".", "intake", &format!("scan={scan}"), "--journal", "runs/r1.jsonl"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "run",
+            ".",
+            "intake",
+            &format!("scan={scan}"),
+            "--journal",
+            "runs/r1.jsonl",
+        ],
+    );
     assert_eq!(code, 0, "{said}");
     let (code, said) = leash_in(&d, &["carried", ".", "fixes", "--runs", "runs"]);
     assert_eq!(code, 0, "{said}");
@@ -635,6 +843,9 @@ fn the_command_line_shows_the_work_and_its_figures() {
     let (code, said) = leash_in(&d, &["carried", ".", "--runs", "runs", "--figures"]);
     assert_eq!(code, 0, "{said}");
     assert!(!said.contains("not a flag"), "{said}");
-    assert!(said.contains("fixes") && said.contains("open 2") && said.contains("overdue 1"), "{said}");
+    assert!(
+        said.contains("fixes") && said.contains("open 2") && said.contains("overdue 1"),
+        "{said}"
+    );
     assert!(said.contains("approvals:"), "{said}");
 }

@@ -221,7 +221,10 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
     for name in asked {
         // The tools that make tasks and workflows: their own module.
         let made = crate::made::table().into_iter().find(|t| t.0 == name);
-        let made_optional: Vec<String> = made.iter().flat_map(|t| t.4.iter().map(|o| o.to_string())).collect();
+        let made_optional: Vec<String> = made
+            .iter()
+            .flat_map(|t| t.4.iter().map(|o| o.to_string()))
+            .collect();
         let found = table()
             .into_iter()
             .find(|t| t.0 == name)

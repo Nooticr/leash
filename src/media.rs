@@ -397,7 +397,9 @@ pub fn draw(
 /// denies anything to the model: a picture is not text to be masked.
 pub fn cannot_see(f: &crate::ast::File, a: &crate::ast::AgentDecl) -> Option<String> {
     if a.does.is_some() {
-        return Some("it is a media model (`does:`), which does not judge a result in words".into());
+        return Some(
+            "it is a media model (`does:`), which does not judge a result in words".into(),
+        );
     }
     let sees = (a.provider == "anthropic" || a.provider == "openai")
         && a.tool_calls.as_deref() != Some("json");
@@ -464,11 +466,21 @@ pub fn shown(
                             },
                             bytes,
                         }),
-                        _ => return Err(format!("`{text}` is not a picture: its first bytes say otherwise")),
+                        _ => {
+                            return Err(format!(
+                                "`{text}` is not a picture: its first bytes say otherwise"
+                            ))
+                        }
                     }
                 }
-                None if check_files => return Err(format!("`with` names {text}, and there is no such file")),
-                None => media.push(crate::host::Attachment::File { name, mime: "image/png".into(), bytes: vec![] }),
+                None if check_files => {
+                    return Err(format!("`with` names {text}, and there is no such file"))
+                }
+                None => media.push(crate::host::Attachment::File {
+                    name,
+                    mime: "image/png".into(),
+                    bytes: vec![],
+                }),
             }
         } else if named_as(text, &AUDIO) {
             return Err(format!(

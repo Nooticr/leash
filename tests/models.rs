@@ -2,9 +2,9 @@
 //! the hub written out (`hub::text("owner/name", "q4_k_m")`), and the
 //! models that hear, speak and draw.
 
-use serde_json::{json, Value};
 use leash::catalogue::{self, Kind, MODELS};
 use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 
 fn refused(src: &str, why: &str) {

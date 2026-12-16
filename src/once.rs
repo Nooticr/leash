@@ -65,15 +65,16 @@ fn section(doc: &mut Value) -> &mut Map<String, Value> {
 
 /// What is kept of one thing, without changing anything.
 pub fn peek(board: &dyn Board, tool: &str, value: &str) -> Result<Option<Value>, String> {
-    board.keep(&mut |doc| {
-        let mut copy = doc.clone();
-        Ok(section(&mut copy)
-            .get(tool)
-            .and_then(|t| t.get(value))
-            .cloned()
-            .unwrap_or(Value::Null))
-    })
-    .map(|v| (!v.is_null()).then_some(v))
+    board
+        .keep(&mut |doc| {
+            let mut copy = doc.clone();
+            Ok(section(&mut copy)
+                .get(tool)
+                .and_then(|t| t.get(value))
+                .cloned()
+                .unwrap_or(Value::Null))
+        })
+        .map(|v| (!v.is_null()).then_some(v))
 }
 
 /// Claims the thing for this run, or finds it done or under way: one
@@ -287,7 +288,11 @@ pub fn command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, S
                     r["version"],
                     show(&r["updated"]),
                     r["run"].as_str().unwrap_or(""),
-                    match (r["state"].as_str(), r["answer"].as_str(), r["reason"].as_str()) {
+                    match (
+                        r["state"].as_str(),
+                        r["answer"].as_str(),
+                        r["reason"].as_str()
+                    ) {
                         (Some("done"), Some(a), _) => format!(
                             "\n    answered: {}",
                             crate::expr::short(&Value::from(a), 120)
@@ -302,9 +307,7 @@ pub fn command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, S
         [word, tool, rest @ ..] if word == "clear" && rest.len() <= 1 => {
             let full = full_name(file, tool)?;
             let n = clear(board, &full, rest.first().map(String::as_str))?;
-            println!(
-                "cleared {n} record(s) of `{full}`: the next run that asks does it again"
-            );
+            println!("cleared {n} record(s) of `{full}`: the next run that asks does it again");
             Ok(0)
         }
         _ => Err("usage: leash once <program> [tool] | clear <tool> [value]".into()),
@@ -320,17 +323,22 @@ pub fn route(file: &File, board: &dyn Board, method: &str, segments: &[&str]) ->
             Ok(l) => (200, json!({"once": l})),
             Err(m) => failed(m),
         },
-        ("GET", ["once", tool]) => match full_name(file, tool).and_then(|t| list(board, Some(&t))) {
-            Ok(l) => (200, json!({"once": l})),
-            Err(m) => failed(m),
-        },
+        ("GET", ["once", tool]) => {
+            match full_name(file, tool).and_then(|t| list(board, Some(&t))) {
+                Ok(l) => (200, json!({"once": l})),
+                Err(m) => failed(m),
+            }
+        }
         ("DELETE", ["once", tool, rest @ ..]) if rest.len() <= 1 => {
             match full_name(file, tool).and_then(|t| clear(board, &t, rest.first().copied())) {
                 Ok(n) => (200, json!({"cleared": n})),
                 Err(m) => failed(m),
             }
         }
-        _ => (404, json!({"error": "no such route: GET /once[/{tool}], DELETE /once/{tool}[/{value}]"})),
+        _ => (
+            404,
+            json!({"error": "no such route: GET /once[/{tool}], DELETE /once/{tool}[/{value}]"}),
+        ),
     }
 }
 
@@ -377,11 +385,12 @@ fn retried_by(f: &File, t: &Task, around: &[&Workflow]) -> String {
     if let Some(acts) = &t.on_fail {
         return said(acts, "its own `on fail`".into());
     }
-    let agent = t
-        .by
-        .as_ref()
-        .map(|b| b.name.clone())
-        .or_else(|| around.last().and_then(|w| w.body.agents.first()).map(|a| a.name.clone()));
+    let agent = t.by.as_ref().map(|b| b.name.clone()).or_else(|| {
+        around
+            .last()
+            .and_then(|w| w.body.agents.first())
+            .map(|a| a.name.clone())
+    });
     if let Some((name, acts)) = agent
         .as_ref()
         .and_then(|a| f.agent_policy(a).map(|acts| (a, acts)))
@@ -391,7 +400,10 @@ fn retried_by(f: &File, t: &Task, around: &[&Workflow]) -> String {
     for w in around.iter().rev() {
         for h in &w.body.hooks {
             if let Hook::OnFail(acts, line) = h {
-                return said(acts, format!("the `on fail` of workflow `{}` (line {line})", w.name));
+                return said(
+                    acts,
+                    format!("the `on fail` of workflow `{}` (line {line})", w.name),
+                );
             }
         }
     }
@@ -401,14 +413,21 @@ fn retried_by(f: &File, t: &Task, around: &[&Workflow]) -> String {
     "no `on fail` says otherwise, so the engine tries it three times".into()
 }
 
-fn walk<'f>(f: &'f File, steps: &'f [Step], around: &mut Vec<&'f Workflow>, out: &mut Vec<Exposed>) {
+fn walk<'f>(
+    f: &'f File,
+    steps: &'f [Step],
+    around: &mut Vec<&'f Workflow>,
+    out: &mut Vec<Exposed>,
+) {
     for s in steps {
         match s {
             Step::Task(t) => {
                 let mut tools = vec![];
                 let mut unknown = vec![];
                 for name in &t.tools {
-                    let Some(full) = f.full_tool(name) else { continue };
+                    let Some(full) = f.full_tool(name) else {
+                        continue;
+                    };
                     // A workflow offered as a tool that ended is read back by a
                     // later attempt, never begun again: it is done once.
                     if full.starts_with(&format!("{}.", crate::builtin::SET))
@@ -420,7 +439,10 @@ fn walk<'f>(f: &'f File, steps: &'f [Step], around: &mut Vec<&'f Workflow>, out:
                     let set = full.split('.').next().unwrap_or("").to_string();
                     if let Some(c) = f.contract(&full) {
                         if crate::taint::acts(c) {
-                            let how = format!("write `once` in the contract of `{full}` (line {})", c.line);
+                            let how = format!(
+                                "write `once` in the contract of `{full}` (line {})",
+                                c.line
+                            );
                             tools.push((full, how));
                         }
                     } else if let Some((acts, _)) = f.short_contract(&full) {
@@ -484,7 +506,10 @@ fn said(e: &Exposed, tools: &[(String, String)]) -> String {
         }
     }
     for (set, names) in sets {
-        how.push(format!("write `once: [{}]` in tools `{set}`", names.join(", ")));
+        how.push(format!(
+            "write `once: [{}]` in tools `{set}`",
+            names.join(", ")
+        ));
     }
     format!(
         "task `{}` can be tried again: {}. It is offered {}, which {} and {} not `once`: a second attempt can do again what the first did. To do it once, {}; `once by <input>` keeps it done across runs too",
@@ -510,7 +535,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         if !e.tools.is_empty() {
             out.push((
                 e.line,
-                format!("{} (the policy says `retries idempotent only`, line {at})", said(&e, &e.tools)),
+                format!(
+                    "{} (the policy says `retries idempotent only`, line {at})",
+                    said(&e, &e.tools)
+                ),
             ));
         }
         for (t, how) in &e.unknown {
@@ -531,7 +559,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
 /// `once`. A tool nothing describes is not counted: whether it acts is not
 /// known.
 pub fn warnings(f: &File) -> Vec<(usize, String)> {
-    if f.policy.iter().any(|p| matches!(p, Policy::IdempotentRetries(_))) {
+    if f.policy
+        .iter()
+        .any(|p| matches!(p, Policy::IdempotentRetries(_)))
+    {
         return vec![];
     }
     exposed(f)

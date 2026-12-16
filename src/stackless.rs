@@ -115,12 +115,7 @@ fn limit(f: &File, which: RunLimit, default: u64) -> u64 {
 }
 
 /// The value of `e`, on a stack of its own.
-pub fn run(
-    e: &Expr,
-    env: &Env,
-    locals: &mut Locals,
-    host: &mut dyn Host,
-) -> Result<Value, String> {
+pub fn run(e: &Expr, env: &Env, locals: &mut Locals, host: &mut dyn Host) -> Result<Value, String> {
     if let Expr::Lit(v) = e {
         return Ok(v.clone());
     }
@@ -333,11 +328,19 @@ fn stack<'a>(
                     }
                     Expr::Agent(r) if file.func(&r.name).is_some() => {
                         let decl = file.func(&r.name).expect("just found");
-                        call(&mut tasks, Task::Call(decl, &r.names, r.args.len()), &r.args);
+                        call(
+                            &mut tasks,
+                            Task::Call(decl, &r.names, r.args.len()),
+                            &r.args,
+                        );
                     }
                     Expr::Agent(r) if file.variant(&r.name).is_some() => {
                         let (_, shape) = file.variant(&r.name).expect("just found");
-                        call(&mut tasks, Task::Shape(shape, &r.names, r.args.len()), &r.args);
+                        call(
+                            &mut tasks,
+                            Task::Shape(shape, &r.names, r.args.len()),
+                            &r.args,
+                        );
                     }
                     Expr::Rule(name, args) if file.func(name).is_some() => {
                         let decl = file.func(name).expect("just found");
@@ -347,9 +350,7 @@ fn stack<'a>(
                         let (_, shape) = file.variant(name).expect("just found");
                         call(&mut tasks, Task::Shape(shape, &[], args.len()), args);
                     }
-                    Expr::Rule(name, args)
-                        if name != expr::PREVIOUS && expr::is_built_in(name) =>
-                    {
+                    Expr::Rule(name, args) if name != expr::PREVIOUS && expr::is_built_in(name) => {
                         call(&mut tasks, Task::BuiltIn(name, args.len()), args);
                     }
                     // A method, a `check`, an agent, a rule: played by the
@@ -433,10 +434,7 @@ fn stack<'a>(
                 }
             }
             Task::Choose(then, els) => {
-                let c = expr::boolean(
-                    vals.pop().expect("a value"),
-                    "the condition of the `if`",
-                )?;
+                let c = expr::boolean(vals.pop().expect("a value"), "the condition of the `if`")?;
                 tasks.push(Task::Block(if c { then } else { els }));
             }
             Task::Arms(arms) => {

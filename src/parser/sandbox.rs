@@ -46,7 +46,10 @@ impl<'s> Parser<'s> {
                             "line {at}: `sandbox`: `root` is a folder inside the program's directory, not the directory itself: the program, its keys and its journals are there (`root: \"work\"`)"
                         ));
                     }
-                    if parts.iter().any(|p| crate::files::kept(std::path::Path::new(p))) {
+                    if parts
+                        .iter()
+                        .any(|p| crate::files::kept(std::path::Path::new(p)))
+                    {
                         return Err(format!(
                             "line {at}: `sandbox`: \"{r}\" is not a folder code may work on"
                         ));
@@ -60,11 +63,9 @@ impl<'s> Parser<'s> {
                     {
                         s.timeout = Some(d)
                     }
-                    _ => {
-                        return Err(format!(
-                            "line {at}: `sandbox`: `timeout` takes a duration from 1s to 10m: 30s, 2m"
-                        ))
-                    }
+                    _ => return Err(format!(
+                        "line {at}: `sandbox`: `timeout` takes a duration from 1s to 10m: 30s, 2m"
+                    )),
                 },
                 _ => {
                     return Err(format!(

@@ -129,7 +129,11 @@ fn serve(dir: &Path, runs: &Path, extra: &[&str], env: &[(&str, &str)]) -> Serve
         if let Ok((200, _, _)) = try_call("GET", &s.url("/health"), &[], None) {
             return s;
         }
-        assert!(began.elapsed() < Duration::from_secs(20), "never up: {}", s.log());
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "never up: {}",
+            s.log()
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -157,7 +161,12 @@ fn try_call(
     let heads = resp
         .headers_names()
         .iter()
-        .map(|h| (h.to_ascii_lowercase(), resp.header(h).unwrap_or("").to_string()))
+        .map(|h| {
+            (
+                h.to_ascii_lowercase(),
+                resp.header(h).unwrap_or("").to_string(),
+            )
+        })
         .collect();
     let text = resp.into_string().unwrap_or_default();
     Ok((
@@ -177,7 +186,10 @@ fn call(
 }
 
 fn header<'h>(heads: &'h [(String, String)], name: &str) -> Option<&'h str> {
-    heads.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    heads
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
 }
 
 fn kinds(journal: &Path) -> Vec<String> {
@@ -196,7 +208,11 @@ fn until_state(s: &Served, id: &str, state: &str) -> Value {
         if v["state"] == state {
             return v;
         }
-        assert!(began.elapsed() < Duration::from_secs(30), "never {state}: {v}\n{}", s.log());
+        assert!(
+            began.elapsed() < Duration::from_secs(30),
+            "never {state}: {v}\n{}",
+            s.log()
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -276,12 +292,18 @@ fn sigterm_lets_the_walk_end_refuses_new_work_and_the_run_goes_on_after_a_restar
     assert_eq!(code, 503, "{v}");
     assert_eq!(header(&heads, "retry-after"), Some("5"));
     // The walk under way ends, then the process does, by itself.
-    let st = a.ended_within(15).unwrap_or_else(|| panic!("never stopped: {}", a.log()));
+    let st = a
+        .ended_within(15)
+        .unwrap_or_else(|| panic!("never stopped: {}", a.log()));
     assert!(st.success(), "{st}: {}", a.log());
     assert!(a.log().contains("stopping"), "{}", a.log());
     let journal = runs.join(format!("{id}.jsonl"));
     let k = kinds(&journal);
-    assert_eq!(k.iter().filter(|k| *k == "tool.returned").count(), 1, "{k:?}");
+    assert_eq!(
+        k.iter().filter(|k| *k == "tool.returned").count(),
+        1,
+        "{k:?}"
+    );
     assert_eq!(k.last().map(String::as_str), Some("ask.waiting"), "{k:?}");
     // Started again: the question is answered, and the run ends.
     let b = serve(&dir, &runs, &[], &[]);
@@ -326,9 +348,17 @@ fn killed_mid_call_the_run_is_resumed_at_the_next_start() {
     assert!(!kinds(&journal).contains(&"tool.returned".to_string()));
     let b = serve(&dir, &runs, &[], &[]);
     until_state(&b, &id, "waiting");
-    assert!(b.log().contains(&format!("resuming run {id}")), "{}", b.log());
+    assert!(
+        b.log().contains(&format!("resuming run {id}")),
+        "{}",
+        b.log()
+    );
     let k = kinds(&journal);
-    assert_eq!(k.iter().filter(|k| *k == "tool.returned").count(), 1, "{k:?}");
+    assert_eq!(
+        k.iter().filter(|k| *k == "tool.returned").count(),
+        1,
+        "{k:?}"
+    );
 }
 
 #[test]
@@ -346,12 +376,21 @@ fn a_run_still_queued_when_the_server_stops_is_begun_by_the_next_one() {
     a.signal(libc::SIGTERM);
     assert!(a.ended_within(15).is_some(), "{}", a.log());
     // The first walked to its question; the second never began, and is kept.
-    assert_eq!(kinds(&runs.join(format!("{first}.jsonl"))).last().map(String::as_str), Some("ask.waiting"));
+    assert_eq!(
+        kinds(&runs.join(format!("{first}.jsonl")))
+            .last()
+            .map(String::as_str),
+        Some("ask.waiting")
+    );
     assert_eq!(std::fs::metadata(&journal).unwrap().len(), 0);
     let b = serve(&dir, &runs, &[], &[]);
     until_state(&b, &second, "waiting");
     assert!(!runs.join(format!("{second}.jsonl.launch")).exists());
-    assert!(b.log().contains(&format!("beginning run {second}")), "{}", b.log());
+    assert!(
+        b.log().contains(&format!("beginning run {second}")),
+        "{}",
+        b.log()
+    );
 }
 
 #[test]
@@ -366,7 +405,11 @@ fn two_servers_over_one_folder_never_walk_one_run_at_once() {
     let b = serve(&dir, &runs, &[], &[]);
     until_state(&a, &id, "waiting");
     let k = kinds(&runs.join(format!("{id}.jsonl")));
-    assert_eq!(k.iter().filter(|k| *k == "tool.returned").count(), 1, "{k:?}");
+    assert_eq!(
+        k.iter().filter(|k| *k == "tool.returned").count(),
+        1,
+        "{k:?}"
+    );
     assert!(b.log().contains("another process"), "{}", b.log());
     // Either replica answers; the run ends once.
     let (code, _, _) = call(
@@ -393,11 +436,24 @@ fn a_start_sent_twice_under_one_key_begins_one_run_even_after_a_restart() {
     let runs = dir.join("runs");
     let mut a = serve(&dir, &runs, &[], &[]);
     let body = json!({"workflow": "asks", "as": "owner"});
-    let (code, v, _) = call("POST", &a.url("/runs"), &[("Idempotency-Key", "order-17")], Some(body.clone()));
+    let (code, v, _) = call(
+        "POST",
+        &a.url("/runs"),
+        &[("Idempotency-Key", "order-17")],
+        Some(body.clone()),
+    );
     assert_eq!((code, v["new"].clone()), (201, json!(true)), "{v}");
     let id = v["id"].as_str().unwrap().to_string();
-    let (code, v, _) = call("POST", &a.url("/runs"), &[("Idempotency-Key", "order-17")], Some(body.clone()));
-    assert_eq!((code, v["id"].as_str(), v["new"].clone()), (200, Some(id.as_str()), json!(false)));
+    let (code, v, _) = call(
+        "POST",
+        &a.url("/runs"),
+        &[("Idempotency-Key", "order-17")],
+        Some(body.clone()),
+    );
+    assert_eq!(
+        (code, v["id"].as_str(), v["new"].clone()),
+        (200, Some(id.as_str()), json!(false))
+    );
     // The same key for another workflow is a conflict.
     let (code, _, _) = call(
         "POST",
@@ -407,14 +463,29 @@ fn a_start_sent_twice_under_one_key_begins_one_run_even_after_a_restart() {
     );
     assert_eq!(code, 409);
     // An endpoint's key too: the server's secret is kept in the folder.
-    let (code, e1, _) = call("POST", &a.url("/echo"), &[("Idempotency-Key", "k1")], Some(json!({"inputs": {}})));
+    let (code, e1, _) = call(
+        "POST",
+        &a.url("/echo"),
+        &[("Idempotency-Key", "k1")],
+        Some(json!({"inputs": {}})),
+    );
     assert_eq!(code, 201, "{e1}");
     a.signal(libc::SIGTERM);
     a.ended_within(10).unwrap();
     let b = serve(&dir, &runs, &[], &[]);
-    let (code, v, _) = call("POST", &b.url("/runs"), &[("Idempotency-Key", "order-17")], Some(body));
+    let (code, v, _) = call(
+        "POST",
+        &b.url("/runs"),
+        &[("Idempotency-Key", "order-17")],
+        Some(body),
+    );
     assert_eq!((code, v["id"].as_str()), (200, Some(id.as_str())), "{v}");
-    let (code, e2, _) = call("POST", &b.url("/echo"), &[("Idempotency-Key", "k1")], Some(json!({"inputs": {}})));
+    let (code, e2, _) = call(
+        "POST",
+        &b.url("/echo"),
+        &[("Idempotency-Key", "k1")],
+        Some(json!({"inputs": {}})),
+    );
     assert_eq!(code, 200, "{e2}");
     assert_eq!(e1["id"], e2["id"]);
     let n = std::fs::read_dir(&runs)
@@ -437,14 +508,19 @@ fn too_many_connections_are_told_to_come_back() {
     std::thread::sleep(Duration::from_millis(300));
     let answer = raw(s.port, b"GET /health HTTP/1.1\r\nhost: localhost\r\n\r\n");
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
-    assert!(answer.to_ascii_lowercase().contains("retry-after: 1"), "{answer}");
+    assert!(
+        answer.to_ascii_lowercase().contains("retry-after: 1"),
+        "{answer}"
+    );
     drop(idle);
     std::thread::sleep(Duration::from_millis(300));
     let (code, _, _) = call("GET", &s.url("/health"), &[], None);
     assert_eq!(code, 200);
     let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
     assert!(
-        m.as_str().unwrap().contains("leash_http_refused_total{reason=\"connections\"} 1"),
+        m.as_str()
+            .unwrap()
+            .contains("leash_http_refused_total{reason=\"connections\"} 1"),
         "{m}"
     );
 }
@@ -455,7 +531,8 @@ fn a_caller_that_trickles_its_head_is_cut_off() {
     let runs = dir.join("runs");
     let s = serve(&dir, &runs, &[], &[]);
     let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    c.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
     let began = Instant::now();
     c.write_all(b"GET /health HTTP/1.1\r\n").unwrap();
     let mut got = vec![];
@@ -487,9 +564,18 @@ fn what_is_not_a_good_request_is_refused_and_breaks_nothing() {
     let s = serve(&dir, &runs, &[], &[]);
     let p = s.port;
     // A body too large is refused before it is read.
-    let a = raw(p, b"POST /runs HTTP/1.1\r\ncontent-length: 99999999999\r\n\r\n");
-    assert!(a.starts_with("HTTP/1.1 400") || a.starts_with("HTTP/1.1 413"), "{a}");
-    let a = raw(p, b"POST /runs HTTP/1.1\r\ncontent-length: 17000000\r\n\r\n");
+    let a = raw(
+        p,
+        b"POST /runs HTTP/1.1\r\ncontent-length: 99999999999\r\n\r\n",
+    );
+    assert!(
+        a.starts_with("HTTP/1.1 400") || a.starts_with("HTTP/1.1 413"),
+        "{a}"
+    );
+    let a = raw(
+        p,
+        b"POST /runs HTTP/1.1\r\ncontent-length: 17000000\r\n\r\n",
+    );
     assert!(a.starts_with("HTTP/1.1 413"), "{a}");
     let a = raw(p, b"POST /runs HTTP/1.1\r\ncontent-length: -4\r\n\r\n");
     assert!(a.starts_with("HTTP/1.1 400"), "{a}");
@@ -514,18 +600,44 @@ fn what_is_not_a_good_request_is_refused_and_breaks_nothing() {
         b"\xff\xfe\xfd".to_vec(),
         deep.into_bytes(),
     ];
-    for path in ["/runs", "/runs/x/answers", "/runs/../../etc/passwd/answers", "/signals/x", "/echo", "/rules/x", "/runs/x/cancel"] {
+    for path in [
+        "/runs",
+        "/runs/x/answers",
+        "/runs/../../etc/passwd/answers",
+        "/signals/x",
+        "/echo",
+        "/rules/x",
+        "/runs/x/cancel",
+    ] {
         for b in &bodies {
-            let mut req = format!("POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n", b.len()).into_bytes();
+            let mut req = format!(
+                "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n",
+                b.len()
+            )
+            .into_bytes();
             req.extend_from_slice(b);
             let a = raw(p, &req);
             let code: u16 = a.get(9..12).and_then(|c| c.parse().ok()).unwrap_or(0);
             // Refused, or (an endpoint that takes no input) begun: never a 5xx.
-            assert!((200..500).contains(&code), "{path} {:?}: {a}", String::from_utf8_lossy(&b[..b.len().min(40)]));
+            assert!(
+                (200..500).contains(&code),
+                "{path} {:?}: {a}",
+                String::from_utf8_lossy(&b[..b.len().min(40)])
+            );
         }
     }
-    for path in ["/runs/%00", "/runs/..%2f..%2fetc", "/runs/a/b/c/d/e", "/%ff%fe", "/runs?state=%zz&as=%", "/tenants/../runs"] {
-        let a = raw(p, format!("GET {path} HTTP/1.1\r\nhost: localhost\r\n\r\n").as_bytes());
+    for path in [
+        "/runs/%00",
+        "/runs/..%2f..%2fetc",
+        "/runs/a/b/c/d/e",
+        "/%ff%fe",
+        "/runs?state=%zz&as=%",
+        "/tenants/../runs",
+    ] {
+        let a = raw(
+            p,
+            format!("GET {path} HTTP/1.1\r\nhost: localhost\r\n\r\n").as_bytes(),
+        );
         let code: u16 = a.get(9..12).and_then(|c| c.parse().ok()).unwrap_or(0);
         assert!(code > 0 && code < 500, "{path}: {a}");
     }
@@ -556,11 +668,24 @@ fn every_answer_carries_a_request_id() {
     let dir = project("reqid");
     let runs = dir.join("runs");
     let s = serve(&dir, &runs, &[], &[]);
-    let (_, _, heads) = call("GET", &s.url("/workflows"), &[("x-request-id", "abc-123")], None);
+    let (_, _, heads) = call(
+        "GET",
+        &s.url("/workflows"),
+        &[("x-request-id", "abc-123")],
+        None,
+    );
     assert_eq!(header(&heads, "x-request-id"), Some("abc-123"));
-    let (_, _, heads) = call("GET", &s.url("/nothing"), &[("x-request-id", "has spaces in it")], None);
+    let (_, _, heads) = call(
+        "GET",
+        &s.url("/nothing"),
+        &[("x-request-id", "has spaces in it")],
+        None,
+    );
     let made = header(&heads, "x-request-id").unwrap();
-    assert!(made.len() == 16 && made.bytes().all(|b| b.is_ascii_hexdigit()), "{made}");
+    assert!(
+        made.len() == 16 && made.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{made}"
+    );
     let (_, _, heads) = call("GET", &s.url("/health"), &[], None);
     assert!(header(&heads, "x-request-id").is_some());
 }
@@ -574,9 +699,16 @@ fn the_owner_feed_goes_on_from_the_last_event_it_sent() {
     until_state(&s, &id, "waiting");
     let read_feed = |last: Option<&str>| -> String {
         let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-        c.set_read_timeout(Some(Duration::from_millis(800))).unwrap();
-        let extra = last.map(|l| format!("last-event-id: {l}\r\n")).unwrap_or_default();
-        write!(c, "GET /runs/{id}/events HTTP/1.1\r\nhost: localhost\r\n{extra}\r\n").unwrap();
+        c.set_read_timeout(Some(Duration::from_millis(800)))
+            .unwrap();
+        let extra = last
+            .map(|l| format!("last-event-id: {l}\r\n"))
+            .unwrap_or_default();
+        write!(
+            c,
+            "GET /runs/{id}/events HTTP/1.1\r\nhost: localhost\r\n{extra}\r\n"
+        )
+        .unwrap();
         let mut got = vec![];
         let mut buf = [0u8; 4096];
         while let Ok(n) = c.read(&mut buf) {
@@ -609,10 +741,29 @@ fn the_owner_feed_goes_on_from_the_last_event_it_sent() {
 fn metrics_and_tokens_old_and_new() {
     let dir = project("metrics");
     let runs = dir.join("runs");
-    let s = serve(&dir, &runs, &[], &[("LEASH_TOKEN", "new-token"), ("LEASH_TOKEN_PREVIOUS", "old-token")]);
-    for (t, want) in [("new-token", 200), ("old-token", 200), ("other", 401), ("new-token-", 401), ("", 401)] {
+    let s = serve(
+        &dir,
+        &runs,
+        &[],
+        &[
+            ("LEASH_TOKEN", "new-token"),
+            ("LEASH_TOKEN_PREVIOUS", "old-token"),
+        ],
+    );
+    for (t, want) in [
+        ("new-token", 200),
+        ("old-token", 200),
+        ("other", 401),
+        ("new-token-", 401),
+        ("", 401),
+    ] {
         let auth = format!("Bearer {t}");
-        let (code, _, _) = call("GET", &s.url("/workflows"), &[("authorization", &auth)], None);
+        let (code, _, _) = call(
+            "GET",
+            &s.url("/workflows"),
+            &[("authorization", &auth)],
+            None,
+        );
         assert_eq!(code, want, "{t}");
     }
     let (code, _, _) = call("GET", &s.url("/metrics"), &[], None);
@@ -625,9 +776,16 @@ fn metrics_and_tokens_old_and_new() {
     );
     assert_eq!(code, 201);
     std::thread::sleep(Duration::from_millis(800));
-    let (code, m, heads) = call("GET", &s.url("/metrics"), &[("authorization", "Bearer old-token")], None);
+    let (code, m, heads) = call(
+        "GET",
+        &s.url("/metrics"),
+        &[("authorization", "Bearer old-token")],
+        None,
+    );
     assert_eq!(code, 200);
-    assert!(header(&heads, "content-type").unwrap().starts_with("text/plain"));
+    assert!(header(&heads, "content-type")
+        .unwrap()
+        .starts_with("text/plain"));
     let m = m.as_str().unwrap().to_string();
     for want in [
         "leash_http_requests_total{method=\"GET\",code=\"401\"}",
@@ -667,7 +825,12 @@ fn json_logs_are_one_object_a_line_with_the_request_ids() {
     let dir = project("logs");
     let runs = dir.join("runs");
     let mut s = serve(&dir, &runs, &["--log", "json"], &[]);
-    call("GET", &s.url("/workflows"), &[("x-request-id", "req-42")], None);
+    call(
+        "GET",
+        &s.url("/workflows"),
+        &[("x-request-id", "req-42")],
+        None,
+    );
     start(&s, "asks", json!({}));
     s.signal(libc::SIGTERM);
     assert!(s.ended_within(10).unwrap().success());
@@ -677,13 +840,31 @@ fn json_logs_are_one_object_a_line_with_the_request_ids() {
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("not JSON: {l}")))
         .collect();
-    assert!(lines.iter().all(|l| l["ts"].is_string() && l["level"].is_string() && l["msg"].is_string()), "{log}");
     assert!(
-        lines.iter().any(|l| l["msg"] == "request" && l["request_id"] == "req-42" && l["status"] == 200 && l["path"] == "/workflows"),
+        lines
+            .iter()
+            .all(|l| l["ts"].is_string() && l["level"].is_string() && l["msg"].is_string()),
         "{log}"
     );
-    assert!(lines.iter().any(|l| l["msg"].as_str().unwrap().starts_with("serving")), "{log}");
-    assert!(lines.iter().any(|l| l["msg"].as_str().unwrap().starts_with("stopped")), "{log}");
+    assert!(
+        lines.iter().any(|l| l["msg"] == "request"
+            && l["request_id"] == "req-42"
+            && l["status"] == 200
+            && l["path"] == "/workflows"),
+        "{log}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["msg"].as_str().unwrap().starts_with("serving")),
+        "{log}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["msg"].as_str().unwrap().starts_with("stopped")),
+        "{log}"
+    );
 }
 
 #[test]
@@ -710,7 +891,9 @@ fn the_drain_time_is_a_limit() {
     std::thread::sleep(Duration::from_millis(400));
     let began = Instant::now();
     s.signal(libc::SIGTERM);
-    let st = s.ended_within(10).expect("stopped at the end of the drain time");
+    let st = s
+        .ended_within(10)
+        .expect("stopped at the end of the drain time");
     assert!(st.success());
     assert!(began.elapsed() < Duration::from_secs(5));
     assert!(s.log().contains("left in their journals"), "{}", s.log());
@@ -745,12 +928,20 @@ fn get(path: &str, extra: &str) -> String {
 fn one_connection_answers_request_after_request() {
     let dir = project("keep");
     let runs = dir.join("runs");
-    let s = serve(&dir, &runs, &["--keep-alive", "2", "--keep-alive-requests", "4"], &[]);
+    let s = serve(
+        &dir,
+        &runs,
+        &["--keep-alive", "2", "--keep-alive-requests", "4"],
+        &[],
+    );
     let mut l = Line::open(s.port);
     for _ in 0..3 {
         let a = l.ask(&get("/workflows", ""));
         assert!(a.starts_with("HTTP/1.1 200"), "{a}");
-        assert!(a.contains("connection: keep-alive") && a.contains("keep-alive: timeout=2"), "{a}");
+        assert!(
+            a.contains("connection: keep-alive") && a.contains("keep-alive: timeout=2"),
+            "{a}"
+        );
         assert!(a.contains("\"echo\""), "{a}");
     }
     // The fourth is the last this connection answers (--keep-alive-requests).
@@ -761,7 +952,10 @@ fn one_connection_answers_request_after_request() {
     // `Connection: close` from the caller is honoured; so is HTTP/1.0.
     let mut l = Line::open(s.port);
     let a = l.ask(&get("/health", "connection: close\r\n"));
-    assert!(a.starts_with("HTTP/1.1 200") && a.contains("connection: close"), "{a}");
+    assert!(
+        a.starts_with("HTTP/1.1 200") && a.contains("connection: close"),
+        "{a}"
+    );
     assert!(l.closed());
     let mut l = Line::open(s.port);
     let a = l.ask("GET /health HTTP/1.0\r\n\r\n");
@@ -770,7 +964,8 @@ fn one_connection_answers_request_after_request() {
 
     // Two requests sent at once are both answered, in order.
     let mut l = Line::open(s.port);
-    l.0.write_all(format!("{}{}", get("/health", ""), get("/workflows", "")).as_bytes()).unwrap();
+    l.0.write_all(format!("{}{}", get("/health", ""), get("/workflows", "")).as_bytes())
+        .unwrap();
     let first = String::from_utf8_lossy(&one_answer(&mut l.0)).to_string();
     let second = String::from_utf8_lossy(&one_answer(&mut l.0)).to_string();
     assert!(first.contains("\"ok\""), "{first}");
@@ -780,14 +975,18 @@ fn one_connection_answers_request_after_request() {
     let began = Instant::now();
     assert!(l.closed());
     let idle = began.elapsed();
-    assert!(idle >= Duration::from_millis(1500) && idle < Duration::from_secs(6), "{idle:?}");
+    assert!(
+        idle >= Duration::from_millis(1500) && idle < Duration::from_secs(6),
+        "{idle:?}"
+    );
 
     // A feed keeps its connection to itself, and closes it when it ends.
     let id = start(&s, "nap", json!({}));
     let mut l = Line::open(s.port);
     let a = l.ask(&get("/health", ""));
     assert!(a.contains("connection: keep-alive"), "{a}");
-    l.0.write_all(get(&format!("/runs/{id}/events"), "").as_bytes()).unwrap();
+    l.0.write_all(get(&format!("/runs/{id}/events"), "").as_bytes())
+        .unwrap();
     let mut feed = vec![];
     let mut buf = [0u8; 4096];
     while let Ok(n) = l.0.read(&mut buf) {
@@ -797,14 +996,23 @@ fn one_connection_answers_request_after_request() {
         feed.extend_from_slice(&buf[..n]);
     }
     let feed = String::from_utf8_lossy(&feed);
-    assert!(feed.starts_with("HTTP/1.1 200") && feed.contains("text/event-stream"), "{feed}");
+    assert!(
+        feed.starts_with("HTTP/1.1 200") && feed.contains("text/event-stream"),
+        "{feed}"
+    );
     assert!(feed.contains("connection: close"), "{feed}");
-    assert!(feed.contains("run.completed") || feed.contains("rested"), "{feed}");
+    assert!(
+        feed.contains("run.completed") || feed.contains("rested"),
+        "{feed}"
+    );
 
     // A request that cannot be read closes its connection.
     let mut l = Line::open(s.port);
     let a = l.ask("POST /runs HTTP/1.1\r\ncontent-length: x\r\n\r\n");
-    assert!(a.starts_with("HTTP/1.1 400") && a.contains("connection: close"), "{a}");
+    assert!(
+        a.starts_with("HTTP/1.1 400") && a.contains("connection: close"),
+        "{a}"
+    );
     assert!(l.closed());
 
     let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
@@ -821,12 +1029,19 @@ fn one_connection_answers_request_after_request() {
 fn kept_connections_leave_room_and_are_closed_when_the_server_stops() {
     let dir = project("keepfull");
     let runs = dir.join("runs");
-    let mut s = serve(&dir, &runs, &["--max-connections", "4", "--keep-alive", "30"], &[]);
+    let mut s = serve(
+        &dir,
+        &runs,
+        &["--max-connections", "4", "--keep-alive", "30"],
+        &[],
+    );
     // Three of four places taken: an answer then closes its connection,
     // so that idle ones do not keep new callers out.
     let mut a = Line::open(s.port);
     let mut b = Line::open(s.port);
-    assert!(a.ask(&get("/health", "")).contains("connection: keep-alive"));
+    assert!(a
+        .ask(&get("/health", ""))
+        .contains("connection: keep-alive"));
     let crowded = b.ask(&get("/health", ""));
     assert!(crowded.contains("connection: keep-alive"), "{crowded}");
     let mut c = Line::open(s.port);
@@ -839,7 +1054,12 @@ fn kept_connections_leave_room_and_are_closed_when_the_server_stops() {
     let began = Instant::now();
     assert!(a.closed());
     assert!(began.elapsed() < Duration::from_secs(5));
-    assert_eq!(s.ended_within(10).and_then(|st| st.code()), Some(0), "{}", s.log());
+    assert_eq!(
+        s.ended_within(10).and_then(|st| st.code()),
+        Some(0),
+        "{}",
+        s.log()
+    );
 }
 
 #[test]
@@ -857,11 +1077,18 @@ fn a_caller_over_the_rate_is_told_when_to_come_back() {
     for _ in 0..8 {
         codes.push(call("GET", &s.url("/runs?as=owner"), &auth, None));
     }
-    assert!(codes[..5].iter().all(|(c, _, _)| *c == 200), "{:?}", codes.iter().map(|c| c.0).collect::<Vec<_>>());
+    assert!(
+        codes[..5].iter().all(|(c, _, _)| *c == 200),
+        "{:?}",
+        codes.iter().map(|c| c.0).collect::<Vec<_>>()
+    );
     let (code, v, heads) = codes.last().unwrap();
     assert_eq!(*code, 429, "{v}");
     assert_eq!(header(heads, "retry-after"), Some("1"));
-    assert!(v["error"].as_str().unwrap().contains("too many calls"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("too many calls"),
+        "{v}"
+    );
     // Another role of the same token has a bucket of its own.
     let (code, _, _) = call("GET", &s.url("/runs?as=visitor"), &auth, None);
     assert_eq!(code, 200);
@@ -876,8 +1103,14 @@ fn a_caller_over_the_rate_is_told_when_to_come_back() {
     assert_eq!(code, 200);
     let (_, m, _) = call("GET", &s.url("/metrics"), &auth, None);
     let m = m.as_str().unwrap();
-    assert!(m.contains("leash_http_refused_total{reason=\"rate\"} 3"), "{m}");
-    assert!(m.contains("leash_http_requests_total{method=\"GET\",code=\"429\"} 3"), "{m}");
+    assert!(
+        m.contains("leash_http_refused_total{reason=\"rate\"} 3"),
+        "{m}"
+    );
+    assert!(
+        m.contains("leash_http_requests_total{method=\"GET\",code=\"429\"} 3"),
+        "{m}"
+    );
 }
 
 #[test]
@@ -894,19 +1127,30 @@ fn one_key_sent_at_once_from_many_callers_begins_one_run_and_says_so_once() {
                 let (url, key, gate) = (url.clone(), key.clone(), gate.clone());
                 std::thread::spawn(move || {
                     gate.wait();
-                    call("POST", &url, &[("Idempotency-Key", &key)], Some(json!({"workflow": "asks", "as": "owner"})))
+                    call(
+                        "POST",
+                        &url,
+                        &[("Idempotency-Key", &key)],
+                        Some(json!({"workflow": "asks", "as": "owner"})),
+                    )
                 })
             })
             .collect();
-        let answers: Vec<(u16, Value)> = callers.into_iter().map(|c| {
-            let (code, v, _) = c.join().unwrap();
-            (code, v)
-        }).collect();
+        let answers: Vec<(u16, Value)> = callers
+            .into_iter()
+            .map(|c| {
+                let (code, v, _) = c.join().unwrap();
+                (code, v)
+            })
+            .collect();
         let created: Vec<_> = answers.iter().filter(|(c, _)| *c == 201).collect();
         assert_eq!(created.len(), 1, "{answers:?}");
         let id = &created[0].1["id"];
         for (code, v) in &answers {
-            assert!(*code == 201 || (*code == 200 && v["new"] == json!(false)), "{answers:?}");
+            assert!(
+                *code == 201 || (*code == 200 && v["new"] == json!(false)),
+                "{answers:?}"
+            );
             assert_eq!(&v["id"], id);
         }
     }
@@ -925,7 +1169,11 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
             if v["state"] != "waiting" && v["state"] != "running" {
                 return v;
             }
-            assert!(began.elapsed() < Duration::from_secs(30), "never ended: {v}\n{}", s.log());
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "never ended: {v}\n{}",
+                s.log()
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
     };
@@ -963,7 +1211,11 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
     let far = start(&t, "deadline", json!({}));
     until_state(&t, &far, "waiting");
     drop(t);
-    std::fs::rename(other.join(format!("{far}.jsonl")), runs.join(format!("{far}.jsonl"))).unwrap();
+    std::fs::rename(
+        other.join(format!("{far}.jsonl")),
+        runs.join(format!("{far}.jsonl")),
+    )
+    .unwrap();
     let v = ended(&s, &far);
     assert_eq!(v["state"], json!("failed"), "{v}");
     let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);

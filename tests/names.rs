@@ -3,9 +3,9 @@
 //! and the program's own `test` blocks are played again: the program says
 //! the same thing under its new names.
 
-use serde_json::{json, Value};
 use leash::names::{references, renamable, rename, Edit};
 use leash::Program;
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

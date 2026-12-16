@@ -126,7 +126,12 @@ fn all_files(dir: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), read(&p)))
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().to_string(),
+                read(&p),
+            )
+        })
         .collect();
     out.sort();
     out
@@ -144,44 +149,82 @@ fn markdown_pages_hold_signatures_docs_places_and_links() {
     assert_eq!(names, ["index.md", "program.md", "tasks.classify.md"]);
 
     let index = read(&docs.join("index.md"));
-    assert!(index.contains("- [`tasks::classify`](tasks.classify.md)"), "{index}");
+    assert!(
+        index.contains("- [`tasks::classify`](tasks.classify.md)"),
+        "{index}"
+    );
     assert!(index.contains("task [`classify`](tasks.classify.md#task-classify) (public): What kind of message it is: one word."), "{index}");
 
     let top = read(&docs.join("program.md"));
     // A workflow: its signature as written, its `///`, its place.
-    assert!(top.contains("```leash\nworkflow main(ticket: Ticket) -> Text\n```"), "{top}");
+    assert!(
+        top.contains("```leash\nworkflow main(ticket: Ticket) -> Text\n```"),
+        "{top}"
+    );
     assert!(top.contains("Answers a customer."), "{top}");
     assert!(top.contains("`main.leash:20`"), "{top}");
     // A type named in a signature links to where it is declared.
-    assert!(top.contains("Types: [`Ticket`](program.md#type-Ticket)"), "{top}");
+    assert!(
+        top.contains("Types: [`Ticket`](program.md#type-Ticket)"),
+        "{top}"
+    );
     assert!(top.contains("<a id=\"type-Ticket\"></a>"), "{top}");
     // A type's fields with what their `///` say, before or after them.
     assert!(top.contains("- `customer: Text`: Who wrote it."), "{top}");
-    assert!(top.contains("- `body: Text` (untrusted): what they wrote"), "{top}");
+    assert!(
+        top.contains("- `body: Text` (untrusted): what they wrote"),
+        "{top}"
+    );
     // An enum's variants.
     assert!(top.contains("### enum `Outcome`"), "{top}");
-    assert!(top.contains("- `Sent(to: Text)`: The reply went out."), "{top}");
+    assert!(
+        top.contains("- `Sent(to: Text)`: The reply went out."),
+        "{top}"
+    );
     assert!(top.contains("- `Skipped`\n"), "{top}");
     // An agent: its provider and model, never its key.
     assert!(top.contains("- provider: `anthropic`"), "{top}");
     assert!(top.contains("- model: `some-model`"), "{top}");
-    assert!(!top.contains("DESK_SECRET_KEY") && !index.contains("DESK_SECRET_KEY"), "{top}");
+    assert!(
+        !top.contains("DESK_SECRET_KEY") && !index.contains("DESK_SECRET_KEY"),
+        "{top}"
+    );
     // An api: each tool with its inputs, output, and whether it acts.
     assert!(top.contains("### api `shop`"), "{top}");
-    assert!(top.contains("- `find(order: Text) -> Text` (get /orders/{order}, reads): Find an order."), "{top}");
-    assert!(top.contains("- `refund(order: Text, cents: Int) -> Text` (post /orders/{order}/refund, acts, once)"), "{top}");
+    assert!(
+        top.contains("- `find(order: Text) -> Text` (get /orders/{order}, reads): Find an order."),
+        "{top}"
+    );
+    assert!(
+        top.contains(
+            "- `refund(order: Text, cents: Int) -> Text` (post /orders/{order}/refund, acts, once)"
+        ),
+        "{top}"
+    );
     assert!(top.contains("### role `owner`"), "{top}");
     // A schedule, with the workflow it begins.
-    assert!(top.contains("- schedule: `cron \"0 9 * * 1-5\" as owner`"), "{top}");
+    assert!(
+        top.contains("- schedule: `cron \"0 9 * * 1-5\" as owner`"),
+        "{top}"
+    );
     assert!(top.contains("### schedule `morning`"), "{top}");
-    assert!(top.contains("```leash\nschedule cron \"0 9 * * 1-5\" as owner\n```"), "{top}");
+    assert!(
+        top.contains("```leash\nschedule cron \"0 9 * * 1-5\" as owner\n```"),
+        "{top}"
+    );
 
     let module = read(&docs.join("tasks.classify.md"));
     assert!(module.contains("# Module `tasks::classify`"), "{module}");
     assert!(module.contains("### task `classify` · public"), "{module}");
-    assert!(module.contains("public task classify(ticket: Ticket) -> kind: Text\n"), "{module}");
+    assert!(
+        module.contains("public task classify(ticket: Ticket) -> kind: Text\n"),
+        "{module}"
+    );
     assert!(module.contains("`tasks/classify.leash:2`"), "{module}");
-    assert!(module.contains("Types: [`Ticket`](program.md#type-Ticket)"), "{module}");
+    assert!(
+        module.contains("Types: [`Ticket`](program.md#type-Ticket)"),
+        "{module}"
+    );
     // A private fn is the program's own, and is shown, not as public.
     assert!(module.contains("### fn `helper`\n"), "{module}");
     assert!(module.contains("fn helper(n: Int) -> Int\n"), "{module}");
@@ -191,23 +234,46 @@ fn markdown_pages_hold_signatures_docs_places_and_links() {
 fn html_is_a_small_static_site_with_every_text_escaped() {
     let dir = program("html", true);
     let out_dir = dir.join("site");
-    let (code, out, err) =
-        leash(&["doc", dir.to_str().unwrap(), "--format", "html", "--out", out_dir.to_str().unwrap()]);
+    let (code, out, err) = leash(&[
+        "doc",
+        dir.to_str().unwrap(),
+        "--format",
+        "html",
+        "--out",
+        out_dir.to_str().unwrap(),
+    ]);
     assert_eq!(code, Some(0), "{out}{err}");
     assert!(out.trim().ends_with("index.html"), "{out}");
     let names: Vec<String> = all_files(&out_dir).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["index.html", "program.html", "style.css", "tasks.classify.html"]);
+    assert_eq!(
+        names,
+        [
+            "index.html",
+            "program.html",
+            "style.css",
+            "tasks.classify.html"
+        ]
+    );
     let top = read(&out_dir.join("program.html"));
     assert!(!top.contains("<script>"), "{top}");
-    assert!(top.contains("Answers a customer. &lt;script&gt;alert(1)&lt;/script&gt;"), "{top}");
-    assert!(top.contains("<link rel=\"stylesheet\" href=\"style.css\">"), "{top}");
+    assert!(
+        top.contains("Answers a customer. &lt;script&gt;alert(1)&lt;/script&gt;"),
+        "{top}"
+    );
+    assert!(
+        top.contains("<link rel=\"stylesheet\" href=\"style.css\">"),
+        "{top}"
+    );
     // A type named in a signature is a link to it.
     assert!(top.contains("<pre>workflow main(ticket: <a href=\"program.html#type-Ticket\">Ticket</a>) -&gt; Text</pre>"), "{top}");
     assert!(top.contains("<section id=\"type-Ticket\">"), "{top}");
     // Nothing from elsewhere, no script.
     for (name, text) in all_files(&out_dir) {
         assert!(!text.contains("<script"), "{name}");
-        assert!(!text.contains("http://") && !text.contains("https://"), "{name}: {text}");
+        assert!(
+            !text.contains("http://") && !text.contains("https://"),
+            "{name}: {text}"
+        );
     }
 }
 
@@ -216,7 +282,10 @@ fn check_lists_the_public_declarations_with_no_doc() {
     let dir = program("check", true);
     let (code, out, _) = leash(&["doc", "--check", dir.to_str().unwrap()]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("tasks/classify.leash:9: public fn `tasks::classify::bare` has no `///`"), "{out}");
+    assert!(
+        out.contains("tasks/classify.leash:9: public fn `tasks::classify::bare` has no `///`"),
+        "{out}"
+    );
     assert!(out.contains("1 public declaration with no `///`"), "{out}");
     // Nothing is written.
     assert!(!dir.join(".leash").join("doc").exists());
@@ -226,7 +295,10 @@ fn check_lists_the_public_declarations_with_no_doc() {
     let dir = program("check-ok", false);
     let (code, out, _) = leash(&["doc", dir.to_str().unwrap(), "--check"]);
     assert_eq!(code, Some(0), "{out}");
-    assert!(out.contains("every public declaration says what it is for"), "{out}");
+    assert!(
+        out.contains("every public declaration says what it is for"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -236,8 +308,14 @@ fn the_same_program_gives_the_same_pages() {
         let a = dir.join(format!("a-{format}"));
         let b = dir.join(format!("b-{format}"));
         for out in [&a, &b] {
-            let (code, _, err) =
-                leash(&["doc", dir.to_str().unwrap(), "--format", format, "--out", out.to_str().unwrap()]);
+            let (code, _, err) = leash(&[
+                "doc",
+                dir.to_str().unwrap(),
+                "--format",
+                format,
+                "--out",
+                out.to_str().unwrap(),
+            ]);
             assert_eq!(code, Some(0), "{err}");
         }
         assert_eq!(all_files(&a), all_files(&b));
@@ -256,13 +334,30 @@ fn a_package_shows_its_public_names_under_its_own_name() {
     ]);
     assert_eq!(code, Some(0), "{out}{err}");
     let names: Vec<String> = all_files(&out_dir).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["greetings.md", "greetings.tasks.welcome.md", "index.md", "program.md"]);
+    assert_eq!(
+        names,
+        [
+            "greetings.md",
+            "greetings.tasks.welcome.md",
+            "index.md",
+            "program.md"
+        ]
+    );
     let index = read(&out_dir.join("index.md"));
-    assert!(index.contains("## Packages\n\n### `greetings`\n\nFrom `lib/greetings`."), "{index}");
+    assert!(
+        index.contains("## Packages\n\n### `greetings`\n\nFrom `lib/greetings`."),
+        "{index}"
+    );
     let welcome = read(&out_dir.join("greetings.tasks.welcome.md"));
     assert!(welcome.contains("In the package `greetings`."), "{welcome}");
-    assert!(welcome.contains("public task welcome(name: Text) -> note: Text"), "{welcome}");
-    assert!(welcome.contains("`lib/greetings/tasks/welcome.leash:2`"), "{welcome}");
+    assert!(
+        welcome.contains("public task welcome(name: Text) -> note: Text"),
+        "{welcome}"
+    );
+    assert!(
+        welcome.contains("`lib/greetings/tasks/welcome.leash:2`"),
+        "{welcome}"
+    );
     let top = read(&out_dir.join("greetings.md"));
     assert!(top.contains("public fn signature() -> Text"), "{top}");
     // The package's own agent is its own, not a name of the program.
@@ -281,7 +376,10 @@ fn the_welcome_example_is_documented() {
     ]);
     assert_eq!(code, Some(0), "{out}{err}");
     let top = read(&out_dir.join("program.md"));
-    assert!(top.contains("workflow welcome(name: Text, company: Text) -> Text"), "{top}");
+    assert!(
+        top.contains("workflow welcome(name: Text, company: Text) -> Text"),
+        "{top}"
+    );
     assert!(top.contains("### agent `writer`"), "{top}");
     assert!(!top.contains("ANTHROPIC_API_KEY"), "{top}");
     let (code, _, err) = leash(&[
@@ -299,7 +397,11 @@ fn the_welcome_example_is_documented() {
 #[test]
 fn a_program_the_compiler_refuses_has_no_pages() {
     let dir = folder("refused");
-    write(&dir, "main.leash", "workflow main() -> Text {\n  return nope\n}\n");
+    write(
+        &dir,
+        "main.leash",
+        "workflow main() -> Text {\n  return nope\n}\n",
+    );
     let (code, _, err) = leash(&["doc", dir.to_str().unwrap()]);
     assert_eq!(code, Some(1), "{err}");
     assert!(!dir.join(".leash").join("doc").exists());

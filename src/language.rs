@@ -55,27 +55,27 @@ const WORDS: &[(&str, &[&str])] = &[
         &[
             "the", "and", "of", "to", "is", "are", "you", "your", "that", "this", "with", "for",
             "not", "have", "will", "can", "please", "we", "our", "it", "in", "on", "be", "was",
-            "from", "as", "at", "by", "or", "if", "but", "my", "they", "would", "thank",
-            "thanks", "hello", "has", "been", "which", "about", "how", "what",
+            "from", "as", "at", "by", "or", "if", "but", "my", "they", "would", "thank", "thanks",
+            "hello", "has", "been", "which", "about", "how", "what",
         ],
     ),
     (
         "de",
         &[
-            "der", "die", "das", "und", "ist", "nicht", "ich", "sie", "wir", "ein", "eine",
-            "mit", "für", "von", "zu", "den", "dem", "des", "auf", "wird", "werden", "haben",
-            "hat", "sind", "ihre", "ihr", "bitte", "danke", "vielen", "auch", "aber", "wenn",
-            "oder", "bei", "nach", "wie", "mein", "uns", "kann", "können", "noch", "nur",
-            "sehr", "hallo", "guten", "ihnen", "gerne", "bin", "ihrer", "im", "zum",
+            "der", "die", "das", "und", "ist", "nicht", "ich", "sie", "wir", "ein", "eine", "mit",
+            "für", "von", "zu", "den", "dem", "des", "auf", "wird", "werden", "haben", "hat",
+            "sind", "ihre", "ihr", "bitte", "danke", "vielen", "auch", "aber", "wenn", "oder",
+            "bei", "nach", "wie", "mein", "uns", "kann", "können", "noch", "nur", "sehr", "hallo",
+            "guten", "ihnen", "gerne", "bin", "ihrer", "im", "zum",
         ],
     ),
     (
         "fr",
         &[
-            "le", "la", "les", "des", "du", "de", "et", "est", "un", "une", "pour", "que",
-            "qui", "dans", "ne", "pas", "vous", "nous", "je", "il", "elle", "sur", "avec", "au",
-            "aux", "ce", "cette", "votre", "vos", "sont", "être", "avoir", "merci", "bonjour",
-            "plus", "très", "mais", "ou", "par", "nos", "suis", "ai", "à", "en",
+            "le", "la", "les", "des", "du", "de", "et", "est", "un", "une", "pour", "que", "qui",
+            "dans", "ne", "pas", "vous", "nous", "je", "il", "elle", "sur", "avec", "au", "aux",
+            "ce", "cette", "votre", "vos", "sont", "être", "avoir", "merci", "bonjour", "plus",
+            "très", "mais", "ou", "par", "nos", "suis", "ai", "à", "en",
         ],
     ),
     (
@@ -83,16 +83,45 @@ const WORDS: &[(&str, &[&str])] = &[
         &[
             "el", "los", "las", "de", "y", "que", "en", "un", "una", "es", "no", "por", "con",
             "para", "su", "sus", "se", "lo", "como", "más", "pero", "está", "son", "gracias",
-            "hola", "usted", "nuestro", "nos", "le", "al", "del", "muy", "también", "soy",
-            "tengo", "puede",
+            "hola", "usted", "nuestro", "nos", "le", "al", "del", "muy", "también", "soy", "tengo",
+            "puede",
         ],
     ),
     (
         "it",
         &[
-            "il", "lo", "gli", "le", "di", "che", "è", "un", "una", "per", "con", "non", "sono",
-            "del", "della", "dei", "delle", "nel", "nella", "grazie", "ciao", "buongiorno",
-            "anche", "più", "come", "ma", "suo", "vostro", "siamo", "abbiamo", "ho", "mi",
+            "il",
+            "lo",
+            "gli",
+            "le",
+            "di",
+            "che",
+            "è",
+            "un",
+            "una",
+            "per",
+            "con",
+            "non",
+            "sono",
+            "del",
+            "della",
+            "dei",
+            "delle",
+            "nel",
+            "nella",
+            "grazie",
+            "ciao",
+            "buongiorno",
+            "anche",
+            "più",
+            "come",
+            "ma",
+            "suo",
+            "vostro",
+            "siamo",
+            "abbiamo",
+            "ho",
+            "mi",
             "può",
         ],
     ),
@@ -115,9 +144,9 @@ const WORDS: &[(&str, &[&str])] = &[
     (
         "sv",
         &[
-            "och", "att", "det", "är", "en", "ett", "som", "på", "för", "inte", "med", "jag",
-            "vi", "du", "ni", "har", "den", "av", "till", "om", "men", "tack", "hej", "kan",
-            "vår", "våra", "mycket", "också",
+            "och", "att", "det", "är", "en", "ett", "som", "på", "för", "inte", "med", "jag", "vi",
+            "du", "ni", "har", "den", "av", "till", "om", "men", "tack", "hej", "kan", "vår",
+            "våra", "mycket", "också",
         ],
     ),
     (
@@ -163,7 +192,10 @@ pub fn detect(text: &str) -> &'static str {
         if own.contains_key("ja") && own.contains_key("zh") {
             return "ja";
         }
-        let best = own.iter().max_by_key(|(code, n)| (**n, *code)).map(|(c, _)| *c);
+        let best = own
+            .iter()
+            .max_by_key(|(code, n)| (**n, *code))
+            .map(|(c, _)| *c);
         return best.unwrap_or("und");
     }
     let lower = text.to_lowercase();
@@ -197,10 +229,22 @@ mod tests {
 
     #[test]
     fn tells_the_languages_apart() {
-        assert_eq!(detect("Ich bin ein KI-Assistent und helfe Ihnen gerne bei Ihrer Anfrage."), "de");
-        assert_eq!(detect("Thank you for your message, we will reply to you with the details."), "en");
-        assert_eq!(detect("Merci pour votre message, nous vous répondons dans les plus brefs délais."), "fr");
-        assert_eq!(detect("Gracias por su mensaje, le responderemos con los detalles."), "es");
+        assert_eq!(
+            detect("Ich bin ein KI-Assistent und helfe Ihnen gerne bei Ihrer Anfrage."),
+            "de"
+        );
+        assert_eq!(
+            detect("Thank you for your message, we will reply to you with the details."),
+            "en"
+        );
+        assert_eq!(
+            detect("Merci pour votre message, nous vous répondons dans les plus brefs délais."),
+            "fr"
+        );
+        assert_eq!(
+            detect("Gracias por su mensaje, le responderemos con los detalles."),
+            "es"
+        );
         assert_eq!(detect("Привет, мир, как дела"), "ru");
         assert_eq!(detect("こんにちは、元気ですか"), "ja");
         assert_eq!(detect("你好，世界"), "zh");
@@ -211,6 +255,9 @@ mod tests {
     #[test]
     fn a_text_too_short_to_tell_is_not_the_wrong_language() {
         assert!(in_language("Danke!", "de"));
-        assert!(!in_language("Thank you for your message, we will reply to you.", "de"));
+        assert!(!in_language(
+            "Thank you for your message, we will reply to you.",
+            "de"
+        ));
     }
 }

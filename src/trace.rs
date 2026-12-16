@@ -269,7 +269,11 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     t.attr(s, "leash.offered", true);
                     t.attr(s, "leash.call.key", cd["key"].clone());
                     t.attr(s, "leash.call.tool", cd["tool"].clone());
-                    t.attr(s, "leash.call.task", name_of(c["path"].as_str().unwrap_or("")));
+                    t.attr(
+                        s,
+                        "leash.call.task",
+                        name_of(c["path"].as_str().unwrap_or("")),
+                    );
                     t.attr(s, "leash.call.task_addr", c["addr"].clone());
                     t.attr(s, "gen_ai.agent.name", cd["agent"].clone());
                     t.offered.insert(addr.to_string(), s);
@@ -278,21 +282,36 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
             }
             "workflow.called" => {
                 if let Some(child) = d["child"].as_str() {
-                    t.called.entry(child.to_string()).or_insert_with(|| ev.clone());
+                    t.called
+                        .entry(child.to_string())
+                        .or_insert_with(|| ev.clone());
                 }
             }
             "workflow.waiting" => {
                 if let Some(&s) = d["child"].as_str().and_then(|c| t.offered.get(c)) {
-                    t.event(s, ts, "leash.workflow.waiting", vec![("leash.waiting_on", json!("a person"))]);
-                    t.spans[s].attrs.retain(|(k, _)| k != "leash.call.waiting_on_person");
+                    t.event(
+                        s,
+                        ts,
+                        "leash.workflow.waiting",
+                        vec![("leash.waiting_on", json!("a person"))],
+                    );
+                    t.spans[s]
+                        .attrs
+                        .retain(|(k, _)| k != "leash.call.waiting_on_person");
                     t.attr(s, "leash.call.waiting_on_person", true);
                 }
             }
             "workflow.returned" => {
                 if let Some(&s) = d["child"].as_str().and_then(|c| t.offered.get(c)) {
                     t.close(s, ts);
-                    t.spans[s].attrs.retain(|(k, _)| k != "leash.call.waiting_on_person");
-                    t.attr(s, "leash.call.outcome", if d["ok"] == true { "done" } else { "failed" });
+                    t.spans[s]
+                        .attrs
+                        .retain(|(k, _)| k != "leash.call.waiting_on_person");
+                    t.attr(
+                        s,
+                        "leash.call.outcome",
+                        if d["ok"] == true { "done" } else { "failed" },
+                    );
                     if d["ok"] != true && t.spans[s].error.is_none() {
                         t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
                     }
@@ -466,9 +485,9 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     }
                 }
             }
-            "tool.denied" | "data.denied" | "gate.blocked" | "output.rejected" | "ensure.failed"
-            | "notify.sent" | "item.failed" | "budget.exceeded" | "handler.failed"
-            | "run.spawned" | "branch.taken" | "loop.broke" => {
+            "tool.denied" | "data.denied" | "gate.blocked" | "output.rejected"
+            | "ensure.failed" | "notify.sent" | "item.failed" | "budget.exceeded"
+            | "handler.failed" | "run.spawned" | "branch.taken" | "loop.broke" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -494,10 +513,13 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     "loop.broke" => (
                         "leash.loop.broke",
                         vec![
-                            ("leash.item", match d["item"].as_u64() {
-                                Some(i) => json!(i + 1),
-                                None => Value::Null,
-                            }),
+                            (
+                                "leash.item",
+                                match d["item"].as_u64() {
+                                    Some(i) => json!(i + 1),
+                                    None => Value::Null,
+                                },
+                            ),
                             ("leash.round", d["round"].clone()),
                         ],
                     ),
@@ -550,7 +572,9 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     .map(|(_, s)| *s)
                     .collect();
                 for s in went_on {
-                    t.spans[s].attrs.retain(|(k, _)| k != "leash.call.waiting_on_person");
+                    t.spans[s]
+                        .attrs
+                        .retain(|(k, _)| k != "leash.call.waiting_on_person");
                 }
                 if let Some(&s) = d["id"].as_str().and_then(|i| t.asks.get(i)) {
                     t.close(s, ts);
@@ -625,7 +649,11 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
     // waits on a person, runs still, or ended with the run.
     let still: Vec<usize> = t.offered.values().copied().collect();
     for s in still {
-        if t.spans[s].attrs.iter().any(|(k, _)| k == "leash.call.outcome") {
+        if t.spans[s]
+            .attrs
+            .iter()
+            .any(|(k, _)| k == "leash.call.outcome")
+        {
             continue;
         }
         let waiting = t.spans[s]

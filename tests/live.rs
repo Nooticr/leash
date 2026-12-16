@@ -9,9 +9,9 @@
 //! `LEASH_LIVE_CLEAN=yes` removes each model it had to fetch once it has
 //! been played. `LEASH_LIVE_REPORT=<file>` writes a line a model.
 
-use serde_json::json;
 use leash::catalogue::{Kind, MODELS};
 use leash::{Engine, Outcome, Program};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

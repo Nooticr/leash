@@ -388,7 +388,7 @@ impl Ensure {
             Ensure::Judge(_, _, Some(by), _) if by.rubric.is_some() => {
                 format!("judge by {}", by.spelled())
             }
-                        Ensure::Judge(_, s, Some(by), _) => {
+            Ensure::Judge(_, s, Some(by), _) => {
                 format!("judge by {} \"{s}\"{}", by.spelled(), by.tail())
             }
         }
@@ -719,7 +719,11 @@ impl Step {
                 KeepOp::Look { key, .. } => out.push(key),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
-            Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) | Step::Break(_) | Step::Continue(_) => {}
+            Step::Wait(_)
+            | Step::Parallel(..)
+            | Step::Seq(_)
+            | Step::Break(_)
+            | Step::Continue(_) => {}
         }
         out
     }
@@ -1395,7 +1399,11 @@ pub enum KeepOp {
     },
     /// `let s = reviews.status(key)`: what state the item of that key is
     /// in, and which workflow holds or closed it, without taking it.
-    Look { queue: String, key: Expr, bind: String },
+    Look {
+        queue: String,
+        key: Expr,
+        bind: String,
+    },
     /// `propose rule refunds auto when cents <= 5000 because "..."`: the
     /// run asks the roles that may change the rule; only a yes sets it.
     Propose {
@@ -1449,7 +1457,11 @@ impl Keep {
     /// What the step is called in a plan and in the journal's addresses.
     pub fn label(&self) -> String {
         match &self.op {
-            KeepOp::Note { set: Some(set), name, .. } => format!("note {set}.{name}"),
+            KeepOp::Note {
+                set: Some(set),
+                name,
+                ..
+            } => format!("note {set}.{name}"),
             KeepOp::Note { name, .. } => format!("note {name}"),
             KeepOp::Put { queue, until, .. } => match until {
                 Some(_) => format!("defer {queue}"),
@@ -1474,7 +1486,9 @@ impl Keep {
             KeepOp::Take { .. } => "takes the items that are ready",
             KeepOp::Look { .. } => "reads the state of an item, without taking it",
             KeepOp::Mark { .. } => "says what an open item is as work",
-            KeepOp::Hand { .. } => "hands an item to another queue, with times to take and finish it",
+            KeepOp::Hand { .. } => {
+                "hands an item to another queue, with times to take and finish it"
+            }
             KeepOp::Refuse { .. } => "refuses an item handed in, back to where it came from",
             KeepOp::Count { .. } => "reads a queue's work figures, from its history",
             KeepOp::Propose { .. } => "proposes a change to a rule; a person decides",
@@ -1701,8 +1715,7 @@ pub struct AutoRule {
 impl AutoRule {
     /// Whether the rule speaks of calls to this tool.
     pub fn covers(&self, file: &File, full: &str) -> bool {
-        self.tools.iter().any(|p| tool_matches(p, full))
-            && (!self.actions || tool_acts(file, full))
+        self.tools.iter().any(|p| tool_matches(p, full)) && (!self.actions || tool_acts(file, full))
     }
     /// The arms that can decide a call to this tool, in order: those for
     /// it, up to the first that holds for every call to it.
@@ -3512,7 +3525,12 @@ impl File {
     pub fn note_decl(&self, wf: &str, set: Option<&str>, name: &str) -> Option<&NoteDecl> {
         match set {
             Some(s) => self.shared(s)?.notes.iter().find(|n| n.name == name),
-            None => self.workflow(wf)?.body.notes.iter().find(|n| n.name == name),
+            None => self
+                .workflow(wf)?
+                .body
+                .notes
+                .iter()
+                .find(|n| n.name == name),
         }
     }
     pub fn signal(&self, name: &str) -> Option<&SignalDecl> {
@@ -3565,9 +3583,16 @@ impl File {
                 Some((base, _)) => base.clone(),
                 None => n.clone(),
             }),
-            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
-                Some(crate::expr::type_name(t))
-            }
+            Type::Text
+            | Type::Int
+            | Type::Bool
+            | Type::Url
+            | Type::Audio
+            | Type::Image
+            | Type::Video
+            | Type::Document
+            | Type::Model3D
+            | Type::File => Some(crate::expr::type_name(t)),
             _ => None,
         }
     }

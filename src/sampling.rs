@@ -45,7 +45,11 @@ pub fn read(board: &dyn Board, id: &str) -> Record {
             .and_then(Value::as_i64)
             .unwrap_or(0)
     };
-    Record { streak: get("streak"), window: get("window"), since: get("since") }
+    Record {
+        streak: get("streak"),
+        window: get("window"),
+        since: get("since"),
+    }
 }
 
 /// Judge this run, or not, and why.
@@ -59,7 +63,10 @@ pub fn decide(s: &Sample, rec: &Record, run: &str, step: &str) -> (bool, String)
     if rec.streak < s.after as i64 {
         return (
             true,
-            format!("no record yet: {} of {} judged runs passed in a row", rec.streak, s.after),
+            format!(
+                "no record yet: {} of {} judged runs passed in a row",
+                rec.streak, s.after
+            ),
         );
     }
     match s.share {
@@ -73,7 +80,10 @@ pub fn decide(s: &Sample, rec: &Record, run: &str, step: &str) -> (bool, String)
         }
         SampleShare::Every(n) => {
             if rec.since + 1 >= n as i64 {
-                (true, format!("sampled: one run in {n} is judged, and it is this one"))
+                (
+                    true,
+                    format!("sampled: one run in {n} is judged, and it is this one"),
+                )
             } else {
                 (false, format!("trusted: {} judged runs in a row passed, and {} of {n} runs since the last judged", rec.streak, rec.since + 1))
             }
@@ -124,13 +134,7 @@ pub fn trust(board: &dyn Board, id: &str, streak: i64, since: i64) {
     put(board, "given", id, "since", false, since);
 }
 
-pub fn event(
-    ensure: &str,
-    s: &Sample,
-    rec: &Record,
-    judged: bool,
-    why: &str,
-) -> Value {
+pub fn event(ensure: &str, s: &Sample, rec: &Record, judged: bool, why: &str) -> Value {
     json!({
         "ensure": ensure, "decision": if judged { "judged" } else { "skipped" }, "why": why,
         "share": s.spelled(), "streak": rec.streak, "window": rec.window, "since": rec.since,

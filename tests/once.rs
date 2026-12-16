@@ -171,8 +171,14 @@ fn a_call_that_acts_and_is_not_once_is_sent_again_by_the_next_attempt() {
     assert!(w[0].1.contains("task `t` can be tried again"), "{w:?}");
     assert!(w[0].1.contains("(`retry 2`)"), "{w:?}");
     assert!(w[0].1.contains("`shop.refund`"), "{w:?}");
-    assert!(w[0].1.contains("write `once: [refund]` in tools `shop`"), "{w:?}");
-    assert!(!w[0].1.contains("shop.look"), "a tool that only reads: {w:?}");
+    assert!(
+        w[0].1.contains("write `once: [refund]` in tools `shop`"),
+        "{w:?}"
+    );
+    assert!(
+        !w[0].1.contains("shop.look"),
+        "a tool that only reads: {w:?}"
+    );
 }
 
 #[test]
@@ -209,8 +215,10 @@ fn once_across_attempts(src: &str, name: &str) {
     assert_eq!(sent[1].1, json!({"order": "A-2"}));
     let told = host.told();
     assert!(
-        told.iter().any(|t| t.contains("already called with these arguments in attempt 1")
-            && t.contains("done {\"order\":\"A-1\"}")),
+        told.iter().any(
+            |t| t.contains("already called with these arguments in attempt 1")
+                && t.contains("done {\"order\":\"A-1\"}")
+        ),
         "{told:?}"
     );
     let found: Vec<&Value> = evs.iter().filter(|e| e["kind"] == "once.found").collect();
@@ -246,7 +254,10 @@ fn a_once_call_that_failed_is_sent_again_with_the_same_key() {
 
 #[test]
 fn a_set_says_which_of_its_tools_are_done_once() {
-    let p = accepted(&SHOP.replace("  reads: [look]\n", "  reads: [look]\n  once: [refund by order]\n"));
+    let p = accepted(&SHOP.replace(
+        "  reads: [look]\n",
+        "  reads: [look]\n  once: [refund by order]\n",
+    ));
     assert_eq!(p.file.once_of("refund"), Some(Some("order")));
     assert_eq!(p.file.once_of("shop.refund"), Some(Some("order")));
     assert_eq!(p.file.once_of("look"), None);
@@ -254,10 +265,22 @@ fn a_set_says_which_of_its_tools_are_done_once() {
     let p = accepted(&SHOP.replace("  reads: [look]\n", "  once: [refund]\n"));
     assert_eq!(p.file.short_contract("refund"), Some((true, false)));
     let set = |lines: &str| SHOP.replace("  reads: [look]\n", lines);
-    refused(&set("  reads: [look, refund]\n  once: [refund]\n"), "a tool done once acts");
-    refused(&set("  reads: [look]\n  once: [nothing]\n"), "`once: [nothing]`: tools `shop` has no tool `nothing`");
-    refused(&set("  reads: [look]\n  once: [refund, refund]\n"), "names `refund` twice in `once:`");
-    refused(&set("  once: [refund]\n  once: [look]\n"), "has two `once:`");
+    refused(
+        &set("  reads: [look, refund]\n  once: [refund]\n"),
+        "a tool done once acts",
+    );
+    refused(
+        &set("  reads: [look]\n  once: [nothing]\n"),
+        "`once: [nothing]`: tools `shop` has no tool `nothing`",
+    );
+    refused(
+        &set("  reads: [look]\n  once: [refund, refund]\n"),
+        "names `refund` twice in `once:`",
+    );
+    refused(
+        &set("  once: [refund]\n  once: [look]\n"),
+        "has two `once:`",
+    );
     refused(&set("  once: []\n"), "`once: []` names no tool");
     refused(
         &SHOP.replace(
@@ -275,7 +298,10 @@ fn a_set_says_which_of_its_tools_are_done_once() {
     };
     let p = accepted(&contract(" by order"));
     assert_eq!(p.file.once_of("refund"), Some(Some("order")));
-    refused(&contract(" by ordr"), "is done `once by ordr`, and takes no `ordr` (did you mean `order`?)");
+    refused(
+        &contract(" by ordr"),
+        "is done `once by ordr`, and takes no `ordr` (did you mean `order`?)",
+    );
 }
 
 // ------------------------------------------------- across runs
@@ -283,7 +309,10 @@ fn a_set_says_which_of_its_tools_are_done_once() {
 #[test]
 fn a_thing_done_once_by_an_input_is_not_done_again_by_another_run() {
     // Failed before this change: every run refunded A-1 again.
-    let p = accepted(&SHOP.replace("  reads: [look]\n", "  reads: [look]\n  once: [refund by order]\n"));
+    let p = accepted(&SHOP.replace(
+        "  reads: [look]\n",
+        "  reads: [look]\n  once: [refund by order]\n",
+    ));
     let d = dir("once-by");
     let first = Desk::new(vec![("refund", json!({"order": "A-1"}))]);
     let (out, evs) = run(&p, &first, &d, 1, json!({}));
@@ -315,11 +344,18 @@ fn a_thing_done_once_by_an_input_is_not_done_again_by_another_run() {
     // The key of a thing is the one it was first sent with, whichever run.
     let kept = leash::once::list(&FileBoard(d.join("board.json")), Some("shop.refund")).unwrap();
     assert_eq!(kept.len(), 2);
-    assert!(kept.iter().all(|r| r["state"] == "done" && r["version"] == 2), "{kept:?}");
+    assert!(
+        kept.iter()
+            .all(|r| r["state"] == "done" && r["version"] == 2),
+        "{kept:?}"
+    );
     assert_eq!(kept[0]["key"], json!(first.sent()[0].2));
 
     // Cleared by a person: the next run does it again, under a new key.
-    assert_eq!(leash::once::clear(&FileBoard(d.join("board.json")), "shop.refund", Some("A-1")).unwrap(), 1);
+    assert_eq!(
+        leash::once::clear(&FileBoard(d.join("board.json")), "shop.refund", Some("A-1")).unwrap(),
+        1
+    );
     let third = Desk::new(vec![("refund", json!({"order": "A-1"}))]);
     run(&p, &third, &d, 3, json!({}));
     assert_eq!(third.sent().len(), 1);
@@ -328,15 +364,31 @@ fn a_thing_done_once_by_an_input_is_not_done_again_by_another_run() {
 
 #[test]
 fn a_thing_under_way_in_another_run_is_not_sent_and_one_that_failed_is_sent_again_with_its_key() {
-    let p = accepted(&SHOP.replace("  reads: [look]\n", "  reads: [look]\n  once: [refund by order]\n"));
+    let p = accepted(&SHOP.replace(
+        "  reads: [look]\n",
+        "  reads: [look]\n  once: [refund by order]\n",
+    ));
     let d = dir("once-busy");
     let board = FileBoard(d.join("board.json"));
     // Another run took A-1 and has not answered.
-    leash::once::take(&board, "shop.refund", "order", "A-1", "elsewhere", "k-elsewhere", &json!({})).unwrap();
+    leash::once::take(
+        &board,
+        "shop.refund",
+        "order",
+        "A-1",
+        "elsewhere",
+        "k-elsewhere",
+        &json!({}),
+    )
+    .unwrap();
     let host = Desk::new(vec![("refund", json!({"order": "A-1"}))]);
     run(&p, &host, &d, 1, json!({}));
     assert!(host.sent().is_empty());
-    assert!(host.told()[0].contains("is under way in run elsewhere"), "{:?}", host.told());
+    assert!(
+        host.told()[0].contains("is under way in run elsewhere"),
+        "{:?}",
+        host.told()
+    );
     assert!(host.told()[0].contains("leash once <program> clear shop.refund A-1"));
 
     // It failed there: the next ask sends the same call, under its key.
@@ -367,10 +419,16 @@ workflow main(order: Text = "A-1", cents: Int = 100) -> Text {
     let d = dir("once-call");
     let host = Desk::new(vec![]);
     let (out, _) = run(&p, &host, &d, 1, json!({}));
-    assert!(matches!(out, Outcome::Done(ref v) if v.as_str().unwrap().contains("A-1")), "{out:?}");
+    assert!(
+        matches!(out, Outcome::Done(ref v) if v.as_str().unwrap().contains("A-1")),
+        "{out:?}"
+    );
     // Another run, another amount, the same order: not refunded again.
     let (out, evs) = run(&p, &host, &d, 2, json!({"cents": 900}));
-    assert!(matches!(out, Outcome::Done(ref v) if v.as_str().unwrap().contains("\"cents\":100")), "{out:?}");
+    assert!(
+        matches!(out, Outcome::Done(ref v) if v.as_str().unwrap().contains("\"cents\":100")),
+        "{out:?}"
+    );
     assert_eq!(host.sent().len(), 1);
     assert_eq!(count(&evs, "once.found"), 1);
     assert_eq!(count(&evs, "tool.called"), 0);
@@ -418,11 +476,15 @@ test "another order is refunded" {
 
 #[test]
 fn a_policy_refuses_a_retry_that_could_act_twice() {
-    let strict = SHOP.replace("use roles { owner }", "use roles { owner }\npolicy { retries idempotent only }");
+    let strict = SHOP.replace(
+        "use roles { owner }",
+        "use roles { owner }\npolicy { retries idempotent only }",
+    );
     refused(&strict, "task `t` can be tried again: the `on fail` of workflow `main` (line 12) tries it again (`retry 2`)");
     let errs = Program::parse(&strict).err().unwrap();
     assert!(
-        errs.iter().any(|e| e.contains("the policy says `retries idempotent only`")),
+        errs.iter()
+            .any(|e| e.contains("the policy says `retries idempotent only`")),
         "{errs:?}"
     );
     // Said once, it is accepted.
@@ -447,15 +509,26 @@ fn the_warning_names_the_retry_it_comes_from() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let none = SHOP.replace("  on fail { retry 2 then notify owner \"x\" then abort }\n", "");
+    let none = SHOP.replace(
+        "  on fail { retry 2 then notify owner \"x\" then abort }\n",
+        "",
+    );
     assert!(w(&none).contains("no `on fail` says otherwise, so the engine tries it three times"));
     let zero = SHOP.replace("retry 2", "retry 0");
-    assert!(w(&zero).contains("a run resumed after a crash plays the attempt it cut again"), "{}", w(&zero));
+    assert!(
+        w(&zero).contains("a run resumed after a crash plays the attempt it cut again"),
+        "{}",
+        w(&zero)
+    );
     let own = SHOP.replace(
         "ensure out == \"good\" }",
         "ensure out == \"good\" on fail { retry 1 then notify owner \"x\" then abort } }",
     );
-    assert!(w(&own).contains("its own `on fail` tries it again (`retry 1`)"), "{}", w(&own));
+    assert!(
+        w(&own).contains("its own `on fail` tries it again (`retry 1`)"),
+        "{}",
+        w(&own)
+    );
 }
 
 // ------------------------------------------------- an attempt that waits on a person
@@ -505,7 +578,10 @@ fn an_attempt_that_waits_for_an_approval_goes_on_as_the_same_attempt() {
     };
     assert!(matches!(play(), Outcome::Waiting));
     assert!(host.sent().is_empty(), "nothing is sent before the yes");
-    let id = leash::pending(&j).unwrap()[0]["data"]["id"].as_str().unwrap().to_string();
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     leash::answer(&j, &id, "approve", None, "owner").unwrap();
     let out = play();
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");

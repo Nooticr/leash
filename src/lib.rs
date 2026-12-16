@@ -8,104 +8,104 @@
 pub mod analyze;
 pub mod ast;
 pub mod audit;
-pub mod costs;
-pub mod coverage;
 pub mod autonomy;
 pub mod board;
-pub mod keep;
-pub mod keep_admin;
-pub mod knowledge;
-pub mod memory;
 pub mod builtin;
 pub mod catalogue;
 pub mod chain;
 pub mod check;
 pub mod code;
 pub mod container;
+pub mod costs;
+pub mod coverage;
 pub mod data_policy;
 pub mod dates;
+pub mod deploy;
+pub mod deployment;
+pub mod doc;
+pub mod edits;
 pub mod egress;
 pub mod endpoint;
 pub mod evaluate;
+pub mod events;
 pub mod expr;
 pub mod failure;
-pub mod edits;
 pub mod files;
-pub mod events;
 pub mod flow;
 pub mod format;
 pub mod generic;
+pub mod hardening;
 pub mod host;
 pub mod house;
-pub mod hardening;
 pub mod hub;
 pub mod inbox;
 pub mod journal;
+pub mod judges;
+pub mod keep;
+pub mod keep_admin;
+pub mod knowledge;
 pub mod language;
+pub mod learn;
 pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lsp;
+pub mod machine;
 pub mod made;
 pub mod maps;
-pub mod machine;
-pub mod mcp_stdio;
 pub mod math;
+pub mod mcp_stdio;
 pub mod media;
-pub mod sampling;
-pub mod seen;
 pub mod members;
-pub mod deploy;
-pub mod deployment;
-pub mod doc;
+pub mod memory;
 pub mod migrate;
 pub mod names;
+pub mod nats;
+pub mod natsauth;
 pub mod net;
 pub mod offered;
 pub mod offers;
 pub mod once;
+pub mod org;
+pub mod packages;
 pub mod parser;
 pub mod plan;
-pub mod process;
 pub mod policy_scope;
 pub mod private;
+pub mod process;
 pub mod redact;
 pub mod repl;
 mod repl_line;
 pub mod retention;
 pub mod runtime;
+pub mod sampling;
 pub mod schedule;
-pub mod judges;
-pub mod learn;
 pub mod scoring;
-pub mod steps;
-pub mod tenant;
+pub mod seen;
 pub mod serve;
 pub mod serve_local;
 pub mod serve_ops;
-pub mod skills;
 pub mod server_build;
+pub mod skills;
 pub mod stackless;
+pub mod steps;
 pub mod taint;
+pub mod tenant;
 pub mod testing;
 pub mod tools;
-pub mod tools_lock;
 pub mod tools_add;
+pub mod tools_lock;
 pub mod trace;
 pub mod transport;
-pub mod nats;
-pub mod natsauth;
 pub mod travel;
 pub mod types;
 pub mod unchecked;
 pub mod unsaid;
 pub mod versions;
-pub mod web;
-pub mod workspace;
-pub mod org;
-pub mod packages;
-pub mod whatif;
 pub mod view;
+pub mod web;
+pub mod whatif;
+pub mod workspace;
 pub mod zone;
 
 pub use host::{Call, Host};
@@ -377,8 +377,12 @@ fn with_texts(
                                 let first = n.split('.').next().unwrap_or("").to_string();
                                 // A name read, not a function called, a
                                 // method asked or the item of `x => ...`.
-                                let called = matches!(toks.get(k + 1).map(|t| &t.tok), Some(Tok::Sym("(" | "=>")));
-                                let asked = k > 0 && matches!(toks[k - 1].tok, Tok::Sym("." | "?."));
+                                let called = matches!(
+                                    toks.get(k + 1).map(|t| &t.tok),
+                                    Some(Tok::Sym("(" | "=>"))
+                                );
+                                let asked =
+                                    k > 0 && matches!(toks[k - 1].tok, Tok::Sym("." | "?."));
                                 if !called && !asked && !items.contains(&first.as_str()) {
                                     read_names.push(first.clone());
                                 }
@@ -402,13 +406,20 @@ fn with_texts(
         // A name the file reads is one it is given: it sees nothing else.
         if let Some(unknown) = read_names.iter().find(|n| {
             !inputs.contains(&n.as_str())
-                && !matches!(n.as_str(), "today" | "started" | "none" | "true" | "false" | "")
+                && !matches!(
+                    n.as_str(),
+                    "today" | "started" | "none" | "true" | "false" | ""
+                )
                 && !n.chars().next().is_some_and(char::is_uppercase)
         }) {
             let given = if inputs.is_empty() {
                 "nothing".to_string()
             } else {
-                inputs.iter().map(|i| format!("`{i}`")).collect::<Vec<_>>().join(", ")
+                inputs
+                    .iter()
+                    .map(|i| format!("`{i}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             };
             return Err(vec![format!(
                 "{at}: `{path}` reads `{{{unknown}}}`, and is given only {given}: a text with places for values sees what it is given and nothing else; add `{unknown}: Type` to `as {name}(...)` and give it where the text is used, or write `\\{{{unknown}\\}}` for the braces themselves"
@@ -496,11 +507,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
 /// `use`s from other members of its workspace left out. What another member
 /// reads of this one's interface is read so, which is what lets two members
 /// use each other.
-pub(crate) fn merge_with(
-    path: &str,
-    locking: bool,
-    uses: bool,
-) -> Result<Merged, Vec<String>> {
+pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged, Vec<String>> {
     SYNTAX.with(|s| s.set(false));
     let entry = if Path::new(path).is_dir() {
         let main = Path::new(path).join("main.leash");
@@ -657,8 +664,12 @@ pub(crate) fn merge_with(
         let file_root = pkg.map(|i| mounts[i].dir.clone()).unwrap_or(root.clone());
         found_files.push(shown.clone());
         // As the parser reads it: a text imported with inputs is an `fn`.
-        let (read_as, texts) =
-            with_texts(&src, p.parent().unwrap_or(Path::new(".")), &file_root, &shown)?;
+        let (read_as, texts) = with_texts(
+            &src,
+            p.parent().unwrap_or(Path::new(".")),
+            &file_root,
+            &shown,
+        )?;
         given_texts.extend(texts);
         let f =
             parser::parse_file_at(&read_as, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
@@ -674,8 +685,8 @@ pub(crate) fn merge_with(
         };
         // A package is declared by the program's main.leash, or by a
         // package's own.
-        let an_entry = canon == entry_canon
-            || pkg.is_some_and(|i| canon == mounts[i].dir.join("main.leash"));
+        let an_entry =
+            canon == entry_canon || pkg.is_some_and(|i| canon == mounts[i].dir.join("main.leash"));
         if let Some(d) = f.packages.first().filter(|_| !an_entry) {
             return Err(vec![format!(
                 "{shown}:{}: `package {}` is declared in the program's main.leash, where every package it reads is listed",
@@ -718,7 +729,11 @@ pub(crate) fn merge_with(
                 )]);
             }
             // A set of tools that is not public keeps its tools too.
-            for e in f.tools.iter().filter(|e| !e.builtin && !e.hub && pkg.is_none()) {
+            for e in f
+                .tools
+                .iter()
+                .filter(|e| !e.builtin && !e.hub && pkg.is_none())
+            {
                 if !f.public.contains(&e.name) {
                     for t in &e.names {
                         private_tools.push((t.clone(), module.clone(), full(&e.name)));
@@ -736,7 +751,9 @@ pub(crate) fn merge_with(
             let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
             let at = format!("{shown}:{}", import.line % FILE_SPAN);
             // A program is its directory: it does not reach outside it.
-            let inside = target.canonicalize().is_ok_and(|t| t.starts_with(&file_root));
+            let inside = target
+                .canonicalize()
+                .is_ok_and(|t| t.starts_with(&file_root));
             if target.exists() && !inside {
                 return Err(vec![format!(
                     "{at}: import \"{}\" is outside the program's directory",
@@ -905,17 +922,22 @@ pub(crate) fn merge_with(
             ));
             Some(cand)
         };
-        let mut f = parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
-            SYNTAX.with(|s| s.set(true));
-            vec![locate(&e, &files)]
-        })?;
+        let mut f =
+            parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
+                SYNTAX.with(|s| s.set(true));
+                vec![locate(&e, &files)]
+            })?;
         let mut package_errs = package_errs.into_inner();
         // What the package keeps for itself may name what it likes: it is
         // not read with the program. A workflow or task of the package that
         // names one of its agents, models or tools is the package's to run
         // alone: it is left out, and nothing read may name it.
         let mut leave: Vec<(usize, usize, String)> = vec![];
-        let spans = if pkg.is_some() { packages::spans(&read_as) } else { vec![] };
+        let spans = if pkg.is_some() {
+            packages::spans(&read_as)
+        } else {
+            vec![]
+        };
         let span_of = |line: usize| spans.iter().find(|(a, b, _)| line >= *a && line <= *b);
         let its_own = |line: usize| {
             span_of(line).is_some_and(|(_, _, kind)| packages::OWN.contains(&kind.as_str()))
@@ -942,7 +964,14 @@ pub(crate) fn merge_with(
                     !gone
                 });
                 for name in out {
-                    left_out.push((name, shown.clone(), *a, *b, why.clone(), mounts[i].name.clone()));
+                    left_out.push((
+                        name,
+                        shown.clone(),
+                        *a,
+                        *b,
+                        why.clone(),
+                        mounts[i].name.clone(),
+                    ));
                 }
             }
         }
@@ -1140,7 +1169,11 @@ pub(crate) fn merge_with(
         merged.queues.extend(f.queues);
         merged.shared_notes.extend(f.shared_notes);
         for (mine, theirs, what) in [
-            (merged.tenant.is_some(), f.tenant.is_some(), "`tenant` profile"),
+            (
+                merged.tenant.is_some(),
+                f.tenant.is_some(),
+                "`tenant` profile",
+            ),
             (merged.quota.is_some(), f.quota.is_some(), "`quota`"),
         ] {
             if mine && theirs {
@@ -2761,7 +2794,11 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .collect();
     let failures = {
         let mut by: std::collections::BTreeMap<String, usize> = Default::default();
-        for e in j.events.iter().filter(|e| e["kind"] == "task.attempt_failed") {
+        for e in j
+            .events
+            .iter()
+            .filter(|e| e["kind"] == "task.attempt_failed")
+        {
             *by.entry(e["data"]["kind"].as_str().unwrap_or("other").to_string())
                 .or_default() += 1;
         }
@@ -3437,7 +3474,10 @@ fn interpolations(text: &str) -> Vec<String> {
 /// `tasks::classify::classify` when `tasks/classify.leash` declares
 /// `classify` and nothing is declared as `tasks::classify` itself. One task
 /// or one workflow per file is then reached by the file's path alone.
-pub(crate) fn named_by_file(cand: &str, declared: &std::collections::HashSet<String>) -> Option<String> {
+pub(crate) fn named_by_file(
+    cand: &str,
+    declared: &std::collections::HashSet<String>,
+) -> Option<String> {
     if declared.contains(cand) {
         return Some(cand.to_string());
     }

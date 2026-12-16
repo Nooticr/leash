@@ -50,10 +50,18 @@ fn plain(t: &str) -> String {
 
 /// Whether a listener's `urgent` condition holds for this signal: read as
 /// `skip` is, with the signal and the program's own values only.
-pub fn urgent(file: &File, bound: &str, cond: &Expr, src: &str, value: &Value) -> Result<bool, String> {
+pub fn urgent(
+    file: &File,
+    bound: &str,
+    cond: &Expr,
+    src: &str,
+    value: &Value,
+) -> Result<bool, String> {
     match crate::testing::eval_in(file, cond, &json!({ bound: value })) {
         Ok(Value::Bool(b)) => Ok(b),
-        Ok(v) => Err(format!("`urgent {bound} when {src}` is {v}, not true or false")),
+        Ok(v) => Err(format!(
+            "`urgent {bound} when {src}` is {v}, not true or false"
+        )),
         Err(m) => Err(format!("`urgent {bound} when {src}`: {m}")),
     }
 }
@@ -71,10 +79,18 @@ fn counted(runs: &Path, workflow: &str, now: u64) -> usize {
 /// Whether a listener's `skip` condition holds for this signal. Read with
 /// the signal and the program's own values only: nothing is asked of a model,
 /// a tool or a person.
-pub fn skips(file: &File, bound: &str, cond: &Expr, src: &str, value: &Value) -> Result<bool, String> {
+pub fn skips(
+    file: &File,
+    bound: &str,
+    cond: &Expr,
+    src: &str,
+    value: &Value,
+) -> Result<bool, String> {
     match crate::testing::eval_in(file, cond, &json!({ bound: value })) {
         Ok(Value::Bool(b)) => Ok(b),
-        Ok(v) => Err(format!("`skip {bound} when {src}` is {v}, not true or false")),
+        Ok(v) => Err(format!(
+            "`skip {bound} when {src}` is {v}, not true or false"
+        )),
         Err(m) => Err(format!("`skip {bound} when {src}`: {m}")),
     }
 }
@@ -108,7 +124,12 @@ impl MemorySeen {
 
 impl Seen for MemorySeen {
     fn get(&self, name: &str) -> Result<Option<BTreeMap<String, String>>, String> {
-        Ok(self.0.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned())
+        Ok(self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .cloned())
     }
     fn put(&self, name: &str, items: &BTreeMap<String, String>) -> Result<(), String> {
         self.0
@@ -147,9 +168,12 @@ impl Seen for FileSeen {
         }
     }
     fn put(&self, name: &str, items: &BTreeMap<String, String>) -> Result<(), String> {
-        crate::private::create_dir_all(&self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
+        crate::private::create_dir_all(&self.0)
+            .map_err(|e| format!("{}: {e}", self.0.display()))?;
         let path = self.0.join(format!("{}.json", plain(name)));
-        let tmp = self.0.join(format!(".{}.{}.tmp", plain(name), std::process::id()));
+        let tmp = self
+            .0
+            .join(format!(".{}.{}.tmp", plain(name), std::process::id()));
         crate::private::write(&tmp, serde_json::to_string(items).unwrap_or_default())
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
@@ -262,7 +286,8 @@ pub fn tick(
 ) -> Result<Vec<String>, String> {
     let mut asked = vec![];
     for (w, l) in gatherers(&program.file) {
-        let window = crate::expr::duration_ms(l.gather.as_deref().unwrap_or("0s")).unwrap_or(0) as u64;
+        let window =
+            crate::expr::duration_ms(l.gather.as_deref().unwrap_or("0s")).unwrap_or(0) as u64;
         let mut pending = waiting(program, runs, w, l, now)?;
         // An urgent signal is a batch of its own, made now, named by the
         // signal: it waits for no window and no `at most`, and it is never
@@ -283,7 +308,10 @@ pub fn tick(
                                "first": s.at, "last": s.at, "urgent": src,
                                "signals": [{"id": s.id, "at": s.at, "by": s.by}]},
                 });
-                create_once(&batches_dir(runs).join(format!("{id}.json")), &batch.to_string())?;
+                create_once(
+                    &batches_dir(runs).join(format!("{id}.json")),
+                    &batch.to_string(),
+                )?;
             }
             pending = rest;
         }
@@ -303,7 +331,10 @@ pub fn tick(
                                "first": first.at, "last": pending.last().map(|s| s.at),
                                "signals": pending.iter().map(|s| json!({"id": s.id, "at": s.at, "by": s.by})).collect::<Vec<_>>()},
                 });
-                create_once(&batches_dir(runs).join(format!("{id}.json")), &batch.to_string())?;
+                create_once(
+                    &batches_dir(runs).join(format!("{id}.json")),
+                    &batch.to_string(),
+                )?;
             }
         }
         // Every batch of the workflow whose run has not begun, begins.

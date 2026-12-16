@@ -76,8 +76,15 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                     "{} by {}{}{}",
                     d["answer"].as_str().unwrap_or(""),
                     d["by"].as_str().unwrap_or(""),
-                    d["who"].as_str().map(|w| format!(" ({w})")).unwrap_or_default(),
-                    if d["value"].is_null() { String::new() } else { format!(": {}", short(&d["value"], 60)) }
+                    d["who"]
+                        .as_str()
+                        .map(|w| format!(" ({w})"))
+                        .unwrap_or_default(),
+                    if d["value"].is_null() {
+                        String::new()
+                    } else {
+                        format!(": {}", short(&d["value"], 60))
+                    }
                 ),
                 "branch.taken" => short(d, 60),
                 "repeat.round" => short(d, 60),
@@ -245,11 +252,15 @@ pub fn fork(
         },
     };
     if let Some(s) = &signer {
-        let mut first: Value = serde_json::from_str(text.lines().next().unwrap_or("{}"))
-            .map_err(|e| e.to_string())?;
+        let mut first: Value =
+            serde_json::from_str(text.lines().next().unwrap_or("{}")).map_err(|e| e.to_string())?;
         first["data"]["signing"] = s.declared();
         let rest: Vec<&str> = text.lines().skip(1).collect();
-        text = format!("{first}\n{}{}", rest.join("\n"), if rest.is_empty() { "" } else { "\n" });
+        text = format!(
+            "{first}\n{}{}",
+            rest.join("\n"),
+            if rest.is_empty() { "" } else { "\n" }
+        );
     }
     let (text, _) = crate::chain::reseal(&text, signer.as_ref());
     let tmp = format!("{to}.writing");

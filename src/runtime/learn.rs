@@ -35,7 +35,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// read from what the task read as it began (on the journal), the last
     /// ones, newest at the end. Nothing when it has none.
     pub(super) fn lessons_text(&self, t: &Task) -> String {
-        let Some(l) = &t.kept.learns else { return String::new() };
+        let Some(l) = &t.kept.learns else {
+            return String::new();
+        };
         let Some(Value::Array(turns)) = self.globals.get(&l.store) else {
             return String::new();
         };
@@ -95,7 +97,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Err(m) = self.lesson_put(&store, &t.name, a, p, at, turn) {
                 // A lesson that could not be kept is no reason to fail the
                 // task it came from: it is said on the journal.
-                self.emit(a, p, "lesson.failed", at, json!({"memory": store, "key": t.name, "reason": m}));
+                self.emit(
+                    a,
+                    p,
+                    "lesson.failed",
+                    at,
+                    json!({"memory": store, "key": t.name, "reason": m}),
+                );
             }
         }
     }
@@ -113,7 +121,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         reason: &str,
         better: Option<&Value>,
     ) {
-        let Some(t) = crate::memory::tasks(self.file).into_iter().find(|t| t.name == task) else {
+        let Some(t) = crate::memory::tasks(self.file)
+            .into_iter()
+            .find(|t| t.name == task)
+        else {
             return;
         };
         let Some(l) = &t.kept.learns else { return };
@@ -126,7 +137,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         let at = AT_OWNER + n.min(60_000);
         if let Err(m) = self.lesson_put(&store, task, a, p, at, turn) {
-            self.emit(a, p, "lesson.failed", at, json!({"memory": store, "key": task, "reason": m}));
+            self.emit(
+                a,
+                p,
+                "lesson.failed",
+                at,
+                json!({"memory": store, "key": task, "reason": m}),
+            );
         }
     }
 
@@ -147,7 +164,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(ev) = self.journal.recorded(a, "memory.written", at) {
             self.kept_seen.lock().unwrap().insert(
                 slot,
-                (ev["data"]["version"].as_u64().unwrap_or(0), ev["data"]["value"].clone()),
+                (
+                    ev["data"]["version"].as_u64().unwrap_or(0),
+                    ev["data"]["value"].clone(),
+                ),
             );
             return Ok(());
         }
@@ -160,13 +180,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let got = crate::board::kept(
                 &*board,
                 "",
-                &crate::keep::Op::Memory(Mop::Get { memory: store.to_string(), key: key.to_string() }),
+                &crate::keep::Op::Memory(Mop::Get {
+                    memory: store.to_string(),
+                    key: key.to_string(),
+                }),
                 self.clock(),
             )?;
             let version = got["version"].as_u64().unwrap_or(0);
-            let mut turns = got["value"]["turns"].as_array().cloned().unwrap_or_default();
+            let mut turns = got["value"]["turns"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             // The same lesson twice is one.
-            if turns.iter().any(|x| x["refused"] == turn["refused"] && x["reason"] == turn["reason"] && x["better"] == turn["better"]) {
+            if turns.iter().any(|x| {
+                x["refused"] == turn["refused"]
+                    && x["reason"] == turn["reason"]
+                    && x["better"] == turn["better"]
+            }) {
                 // Said on the journal all the same, so that a run played
                 // again finds it there and asks the store nothing.
                 let value = got["value"].clone();
@@ -178,7 +208,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"memory": store, "key": key, "kind": "session", "lesson": true,
                         "turn": turn, "value": value, "version": version, "already": true}),
                 );
-                self.kept_seen.lock().unwrap().insert(slot, (version, value));
+                self.kept_seen
+                    .lock()
+                    .unwrap()
+                    .insert(slot, (version, value));
                 return Ok(());
             }
             turns.push(turn.clone());
@@ -202,7 +235,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"memory": store, "key": key, "kind": "session", "lesson": true,
                             "turn": turn, "value": value, "version": version}),
                     );
-                    self.kept_seen.lock().unwrap().insert(slot, (version, value));
+                    self.kept_seen
+                        .lock()
+                        .unwrap()
+                        .insert(slot, (version, value));
                     return Ok(());
                 }
                 // Another run wrote in between: read again, add again.

@@ -20,7 +20,12 @@ use std::time::{Duration, Instant};
 type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
 
 /// The processes' tools, answered by a host that runs things for real.
-pub const HOSTED: [&str; 4] = ["start_process", "process_output", "wait_process", "stop_process"];
+pub const HOSTED: [&str; 4] = [
+    "start_process",
+    "process_output",
+    "wait_process",
+    "stop_process",
+];
 
 /// At most this many run at once in one run.
 const MOST_RUNNING: usize = 8;
@@ -182,15 +187,23 @@ fn machine_info() -> String {
     }
     let can = crate::code::available();
     let has = |p: &str| crate::code::which(p).is_some();
-    let langs: Vec<&str> = [("python3", "run_python"), ("bash", "run_shell"), ("node", "run_js")]
-        .iter()
-        .filter(|(p, _)| has(p))
-        .map(|(_, t)| *t)
-        .collect();
+    let langs: Vec<&str> = [
+        ("python3", "run_python"),
+        ("bash", "run_shell"),
+        ("node", "run_js"),
+    ]
+    .iter()
+    .filter(|(p, _)| has(p))
+    .map(|(_, t)| *t)
+    .collect();
     lines.push(match can {
         Ok(()) => format!(
             "code in the sandbox: {}{}",
-            if langs.is_empty() { "none".to_string() } else { langs.join(", ") },
+            if langs.is_empty() {
+                "none".to_string()
+            } else {
+                langs.join(", ")
+            },
             if crate::code::landlock_abi() > 0 {
                 ", kept to its folder"
             } else {
@@ -358,7 +371,11 @@ impl Processes {
     /// How many are running now.
     pub fn running(&self) -> usize {
         let mut procs = self.procs.lock().unwrap_or_else(|e| e.into_inner());
-        procs.iter_mut().map(|p| p.poll()).filter(Option::is_none).count()
+        procs
+            .iter_mut()
+            .map(|p| p.poll())
+            .filter(Option::is_none)
+            .count()
     }
 
     /// One of the processes' tools, or None for a tool that is not one.
@@ -381,10 +398,7 @@ impl Processes {
     fn start(&self, args: &Value, file: &File, key: &str) -> Result<String, String> {
         let program = args["program"].as_str().unwrap_or("").trim();
         let sets: Vec<&Endpoint> = file.tools.iter().filter(|e| e.cli).collect();
-        let Some(set) = sets
-            .iter()
-            .find(|e| e.names.iter().any(|n| n == program))
-        else {
+        let Some(set) = sets.iter().find(|e| e.names.iter().any(|n| n == program)) else {
             let listed: Vec<&str> = sets
                 .iter()
                 .flat_map(|e| e.names.iter().map(String::as_str))
@@ -413,8 +427,14 @@ impl Processes {
             ..Default::default()
         }));
         for out in [
-            child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
-            child.stderr.take().map(|e| Box::new(e) as Box<dyn std::io::Read + Send>),
+            child
+                .stdout
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|e| Box::new(e) as Box<dyn std::io::Read + Send>),
         ]
         .into_iter()
         .flatten()
@@ -426,7 +446,10 @@ impl Processes {
                 loop {
                     match out.read(&mut chunk) {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => log.lock().unwrap_or_else(|e| e.into_inner()).push(&chunk[..n]),
+                        Ok(n) => log
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push(&chunk[..n]),
                     }
                 }
                 log.lock().unwrap_or_else(|e| e.into_inner()).open -= 1;
@@ -504,7 +527,10 @@ impl Processes {
                 Ok(out)
             }
             "wait_process" => {
-                let secs = args["seconds"].as_i64().unwrap_or(0).clamp(0, MOST_WAIT as i64) as u64;
+                let secs = args["seconds"]
+                    .as_i64()
+                    .unwrap_or(0)
+                    .clamp(0, MOST_WAIT as i64) as u64;
                 let began = Instant::now();
                 loop {
                     {
@@ -517,7 +543,11 @@ impl Processes {
                             let tail = p.log.lock().unwrap_or_else(|e| e.into_inner()).tail(4000);
                             return Ok(format!(
                                 "{state}{}\n{tail}",
-                                if ended { "" } else { " (it was not waited for longer)" }
+                                if ended {
+                                    ""
+                                } else {
+                                    " (it was not waited for longer)"
+                                }
                             ));
                         }
                     }

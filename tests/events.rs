@@ -3,16 +3,18 @@
 //! condition holds. Each test has a folder of its own, where the journals and
 //! the inbox (`signals/`) of the runs it plays are kept.
 
-use serde_json::{json, Value};
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::inbox::{FileInbox, Inbox, Signal};
 use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("leash-events-{}", std::process::id())).join(name);
+    let d = std::env::temp_dir()
+        .join(format!("leash-events-{}", std::process::id()))
+        .join(name);
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -37,7 +39,12 @@ fn kinds(journal: &Path) -> Vec<String> {
     std::fs::read_to_string(journal)
         .unwrap()
         .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap()["kind"].as_str().unwrap().to_string())
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
         .collect()
 }
 
@@ -187,7 +194,10 @@ fn a_signal_that_fits_wakes_the_run_and_one_that_does_not_leaves_it_waiting() {
     let p = waiting_program();
     let d = dir("fits");
     let j = d.join("a.jsonl");
-    assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
+    assert!(matches!(
+        play(&p, &j, &mut Nothing, "main"),
+        Outcome::Waiting
+    ));
     // The run says what it waits for, and until when.
     let s = leash::status(j.to_str().unwrap()).unwrap();
     assert_eq!(s["state"], "waiting");
@@ -198,13 +208,28 @@ fn a_signal_that_fits_wakes_the_run_and_one_that_does_not_leaves_it_waiting() {
     assert!(s["wakes_at"].as_u64().is_some());
 
     // Another thread's reply: kept, and it wakes nobody.
-    let other = send(&p, &d, "customer_replied", json!({"thread": "t9", "text": "not yours"}), "e1");
+    let other = send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t9", "text": "not yours"}),
+        "e1",
+    );
     assert!(other.waiting.is_empty());
-    assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
+    assert!(matches!(
+        play(&p, &j, &mut Nothing, "main"),
+        Outcome::Waiting
+    ));
     assert_eq!(count(&j, "signal.received"), 0);
 
     // This thread's: the run is to be played, and takes it.
-    let mine = send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "mine"}), "e2");
+    let mine = send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "mine"}),
+        "e2",
+    );
     assert_eq!(mine.waiting, vec![j.clone()]);
     match play(&p, &j, &mut Nothing, "main") {
         Outcome::Done(v) => assert_eq!(v, json!("mine")),
@@ -232,11 +257,26 @@ workflow main(tid: Text = "t1") -> Text {
     let j = d.join("a.jsonl");
     play(&p, &j, &mut Nothing, "main");
     // Fits the hint (the thread), not the rest: the run is played, and waits on.
-    let short = send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "ok"}), "e1");
+    let short = send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "ok"}),
+        "e1",
+    );
     assert_eq!(short.waiting.len(), 1);
-    assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
+    assert!(matches!(
+        play(&p, &j, &mut Nothing, "main"),
+        Outcome::Waiting
+    ));
     assert_eq!(count(&j, "signal.received"), 0);
-    send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "long enough"}), "e2");
+    send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "long enough"}),
+        "e2",
+    );
     match play(&p, &j, &mut Nothing, "main") {
         Outcome::Done(v) => assert_eq!(v, json!("long enough")),
         o => panic!("{o:?}"),
@@ -251,14 +291,23 @@ fn the_time_runs_out_and_the_value_is_none() {
     play(&p, &j, &mut Nothing, "main");
     // Two days later it still waits; three days later it goes on without.
     let two = 2 * 86_400_000;
-    assert!(matches!(play_at(&p, &j, &mut Nothing, "main", two), Outcome::Waiting));
+    assert!(matches!(
+        play_at(&p, &j, &mut Nothing, "main", two),
+        Outcome::Waiting
+    ));
     match play_at(&p, &j, &mut Nothing, "main", 3 * 86_400_000 + 1000) {
         Outcome::Done(v) => assert_eq!(v, json!("nobody answered")),
         o => panic!("{o:?}"),
     }
     assert_eq!(count(&j, "signal.timeout"), 1);
     // A reply that comes after is nobody's: the run is over and says the same.
-    send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "late"}), "e1");
+    send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "late"}),
+        "e1",
+    );
     match play_at(&p, &j, &mut Nothing, "main", 0) {
         Outcome::Done(v) => assert_eq!(v, json!("nobody answered")),
         o => panic!("{o:?}"),
@@ -271,12 +320,27 @@ fn played_again_the_run_calls_no_model_and_no_tool_and_writes_nothing() {
     let d = dir("replay");
     let j = d.join("a.jsonl");
     play(&p, &j, &mut Nothing, "main");
-    send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "mine"}), "e1");
-    assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Done(_)));
+    send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "mine"}),
+        "e1",
+    );
+    assert!(matches!(
+        play(&p, &j, &mut Nothing, "main"),
+        Outcome::Done(_)
+    ));
     let before = std::fs::read_to_string(&j).unwrap();
     // Even if the inbox is emptied or holds something else now.
     std::fs::remove_dir_all(d.join("signals")).unwrap();
-    send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "again"}), "e2");
+    send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "again"}),
+        "e2",
+    );
     match play(&p, &j, &mut Nothing, "main") {
         Outcome::Done(v) => assert_eq!(v, json!("mine")),
         o => panic!("{o:?}"),
@@ -301,31 +365,64 @@ workflow main(tid: Text = "t1") -> Text {
     let d = dir("once");
     let j = d.join("a.jsonl");
     play(&p, &j, &mut Nothing, "main");
-    send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "one"}), "e1");
+    send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "one"}),
+        "e1",
+    );
     // The first wait takes it; the second is not given the same one.
-    assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
+    assert!(matches!(
+        play(&p, &j, &mut Nothing, "main"),
+        Outcome::Waiting
+    ));
     assert_eq!(count(&j, "signal.received"), 1);
     // The process dies here and is started again, any number of times.
     for _ in 0..3 {
-        assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
+        assert!(matches!(
+            play(&p, &j, &mut Nothing, "main"),
+            Outcome::Waiting
+        ));
         assert_eq!(count(&j, "signal.received"), 1);
     }
     // Dying before the line that says it was taken: it is taken when played
     // again, once.
     let text = std::fs::read_to_string(&j).unwrap();
-    let cut: Vec<&str> = text.lines().filter(|l| !l.contains("\"signal.received\"")).collect();
-    let cut: Vec<&str> = cut.into_iter().filter(|l| !l.contains("\"signal.waiting\"") || l.contains("\"1.1\"")).collect();
+    let cut: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.contains("\"signal.received\""))
+        .collect();
+    let cut: Vec<&str> = cut
+        .into_iter()
+        .filter(|l| !l.contains("\"signal.waiting\"") || l.contains("\"1.1\""))
+        .collect();
     std::fs::write(&j, cut.join("\n") + "\n").unwrap();
-    assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
+    assert!(matches!(
+        play(&p, &j, &mut Nothing, "main"),
+        Outcome::Waiting
+    ));
     assert_eq!(count(&j, "signal.received"), 1);
     // The second comes, and is the second's.
-    send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "two"}), "e2");
+    send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "two"}),
+        "e2",
+    );
     match play(&p, &j, &mut Nothing, "main") {
         Outcome::Done(v) => assert_eq!(v, json!("one / two")),
         o => panic!("{o:?}"),
     }
     // The same delivery again (a webhook that retries) is one signal.
-    let again = send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "two"}), "e2");
+    let again = send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "two"}),
+        "e2",
+    );
     assert!(again.duplicate);
 }
 
@@ -348,7 +445,13 @@ workflow main(tid: Text = "t1") -> Text {
     // The reply arrives while the run is still on its way to the wait.
     let (pp, dd) = (p.clone(), d.clone());
     *shop.during.lock().unwrap() = Some(Box::new(move || {
-        send(&pp, &dd, "customer_replied", json!({"thread": "t1", "text": "fast"}), "early");
+        send(
+            &pp,
+            &dd,
+            "customer_replied",
+            json!({"thread": "t1", "text": "fast"}),
+            "early",
+        );
     }));
     match play(&p, &j, &mut shop, "main") {
         Outcome::Done(v) => assert_eq!(v, json!("fast")),
@@ -360,10 +463,19 @@ workflow main(tid: Text = "t1") -> Text {
 fn a_signal_still_begins_the_runs_that_listen() {
     let p = waiting_program();
     let d = dir("listen");
-    let got = send(&p, &d, "customer_replied", json!({"thread": "t1", "text": "x"}), "e1");
+    let got = send(
+        &p,
+        &d,
+        "customer_replied",
+        json!({"thread": "t1", "text": "x"}),
+        "e1",
+    );
     assert_eq!(got.begun.len(), 1);
     assert_eq!(got.begun[0].workflow, "log_reply");
-    assert_eq!(got.begun[0].inputs, json!({"r": {"thread": "t1", "text": "x"}}));
+    assert_eq!(
+        got.begun[0].inputs,
+        json!({"r": {"thread": "t1", "text": "x"}})
+    );
 }
 
 #[test]
@@ -438,7 +550,12 @@ test "stopped while it waits" {
 "#
     ));
     for r in p.test() {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }
 
@@ -464,7 +581,11 @@ fn review(id: &str, stars: i64, at: u64) -> Signal {
 
 /// A `begin` that remembers what it was asked and writes the journal's first
 /// line, as a begun run does.
-fn beginner(runs: &Path, log: Arc<Mutex<Vec<leash::runtime::Spawn>>>, fail_first: bool) -> impl Fn(&leash::runtime::Spawn) -> Result<(), String> {
+fn beginner(
+    runs: &Path,
+    log: Arc<Mutex<Vec<leash::runtime::Spawn>>>,
+    fail_first: bool,
+) -> impl Fn(&leash::runtime::Spawn) -> Result<(), String> {
     let runs = runs.to_path_buf();
     let failed = Arc::new(AtomicUsize::new(0));
     move |req| {
@@ -483,25 +604,37 @@ fn signals_within_the_window_are_gathered_into_one_run_that_gets_the_list() {
     let d = dir("gather");
     let inbox = FileInbox(d.join("signals"));
     let t0 = leash::inbox::now_ms() - 10_000_000;
-    for (i, (id, stars, at)) in [("a", 1, 0), ("b", 5, 10_000), ("c", 2, 60_000)].iter().enumerate() {
+    for (i, (id, stars, at)) in [("a", 1, 0), ("b", 5, 10_000), ("c", 2, 60_000)]
+        .iter()
+        .enumerate()
+    {
         let _ = i;
         assert!(inbox.put(&review(id, *stars, t0 + at)).unwrap());
     }
     let log = Arc::new(Mutex::new(vec![]));
     let begin = beginner(&d, log.clone(), false);
     // The window is two minutes from the first: not over at 119 seconds.
-    assert!(leash::events::tick(&p, &d, t0 + 119_000, &begin).unwrap().is_empty());
+    assert!(leash::events::tick(&p, &d, t0 + 119_000, &begin)
+        .unwrap()
+        .is_empty());
     let began = leash::events::tick(&p, &d, t0 + 120_000, &begin).unwrap();
     assert_eq!(began.len(), 1);
     let run = log.lock().unwrap()[0].clone();
     assert_eq!(run.workflow, "triage");
     // The five-star review is skipped before any run: the run has a and c.
-    let ids: Vec<&str> = run.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = run.inputs["batch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, ["a", "c"]);
     assert_eq!(run.origin["gathered"], 2);
     // Looked at again: nothing is begun twice, and what is in a batch is not
     // gathered again.
-    assert!(leash::events::tick(&p, &d, t0 + 130_000, &begin).unwrap().is_empty());
+    assert!(leash::events::tick(&p, &d, t0 + 130_000, &begin)
+        .unwrap()
+        .is_empty());
     assert_eq!(log.lock().unwrap().len(), 1);
 }
 
@@ -526,9 +659,19 @@ fn at_most_so_many_runs_an_hour_and_the_excess_rides_on_the_next() {
     assert_eq!(held[0]["waiting"], 2);
     assert_eq!(held[0]["runs_last_hour"], 2);
     // The hour after the first run: one run, with both that waited.
-    assert_eq!(leash::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin).unwrap().len(), 1);
+    assert_eq!(
+        leash::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin)
+            .unwrap()
+            .len(),
+        1
+    );
     let last = log.lock().unwrap().last().unwrap().clone();
-    let ids: Vec<&str> = last.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = last.inputs["batch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, ["c", "d"]);
 }
 
@@ -546,7 +689,9 @@ fn a_batch_made_before_the_process_died_is_begun_by_the_next_look_and_only_once(
     assert!(log.lock().unwrap().is_empty());
     let again = leash::events::tick(&p, &d, t0 + 125_000, &begin).unwrap();
     assert_eq!(again.len(), 1);
-    assert!(leash::events::tick(&p, &d, t0 + 130_000, &begin).unwrap().is_empty());
+    assert!(leash::events::tick(&p, &d, t0 + 130_000, &begin)
+        .unwrap()
+        .is_empty());
     assert_eq!(log.lock().unwrap().len(), 1);
 }
 
@@ -578,7 +723,9 @@ workflow poster() -> Int {
     let r = Engine::new(&p, b)
         .journal(j.to_str().unwrap())
         .on_spawn(move |req| {
-            seen.lock().unwrap().push(format!("{}:{}", req.workflow, req.inputs));
+            seen.lock()
+                .unwrap()
+                .push(format!("{}:{}", req.workflow, req.inputs));
             Ok(())
         })
         .run(Some("poster"), &json!({}), &json!({}), "owner")
@@ -588,11 +735,24 @@ workflow poster() -> Int {
     let begun = begun.lock().unwrap().clone();
     assert_eq!(begun.len(), 1, "{begun:?}");
     assert!(begun[0].starts_with("triage_one:") && begun[0].contains("\"y\""));
-    let first: Value = serde_json::from_str(std::fs::read_to_string(&j).unwrap().lines().find(|l| l.contains("signal.emitted")).unwrap()).unwrap();
+    let first: Value = serde_json::from_str(
+        std::fs::read_to_string(&j)
+            .unwrap()
+            .lines()
+            .find(|l| l.contains("signal.emitted"))
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(first["data"]["skipped"], json!(["triage_one"]));
     assert_eq!(first["data"]["gathered"], json!(["triage"]));
     // And the gathering listener finds both in the inbox.
-    assert_eq!(FileInbox(d.join("signals")).list("review_received", 0, u64::MAX, &Default::default()).unwrap().len(), 2);
+    assert_eq!(
+        FileInbox(d.join("signals"))
+            .list("review_received", 0, u64::MAX, &Default::default())
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -631,7 +791,12 @@ fn an_urgent_signal_begins_its_run_at_once_alone_and_is_not_held_back_by_the_cap
     let begin = beginner(&d, log.clone(), false);
     // Routine work fills the hour's one run.
     inbox.put(&review("a", 3, t0)).unwrap();
-    assert_eq!(leash::events::tick(&p, &d, t0 + 120_000, &begin).unwrap().len(), 1);
+    assert_eq!(
+        leash::events::tick(&p, &d, t0 + 120_000, &begin)
+            .unwrap()
+            .len(),
+        1
+    );
     // A two-star review waits for the next hour; a one-star one does not
     // wait at all: the first look after it begins its run, with it alone.
     inbox.put(&review("b", 2, t0 + 200_000)).unwrap();
@@ -641,26 +806,48 @@ fn an_urgent_signal_begins_its_run_at_once_alone_and_is_not_held_back_by_the_cap
     assert_eq!(began.len(), 1, "{began:?}");
     let run = log.lock().unwrap().last().unwrap().clone();
     assert!(run.id.starts_with("urgent-"), "{}", run.id);
-    let ids: Vec<&str> = run.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = run.inputs["batch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, ["c"]);
     assert_eq!(run.origin["from"], "urgent");
     // On record: the batch says it was urgent, and why.
     let batch: Value = serde_json::from_str(
-        &std::fs::read_to_string(d.join("signals").join("batches").join(format!("{}.json", run.id))).unwrap(),
+        &std::fs::read_to_string(
+            d.join("signals")
+                .join("batches")
+                .join(format!("{}.json", run.id)),
+        )
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(batch["urgent"], true);
     assert_eq!(batch["origin"]["urgent"], "r.stars == 1");
     // Looked at again, nothing begins twice; the urgent run is not counted by
     // `at most`, and the routine review still waits for the next hour.
-    assert!(leash::events::tick(&p, &d, t0 + 400_000, &begin).unwrap().is_empty());
+    assert!(leash::events::tick(&p, &d, t0 + 400_000, &begin)
+        .unwrap()
+        .is_empty());
     let held = leash::events::held(&p, &d, t0 + 400_000);
     assert_eq!(held[0]["waiting"], 1);
     assert_eq!(held[0]["runs_last_hour"], 1);
     assert_eq!(held[0]["urgent_last_hour"], 1);
-    assert_eq!(leash::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin).unwrap().len(), 1);
+    assert_eq!(
+        leash::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin)
+            .unwrap()
+            .len(),
+        1
+    );
     let last = log.lock().unwrap().last().unwrap().clone();
-    let ids: Vec<&str> = last.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = last.inputs["batch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, ["b"]);
     assert_eq!(log.lock().unwrap().len(), 3);
 }
@@ -689,12 +876,23 @@ workflow triage(r: Review) -> Text {
 "#;
 
 fn reviews(ids: &[(&str, &str)]) -> Value {
-    Value::Array(ids.iter().map(|(i, t)| json!({"id": i, "stars": 3, "text": t})).collect())
+    Value::Array(
+        ids.iter()
+            .map(|(i, t)| json!({"id": i, "stars": 3, "text": t}))
+            .collect(),
+    )
 }
 
 /// One look of the watcher, as its schedule would begin it: a journal of its
 /// own. Returns how many signals it sent and which runs they begin.
-fn look(p: &Program, d: &Path, n: usize, host: &mut dyn Host, seen: &Arc<leash::events::MemorySeen>, inbox: &Arc<leash::inbox::MemoryInbox>) -> (Outcome, Vec<String>) {
+fn look(
+    p: &Program,
+    d: &Path,
+    n: usize,
+    host: &mut dyn Host,
+    seen: &Arc<leash::events::MemorySeen>,
+    inbox: &Arc<leash::inbox::MemoryInbox>,
+) -> (Outcome, Vec<String>) {
     let j = d.join(format!("look{n}.jsonl"));
     let begun: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = begun.clone();
@@ -704,10 +902,17 @@ fn look(p: &Program, d: &Path, n: usize, host: &mut dyn Host, seen: &Arc<leash::
         .inbox(inbox.clone())
         .seen(seen.clone())
         .on_spawn(move |req| {
-            log.lock().unwrap().push(req.inputs["r"]["id"].as_str().unwrap().to_string());
+            log.lock()
+                .unwrap()
+                .push(req.inputs["r"]["id"].as_str().unwrap().to_string());
             Ok(())
         })
-        .run(Some("watch_review_received"), &json!({}), &json!({}), "owner")
+        .run(
+            Some("watch_review_received"),
+            &json!({}),
+            &json!({}),
+            "owner",
+        )
         .unwrap();
     let begun = begun.lock().unwrap().clone();
     (r.outcome, begun)
@@ -717,25 +922,36 @@ fn look(p: &Program, d: &Path, n: usize, host: &mut dyn Host, seen: &Arc<leash::
 fn a_watcher_sends_nothing_on_its_first_look_and_a_signal_for_each_new_item_after() {
     let p = accepted(&format!("{HEAD}{WATCH}"));
     let d = dir("watch");
-    let (seen, inbox) = (Arc::new(leash::events::MemorySeen::new()), Arc::new(leash::inbox::MemoryInbox::new()));
+    let (seen, inbox) = (
+        Arc::new(leash::events::MemorySeen::new()),
+        Arc::new(leash::inbox::MemoryInbox::new()),
+    );
     let mut shop = Shop::default();
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a"), ("r2", "b")]);
     // From now: what is there is only noted.
     let (out, begun) = look(&p, &d, 1, &mut shop, &seen, &inbox);
-    assert!(matches!(out, Outcome::Done(ref v) if *v == json!(0)), "{out:?}");
+    assert!(
+        matches!(out, Outcome::Done(ref v) if *v == json!(0)),
+        "{out:?}"
+    );
     assert!(begun.is_empty());
     // Nothing new: nothing sent.
     assert!(look(&p, &d, 2, &mut shop, &seen, &inbox).1.is_empty());
     // One new: one signal, and the listener begins one run, for it.
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a"), ("r2", "b"), ("r3", "c")]);
     let (out, begun) = look(&p, &d, 3, &mut shop, &seen, &inbox);
-    assert!(matches!(out, Outcome::Done(ref v) if *v == json!(1)), "{out:?}");
+    assert!(
+        matches!(out, Outcome::Done(ref v) if *v == json!(1)),
+        "{out:?}"
+    );
     assert_eq!(begun, ["r3"]);
     // Seen now: not told again. A changed item is not told unless asked.
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a"), ("r2", "edited"), ("r3", "c")]);
     assert!(look(&p, &d, 4, &mut shop, &seen, &inbox).1.is_empty());
     // The signal is in the inbox for runs that wait for it.
-    let all = inbox.list("review_received", 0, u64::MAX, &Default::default()).unwrap();
+    let all = inbox
+        .list("review_received", 0, u64::MAX, &Default::default())
+        .unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].value["id"], "r3");
     // Played again from its journal, a look calls no tool and tells nothing.
@@ -744,7 +960,13 @@ fn a_watcher_sends_nothing_on_its_first_look_and_a_signal_for_each_new_item_afte
     assert!(matches!(again.0, Outcome::Done(_)));
     assert!(again.1.is_empty());
     assert_eq!(shop.calls.load(Ordering::SeqCst), calls);
-    assert_eq!(inbox.list("review_received", 0, u64::MAX, &Default::default()).unwrap().len(), 1);
+    assert_eq!(
+        inbox
+            .list("review_received", 0, u64::MAX, &Default::default())
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -761,7 +983,10 @@ workflow triage(r: Review) -> Text {
 "#
     ));
     let d = dir("watch_start");
-    let (seen, inbox) = (Arc::new(leash::events::MemorySeen::new()), Arc::new(leash::inbox::MemoryInbox::new()));
+    let (seen, inbox) = (
+        Arc::new(leash::events::MemorySeen::new()),
+        Arc::new(leash::inbox::MemoryInbox::new()),
+    );
     let mut shop = Shop::default();
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a"), ("r2", "b")]);
     assert_eq!(look(&p, &d, 1, &mut shop, &seen, &inbox).1, ["r1", "r2"]);
@@ -774,7 +999,10 @@ workflow triage(r: Review) -> Text {
 fn a_watcher_that_died_after_deciding_tells_each_item_once_and_keeps_what_it_saw() {
     let p = accepted(&format!("{HEAD}{WATCH}"));
     let d = dir("watch_crash");
-    let (seen, inbox) = (Arc::new(leash::events::MemorySeen::new()), Arc::new(leash::inbox::MemoryInbox::new()));
+    let (seen, inbox) = (
+        Arc::new(leash::events::MemorySeen::new()),
+        Arc::new(leash::inbox::MemoryInbox::new()),
+    );
     let mut shop = Shop::default();
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a")]);
     look(&p, &d, 1, &mut shop, &seen, &inbox);
@@ -784,16 +1012,32 @@ fn a_watcher_that_died_after_deciding_tells_each_item_once_and_keeps_what_it_saw
     // what it saw: the store is as it was, the journal says r2 is to be told.
     let j = d.join("look2.jsonl");
     let text = std::fs::read_to_string(&j).unwrap();
-    let upto: Vec<&str> = text.lines().take_while(|l| !l.contains("\"signal.emitted\"")).collect();
+    let upto: Vec<&str> = text
+        .lines()
+        .take_while(|l| !l.contains("\"signal.emitted\""))
+        .collect();
     std::fs::write(&j, upto.join("\n") + "\n").unwrap();
     let fresh = Arc::new(leash::events::MemorySeen::new());
     use leash::events::Seen;
-    fresh.put("watch_review_received", &[("r1".to_string(), "x".to_string())].into()).unwrap();
+    fresh
+        .put(
+            "watch_review_received",
+            &[("r1".to_string(), "x".to_string())].into(),
+        )
+        .unwrap();
     let inbox2 = Arc::new(leash::inbox::MemoryInbox::new());
     let (out, begun) = look(&p, &d, 2, &mut Nothing, &fresh, &inbox2);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
-    assert_eq!(begun, ["r2"], "told once, from the journal, with no tool called");
-    assert!(fresh.get("watch_review_received").unwrap().unwrap().contains_key("r2"));
+    assert_eq!(
+        begun,
+        ["r2"],
+        "told once, from the journal, with no tool called"
+    );
+    assert!(fresh
+        .get("watch_review_received")
+        .unwrap()
+        .unwrap()
+        .contains_key("r2"));
 }
 
 #[test]
@@ -830,7 +1074,9 @@ workflow main(id: Text = "7") -> Text {
 
 fn prs(list: &[&str]) -> Arc<Mutex<Vec<Value>>> {
     Arc::new(Mutex::new(
-        list.iter().map(|c| json!({"id": "7", "checks": c})).collect(),
+        list.iter()
+            .map(|c| json!({"id": "7", "checks": c}))
+            .collect(),
     ))
 }
 
@@ -850,12 +1096,21 @@ fn a_follow_looks_again_after_each_interval_until_the_condition_holds() {
     assert_eq!(s["follows"][0]["looks"], 1);
     assert_eq!(s["follows"][0]["every"], "30m");
     assert!(s["follows"][0]["next_look"].as_u64().is_some());
-    assert!(s["follows"][0]["deadline"].as_u64().unwrap() > s["follows"][0]["next_look"].as_u64().unwrap());
+    assert!(
+        s["follows"][0]["deadline"].as_u64().unwrap()
+            > s["follows"][0]["next_look"].as_u64().unwrap()
+    );
     // Before the half hour: nothing is looked at.
-    assert!(matches!(play_at(&p, &j, &mut shop, "main", 20 * MIN), Outcome::Waiting));
+    assert!(matches!(
+        play_at(&p, &j, &mut shop, "main", 20 * MIN),
+        Outcome::Waiting
+    ));
     assert_eq!(shop.calls.load(Ordering::SeqCst), 1);
     // At the half hour: a second look, still pending.
-    assert!(matches!(play_at(&p, &j, &mut shop, "main", 31 * MIN), Outcome::Waiting));
+    assert!(matches!(
+        play_at(&p, &j, &mut shop, "main", 31 * MIN),
+        Outcome::Waiting
+    ));
     assert_eq!(count(&j, "follow.looked"), 2);
     // An hour on: green, the follow ends and the run goes on.
     match play_at(&p, &j, &mut shop, "main", 62 * MIN) {
@@ -865,11 +1120,24 @@ fn a_follow_looks_again_after_each_interval_until_the_condition_holds() {
     assert_eq!(shop.calls.load(Ordering::SeqCst), 3);
     // The steps of a follow ran after each look that did not end it.
     assert_eq!(count(&j, "call.done"), 3 + 2);
-    let done: Value = serde_json::from_str(std::fs::read_to_string(&j).unwrap().lines().find(|l| l.contains("follow.done")).unwrap()).unwrap();
+    let done: Value = serde_json::from_str(
+        std::fs::read_to_string(&j)
+            .unwrap()
+            .lines()
+            .find(|l| l.contains("follow.done"))
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(done["data"]["reason"], "until");
     // No follow is open any more, and played again nothing is called.
-    assert_eq!(leash::status(j.to_str().unwrap()).unwrap()["follows"], json!([]));
-    assert!(matches!(play_at(&p, &j, &mut Nothing, "main", 62 * MIN), Outcome::Done(_)));
+    assert_eq!(
+        leash::status(j.to_str().unwrap()).unwrap()["follows"],
+        json!([])
+    );
+    assert!(matches!(
+        play_at(&p, &j, &mut Nothing, "main", 62 * MIN),
+        Outcome::Done(_)
+    ));
 }
 
 #[test]
@@ -895,7 +1163,14 @@ fn a_follow_gives_up_at_its_deadline_with_the_last_look() {
         o => panic!("{o:?}"),
     }
     assert!(at >= 2 * day, "not before its two days: {at}");
-    let done: Value = serde_json::from_str(std::fs::read_to_string(&j).unwrap().lines().find(|l| l.contains("follow.done")).unwrap()).unwrap();
+    let done: Value = serde_json::from_str(
+        std::fs::read_to_string(&j)
+            .unwrap()
+            .lines()
+            .find(|l| l.contains("follow.done"))
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(done["data"]["reason"], "deadline");
 }
 
@@ -908,9 +1183,21 @@ fn a_signal_that_fits_brings_the_next_look_forward() {
     shop.prs = prs(&["pending", "green"]);
     assert!(matches!(play(&p, &j, &mut shop, "main"), Outcome::Waiting));
     // Another pull request's update: nothing to do with this one.
-    let other = send(&p, &d, "pr_updated", json!({"id": "8", "checks": "green"}), "e1");
+    let other = send(
+        &p,
+        &d,
+        "pr_updated",
+        json!({"id": "8", "checks": "green"}),
+        "e1",
+    );
     assert!(other.waiting.is_empty());
-    let mine = send(&p, &d, "pr_updated", json!({"id": "7", "checks": "green"}), "e2");
+    let mine = send(
+        &p,
+        &d,
+        "pr_updated",
+        json!({"id": "7", "checks": "green"}),
+        "e2",
+    );
     assert_eq!(mine.waiting, vec![j.clone()]);
     // Five minutes in, not the half hour: the signal is why it looks now.
     match play_at(&p, &j, &mut shop, "main", 5 * MIN) {
@@ -928,7 +1215,13 @@ fn a_follow_stopped_while_it_waits_is_wound_up_and_no_longer_open() {
     let mut shop = Shop::default();
     shop.prs = prs(&["pending"]);
     play(&p, &j, &mut shop, "main");
-    assert_eq!(leash::status(j.to_str().unwrap()).unwrap()["follows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        leash::status(j.to_str().unwrap()).unwrap()["follows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     leash::cancel(&p, j.to_str().unwrap(), "owner", "merged by hand").unwrap();
     let s = leash::wind_up(&p, j.to_str().unwrap()).unwrap();
     assert_eq!(s["state"], "cancelled");
@@ -955,6 +1248,11 @@ fn a_follow_must_say_how_often_for_how_long_and_until_what() {
 fn the_reviews_example_passes_its_own_tests() {
     let program = Program::load("examples/reviews").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     for r in program.test() {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }

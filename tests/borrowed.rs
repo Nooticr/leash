@@ -4,9 +4,9 @@
 //! resume a run in the middle of a `match`, read a program in folders,
 //! describe an endpoint whose inputs are of the new types.
 
-use serde_json::{json, Value};
 use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
 
 const HEAD: &str = r#"
 use roles { owner }
@@ -405,8 +405,14 @@ fn words_of_the_language_name_no_value() {
     // then read as a text: they are refused, with what to do instead.
     // `enum` says something only where a declaration stands: still a name.
     for (body, why) in [
-        ("  let match = 2", "`match` is a reserved word of the language"),
-        ("  let none = \"nobody\"", "`none` is a reserved word of the language"),
+        (
+            "  let match = 2",
+            "`match` is a reserved word of the language",
+        ),
+        (
+            "  let none = \"nobody\"",
+            "`none` is a reserved word of the language",
+        ),
         ("  let fn = 3", "`fn` is a reserved word of the language"),
     ] {
         refused(&program("", body), why);

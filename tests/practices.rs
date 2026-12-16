@@ -224,9 +224,9 @@ test "the third turn is over the limit" {{
 
 // ------------------------------------------- the journal of an isolated loop
 
-use serde_json::{json, Value};
 use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome};
+use serde_json::{json, Value};
 
 /// Hands in "boom" for the thread named `bad`, "ok" for the others.
 struct Picky {

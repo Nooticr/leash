@@ -66,7 +66,10 @@ fn stamp(program: &Program, journal: &Path, moment: &str) -> (String, Value) {
         .run(Some("stamp"), &json!({}), &json!({}), "")
         .unwrap();
     match run.outcome {
-        Outcome::Done(v) => (v.as_str().unwrap_or_default().to_string(), first_line(journal)),
+        Outcome::Done(v) => (
+            v.as_str().unwrap_or_default().to_string(),
+            first_line(journal),
+        ),
         other => panic!("{other:?}"),
     }
 }
@@ -165,23 +168,36 @@ fn a_tenants_zone_wins_over_the_programs() {
     };
     // 15:30 in UTC is past midnight in Tokyo, still the first in Paris.
     let (out, first) = run("tokyo", "2027-01-01T15:30:00Z").unwrap();
-    assert!(matches!(&out, Outcome::Done(v) if v == "2027-01-02 2027-01-01T15:30:00Z"), "{out:?}");
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == "2027-01-02 2027-01-01T15:30:00Z"),
+        "{out:?}"
+    );
     assert_eq!(first["data"]["zone"], "Asia/Tokyo");
     // A profile that names no zone takes the program's.
     let (out, first) = run("plain", "2027-01-01T23:30:00Z").unwrap();
-    assert!(matches!(&out, Outcome::Done(v) if v == "2027-01-02 2027-01-01T23:30:00Z"), "{out:?}");
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == "2027-01-02 2027-01-01T23:30:00Z"),
+        "{out:?}"
+    );
     assert_eq!(first["data"]["zone"], "Europe/Paris");
     // A profile whose zone is no zone refuses the run before it begins.
     let e = run("bad", "2027-01-01T23:30:00Z").err().expect("refused");
-    assert!(e.contains("tenant `bad`") && e.contains("field `zone`") && e.contains("Mars/Olympus"), "{e}");
+    assert!(
+        e.contains("tenant `bad`") && e.contains("field `zone`") && e.contains("Mars/Olympus"),
+        "{e}"
+    );
     // And `leash check` says so of the file.
     let out = Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(["check", &s(&p)])
         .env_remove("LEASH_TENANTS")
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && text.contains("Mars/Olympus"), "{text}");
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && text.contains("Mars/Olympus"),
+        "{text}"
+    );
 }
 
 const WAITS: &str = r#"
@@ -259,7 +275,8 @@ fn a_zone_that_is_not_one_is_refused_and_a_program_has_one() {
     };
     let e = check(&format!("zone \"Europe/Pariss\"\n{STAMP}"));
     assert!(
-        e.contains("`Europe/Pariss` is not a time zone") && e.contains("did you mean `Europe/Paris`?"),
+        e.contains("`Europe/Pariss` is not a time zone")
+            && e.contains("did you mean `Europe/Paris`?"),
         "{e}"
     );
     let e = check(&format!("zone \"paris\"\n{STAMP}"));
@@ -269,7 +286,10 @@ fn a_zone_that_is_not_one_is_refused_and_a_program_has_one() {
     assert!(e.contains("a program has one `zone`"), "{e}");
     // The default of a profile's zone is held the same way.
     let e = check(&SHOP.replace(r#"zone: Text = """#, r#"zone: Text = "Europe/Pari""#));
-    assert!(e.contains("the default of `zone`") && e.contains("Europe/Pari"), "{e}");
+    assert!(
+        e.contains("the default of `zone`") && e.contains("Europe/Pari"),
+        "{e}"
+    );
 }
 
 #[test]

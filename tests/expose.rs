@@ -2,9 +2,9 @@
 //! contract over HTTP and a socket, on a real server, and the `remote`
 //! agent that speaks it from the other side.
 
-use serde_json::{json, Value};
 use leash::host::{Host, Msg, ToolSpec, TurnRequest};
 use leash::{Engine, LiveHost, Outcome, Program};
+use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;

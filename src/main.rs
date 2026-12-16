@@ -1,5 +1,5 @@
-use serde_json::json;
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 use std::collections::HashMap;
 
 mod templates;
@@ -419,7 +419,10 @@ fn real_main() -> i32 {
             return 1;
         }
         let keeps_root = matches!(cmd, Some("tenants" | "run"))
-            || (cmd == Some("emit") && pos.get(1).is_some_and(|p| leash::workspace::is_workspace(p)));
+            || (cmd == Some("emit")
+                && pos
+                    .get(1)
+                    .is_some_and(|p| leash::workspace::is_workspace(p)));
         if !keeps_root {
             let root = flags.get("runs").cloned().unwrap_or_else(|| "runs".into());
             match leash::tenant::dir_of(std::path::Path::new(&root), &t) {
@@ -884,10 +887,11 @@ fn load_workspace(path: &str) -> Result<leash::workspace::Workspace, String> {
 fn transport_of(
     flags: &HashMap<String, String>,
 ) -> Result<Option<std::sync::Arc<dyn leash::transport::Transport>>, String> {
-    let spec = flags
-        .get("transport")
-        .cloned()
-        .or_else(|| std::env::var("LEASH_TRANSPORT").ok().filter(|v| !v.is_empty()));
+    let spec = flags.get("transport").cloned().or_else(|| {
+        std::env::var("LEASH_TRANSPORT")
+            .ok()
+            .filter(|v| !v.is_empty())
+    });
     spec.map(|s| leash::transport::open(&s)).transpose()
 }
 
@@ -912,7 +916,10 @@ fn presence_lines(
                 lines.push(format!(
                     "  {n:<12} up    leash {}  plan {}  {}  pid {}",
                     i["version"].as_str().unwrap_or("?"),
-                    i["plan"].as_str().map(|p| &p[..12.min(p.len())]).unwrap_or("?"),
+                    i["plan"]
+                        .as_str()
+                        .map(|p| &p[..12.min(p.len())])
+                        .unwrap_or("?"),
                     i["host"].as_str().filter(|h| !h.is_empty()).unwrap_or("-"),
                     i["pid"]
                 ));
@@ -952,10 +959,7 @@ fn cmd_org(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
             if let Some((at, _, json)) = presence {
                 org["presence"] = serde_json::json!({"transport": at, "members": json});
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&org).unwrap_or_default()
-            )
+            println!("{}", serde_json::to_string_pretty(&org).unwrap_or_default())
         }
         other => {
             return Err(format!(
@@ -969,7 +973,10 @@ fn cmd_org(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
 /// Every member's tests, one after the other.
 fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
     let holes = ask.holes.as_deref();
-    SAY_ASIDE.store(ask.coverage == Some("json"), std::sync::atomic::Ordering::Relaxed);
+    SAY_ASIDE.store(
+        ask.coverage == Some("json"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let ws = load_workspace(path)?;
     let mut code = 0;
     let mut total = (0usize, 0usize);
@@ -994,9 +1001,7 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
                 }
             }
         }
-        if holes == Some("fail")
-            && reports.iter().any(|r| r.holes.iter().any(|h| !h.judged))
-        {
+        if holes == Some("fail") && reports.iter().any(|r| r.holes.iter().any(|h| !h.judged)) {
             code = 1;
         }
         if ask.coverage.is_some() || ask.out.is_some() {
@@ -1009,7 +1014,11 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
         total.0,
         ws.members.len(),
         total.1,
-        if left > 0 { format!(", {left} filtered out") } else { String::new() },
+        if left > 0 {
+            format!(", {left} filtered out")
+        } else {
+            String::new()
+        },
     );
     let code = if total.1 > 0 { 1 } else { code };
     if covered.is_empty() {
@@ -1181,7 +1190,11 @@ fn cmd_clean(flags: &HashMap<String, String>) -> Result<i32, String> {
             "{} {} in all{}",
             if dry { "would free" } else { "freed" },
             mb(total),
-            if keep.is_empty() { "" } else { " (the models the program names are kept)" }
+            if keep.is_empty() {
+                ""
+            } else {
+                " (the models the program names are kept)"
+            }
         );
     }
     Ok(0)
@@ -1253,7 +1266,10 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let r = leash::keep::sweep(&board, &rules, now, dry)?;
-        let (dropped, scrubbed) = (r["dropped"].as_u64().unwrap_or(0), r["scrubbed"].as_u64().unwrap_or(0));
+        let (dropped, scrubbed) = (
+            r["dropped"].as_u64().unwrap_or(0),
+            r["scrubbed"].as_u64().unwrap_or(0),
+        );
         if dropped + scrubbed > 0 {
             println!(
                 "{} {dropped} note(s) or item(s) kept long enough, and personal data taken out of {scrubbed}",
@@ -1313,7 +1329,9 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
                 .knowledge_of(source)
                 .ok_or_else(|| format!("no knowledge source `{source}`"))?;
             if k.tool.is_some() {
-                return Err(format!("`{source}` comes from a tool: it is asked by a run, not from here"));
+                return Err(format!(
+                    "`{source}` comes from a tool: it is asked by a run, not from here"
+                ));
             }
             let hits = leash::knowledge::search(k, &words.join(" "), 4);
             if hits.is_empty() {
@@ -1338,7 +1356,11 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
 /// `packages.lock`. Nothing else fetches them.
 fn cmd_fetch(path: &str, update: bool) -> Result<i32, String> {
     let p = std::path::Path::new(path);
-    let entry = if p.is_dir() { p.join("main.leash") } else { p.to_path_buf() };
+    let entry = if p.is_dir() {
+        p.join("main.leash")
+    } else {
+        p.to_path_buf()
+    };
     if !entry.is_file() {
         return Err(format!(
             "{path}: no main.leash here: `leash fetch` takes a program, whose main.leash declares its packages"
@@ -1390,7 +1412,11 @@ fn cmd_tools_lock(program: &str) -> Result<i32, String> {
 }
 
 /// A packaged MCP server added to a program as a set of tools.
-fn cmd_tools_add(program: &str, package: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+fn cmd_tools_add(
+    program: &str,
+    package: &str,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
     let from = flags
         .get("from")
         .cloned()
@@ -1416,7 +1442,9 @@ fn cmd_tools_add(program: &str, package: &str, flags: &HashMap<String, String>) 
         a.tools.len()
     );
     if let Some(i) = &a.install {
-        println!("This machine runs the program the crate installs: `{i}` puts that version in place.");
+        println!(
+            "This machine runs the program the crate installs: `{i}` puts that version in place."
+        );
     }
     println!("Keep the tools the program needs in `use`, offer them to a task, then `leash tools lock {program}`.");
     Ok(0)
@@ -1641,7 +1669,11 @@ fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32,
                 "can_move": movable, "would_stay": stranded, "left_behind": left,
             })
         );
-        return Ok(if flag_on(flags, "check") && left > 0 { 1 } else { 0 });
+        return Ok(if flag_on(flags, "check") && left > 0 {
+            1
+        } else {
+            0
+        });
     }
     println!(
         "version {} (policy: migrate waiting runs {})",
@@ -1649,7 +1681,10 @@ fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32,
         leash::deploy::general(&program.file).word()
     );
     if verdicts.is_empty() {
-        println!("no run waits on an earlier version in {}: nothing to move", runs.display());
+        println!(
+            "no run waits on an earlier version in {}: nothing to move",
+            runs.display()
+        );
         return Ok(0);
     }
     println!(
@@ -1661,8 +1696,12 @@ fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32,
             leash::deploy::State::Movable(p) => {
                 let what = match v.mode {
                     leash::deploy::Mode::Auto => "moved when the server starts",
-                    leash::deploy::Mode::Ask => "proposed to the owner (`leash versions migrate --approve yes`)",
-                    leash::deploy::Mode::Never => "left as it is by the policy (`never`); the owner can still approve it",
+                    leash::deploy::Mode::Ask => {
+                        "proposed to the owner (`leash versions migrate --approve yes`)"
+                    }
+                    leash::deploy::Mode::Never => {
+                        "left as it is by the policy (`never`); the owner can still approve it"
+                    }
                 };
                 println!(
                     "  can move  {} ({}, from {}): {} step(s) compared, waiting at {}; {what}",
@@ -1728,7 +1767,13 @@ fn cmd_versions_migrate(path: &str, flags: &HashMap<String, String>) -> Result<i
     }
     for v in &pass.stayed {
         if let leash::deploy::State::Stays(why) = &v.state {
-            println!("stays on version {}: {} ({}): {}", &v.from[..12.min(v.from.len())], v.run, v.workflow, why.join("; "));
+            println!(
+                "stays on version {}: {} ({}): {}",
+                &v.from[..12.min(v.from.len())],
+                v.run,
+                v.workflow,
+                why.join("; ")
+            );
         }
     }
     if pass.moved.is_empty() && pass.proposed.is_empty() && pass.stayed.is_empty() {
@@ -1837,7 +1882,11 @@ fn begin_process(
     // a second look a moment later (the same signal said again) finds it,
     // and begins nothing more. An empty one left by a process that died
     // before its first line is begun again.
-    let fresh = std::fs::OpenOptions::new().write(true).create_new(true).open(&journal).is_ok();
+    let fresh = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&journal)
+        .is_ok();
     let stale = !fresh
         && std::fs::metadata(&journal)
             .and_then(|m| m.modified())
@@ -1865,7 +1914,12 @@ fn begin_process(
         args.extend(["--env-file".to_string(), f.clone()]);
     }
     detached(&args, &journal.with_extension("log").to_string_lossy())?;
-    println!("began {} as {}: {}", req.workflow, req.role, journal.display());
+    println!(
+        "began {} as {}: {}",
+        req.workflow,
+        req.role,
+        journal.display()
+    );
     Ok(())
 }
 
@@ -1945,7 +1999,10 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
                     "no profile file in {}: tenants of `tenant {}` are given by {}",
                     leash::tenant::profiles_dir(&program.file).display(),
                     decl.name,
-                    decl.tool.as_deref().map(|t| format!("the tool `{t}`")).unwrap_or_else(|| "a file `tenants/ID.json` each".into())
+                    decl.tool
+                        .as_deref()
+                        .map(|t| format!("the tool `{t}`"))
+                        .unwrap_or_else(|| "a file `tenants/ID.json` each".into())
                 );
             }
             Ok(if bad > 0 { 1 } else { 0 })
@@ -1963,7 +2020,11 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
                 })
                 .collect();
             if json {
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"tenants": rows})).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({"tenants": rows}))
+                        .map_err(|e| e.to_string())?
+                );
                 return Ok(0);
             }
             for r in &rows {
@@ -1976,7 +2037,11 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
                     p if p["ok"] == false => "  profile: WRONG".to_string(),
                     p => format!("  profile {}", p["from"].as_str().unwrap_or("")),
                 };
-                println!("{}  runs {}{profile}", r["id"].as_str().unwrap_or(""), r["runs"]["total"]);
+                println!(
+                    "{}  runs {}{profile}",
+                    r["id"].as_str().unwrap_or(""),
+                    r["runs"]["total"]
+                );
             }
             if rows.len() == 1 && decl.is_none() {
                 println!("(only the default tenant: no `--tenant`, no tenant folder)");
@@ -1988,19 +2053,30 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
             let dir = leash::tenant::dir_of(&runs, id)?;
             let known = id == "default"
                 || dir.is_dir()
-                || leash::tenant::profile_ids(&program.file).iter().any(|p| p == id);
+                || leash::tenant::profile_ids(&program.file)
+                    .iter()
+                    .any(|p| p == id);
             if !known {
-                return Err(format!("no tenant `{id}` (no folder {}, no profile file)", dir.display()));
+                return Err(format!(
+                    "no tenant `{id}` (no folder {}, no profile file)",
+                    dir.display()
+                ));
             }
             let sum = leash::tenant::summary(&program.file, id, &dir, now, false);
             if json {
-                println!("{}", serde_json::to_string_pretty(&sum).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&sum).map_err(|e| e.to_string())?
+                );
                 return Ok(0);
             }
             print!("{}", tenant_text(&sum));
             Ok(0)
         }
-        _ => Err("usage: leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]".into()),
+        _ => Err(
+            "usage: leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]"
+                .into(),
+        ),
     }
 }
 
@@ -2011,7 +2087,11 @@ fn tenant_text(sum: &Value) -> String {
         "tenant {}\n  folder   {}{}\n",
         sum["id"].as_str().unwrap_or(""),
         sum["folder"].as_str().unwrap_or(""),
-        if sum["exists"] == true { "" } else { " (not made yet)" }
+        if sum["exists"] == true {
+            ""
+        } else {
+            " (not made yet)"
+        }
     );
     match &sum["profile"] {
         Value::Null => {}
@@ -2027,7 +2107,10 @@ fn tenant_text(sum: &Value) -> String {
             "  profile  WRONG: {}\n",
             p["error"].as_str().unwrap_or("")
         )),
-        p => out.push_str(&format!("  profile  from {}\n", p["from"].as_str().unwrap_or(""))),
+        p => out.push_str(&format!(
+            "  profile  from {}\n",
+            p["from"].as_str().unwrap_or("")
+        )),
     }
     let by_state: Vec<String> = sum["runs"]
         .as_object()
@@ -2039,12 +2122,18 @@ fn tenant_text(sum: &Value) -> String {
     out.push_str(&format!(
         "  runs     {}{}\n",
         sum["runs"]["total"],
-        if by_state.is_empty() { String::new() } else { format!(": {}", by_state.join(", ")) }
+        if by_state.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", by_state.join(", "))
+        }
     ));
     for q in sum["quota"].as_array().into_iter().flatten() {
         out.push_str(&format!(
             "  quota    {} of {} run(s) this {}\n",
-            q["used"], q["most"], q["runs_per"].as_str().unwrap_or("")
+            q["used"],
+            q["most"],
+            q["runs_per"].as_str().unwrap_or("")
         ));
     }
     out
@@ -2103,8 +2192,16 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
                 step: "emit".into(),
             };
             let tenant = flags.get("tenant").map(String::as_str).unwrap_or("default");
-            let id = if tenant == "default" { id } else { format!("{tenant}~{id}") };
-            t.publish(&leash::transport::subject_for(ws.name(), tenant, signal), &id, &env.to_bytes())?;
+            let id = if tenant == "default" {
+                id
+            } else {
+                format!("{tenant}~{id}")
+            };
+            t.publish(
+                &leash::transport::subject_for(ws.name(), tenant, signal),
+                &id,
+                &env.to_bytes(),
+            )?;
             println!(
                 "signal {signal} ({id}) published to {}; the members that hear it ({}) take it from there",
                 t.describe(),
@@ -2181,13 +2278,14 @@ fn emit_into(
     }
     for w in &got.gathered {
         if got.urgent.contains(w) {
-            println!("{w}: urgent, its `urgent` holds for this signal: a run of its own begins at once");
+            println!(
+                "{w}: urgent, its `urgent` holds for this signal: a run of its own begins at once"
+            );
         } else {
             println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
         }
     }
-    if got.begun.is_empty() && got.waiting.is_empty() && got.gathered.is_empty() && !got.duplicate
-    {
+    if got.begun.is_empty() && got.waiting.is_empty() && got.gathered.is_empty() && !got.duplicate {
         println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it");
     }
     for req in &got.begun {
@@ -2196,7 +2294,11 @@ fn emit_into(
         // that received it stopped before it began it) is begun now.
         let journal = dir.join(format!("{}.jsonl", req.id));
         if got.duplicate && journal.exists() {
-            println!("{} began with it already: {}", req.workflow, journal.display());
+            println!(
+                "{} began with it already: {}",
+                req.workflow,
+                journal.display()
+            );
             continue;
         }
         begin_process(path, dir, env_file, req)?;
@@ -2466,7 +2568,11 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             continue;
         }
         if e.workflows {
-            println!("{:<24} the program's workflows, offered as tools: {}", e.name, e.names.join(", "));
+            println!(
+                "{:<24} the program's workflows, offered as tools: {}",
+                e.name,
+                e.names.join(", ")
+            );
             continue;
         }
         if e.hub {
@@ -2491,10 +2597,11 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
     }
     // The transport between members, if one is configured (`--transport` or
     // `LEASH_TRANSPORT`): how TLS and credentials will go, with no secret in it.
-    let spec = flags
-        .get("transport")
-        .cloned()
-        .or_else(|| std::env::var("LEASH_TRANSPORT").ok().filter(|v| !v.is_empty()));
+    let spec = flags.get("transport").cloned().or_else(|| {
+        std::env::var("LEASH_TRANSPORT")
+            .ok()
+            .filter(|v| !v.is_empty())
+    });
     if let Some(spec) = spec {
         for l in leash::nats::report(&spec) {
             println!("{l}");
@@ -2587,7 +2694,13 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         flags.get("file").map(String::as_str),
         flags.get("image").map(String::as_str),
     )
-    .map_err(|errs| format!("{}\n{} error(s): nothing was written", errs.join("\n"), errs.len()))?;
+    .map_err(|errs| {
+        format!(
+            "{}\n{} error(s): nothing was written",
+            errs.join("\n"),
+            errs.len()
+        )
+    })?;
     let checking = flag_on(flags, "check");
     let out_dir = match flags.get("out") {
         Some(o) => std::path::PathBuf::from(o),
@@ -2616,14 +2729,21 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
                 }
             }
         }
-        println!("compiled {} member(s); {total} test(s), {failed} failed", plan.programs.len());
+        println!(
+            "compiled {} member(s); {total} test(s), {failed} failed",
+            plan.programs.len()
+        );
         if let Some(snap) = flags.get("runs-snapshot") {
             let snap = std::path::Path::new(snap);
             for (name, _, program) in &plan.programs {
                 if !plan.units.iter().any(|u| &u.name == name) {
                     continue;
                 }
-                let runs = if snap.join(name).is_dir() { snap.join(name) } else { snap.to_path_buf() };
+                let runs = if snap.join(name).is_dir() {
+                    snap.join(name)
+                } else {
+                    snap.to_path_buf()
+                };
                 let verdicts = leash::deploy::survey(program, &runs);
                 let stranded = leash::deploy::left_behind(&verdicts);
                 println!(
@@ -2641,7 +2761,9 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
                 }
             }
         } else {
-            println!("no --runs-snapshot: the migration of waiting runs is not held to the new version");
+            println!(
+                "no --runs-snapshot: the migration of waiting runs is not held to the new version"
+            );
         }
     }
     for w in &verdict.warnings {
@@ -2651,7 +2773,10 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         for p in &verdict.problems {
             eprintln!("{p}");
         }
-        return Err(format!("{} problem(s): nothing was written", verdict.problems.len()));
+        return Err(format!(
+            "{} problem(s): nothing was written",
+            verdict.problems.len()
+        ));
     }
     let made = dep::generate(&plan, target, &out_dir, flag_on(flags, "apply"));
     let changes = dep::diff(&out_dir, &made.files);
@@ -2664,7 +2789,11 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         }
     }
     if checking {
-        println!("ok: {} would be written to {}", made.files.len(), out_dir.display());
+        println!(
+            "ok: {} would be written to {}",
+            made.files.len(),
+            out_dir.display()
+        );
         return Ok(0);
     }
     for (file, text) in &made.files {
@@ -2685,15 +2814,27 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
     }
     if flag_on(flags, "apply") {
         let (tool, args): (&str, Vec<String>) = match target {
-            Target::Kubernetes => ("kubectl", vec!["apply".into(), "-k".into(), out_dir.display().to_string()]),
+            Target::Kubernetes => (
+                "kubectl",
+                vec!["apply".into(), "-k".into(), out_dir.display().to_string()],
+            ),
             Target::Compose => (
                 "docker",
-                vec!["compose".into(), "-f".into(), out_dir.join("compose.yaml").display().to_string(), "up".into(), "-d".into()],
+                vec![
+                    "compose".into(),
+                    "-f".into(),
+                    out_dir.join("compose.yaml").display().to_string(),
+                    "up".into(),
+                    "-d".into(),
+                ],
             ),
         };
         println!();
         if !dep::on_path(tool) {
-            println!("--apply: `{tool}` is not on this machine; run: {tool} {}", args.join(" "));
+            println!(
+                "--apply: `{tool}` is not on this machine; run: {tool} {}",
+                args.join(" ")
+            );
             return Ok(0);
         }
         println!("--apply: {tool} {}", args.join(" "));
@@ -2728,7 +2869,8 @@ fn cmd_doc(path: &str, check: bool, flags: &HashMap<String, String>) -> Result<i
         );
         return Ok(1);
     }
-    let format = leash::doc::Format::parse(flags.get("format").map(String::as_str).unwrap_or("md"))?;
+    let format =
+        leash::doc::Format::parse(flags.get("format").map(String::as_str).unwrap_or("md"))?;
     // The default folder is the engine's own, and is written afresh; a
     // folder `--out` names is only written into.
     let (out, fresh) = match flags.get("out") {
@@ -2737,9 +2879,16 @@ fn cmd_doc(path: &str, check: bool, flags: &HashMap<String, String>) -> Result<i
     };
     let index = leash::doc::write(&docs, format, &out, fresh)?;
     // From here when it is below here: what a person would type.
-    let here = std::env::current_dir().ok().and_then(|d| d.canonicalize().ok());
+    let here = std::env::current_dir()
+        .ok()
+        .and_then(|d| d.canonicalize().ok());
     let shown = here
-        .and_then(|d| index.strip_prefix(&d).ok().map(std::path::Path::to_path_buf))
+        .and_then(|d| {
+            index
+                .strip_prefix(&d)
+                .ok()
+                .map(std::path::Path::to_path_buf)
+        })
         .unwrap_or(index);
     println!("{}", shown.display());
     Ok(0)
@@ -2987,7 +3136,12 @@ impl TestAsk {
     }
 
     /// Writes the coverage as asked; says whether it is under `--coverage-min`.
-    fn report(&self, text: String, json: serde_json::Value, total: (usize, usize)) -> Result<bool, String> {
+    fn report(
+        &self,
+        text: String,
+        json: serde_json::Value,
+        total: (usize, usize),
+    ) -> Result<bool, String> {
         match self.coverage {
             Some("json") => println!(
                 "{}",
@@ -3032,7 +3186,10 @@ fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
     if !matches!(holes, None | Some("show" | "fail" | "off" | "ask")) {
         return Err("--holes takes `show` (the default), `fail`, `off` or `ask`".into());
     }
-    SAY_ASIDE.store(ask.coverage == Some("json"), std::sync::atomic::Ordering::Relaxed);
+    SAY_ASIDE.store(
+        ask.coverage == Some("json"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let program = load(path)?;
     let all = program.file.tests.len();
     let reports = program.test_where(&|name| ask.keeps(name));
@@ -3122,9 +3279,7 @@ fn test_holes(
         say!("held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):");
         show_holes(&judged, true);
         if judged.iter().any(|h| !h.judges.is_empty()) {
-            say!(
-                "  to know whether a judge holds them: `leash test --holes ask` asks it for real"
-            );
+            say!("  to know whether a judge holds them: `leash test --holes ask` asks it for real");
         }
     }
     if failed > 0 || (holes == Some("fail") && !open.is_empty()) {
@@ -3172,7 +3327,11 @@ fn ask_judges(program: &leash::Program, judged: &[&leash::runtime::Hole]) -> boo
                 .enumerate()
                 .map(|(i, q)| {
                     let fallback = (h.agent.iter().cloned().collect::<Vec<_>>(), 1);
-                    let (who, need) = h.judge_by.get(i).filter(|(w, _)| !w.is_empty()).unwrap_or(&fallback);
+                    let (who, need) = h
+                        .judge_by
+                        .get(i)
+                        .filter(|(w, _)| !w.is_empty())
+                        .unwrap_or(&fallback);
                     let votes: Vec<Option<bool>> = who
                         .iter()
                         .map(|a| host.judge(a, &h.task, q, about))
@@ -3459,7 +3618,11 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                 .iter()
                 .any(|y| y.path == x.path && y.attempt == x.attempt && y.turn > x.turn);
             if last_turn {
-                for d in r.denied.iter().filter(|d| d.path == x.path && d.attempt == x.attempt) {
+                for d in r
+                    .denied
+                    .iter()
+                    .filter(|d| d.path == x.path && d.attempt == x.attempt)
+                {
                     println!("  the engine refused `{}`: {}", d.tool, d.reason);
                 }
             }
@@ -3580,7 +3743,9 @@ fn cmd_new_list() -> Result<i32, String> {
 /// `leash new <dir> --from <example>`: an example, written to a new folder.
 fn cmd_new_from(pos: &[String], example: &str, other: bool) -> Result<i32, String> {
     if other {
-        return Err("`--from` is a program of its own: it takes no `--agent` and no `--workspace`".into());
+        return Err(
+            "`--from` is a program of its own: it takes no `--agent` and no `--workspace`".into(),
+        );
     }
     let names = templates::names();
     if example.is_empty() || example == "yes" {
@@ -3600,7 +3765,10 @@ fn cmd_new_from(pos: &[String], example: &str, other: bool) -> Result<i32, Strin
     let target = std::path::Path::new(dir);
     if target.exists() {
         let empty = target.is_dir()
-            && std::fs::read_dir(target).map_err(|e| format!("{dir}: {e}"))?.next().is_none();
+            && std::fs::read_dir(target)
+                .map_err(|e| format!("{dir}: {e}"))?
+                .next()
+                .is_none();
         if !empty {
             return Err(format!("{dir}: exists and is not an empty folder"));
         }
@@ -3609,7 +3777,10 @@ fn cmd_new_from(pos: &[String], example: &str, other: bool) -> Result<i32, Strin
     for rel in &written {
         println!("created {}", target.join(rel).display());
     }
-    println!("from the example `{example}`: {}", templates::describe(example));
+    println!(
+        "from the example `{example}`: {}",
+        templates::describe(example)
+    );
     println!();
     println!("next:");
     println!("  cd {dir}");
@@ -3618,9 +3789,10 @@ fn cmd_new_from(pos: &[String], example: &str, other: bool) -> Result<i32, Strin
         println!("  cp .env.example .env            then fill in your keys (kept out of git)");
     }
     let needs_fetch = templates::files(example).iter().any(|(p, b)| {
-            p.ends_with(".leash") && String::from_utf8_lossy(b).lines().any(|l| {
-                l.trim_start().starts_with("package ") && l.contains(" from \"http")
-            })
+        p.ends_with(".leash")
+            && String::from_utf8_lossy(b)
+                .lines()
+                .any(|l| l.trim_start().starts_with("package ") && l.contains(" from \"http"))
     });
     if needs_fetch {
         println!("  leash fetch                     reads the packages it declares");
@@ -3645,7 +3817,13 @@ fn cmd_new_workspace(dir: &str) -> Result<i32, String> {
         .and_then(|n| n.to_str())
         .unwrap_or("organization")
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let name = if name.chars().next().is_some_and(|c| c.is_alphabetic()) {
         name
@@ -3657,9 +3835,18 @@ fn cmd_new_workspace(dir: &str) -> Result<i32, String> {
             leash::workspace::FILE.to_string(),
             NEW_WORKSPACE.replace("{NAME}", &name),
         ),
-        ("employees/writer/main.leash".to_string(), NEW_WRITER.to_string()),
-        ("employees/editor/main.leash".to_string(), NEW_EDITOR.to_string()),
-        (".gitignore".to_string(), ".env\n.leash/\nruns/\n".to_string()),
+        (
+            "employees/writer/main.leash".to_string(),
+            NEW_WRITER.to_string(),
+        ),
+        (
+            "employees/editor/main.leash".to_string(),
+            NEW_EDITOR.to_string(),
+        ),
+        (
+            ".gitignore".to_string(),
+            ".env\n.leash/\nruns/\n".to_string(),
+        ),
     ];
     for (rel, text) in files {
         let path = root.join(&rel);
@@ -3671,7 +3858,9 @@ fn cmd_new_workspace(dir: &str) -> Result<i32, String> {
     }
     println!("  leash check {dir}              the members, and how they fit together");
     println!("  leash test {dir}               every member's tests: no model, no key, no network");
-    println!("  leash org {dir}                how the whole organization works (--format mermaid|json)");
+    println!(
+        "  leash org {dir}                how the whole organization works (--format mermaid|json)"
+    );
     println!("  leash serve {dir}              all members in one process, each with its own folder of runs");
     Ok(0)
 }
@@ -3802,7 +3991,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     let tenant = flags.get("tenant").cloned();
     let tenant_dir = match &tenant {
         Some(t) => {
-            let root = flags.get("runs").map(String::as_str).unwrap_or(".leash/runs");
+            let root = flags
+                .get("runs")
+                .map(String::as_str)
+                .unwrap_or(".leash/runs");
             Some(leash::tenant::dir_of(std::path::Path::new(root), t)?)
         }
         None => None,
@@ -3986,7 +4178,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         // The profile, where a file holds it: a tenant with none (or a wrong
         // one) is refused before a folder or a journal is made for it.
         let admitted = (|| {
-            if program.file.tenant.as_ref().is_some_and(|x| x.tool.is_none()) {
+            if program
+                .file
+                .tenant
+                .as_ref()
+                .is_some_and(|x| x.tool.is_none())
+            {
                 leash::tenant::from_file(&program.file, t)?;
             }
             leash::private::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -4140,9 +4337,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             engine = engine.stream(sink);
         }
         let screen = view.clone().map(leash::view::Screen::start);
-        let run = engine
-            .starter(flags.get("who").map(String::as_str))
-            .run(Some(&wf.name), &inputs, &context, role);
+        let run = engine.starter(flags.get("who").map(String::as_str)).run(
+            Some(&wf.name),
+            &inputs,
+            &context,
+            role,
+        );
         if let Some(s) = screen {
             s.finish();
         }
@@ -4639,7 +4839,11 @@ fn fresh_journal(dir: &std::path::Path, workflow: &str) -> Result<String, String
             n => format!("{workflow}-{stamp}-{n}.jsonl"),
         };
         let path = dir.join(name);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(_) => return Ok(path.to_string_lossy().to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -4941,19 +5145,35 @@ fn cmd_status(
         // A workflow an agent started as a tool says so, and by whom.
         let by = match &step["call"] {
             // One an agent made says so: written by whom, in which task.
-            c if c.is_object() && matches!(c["made"].as_str(), Some("task" | "workflow")) => format!(
-                "  ({} {}, {} by agent {} in task {}, call {})",
-                c["made"].as_str().unwrap_or(""),
-                c["workflow"].as_str().unwrap_or(""),
-                if c["made"] == "task" { "made" } else { "written" },
-                c["agent"].as_str().unwrap_or(""),
-                c["task"].as_str().unwrap_or("").rsplit('/').next().unwrap_or(""),
-                c["key"].as_str().unwrap_or("")
-            ),
+            c if c.is_object() && matches!(c["made"].as_str(), Some("task" | "workflow")) => {
+                format!(
+                    "  ({} {}, {} by agent {} in task {}, call {})",
+                    c["made"].as_str().unwrap_or(""),
+                    c["workflow"].as_str().unwrap_or(""),
+                    if c["made"] == "task" {
+                        "made"
+                    } else {
+                        "written"
+                    },
+                    c["agent"].as_str().unwrap_or(""),
+                    c["task"]
+                        .as_str()
+                        .unwrap_or("")
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(""),
+                    c["key"].as_str().unwrap_or("")
+                )
+            }
             c if c.is_object() => format!(
                 "  (workflow {}, started as a tool by task {}{}, call {})",
                 leash::offered::written(c["workflow"].as_str().unwrap_or("")),
-                c["task"].as_str().unwrap_or("").rsplit('/').next().unwrap_or(""),
+                c["task"]
+                    .as_str()
+                    .unwrap_or("")
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(""),
                 match c["agent"].as_str().filter(|a| !a.is_empty()) {
                     Some(a) => format!(", agent {a}"),
                     None => String::new(),
@@ -5104,11 +5324,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
     Ok(Some(0))
 }
 
-fn cmd_audit(
-    program: &str,
-    journal: &str,
-    flags: &HashMap<String, String>,
-) -> Result<i32, String> {
+fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     tenant_guard(journal, flags)?;
     let program = load(program)?;
     let json = flags.get("format").is_some_and(|f| f == "json");
@@ -5146,10 +5362,15 @@ fn cmd_audit(
         doc["actions"] = serde_json::json!(program
             .actions(journal)?
             .iter()
-            .map(|x| serde_json::json!({"addr": x.addr, "tool": x.tool, "args": x.args,
-                "asked": x.asked.as_ref().map(|(a, b)| serde_json::json!({"answer": a, "by": b}))}))
+            .map(
+                |x| serde_json::json!({"addr": x.addr, "tool": x.tool, "args": x.args,
+                "asked": x.asked.as_ref().map(|(a, b)| serde_json::json!({"answer": a, "by": b}))})
+            )
             .collect::<Vec<_>>());
-        println!("{}", serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?
+        );
     } else {
         println!("{} of {} planned step(s) played", a.done, a.planned);
         for r in &a.remaining {
@@ -5186,7 +5407,10 @@ fn cmd_audit(
     // missing, or anything wrong, is 1.
     let ended = text.lines().any(|l| {
         serde_json::from_str::<serde_json::Value>(l).is_ok_and(|e| {
-            matches!(e["kind"].as_str(), Some("run.done" | "run.failed" | "run.cancelled"))
+            matches!(
+                e["kind"].as_str(),
+                Some("run.done" | "run.failed" | "run.cancelled")
+            )
         })
     });
     Ok(if !a.problems.is_empty() || unproven {
@@ -5203,7 +5427,11 @@ fn cmd_audit(
 /// The public key signatures are held to: the one given, or the one of the
 /// key in the variable the policy names, or of the one the journal says it is
 /// signed with: if this machine holds that key.
-fn trusted_key(text: &str, given: Option<&str>, policy: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+fn trusted_key(
+    text: &str,
+    given: Option<&str>,
+    policy: Option<&str>,
+) -> Result<Option<Vec<u8>>, String> {
     if let Some(k) = given {
         return leash::chain::public_key(k).map(Some);
     }
@@ -5240,8 +5468,13 @@ fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i3
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     set_max_runs(flags)?;
-    let served =
-        leash::serve::serve_workspace_over(ws, runs, &format!("{host}:{port}"), stream, transport_of(flags)?);
+    let served = leash::serve::serve_workspace_over(
+        ws,
+        runs,
+        &format!("{host}:{port}"),
+        stream,
+        transport_of(flags)?,
+    );
     leash::serve_ops::finish_logs();
     served?;
     Ok(0)
@@ -5310,7 +5543,11 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
     match flags.get("log").map(String::as_str) {
         None | Some("text") => {}
         Some("json") => leash::serve_ops::log_json()?,
-        Some(other) => return Err(format!("--log takes `text` (the default) or `json`, not `{other}`")),
+        Some(other) => {
+            return Err(format!(
+                "--log takes `text` (the default) or `json`, not `{other}`"
+            ))
+        }
     }
     leash::serve_ops::stop_on_signals();
     Ok(())
@@ -5378,7 +5615,10 @@ fn cmd_policy_check(path: &str, flags: &HashMap<String, String>) -> Result<i32, 
     }
     // What the owner has set on the rules is read from the board beside the
     // journals, unless the code alone is asked for.
-    let (stored, settings) = match (flags.get("settings").map(String::as_str), leash::whatif::board_of(against)) {
+    let (stored, settings) = match (
+        flags.get("settings").map(String::as_str),
+        leash::whatif::board_of(against),
+    ) {
         (Some("code"), _) | (None, None) => (
             leash::whatif::no_settings(),
             "as the code writes them".to_string(),
@@ -5388,11 +5628,11 @@ fn cmd_policy_check(path: &str, flags: &HashMap<String, String>) -> Result<i32, 
             format!("as set now on {}", b.display()),
         ),
         (Some("board"), None) => {
-            return Err(format!("{against}: no board.json there to read the rules' settings from"))
+            return Err(format!(
+                "{against}: no board.json there to read the rules' settings from"
+            ))
         }
-        (Some(other), _) => {
-            return Err(format!("--settings is `code` or `board`, not `{other}`"))
-        }
+        (Some(other), _) => return Err(format!("--settings is `code` or `board`, not `{other}`")),
     };
     let report = leash::whatif::check(
         &program.file,
@@ -5410,7 +5650,11 @@ fn cmd_policy_check(path: &str, flags: &HashMap<String, String>) -> Result<i32, 
         ),
         Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
     }
-    Ok(if report.changed() > 0 || report.stopped() > 0 { 1 } else { 0 })
+    Ok(if report.changed() > 0 || report.stopped() > 0 {
+        1
+    } else {
+        0
+    })
 }
 /// Scores the share of finished runs each `eval live` reads, with its judge.
 fn cmd_score(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
@@ -5481,17 +5725,26 @@ fn cmd_costs(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     }
     let format = flags.get("format").map(String::as_str).unwrap_or("text");
     if !matches!(format, "text" | "json" | "csv") {
-        return Err(format!("--format is `text`, `json` or `csv`, not `{format}`"));
+        return Err(format!(
+            "--format is `text`, `json` or `csv`, not `{format}`"
+        ));
     }
     let o = leash::costs::Options {
-        runs: flags.get("runs").map(String::as_str).unwrap_or("runs").into(),
+        runs: flags
+            .get("runs")
+            .map(String::as_str)
+            .unwrap_or("runs")
+            .into(),
         by,
         since_ms,
         until_ms,
     };
     let r = leash::costs::report(&program, &o);
     match format {
-        "json" => println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?),
+        "json" => println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        ),
         "csv" => print!("{}", leash::costs::csv(&r)),
         _ => print!("{}", leash::costs::text(&r)),
     }
@@ -5504,8 +5757,9 @@ fn since_flag(flags: &HashMap<String, String>) -> Result<Option<u64>, String> {
         Some(v) => Ok(Some(
             leash::expr::duration_ms(v)
                 .filter(|m| *m >= 0)
-                .ok_or(format!("--since is a duration like `90m`, `12h` or `30d`, not `{v}`"))?
-                as u64,
+                .ok_or(format!(
+                    "--since is a duration like `90m`, `12h` or `30d`, not `{v}`"
+                ))? as u64,
         )),
     }
 }
@@ -5513,7 +5767,11 @@ fn since_flag(flags: &HashMap<String, String>) -> Result<Option<u64>, String> {
 fn scan_flags(flags: &HashMap<String, String>) -> Result<leash::learn::Scan, String> {
     let on = |name: &str| matches!(flags.get(name).map(String::as_str), Some("yes" | "true"));
     Ok(leash::learn::Scan {
-        runs: flags.get("runs").map(String::as_str).unwrap_or("runs").into(),
+        runs: flags
+            .get("runs")
+            .map(String::as_str)
+            .unwrap_or("runs")
+            .into(),
         since_ms: since_flag(flags)?,
         workflow: flags.get("workflow").cloned(),
         all_versions: on("all-versions"),
@@ -5530,7 +5788,11 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
         (None, None) | (Some("propose"), None) => {
             let min = match flags.get("min") {
                 None => 3,
-                Some(v) => v.parse::<usize>().ok().filter(|n| *n >= 1).ok_or(format!("--min is a number from 1, not `{v}`"))?,
+                Some(v) => v
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .ok_or(format!("--min is a number from 1, not `{v}`"))?,
             };
             let mut r = leash::learn::analyze(&program, &leash::learn::Options { scan, min });
             if let Some(agent) = flags.get("judge") {
@@ -5539,7 +5801,10 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
                 }
                 let mut host = leash::live::LiveHost::new(&program.file);
                 let n = leash::learn::phrase(&mut host, &program, &runs, &mut r, agent)?;
-                eprintln!("`{agent}` worded {n} criterion line(s); each question and answer is in {}", leash::learn::log_path(&runs).display());
+                eprintln!(
+                    "`{agent}` worded {n} criterion line(s); each question and answer is in {}",
+                    leash::learn::log_path(&runs).display()
+                );
             }
             let new = leash::learn::record(&r, &runs, &program.plan)?;
             let log = leash::learn::read_log(&runs);
@@ -5554,7 +5819,13 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
                             j
                         })}))
                     .collect();
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"runs": r.runs, "groups": rows})).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"runs": r.runs, "groups": rows})
+                    )
+                    .map_err(|e| e.to_string())?
+                );
             } else {
                 print!("{}", leash::learn::text(&r, &log));
                 if new > 0 {
@@ -5570,7 +5841,10 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
         (Some("list"), None) => {
             let all = leash::learn::list(&runs);
             if on("json") {
-                println!("{}", serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?
+                );
             } else if all.is_empty() {
                 println!("no proposal yet (leash learn {})", args[0]);
             }
@@ -5594,18 +5868,28 @@ fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, St
             Ok(0)
         }
         (Some(verb @ ("approve" | "reject")), Some(id)) => {
-            let who = flags.get("who").cloned().or_else(|| std::env::var("USER").ok()).unwrap_or_else(|| "owner".into());
+            let who = flags
+                .get("who")
+                .cloned()
+                .or_else(|| std::env::var("USER").ok())
+                .unwrap_or_else(|| "owner".into());
             leash::learn::decide(&runs, id, verb == "approve", &who)?;
             println!("proposal {id} {}d by {who}", verb);
             Ok(0)
         }
         (Some("apply"), Some(id)) => {
             let (file, from, to) = leash::learn::apply(&program, &runs, id)?;
-            println!("proposal {id} applied to {file}\nversion {} -> {}", &from[..from.len().min(12)], &to[..to.len().min(12)]);
+            println!(
+                "proposal {id} applied to {file}\nversion {} -> {}",
+                &from[..from.len().min(12)],
+                &to[..to.len().min(12)]
+            );
             println!("the new version is kept beside the journals; runs begun now are on it, runs under way finish on the one they began on");
             Ok(0)
         }
-        _ => Err("`leash learn <program> [list | show ID | approve ID | reject ID | apply ID]`".into()),
+        _ => Err(
+            "`leash learn <program> [list | show ID | approve ID | reject ID | apply ID]`".into(),
+        ),
     }
 }
 
@@ -5629,18 +5913,31 @@ fn cmd_judges(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         max_false_yes: num("max-false-yes", d.max_false_yes)?,
         min: match flags.get("min") {
             None => d.min,
-            Some(v) => v.parse().map_err(|_| format!("--min is a number, not `{v}`"))?,
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("--min is a number, not `{v}`"))?,
         },
     };
     let r = leash::judges::report(&program, &o);
-    if matches!(flags.get("json").map(String::as_str), Some("yes" | "true")) || flags.get("format").is_some_and(|f| f == "json") {
-        println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?);
+    if matches!(flags.get("json").map(String::as_str), Some("yes" | "true"))
+        || flags.get("format").is_some_and(|f| f == "json")
+    {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        );
     } else {
         print!("{}", leash::judges::text(&r));
     }
     // A judge that is flagged fails a `--check yes`, for a schedule or CI.
     let check = matches!(flags.get("check").map(String::as_str), Some("yes" | "true"));
-    Ok(if check && r["flagged"].as_array().is_some_and(|f| !f.is_empty()) { 1 } else { 0 })
+    Ok(
+        if check && r["flagged"].as_array().is_some_and(|f| !f.is_empty()) {
+            1
+        } else {
+            0
+        },
+    )
 }
 
 /// Per task, across the finished runs: whether the agent holds it alone.
@@ -5655,11 +5952,14 @@ fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         let bare = bare.strip_prefix("workflow.").unwrap_or(bare);
         // A workflow an agent wrote is named as it wrote it: any name may be one.
         if !leash::made::asked(&program.file)
-            && !offered
-                .iter()
-                .any(|(short, full)| short == bare || full == bare || leash::offered::written(full) == bare)
+            && !offered.iter().any(|(short, full)| {
+                short == bare || full == bare || leash::offered::written(full) == bare
+            })
         {
-            let names: Vec<&str> = offered.iter().map(|(_, full)| leash::offered::written(full)).collect();
+            let names: Vec<&str> = offered
+                .iter()
+                .map(|(_, full)| leash::offered::written(full))
+                .collect();
             return Err(if names.is_empty() {
                 "no task of this program is offered a workflow as a tool".to_string()
             } else {
@@ -5676,8 +5976,9 @@ fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         Some(v) => {
             let ms = leash::expr::duration_ms(v)
                 .filter(|m| *m >= 0)
-                .ok_or(format!("--since is a duration like `90m`, `12h` or `7d`, not `{v}`"))?
-                as u64;
+                .ok_or(format!(
+                    "--since is a duration like `90m`, `12h` or `7d`, not `{v}`"
+                ))? as u64;
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64)
@@ -5687,18 +5988,27 @@ fn cmd_calls(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     let state = flags.get("state").map(String::as_str);
-    if let Some(s) = state.filter(|s| !matches!(*s, "running" | "waiting" | "done" | "failed" | "cancelled")) {
-        return Err(format!("--state {s}: running, waiting, done, failed or cancelled"));
+    if let Some(s) =
+        state.filter(|s| !matches!(*s, "running" | "waiting" | "done" | "failed" | "cancelled"))
+    {
+        return Err(format!(
+            "--state {s}: running, waiting, done, failed or cancelled"
+        ));
     }
-    let found: Vec<leash::offered::Found> = leash::offered::across(std::path::Path::new(runs), name, since)
-        .into_iter()
-        .filter(|f| state.is_none_or(|s| f.call.state == s))
-        .collect();
+    let found: Vec<leash::offered::Found> =
+        leash::offered::across(std::path::Path::new(runs), name, since)
+            .into_iter()
+            .filter(|f| state.is_none_or(|s| f.call.state == s))
+            .collect();
     if matches!(flags.get("json").map(String::as_str), Some("yes" | "true"))
         || flags.get("format").is_some_and(|f| f == "json")
     {
         let list: Vec<Value> = found.iter().map(|f| f.json()).collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"calls": list})).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"calls": list}))
+                .map_err(|e| e.to_string())?
+        );
         return Ok(0);
     }
     if found.is_empty() {
@@ -5753,12 +6063,19 @@ fn cmd_adopt(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resu
     };
     let ev = match chosen.as_slice() {
         [one] => *one,
-        [] if made.is_empty() => return Err(format!("{journal}: no agent made a task or a workflow in this run")),
+        [] if made.is_empty() => {
+            return Err(format!(
+                "{journal}: no agent made a task or a workflow in this run"
+            ))
+        }
         [] => {
             return Err(format!(
                 "--workflow {}: no workflow of that name was made in this run (made: {})",
                 flags.get("workflow").map(String::as_str).unwrap_or(""),
-                made.iter().map(|e| name_of(e)).collect::<Vec<_>>().join(", ")
+                made.iter()
+                    .map(|e| name_of(e))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))
         }
         several => {
@@ -5770,27 +6087,40 @@ fn cmd_adopt(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resu
                 return Err(format!(
                     "this run made {} workflows ({}): say which with --workflow NAME",
                     several.len(),
-                    several.iter().map(|e| name_of(e)).collect::<Vec<_>>().join(", ")
+                    several
+                        .iter()
+                        .map(|e| name_of(e))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
             }
         }
     };
-    let source = ev["data"]["source"].as_str().ok_or("the journal holds no source for it")?;
+    let source = ev["data"]["source"]
+        .as_str()
+        .ok_or("the journal holds no source for it")?;
     let (name, text) = leash::made::adopted(
         source,
         flags.get("as").map(String::as_str),
         ev["data"]["agent"].as_str(),
     )?;
     let taken = program.file.workflows.iter().any(|w| {
-        w.name == name || w.name == format!("workflows::{name}") || w.name == format!("workflows::{name}::{name}")
+        w.name == name
+            || w.name == format!("workflows::{name}")
+            || w.name == format!("workflows::{name}::{name}")
     });
     if taken {
-        return Err(format!("the program has a workflow named `{name}` already: give it another with --as NAME"));
+        return Err(format!(
+            "the program has a workflow named `{name}` already: give it another with --as NAME"
+        ));
     }
     let dir = program.root.join("workflows");
     let file = dir.join(format!("{name}.leash"));
     if file.exists() {
-        return Err(format!("{} is there already: nothing is written over (--as NAME for another name)", file.display()));
+        return Err(format!(
+            "{} is there already: nothing is written over (--as NAME for another name)",
+            file.display()
+        ));
     }
     let who = ev["data"]["agent"].as_str().unwrap_or("?");
     let task = ev["data"]["task"].as_str().unwrap_or("?");
@@ -5804,7 +6134,8 @@ fn cmd_adopt(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resu
         ev["addr"].as_str().unwrap_or("")
     );
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    std::fs::write(&file, format!("{header}{}\n", text.trim_end())).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::fs::write(&file, format!("{header}{}\n", text.trim_end()))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     println!(
         "wrote {}: workflow `{name}`, written by agent {who} in task {task}. `leash check {path}` reads it with the program",
         file.display()
@@ -5833,7 +6164,9 @@ fn cmd_steps(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         hand_over_first_try: num("hand-over-first-try", d.hand_over_first_try)?,
         min_runs: match flags.get("min-runs") {
             None => d.min_runs,
-            Some(v) => v.parse().map_err(|_| format!("--min-runs is a number, not `{v}`"))?,
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("--min-runs is a number, not `{v}`"))?,
         },
     };
     let since_ms = match flags.get("since") {
@@ -5841,13 +6174,18 @@ fn cmd_steps(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         Some(v) => Some(
             leash::expr::duration_ms(v)
                 .filter(|m| *m >= 0)
-                .ok_or(format!("--since is a duration like `90m`, `12h` or `7d`, not `{v}`"))?
-                as u64,
+                .ok_or(format!(
+                    "--since is a duration like `90m`, `12h` or `7d`, not `{v}`"
+                ))? as u64,
         ),
     };
     let on = |name: &str| matches!(flags.get(name).map(String::as_str), Some("yes" | "true"));
     let o = leash::steps::Options {
-        runs: flags.get("runs").map(String::as_str).unwrap_or("runs").into(),
+        runs: flags
+            .get("runs")
+            .map(String::as_str)
+            .unwrap_or("runs")
+            .into(),
         since_ms,
         workflow: flags.get("workflow").cloned(),
         all_versions: on("all-versions"),
@@ -5855,7 +6193,10 @@ fn cmd_steps(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     };
     let r = leash::steps::report(&program, &o);
     if on("json") || flags.get("format").is_some_and(|f| f == "json") {
-        println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        );
     } else {
         print!("{}", leash::steps::text(&r));
     }

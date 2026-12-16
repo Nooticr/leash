@@ -110,7 +110,12 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     let mounts: Vec<(String, PathBuf)> = f
         .packages_used
         .iter()
-        .map(|p| (p.name.clone(), p.dir.canonicalize().unwrap_or(p.dir.clone())))
+        .map(|p| {
+            (
+                p.name.clone(),
+                p.dir.canonicalize().unwrap_or(p.dir.clone()),
+            )
+        })
         .collect();
     let sources: Vec<Source> = program
         .files
@@ -125,7 +130,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             let (module, package) = match home {
                 Some((name, dir)) => {
                     let inner = crate::module_of(dir, &canon);
-                    let m = if inner.is_empty() { name.clone() } else { format!("{name}::{inner}") };
+                    let m = if inner.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{name}::{inner}")
+                    };
                     (m, Some(name.clone()))
                 }
                 None => (crate::module_of(&root, &canon), None),
@@ -137,7 +146,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             let text = crate::read_source(p).unwrap_or_default();
             Source {
                 shown: rel,
-                lines: text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect(),
+                lines: text
+                    .split('\n')
+                    .map(|l| l.trim_end_matches('\r').to_string())
+                    .collect(),
                 module,
                 package,
             }
@@ -154,7 +166,12 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         let short = name.rsplit("::").next().unwrap_or(name);
         text.contains(short).then_some((i, l))
     };
-    let add = |items: &mut Vec<Item>, kind: &'static str, full: &str, line: usize, mode: Cut| -> Option<usize> {
+    let add = |items: &mut Vec<Item>,
+               kind: &'static str,
+               full: &str,
+               line: usize,
+               mode: Cut|
+     -> Option<usize> {
         let (i, l) = place(line, full)?;
         let src = &sources[i];
         let name = full.rsplit("::").next().unwrap_or(full).to_string();
@@ -185,7 +202,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     };
     for w in &f.workflows {
         let kind = if w.from_task { "task" } else { "workflow" };
-        let Some(at) = add(&mut items, kind, &w.name, w.line, Cut::Header) else { continue };
+        let Some(at) = add(&mut items, kind, &w.name, w.line, Cut::Header) else {
+            continue;
+        };
         let it = &mut items[at];
         for p in &w.params {
             named_in(&p.ty, &mut it.uses);
@@ -195,28 +214,35 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             it.facts.push(("schedule".into(), s.src()));
         }
         for l in &w.body.listens {
-            it.facts.push(("begins on".into(), format!("signal {} as {}", l.signal, l.role)));
+            it.facts.push((
+                "begins on".into(),
+                format!("signal {} as {}", l.signal, l.role),
+            ));
         }
     }
     let mut methods: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
     for x in &f.fns {
         if let Some(m) = &x.method {
             if let Some((i, l)) = place(x.line, &m.name) {
-                methods
-                    .entry(m.of.clone())
-                    .or_default()
-                    .push((signature(&sources[i].lines, l, Cut::Header), doc_above(&sources[i].lines, l)));
+                methods.entry(m.of.clone()).or_default().push((
+                    signature(&sources[i].lines, l, Cut::Header),
+                    doc_above(&sources[i].lines, l),
+                ));
             }
             continue;
         }
-        let Some(at) = add(&mut items, "fn", &x.name, x.line, Cut::Header) else { continue };
+        let Some(at) = add(&mut items, "fn", &x.name, x.line, Cut::Header) else {
+            continue;
+        };
         for p in &x.params {
             named_in(&p.ty, &mut items[at].uses);
         }
         named_in(&x.out, &mut items[at].uses);
     }
     for r in &f.rules {
-        let Some(at) = add(&mut items, "rule", &r.name, r.line, Cut::Whole) else { continue };
+        let Some(at) = add(&mut items, "rule", &r.name, r.line, Cut::Whole) else {
+            continue;
+        };
         for p in &r.params {
             named_in(&p.ty, &mut items[at].uses);
         }
@@ -225,8 +251,14 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         if t.origin.is_some() {
             continue;
         }
-        let kind = if t.variants.is_empty() { "type" } else { "enum" };
-        let Some(at) = add(&mut items, kind, &t.name, t.line, Cut::Whole) else { continue };
+        let kind = if t.variants.is_empty() {
+            "type"
+        } else {
+            "enum"
+        };
+        let Some(at) = add(&mut items, kind, &t.name, t.line, Cut::Whole) else {
+            continue;
+        };
         let (i, _) = place(t.line, &t.name).unwrap_or_default();
         let lines = &sources[i].lines;
         let it = &mut items[at];
@@ -247,7 +279,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             if !t.choices.is_empty() {
                 it.facts.push((
                     "one of".into(),
-                    t.choices.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(" | "),
+                    t.choices
+                        .iter()
+                        .map(|c| format!("\"{c}\""))
+                        .collect::<Vec<_>>()
+                        .join(" | "),
                 ));
             }
         } else {
@@ -267,9 +303,18 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     head = format!("{head}({})", fs.join(", "));
                 }
                 let own_line = l != it.line;
-                let doc = doc_after(lines, l, &v.name)
-                    .or_else(|| if own_line { doc_above(lines, l) } else { None });
-                it.parts.push(Part { head, notes: vec![], doc });
+                let doc = doc_after(lines, l, &v.name).or_else(|| {
+                    if own_line {
+                        doc_above(lines, l)
+                    } else {
+                        None
+                    }
+                });
+                it.parts.push(Part {
+                    head,
+                    notes: vec![],
+                    doc,
+                });
             }
         }
         let short = t.name.rsplit("::").next().unwrap_or(&t.name);
@@ -278,7 +323,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 if it.methods.iter().any(|m| &m.head == sig) {
                     continue;
                 }
-                it.methods.push(Part { head: sig.clone(), notes: vec![], doc: doc.clone() });
+                it.methods.push(Part {
+                    head: sig.clone(),
+                    notes: vec![],
+                    doc: doc.clone(),
+                });
             }
         }
     }
@@ -286,7 +335,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         add(&mut items, "trait", &t.name, t.line, Cut::Whole);
     }
     for s in &f.signals {
-        let Some(at) = add(&mut items, "signal", &s.name, s.line, Cut::Header) else { continue };
+        let Some(at) = add(&mut items, "signal", &s.name, s.line, Cut::Header) else {
+            continue;
+        };
         named_in(&s.ty, &mut items[at].uses);
         if let Some(p) = &s.priority {
             items[at].facts.push(("priority".into(), p.clone()));
@@ -297,7 +348,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     }
     for a in &f.agents {
         // Never its source: an agent's block may say where its key is.
-        let Some(at) = add(&mut items, "agent", &a.name, a.line, Cut::Header) else { continue };
+        let Some(at) = add(&mut items, "agent", &a.name, a.line, Cut::Header) else {
+            continue;
+        };
         let it = &mut items[at];
         let params: Vec<String> = a
             .params
@@ -317,7 +370,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         } else if let Some(m) = &a.model_ref {
             Some(m.clone())
         } else {
-            a.source.as_ref().map(|(repo, file)| format!("{repo} {file}"))
+            a.source
+                .as_ref()
+                .map(|(repo, file)| format!("{repo} {file}"))
         };
         if let Some(m) = model {
             it.facts.push(("model".into(), m));
@@ -331,15 +386,21 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             continue;
         }
         let kind = if !e.apis.is_empty() { "api" } else { "tools" };
-        let Some(at) = add(&mut items, kind, &e.name, e.line, Cut::Header) else { continue };
+        let Some(at) = add(&mut items, kind, &e.name, e.line, Cut::Header) else {
+            continue;
+        };
         let it = &mut items[at];
         it.parts_title = "Tools";
         if e.builtin {
             it.facts.push(("served by".into(), "the engine".into()));
         } else if e.cli {
-            it.facts.push(("served by".into(), "programs of this machine".into()));
+            it.facts
+                .push(("served by".into(), "programs of this machine".into()));
         } else if e.command.is_some() {
-            it.facts.push(("served by".into(), "an MCP server started by the engine".into()));
+            it.facts.push((
+                "served by".into(),
+                "an MCP server started by the engine".into(),
+            ));
         } else if kind == "tools" {
             it.facts.push(("served by".into(), "an MCP server".into()));
         }
@@ -380,7 +441,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             });
         }
         for n in &e.names {
-            if tools.iter().any(|t| t.head.split('(').next() == Some(n.as_str())) {
+            if tools
+                .iter()
+                .any(|t| t.head.split('(').next() == Some(n.as_str()))
+            {
                 continue;
             }
             let mut notes = vec![];
@@ -390,14 +454,20 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     notes.push("untrusted".into());
                 }
             }
-            tools.push(Part { head: n.clone(), notes, doc: None });
+            tools.push(Part {
+                head: n.clone(),
+                notes,
+                doc: None,
+            });
         }
         tools.sort_by(|a, b| a.head.cmp(&b.head));
         it.parts = tools;
     }
     for w in &f.workflows {
         for s in &w.body.schedules {
-            let Some((i, l)) = place(s.line, "") else { continue };
+            let Some((i, l)) = place(s.line, "") else {
+                continue;
+            };
             let src = &sources[i];
             items.push(Item {
                 kind: "schedule",
@@ -420,10 +490,15 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     // The roles, where `use roles { ... }` names them.
     for src in sources.iter().filter(|s| s.package.is_none()) {
         for (n, line) in src.lines.iter().enumerate() {
-            let Some(rest) = line.trim().strip_prefix("use roles") else { continue };
+            let Some(rest) = line.trim().strip_prefix("use roles") else {
+                continue;
+            };
             let inside = rest.trim().trim_start_matches('{');
             let inside = inside.split('}').next().unwrap_or("");
-            for role in inside.split(|c: char| c == ',' || c.is_whitespace()).filter(|r| !r.is_empty()) {
+            for role in inside
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|r| !r.is_empty())
+            {
                 if items.iter().any(|i| i.kind == "role" && i.name == role) {
                     continue;
                 }
@@ -509,7 +584,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         .map(|p| (p.name.clone(), p.source.clone()))
         .collect();
     packages.sort();
-    Docs { title, modules, packages }
+    Docs {
+        title,
+        modules,
+        packages,
+    }
 }
 
 fn rank(kind: &str) -> usize {
@@ -608,7 +687,13 @@ fn signature(lines: &[String], line: usize, cut: Cut) -> String {
             None => code,
         };
         out.push(piece.trim_end().to_string());
-        if done || (depth <= 0 && brace == 0 && (!started || matches!(cut, Cut::Header)) && !code.trim().is_empty() && !continues(code)) {
+        if done
+            || (depth <= 0
+                && brace == 0
+                && (!started || matches!(cut, Cut::Header))
+                && !code.trim().is_empty()
+                && !continues(code))
+        {
             break 'lines;
         }
         if out.len() > 200 {
@@ -711,7 +796,10 @@ impl Docs {
         let mut out = vec![];
         for m in self.modules.iter().filter(|m| m.package.is_none()) {
             for it in m.items.iter().filter(|i| i.public && i.doc.is_none()) {
-                out.push(format!("{}:{}: public {} `{}` has no `///`", it.file, it.line, it.kind, it.full));
+                out.push(format!(
+                    "{}:{}: public {} `{}` has no `///`",
+                    it.file, it.line, it.kind, it.full
+                ));
             }
         }
         out.sort();
@@ -759,7 +847,13 @@ struct Pages<'a> {
 fn anchor(kind: &str, name: &str) -> String {
     let clean: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     format!("{kind}-{clean}")
 }
@@ -799,14 +893,24 @@ fn module_title(name: &str) -> String {
 
 impl<'a> Pages<'a> {
     fn new(docs: &'a Docs, format: Format) -> Self {
-        let mut p = Pages { docs, format, types: BTreeMap::new() };
+        let mut p = Pages {
+            docs,
+            format,
+            types: BTreeMap::new(),
+        };
         let mut types = BTreeMap::new();
         for m in &docs.modules {
             for it in m.items.iter().filter(|i| matches!(i.kind, "type" | "enum")) {
-                types.insert(it.full.clone(), (p.page_of(&m.name), anchor(it.kind, &it.name)));
+                types.insert(
+                    it.full.clone(),
+                    (p.page_of(&m.name), anchor(it.kind, &it.name)),
+                );
                 // A type of the program's top is named by its name alone.
                 if m.name.is_empty() {
-                    types.insert(it.name.clone(), (p.page_of(&m.name), anchor(it.kind, &it.name)));
+                    types.insert(
+                        it.name.clone(),
+                        (p.page_of(&m.name), anchor(it.kind, &it.name)),
+                    );
                 }
             }
         }
@@ -867,7 +971,12 @@ impl<'a> Pages<'a> {
                 if !d.packages.is_empty() {
                     let _ = writeln!(s, "<h2>Packages</h2>");
                     for (name, source) in &d.packages {
-                        let _ = writeln!(s, "<h3><code>{}</code></h3>\n<p>From <code>{}</code>.</p>", esc(name), esc(source));
+                        let _ = writeln!(
+                            s,
+                            "<h3><code>{}</code></h3>\n<p>From <code>{}</code>.</p>",
+                            esc(name),
+                            esc(source)
+                        );
                         for m in theirs.iter().filter(|m| m.package.as_deref() == Some(name)) {
                             self.html_module_entry(&mut s, m);
                         }
@@ -880,25 +989,51 @@ impl<'a> Pages<'a> {
 
     fn md_module_entry(&self, s: &mut String, m: &Module) {
         let page = self.page_of(&m.name);
-        let title = if m.name.is_empty() { "The program's top".to_string() } else { format!("`{}`", m.name) };
+        let title = if m.name.is_empty() {
+            "The program's top".to_string()
+        } else {
+            format!("`{}`", m.name)
+        };
         let _ = writeln!(s, "- [{title}]({page})");
         for it in &m.items {
             let summary = it.doc.as_deref().map(first_sentence).unwrap_or_default();
             let public = if it.public { " (public)" } else { "" };
-            let dash = if summary.is_empty() { String::new() } else { format!(": {summary}") };
-            let _ = writeln!(s, "  - {} [`{}`]({page}#{}){public}{dash}", it.kind, it.name, anchor(it.kind, &it.name));
+            let dash = if summary.is_empty() {
+                String::new()
+            } else {
+                format!(": {summary}")
+            };
+            let _ = writeln!(
+                s,
+                "  - {} [`{}`]({page}#{}){public}{dash}",
+                it.kind,
+                it.name,
+                anchor(it.kind, &it.name)
+            );
         }
         let _ = writeln!(s);
     }
 
     fn html_module_entry(&self, s: &mut String, m: &Module) {
         let page = self.page_of(&m.name);
-        let title = if m.name.is_empty() { "The program's top".to_string() } else { format!("<code>{}</code>", esc(&m.name)) };
+        let title = if m.name.is_empty() {
+            "The program's top".to_string()
+        } else {
+            format!("<code>{}</code>", esc(&m.name))
+        };
         let _ = writeln!(s, "<h3><a href=\"{}\">{title}</a></h3>\n<ul>", esc(&page));
         for it in &m.items {
             let summary = it.doc.as_deref().map(first_sentence).unwrap_or_default();
-            let public = if it.public { " <span class=\"public\">public</span>" } else { "" };
-            let dash = if summary.is_empty() { String::new() } else { format!(": {}", esc(&summary)) };
+            let public = if it.public {
+                " <span class=\"public\">public</span>"
+            } else {
+                ""
+            };
+            let dash = if summary.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", esc(&summary))
+            };
             let _ = writeln!(
                 s,
                 "<li><span class=\"kind\">{}</span> <a href=\"{}#{}\"><code>{}</code></a>{public}{dash}</li>",
@@ -921,7 +1056,15 @@ impl<'a> Pages<'a> {
     fn md_module(&self, m: &Module) -> String {
         let mut s = String::new();
         let title = module_title(&m.name);
-        let _ = writeln!(s, "# {}\n", if m.name.is_empty() { "The program's top".to_string() } else { format!("Module {title}") });
+        let _ = writeln!(
+            s,
+            "# {}\n",
+            if m.name.is_empty() {
+                "The program's top".to_string()
+            } else {
+                format!("Module {title}")
+            }
+        );
         let _ = writeln!(s, "[Index](index.md)\n");
         if let Some(p) = &m.package {
             let _ = writeln!(s, "In the package `{p}`.\n");
@@ -951,8 +1094,16 @@ impl<'a> Pages<'a> {
             if !it.parts.is_empty() {
                 let _ = writeln!(s, "{}:\n", it.parts_title);
                 for p in &it.parts {
-                    let notes = if p.notes.is_empty() { String::new() } else { format!(" ({})", p.notes.join(", ")) };
-                    let doc = p.doc.as_deref().map(|d| format!(": {}", d.replace('\n', " "))).unwrap_or_default();
+                    let notes = if p.notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", p.notes.join(", "))
+                    };
+                    let doc = p
+                        .doc
+                        .as_deref()
+                        .map(|d| format!(": {}", d.replace('\n', " ")))
+                        .unwrap_or_default();
                     let _ = writeln!(s, "- `{}`{notes}{doc}", p.head);
                 }
                 let _ = writeln!(s);
@@ -960,7 +1111,11 @@ impl<'a> Pages<'a> {
             if !it.methods.is_empty() {
                 let _ = writeln!(s, "Methods:\n");
                 for p in &it.methods {
-                    let doc = p.doc.as_deref().map(|d| format!(": {}", d.replace('\n', " "))).unwrap_or_default();
+                    let doc = p
+                        .doc
+                        .as_deref()
+                        .map(|d| format!(": {}", d.replace('\n', " ")))
+                        .unwrap_or_default();
                     let _ = writeln!(s, "- `{}`{doc}", p.head);
                 }
                 let _ = writeln!(s);
@@ -979,12 +1134,20 @@ impl<'a> Pages<'a> {
 
     fn html_module(&self, m: &Module) -> String {
         let mut s = String::new();
-        let title = if m.name.is_empty() { "The program's top".to_string() } else { format!("Module {}", m.name) };
+        let title = if m.name.is_empty() {
+            "The program's top".to_string()
+        } else {
+            format!("Module {}", m.name)
+        };
         let _ = writeln!(s, "<h1>{}</h1>", esc(&title));
         if let Some(p) = &m.package {
             let _ = writeln!(s, "<p>In the package <code>{}</code>.</p>", esc(p));
         }
-        let files: Vec<String> = m.files.iter().map(|f| format!("<code>{}</code>", esc(f))).collect();
+        let files: Vec<String> = m
+            .files
+            .iter()
+            .map(|f| format!("<code>{}</code>", esc(f)))
+            .collect();
         let _ = writeln!(s, "<p>Files: {}</p>", files.join(", "));
         let mut last = "";
         for it in &m.items {
@@ -992,9 +1155,18 @@ impl<'a> Pages<'a> {
                 let _ = writeln!(s, "<h2>{}</h2>", esc(&plural(it.kind)));
                 last = it.kind;
             }
-            let public = if it.public { " <span class=\"public\">public</span>" } else { "" };
+            let public = if it.public {
+                " <span class=\"public\">public</span>"
+            } else {
+                ""
+            };
             let _ = writeln!(s, "<section id=\"{}\">", esc(&anchor(it.kind, &it.name)));
-            let _ = writeln!(s, "<h3><span class=\"kind\">{}</span> <code>{}</code>{public}</h3>", esc(it.kind), esc(&it.name));
+            let _ = writeln!(
+                s,
+                "<h3><span class=\"kind\">{}</span> <code>{}</code>{public}</h3>",
+                esc(it.kind),
+                esc(&it.name)
+            );
             let _ = writeln!(s, "<p class=\"where\">{}:{}</p>", esc(&it.file), it.line);
             let _ = writeln!(s, "<pre>{}</pre>", self.linked(&it.signature, &it.uses));
             if let Some(d) = &it.doc {
@@ -1012,17 +1184,40 @@ impl<'a> Pages<'a> {
             if !it.parts.is_empty() {
                 let _ = writeln!(s, "<h4>{}</h4>\n<ul>", esc(it.parts_title));
                 for p in &it.parts {
-                    let notes = if p.notes.is_empty() { String::new() } else { format!(" <span class=\"notes\">({})</span>", esc(&p.notes.join(", "))) };
-                    let doc = p.doc.as_deref().map(|d| format!(": {}", esc(&d.replace('\n', " ")))).unwrap_or_default();
-                    let _ = writeln!(s, "<li><code>{}</code>{notes}{doc}</li>", self.linked(&p.head, &it.uses));
+                    let notes = if p.notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " <span class=\"notes\">({})</span>",
+                            esc(&p.notes.join(", "))
+                        )
+                    };
+                    let doc = p
+                        .doc
+                        .as_deref()
+                        .map(|d| format!(": {}", esc(&d.replace('\n', " "))))
+                        .unwrap_or_default();
+                    let _ = writeln!(
+                        s,
+                        "<li><code>{}</code>{notes}{doc}</li>",
+                        self.linked(&p.head, &it.uses)
+                    );
                 }
                 let _ = writeln!(s, "</ul>");
             }
             if !it.methods.is_empty() {
                 let _ = writeln!(s, "<h4>Methods</h4>\n<ul>");
                 for p in &it.methods {
-                    let doc = p.doc.as_deref().map(|d| format!(": {}", esc(&d.replace('\n', " ")))).unwrap_or_default();
-                    let _ = writeln!(s, "<li><code>{}</code>{doc}</li>", self.linked(&p.head, &it.uses));
+                    let doc = p
+                        .doc
+                        .as_deref()
+                        .map(|d| format!(": {}", esc(&d.replace('\n', " "))))
+                        .unwrap_or_default();
+                    let _ = writeln!(
+                        s,
+                        "<li><code>{}</code>{doc}</li>",
+                        self.linked(&p.head, &it.uses)
+                    );
                 }
                 let _ = writeln!(s, "</ul>");
             }
@@ -1039,9 +1234,9 @@ impl<'a> Pages<'a> {
             if word.is_empty() {
                 return;
             }
-            let hit = uses.iter().find(|u| {
-                *u == word || u.rsplit("::").next() == Some(word.as_str())
-            });
+            let hit = uses
+                .iter()
+                .find(|u| *u == word || u.rsplit("::").next() == Some(word.as_str()));
             match hit.and_then(|u| self.link_of(u)) {
                 Some(l) => {
                     let _ = write!(out, "<a href=\"{}\">{}</a>", esc(&l), esc(word));
@@ -1124,4 +1319,3 @@ dd { margin: 0; }
   .public { background: #213a21; color: #b5e0b5; }
 }
 ";
-

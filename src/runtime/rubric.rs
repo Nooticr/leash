@@ -41,7 +41,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if judges.is_empty() {
             return (false, "no judge answered".into());
         }
-        let need = by.quorum.map(|q| q as usize).unwrap_or(judges.len()).clamp(1, judges.len());
+        let need = by
+            .quorum
+            .map(|q| q as usize)
+            .unwrap_or(judges.len())
+            .clamp(1, judges.len());
         let mut checked: Vec<Value> = vec![];
         let mut told: Vec<String> = vec![];
         let (mut musts_failed, mut asked) = (0usize, 0usize);
@@ -54,7 +58,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     break;
                 }
                 asked += 1;
-                let (said, why, _) = match self.ask_judge(j, i, task, &c.text, output, &crate::host::JudgeKit::default()) {
+                let (said, why, _) = match self.ask_judge(
+                    j,
+                    i,
+                    task,
+                    &c.text,
+                    output,
+                    &crate::host::JudgeKit::default(),
+                ) {
                     Ok(s) => s,
                     Err(why) => {
                         no += 1;
@@ -72,7 +83,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         no += 1;
                         votes.push(json!({"judge": j.name, "verdict": false, "why": why}));
                         if !why.is_empty() {
-                            reasons.push(if judges.len() > 1 { format!("{}: {why}", j.name) } else { why });
+                            reasons.push(if judges.len() > 1 {
+                                format!("{}: {why}", j.name)
+                            } else {
+                                why
+                            });
                         }
                     }
                     None => {
@@ -91,7 +106,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if c.must {
                     musts_failed += 1;
                 }
-                let because = if reasons.is_empty() { String::new() } else { format!(" ({})", reasons.join("; ")) };
+                let because = if reasons.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", reasons.join("; "))
+                };
                 told.push(format!(
                     "{} \"{}\"{because}",
                     if c.must { "fails" } else { "should" },

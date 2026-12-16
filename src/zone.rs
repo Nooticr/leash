@@ -26,9 +26,9 @@ fn unknown(name: &str) -> String {
         .map(|t| t.name())
         .find(|n| {
             n.to_lowercase() == lower
-                || n.rsplit('/').next().is_some_and(|city| {
-                    city.to_lowercase() == lower.replace(' ', "_")
-                })
+                || n.rsplit('/')
+                    .next()
+                    .is_some_and(|city| city.to_lowercase() == lower.replace(' ', "_"))
         })
         .map(|n| format!(" (did you mean `{n}`?)"))
         .unwrap_or_else(|| crate::check::near(name, TZ_VARIANTS.iter().map(|t| t.name())));

@@ -10,7 +10,11 @@ fn leash(models: &Path, servers: &Path, args: &[&str]) -> String {
         .env("LEASH_SERVERS", servers)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -51,12 +55,19 @@ workflow main(name: Text) -> Text {
     assert!(dry.contains("would free 6 MB"), "{dry}");
     assert!(models.join("other/x-GGUF/x-Q4.gguf").exists());
 
-    let kept = leash(&models, &servers, &["clean", "--keep", prog.to_str().unwrap()]);
+    let kept = leash(
+        &models,
+        &servers,
+        &["clean", "--keep", prog.to_str().unwrap()],
+    );
     assert!(kept.contains("freed 3 MB"), "{kept}");
     assert!(models.join("someone/m-GGUF/m-Q8_0.gguf").exists());
     assert!(!models.join("someone/m-GGUF/m-Q8_0.gguf.part-1-2").exists());
     assert!(!models.join("other").exists(), "empty folders go too");
-    assert!(servers.join("bin/llama-server").exists(), "servers stay unless asked");
+    assert!(
+        servers.join("bin/llama-server").exists(),
+        "servers stay unless asked"
+    );
 
     let all = leash(&models, &servers, &["clean", "--servers", "yes"]);
     assert!(all.contains("freed"), "{all}");

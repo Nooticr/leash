@@ -296,21 +296,42 @@ fn declarations(file: &File) -> u32 {
     // Only where there are skills, so a program with none reads as it did:
     // what each is called, what the agent is told of it and what its files hold.
     for s in &file.skills {
-        let files: Vec<String> = s.files.iter().map(|f| format!("{}={}", f.path, f.sha)).collect();
-        all.push_str(&format!("skill {} {:?} {:?} {}\n", s.name, s.title, s.description, files.join(",")));
+        let files: Vec<String> = s
+            .files
+            .iter()
+            .map(|f| format!("{}={}", f.path, f.sha))
+            .collect();
+        all.push_str(&format!(
+            "skill {} {:?} {:?} {}\n",
+            s.name,
+            s.title,
+            s.description,
+            files.join(",")
+        ));
     }
     for a in file.agents.iter().filter(|a| !a.skills.is_empty()) {
         all.push_str(&format!("skills {} {:?}\n", a.name, a.skills));
     }
     // What is remembered and known: each with the type of what it holds.
     for m in &file.memories {
-        all.push_str(&format!("memory {} {} by {}\n", m.name, spelled(&m.ty, file), m.by));
+        all.push_str(&format!(
+            "memory {} {} by {}\n",
+            m.name,
+            spelled(&m.ty, file),
+            m.by
+        ));
     }
     for s in &file.sessions {
-        all.push_str(&format!("session {} by {} window {}\n", s.name, s.by, s.window));
+        all.push_str(&format!(
+            "session {} by {} window {}\n",
+            s.name, s.by, s.window
+        ));
     }
     for k in &file.knowledge {
-        all.push_str(&format!("{}\n", crate::knowledge::fingerprint(k).replace('\0', " ")));
+        all.push_str(&format!(
+            "{}\n",
+            crate::knowledge::fingerprint(k).replace('\0', " ")
+        ));
     }
     key_of(&[&all])
 }
@@ -942,7 +963,8 @@ pub fn migrate_as(
         }
         Journal::play_signed(Some(journal), "", false, None).map_err(|e| {
             vec![if e.contains("being played") {
-                "this run is being played by another process: carry it over when it waits".to_string()
+                "this run is being played by another process: carry it over when it waits"
+                    .to_string()
             } else {
                 e
             }]

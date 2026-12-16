@@ -19,13 +19,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Reads what the task says it reads, and finds what it says it knows;
     /// each is put where the task's goal and checks read it by name. What
     /// was in the way of those names is kept in `saved`, to be put back.
-    pub(super) fn kept_begin(
-        &mut self,
-        t: &'a Task,
-        a: &str,
-        p: &str,
-        saved: &mut Saved,
-    ) -> R<()> {
+    pub(super) fn kept_begin(&mut self, t: &'a Task, a: &str, p: &str, saved: &mut Saved) -> R<()> {
         self.know.clear();
         for (i, r) in t.kept.reads.iter().enumerate() {
             let v = self.kept_read(t, r, i as u32, a, p)?;
@@ -51,8 +45,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn kept_read(&mut self, t: &Task, r: &KeptRef, i: u32, a: &str, p: &str) -> R<Value> {
         let shown = format!("task `{}`: `reads: {}({})`", t.name, r.name, r.src);
         let key_v = self.ev(&r.key)?;
-        let key = crate::memory::key_of(&key_v)
-            .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+        let key =
+            crate::memory::key_of(&key_v).map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
         let slot = format!("{}\u{0}{key}", r.name);
         let session = self.file.session(&r.name);
         // On the journal: what the run read. Else what this run has read or
@@ -61,7 +55,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let d = &ev["data"];
             let v = d["value"].clone();
             // What an erasure left in a finished run's journal.
-            let v = if v == json!({"erased": true}) { Value::Null } else { v };
+            let v = if v == json!({"erased": true}) {
+                Value::Null
+            } else {
+                v
+            };
             (v, d["version"].as_u64().unwrap_or(0))
         } else {
             let seen = self.kept_seen.lock().unwrap().get(&slot).cloned();
@@ -81,7 +79,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.clock(),
                     )
                     .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
-                    (got["value"].clone(), got["version"].as_u64().unwrap_or(0), false)
+                    (
+                        got["value"].clone(),
+                        got["version"].as_u64().unwrap_or(0),
+                        false,
+                    )
                 }
             };
             // Nothing written yet, or erased: the blank of its type.
@@ -148,7 +150,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .knowledge_of(&k.source)
             .expect("checked at compile time");
         let untrusted = decl.tool.is_some();
-        let hits: Vec<Value> = if let Some(ev) = self.journal.recorded(a, "knowledge.retrieved", j) {
+        let hits: Vec<Value> = if let Some(ev) = self.journal.recorded(a, "knowledge.retrieved", j)
+        {
             ev["data"]["chunks"].as_array().cloned().unwrap_or_default()
         } else {
             let query = match &k.about {
@@ -193,49 +196,97 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let full = if tool.contains('.') {
             tool.to_string()
         } else {
-            self.file.full_tool(tool).unwrap_or_else(|| tool.to_string())
+            self.file
+                .full_tool(tool)
+                .unwrap_or_else(|| tool.to_string())
         };
         let shown = format!("task `{}`: `knows: [{}]`", t.name, k.source);
         let mut args = json!({"query": query});
-        if self
-            .file
-            .contract(&full)
-            .is_some_and(|c| c.inputs.iter().any(|(n, ty)| n == "limit" && *ty == Type::Int))
-        {
+        if self.file.contract(&full).is_some_and(|c| {
+            c.inputs
+                .iter()
+                .any(|(n, ty)| n == "limit" && *ty == Type::Int)
+        }) {
             args["limit"] = json!(k.top);
         }
         let n = key_of(&["knowledge", &k.source]);
         if let Some(src) = self.gate(&full, None) {
-            self.emit(a, p, "gate.blocked", n, json!({"tool": full, "require": src, "by": "knowledge"}));
+            self.emit(
+                a,
+                p,
+                "gate.blocked",
+                n,
+                json!({"tool": full, "require": src, "by": "knowledge"}),
+            );
             return self
                 .task_failed(a, p, &format!("{shown}: `{full}` blocked by gate: {src}"))
                 .map(|_| vec![]);
         }
         if let Some(said) = self.journal.tool_broken(&full) {
-            self.emit(a, p, "tool.denied", n, json!({"tool": full, "broken": true}));
+            self.emit(
+                a,
+                p,
+                "tool.denied",
+                n,
+                json!({"tool": full, "broken": true}),
+            );
             return self
-                .task_failed(a, p, &format!("{shown}: `{full}` is not connected in this run ({said})"))
+                .task_failed(
+                    a,
+                    p,
+                    &format!("{shown}: `{full}` is not connected in this run ({said})"),
+                )
                 .map(|_| vec![]);
         }
         let key = call_key(&self.run_id, a, &full, &args, j);
         if let Some(why) = self.over_calls(&full, &key, &args) {
-            self.emit(a, p, "gate.blocked", n, json!({"tool": full, "require": why, "by": "knowledge"}));
+            self.emit(
+                a,
+                p,
+                "gate.blocked",
+                n,
+                json!({"tool": full, "require": why, "by": "knowledge"}),
+            );
             return self
                 .task_failed(a, p, &format!("{shown}: `{full}` blocked: {why}"))
                 .map(|_| vec![]);
         }
-        match self.rule_check(a, p, &key, &full, &args, json!({"knowledge": k.source}), None, None, 0) {
+        match self.rule_check(
+            a,
+            p,
+            &key,
+            &full,
+            &args,
+            json!({"knowledge": k.source}),
+            None,
+            None,
+            0,
+        ) {
             Ok(None) => {}
             Ok(Some(why)) => {
                 return self
                     .task_failed(a, p, &format!("{shown}: nobody answered in time ({why})"))
                     .map(|_| vec![])
             }
-            Err(Held::Shut(m)) => return self.task_failed(a, p, &format!("{shown}: {m}")).map(|_| vec![]),
-            Err(Held::Refused(m)) => return self.task_failed(a, p, &format!("{shown}: {m}")).map(|_| vec![]),
+            Err(Held::Shut(m)) => {
+                return self
+                    .task_failed(a, p, &format!("{shown}: {m}"))
+                    .map(|_| vec![])
+            }
+            Err(Held::Refused(m)) => {
+                return self
+                    .task_failed(a, p, &format!("{shown}: {m}"))
+                    .map(|_| vec![])
+            }
             Err(Held::Stop(stop)) => return Err(stop),
         }
-        self.emit(a, p, "tool.called", n, json!({"tool": full, "args": args, "key": key, "by": "knowledge"}));
+        self.emit(
+            a,
+            p,
+            "tool.called",
+            n,
+            json!({"tool": full, "args": args, "key": key, "by": "knowledge"}),
+        );
         let began = Instant::now();
         let own = if self.host.answers_for(&full) {
             None
@@ -259,7 +310,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Ok(v) => (true, expr::short(v, 400)),
             Err(m) => (false, m.clone()),
         };
-        self.emit(a, p, "tool.returned", n, json!({"tool": full, "ok": ok, "result": text, "ms": ms, "by": "knowledge"}));
+        self.emit(
+            a,
+            p,
+            "tool.returned",
+            n,
+            json!({"tool": full, "ok": ok, "result": text, "ms": ms, "by": "knowledge"}),
+        );
         match result {
             Ok(v) => Ok(crate::knowledge::from_answer(&k.source, &v, k.top)
                 .iter()
@@ -291,7 +348,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if t.kept.remembers.is_empty() {
             return Ok(vec![]);
         }
-        self.scopes.push(HashMap::from([(t.out_name.clone(), out.clone())]));
+        self.scopes
+            .push(HashMap::from([(t.out_name.clone(), out.clone())]));
         let r = self.proposals_inner(t);
         self.scopes.pop();
         r
@@ -310,10 +368,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .unwrap()
                 .get(&slot)
                 .cloned()
-                .ok_or_else(|| format!("{shown}: the task has not read `{}` for `{key}`", r.name))?;
+                .ok_or_else(|| {
+                    format!("{shown}: the task has not read `{}` for `{key}`", r.name)
+                })?;
             let mut values = vec![];
             for (field, e, src) in &r.fields {
-                let v = self.eval(e).map_err(|m| format!("{shown}: `{field}: {src}`: {m}"))?;
+                let v = self
+                    .eval(e)
+                    .map_err(|m| format!("{shown}: `{field}: {src}`: {m}"))?;
                 values.push((field.clone(), v, src.clone()));
             }
             let (kind, value) = if let Some(m) = self.file.memory(&r.name) {
@@ -321,9 +383,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let decl = self.file.type_decl(base).expect("checked at compile time");
                 let mut record = stored.clone();
                 for (field, v, src) in values {
-                    let ty = &decl.fields.iter().find(|(n, _)| *n == field).expect("checked").1;
+                    let ty = &decl
+                        .fields
+                        .iter()
+                        .find(|(n, _)| *n == field)
+                        .expect("checked")
+                        .1;
                     conform(&v, ty, self.file).map_err(|m| {
-                        format!("{shown}: `{field}: {src}` is not a {}: {m}", expr::type_name(ty))
+                        format!(
+                            "{shown}: `{field}: {src}` is not a {}: {m}",
+                            expr::type_name(ty)
+                        )
                     })?;
                     record[field.as_str()] = v;
                 }
@@ -365,13 +435,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(ev) = self.journal.recorded(a, "memory.written", i as u32) {
                 self.kept_seen.lock().unwrap().insert(
                     slot,
-                    (ev["data"]["version"].as_u64().unwrap_or(0), ev["data"]["value"].clone()),
+                    (
+                        ev["data"]["version"].as_u64().unwrap_or(0),
+                        ev["data"]["value"].clone(),
+                    ),
                 );
                 continue;
             }
             self.stop_here()?;
             let board = self.board.clone().ok_or_else(|| {
-                Stop::Failed(format!("`remembers: {memory}({key})`: this run has nowhere to keep it"))
+                Stop::Failed(format!(
+                    "`remembers: {memory}({key})`: this run has nowhere to keep it"
+                ))
             })?;
             let op = crate::keep::Op::Memory(Mop::Put {
                 memory: memory.clone(),
@@ -406,7 +481,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let Some(ev) = self.journal.done_event(a) else {
             return Ok(());
         };
-        let proposals = ev["data"]["remembers"].as_array().cloned().unwrap_or_default();
+        let proposals = ev["data"]["remembers"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         self.kept_apply(a, p, &proposals)
     }
 }

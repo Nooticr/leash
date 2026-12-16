@@ -248,7 +248,8 @@ fn is_var(s: &str) -> bool {
 fn is_label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 63
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !s.starts_with('-')
         && !s.ends_with('-')
 }
@@ -262,7 +263,8 @@ fn is_dns(s: &str) -> bool {
 fn is_nkey_public(s: &str) -> bool {
     s.len() == 56
         && s.starts_with('U')
-        && s.chars().all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c))
+        && s.chars()
+            .all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c))
 }
 
 /// Variables that hold nothing secret may be written in the file; the others
@@ -276,9 +278,7 @@ fn looks_secret(name: &str) -> bool {
 
 fn quantity(s: &str) -> bool {
     let digits = s.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-    !digits.is_empty()
-        && digits.parse::<f64>().is_ok()
-        && s.len() - digits.len() <= 2
+    !digits.is_empty() && digits.parse::<f64>().is_ok() && s.len() - digits.len() <= 2
 }
 
 pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
@@ -286,17 +286,30 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
         .parse()
         .map_err(|e: toml::de::Error| vec![format!("{FILE}: {}", e.to_string().trim_end())])?;
     let mut problems = vec![];
-    let mut r = Reader { problems: &mut problems };
+    let mut r = Reader {
+        problems: &mut problems,
+    };
     r.only(
         "",
         &root,
         &[
-            "name", "namespace", "image", "workspace", "max_runs", "secrets", "config", "nats",
-            "ingress", "model", "member",
+            "name",
+            "namespace",
+            "image",
+            "workspace",
+            "max_runs",
+            "secrets",
+            "config",
+            "nats",
+            "ingress",
+            "model",
+            "member",
         ],
     );
     let mut spec = Spec {
-        workspace: r.string("", &root, "workspace").unwrap_or_else(|| ".".into()),
+        workspace: r
+            .string("", &root, "workspace")
+            .unwrap_or_else(|| ".".into()),
         name: r.string("", &root, "name").unwrap_or_default(),
         namespace: r.string("", &root, "namespace"),
         image: r.string("", &root, "image"),
@@ -314,13 +327,23 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
             "nats.",
             t,
             &[
-                "deploy", "url", "tls_secret", "issuer", "issuer_kind", "ca_secret", "trust_ca",
-                "nkey_secret", "creds_secret", "nkeys", "storage",
+                "deploy",
+                "url",
+                "tls_secret",
+                "issuer",
+                "issuer_kind",
+                "ca_secret",
+                "trust_ca",
+                "nkey_secret",
+                "creds_secret",
+                "nkeys",
+                "storage",
             ],
         );
         let issuer = r.string("nats.", t, "issuer").map(|n| {
             (
-                r.string("nats.", t, "issuer_kind").unwrap_or_else(|| "ClusterIssuer".into()),
+                r.string("nats.", t, "issuer_kind")
+                    .unwrap_or_else(|| "ClusterIssuer".into()),
                 n,
             )
         });
@@ -334,7 +357,9 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
             nkey_secret: r.string("nats.", t, "nkey_secret"),
             creds_secret: r.string("nats.", t, "creds_secret"),
             nkeys: r.map("nats.", t, "nkeys"),
-            storage: r.string("nats.", t, "storage").unwrap_or_else(|| "5Gi".into()),
+            storage: r
+                .string("nats.", t, "storage")
+                .unwrap_or_else(|| "5Gi".into()),
         });
     }
     if let Some(t) = r.table("", &root, "ingress") {
@@ -362,14 +387,28 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
                 &at,
                 m,
                 &[
-                    "url", "var", "image", "args", "port", "path", "storage", "cache_path", "env",
+                    "url",
+                    "var",
+                    "image",
+                    "args",
+                    "port",
+                    "path",
+                    "storage",
+                    "cache_path",
+                    "env",
                     "limits",
                 ],
             );
             let var = r.string(&at, m, "var").unwrap_or_else(|| {
                 let up: String = name
                     .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() {
+                            c.to_ascii_uppercase()
+                        } else {
+                            '_'
+                        }
+                    })
                     .collect();
                 format!("{up}_URL")
             });
@@ -382,7 +421,9 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
                 port: r.int(&at, m, "port").map(|p| p as u16).unwrap_or(8080),
                 path: r.string(&at, m, "path").unwrap_or_else(|| "/v1".into()),
                 storage: r.string(&at, m, "storage"),
-                cache_path: r.string(&at, m, "cache_path").unwrap_or_else(|| "/models".into()),
+                cache_path: r
+                    .string(&at, m, "cache_path")
+                    .unwrap_or_else(|| "/models".into()),
                 env: r.strings(&at, m, "env"),
                 limits: r.map(&at, m, "limits"),
             });
@@ -399,9 +440,21 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
                 &at,
                 m,
                 &[
-                    "replicas", "cpu", "cpu_limit", "memory", "memory_limit", "storage",
-                    "storage_class", "models_storage", "max_runs", "env", "config", "tenants",
-                    "expose", "host", "runs_access",
+                    "replicas",
+                    "cpu",
+                    "cpu_limit",
+                    "memory",
+                    "memory_limit",
+                    "storage",
+                    "storage_class",
+                    "models_storage",
+                    "max_runs",
+                    "env",
+                    "config",
+                    "tenants",
+                    "expose",
+                    "host",
+                    "runs_access",
                 ],
             );
             spec.members.insert(
@@ -411,11 +464,15 @@ pub fn parse(text: &str) -> Result<Spec, Vec<String>> {
                     cpu: r.string(&at, m, "cpu").unwrap_or_else(|| "250m".into()),
                     cpu_limit: r.string(&at, m, "cpu_limit").unwrap_or_else(|| "1".into()),
                     memory: r.string(&at, m, "memory").unwrap_or_else(|| "512Mi".into()),
-                    memory_limit: r.string(&at, m, "memory_limit").unwrap_or_else(|| "1Gi".into()),
+                    memory_limit: r
+                        .string(&at, m, "memory_limit")
+                        .unwrap_or_else(|| "1Gi".into()),
                     storage: r.string(&at, m, "storage").unwrap_or_else(|| "5Gi".into()),
                     storage_class: r.string(&at, m, "storage_class"),
                     runs_access: r.string(&at, m, "runs_access"),
-                    models_storage: r.string(&at, m, "models_storage").unwrap_or_else(|| "20Gi".into()),
+                    models_storage: r
+                        .string(&at, m, "models_storage")
+                        .unwrap_or_else(|| "20Gi".into()),
                     max_runs: r.int(&at, m, "max_runs"),
                     env: r.strings(&at, m, "env"),
                     config: r.map(&at, m, "config"),
@@ -536,13 +593,20 @@ impl Plan {
             Some(f) => PathBuf::from(f),
             None => dir_path.join(FILE),
         };
-        let text = std::fs::read_to_string(&file_path)
-            .map_err(|e| vec![format!("{}: {e} (`leash deploy` reads a `{FILE}` beside what it deploys)", file_path.display())])?;
+        let text = std::fs::read_to_string(&file_path).map_err(|e| {
+            vec![format!(
+                "{}: {e} (`leash deploy` reads a `{FILE}` beside what it deploys)",
+                file_path.display()
+            )]
+        })?;
         let mut spec = parse(&text)?;
         if let Some(i) = image {
             spec.image = Some(i.to_string());
         }
-        let base = file_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let base = file_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let root = if spec.workspace == "." {
             base.clone()
         } else {
@@ -568,8 +632,11 @@ impl Plan {
                 spec.name = container::image_name(ws.layout.decl.name.as_str());
             }
         } else {
-            let program = Program::load(&root_s)
-                .map_err(|errs| errs.iter().map(|e| crate::with_source(e)).collect::<Vec<_>>())?;
+            let program = Program::load(&root_s).map_err(|errs| {
+                errs.iter()
+                    .map(|e| crate::with_source(e))
+                    .collect::<Vec<_>>()
+            })?;
             ws_name = None;
             let n = container::image_name(
                 &normal(&root)
@@ -601,16 +668,20 @@ impl Plan {
     }
 
     pub fn member(&self, unit: &str) -> MemberSpec {
-        self.spec.members.get(unit).cloned().unwrap_or_else(|| MemberSpec {
-            replicas: 1,
-            cpu: "250m".into(),
-            cpu_limit: "1".into(),
-            memory: "512Mi".into(),
-            memory_limit: "1Gi".into(),
-            storage: "5Gi".into(),
-            models_storage: "20Gi".into(),
-            ..Default::default()
-        })
+        self.spec
+            .members
+            .get(unit)
+            .cloned()
+            .unwrap_or_else(|| MemberSpec {
+                replicas: 1,
+                cpu: "250m".into(),
+                cpu_limit: "1".into(),
+                memory: "512Mi".into(),
+                memory_limit: "1Gi".into(),
+                storage: "5Gi".into(),
+                models_storage: "20Gi".into(),
+                ..Default::default()
+            })
     }
 
     fn res(&self, unit: &Unit) -> String {
@@ -708,11 +779,16 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
     let mut bad = |s: String| problems.push(format!("{FILE}: {s}"));
 
     if !is_label(&spec.name) {
-        bad(format!("name `{}`: lower-case letters, digits and `-`, at most 63", spec.name));
+        bad(format!(
+            "name `{}`: lower-case letters, digits and `-`, at most 63",
+            spec.name
+        ));
     }
     if let Some(ns) = &spec.namespace {
         if !is_label(ns) {
-            bad(format!("namespace `{ns}`: lower-case letters, digits and `-`"));
+            bad(format!(
+                "namespace `{ns}`: lower-case letters, digits and `-`"
+            ));
         }
     }
     if target == Target::Kubernetes && spec.image.is_none() {
@@ -727,7 +803,10 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         }
     }
     if !is_dns(&spec.secrets_name) {
-        bad(format!("secrets.name `{}`: a Kubernetes name", spec.secrets_name));
+        bad(format!(
+            "secrets.name `{}`: a Kubernetes name",
+            spec.secrets_name
+        ));
     }
     for k in &spec.secret_keys {
         if !is_var(k) {
@@ -774,7 +853,10 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
     for u in &plan.units {
         let r = plan.res(u);
         if let Some(other) = resources.insert(r.clone(), &u.name) {
-            bad(format!("members `{other}` and `{}` would both be called `{r}`", u.name));
+            bad(format!(
+                "members `{other}` and `{}` would both be called `{r}`",
+                u.name
+            ));
         }
         if !is_label(&r) {
             bad(format!("`{r}` (member `{}`) is not a name Kubernetes accepts: {r} is longer than 63 or not lower-case", u.name));
@@ -816,7 +898,10 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
             ("models_storage", &m.models_storage),
         ] {
             if !quantity(q) {
-                bad(format!("member.{}.{k} `{q}`: a Kubernetes quantity (`500m`, `2`, `1Gi`)", u.name));
+                bad(format!(
+                    "member.{}.{k} `{q}`: a Kubernetes quantity (`500m`, `2`, `1Gi`)",
+                    u.name
+                ));
             }
         }
         if m.max_runs == Some(0) || spec.max_runs == Some(0) {
@@ -825,14 +910,23 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         // Names of variables, and that each is somewhere.
         for e in &m.env {
             if !is_var(e) {
-                bad(format!("member.{}.env: `{e}` is not a variable's name", u.name));
+                bad(format!(
+                    "member.{}.env: `{e}` is not a variable's name",
+                    u.name
+                ));
             } else if !spec.secret_keys.contains(e) && plan.config_for(u, e, target).is_none() {
-                bad(format!("member.{}.env: `{e}` is not in secrets.keys (nor in config)", u.name));
+                bad(format!(
+                    "member.{}.env: `{e}` is not in secrets.keys (nor in config)",
+                    u.name
+                ));
             }
         }
         for (k, _) in &m.config {
             if looks_secret(k) {
-                bad(format!("member.{}.config.{k}: keys go in `secrets.keys`, never with their value here", u.name));
+                bad(format!(
+                    "member.{}.config.{k}: keys go in `secrets.keys`, never with their value here",
+                    u.name
+                ));
             }
         }
         for (var, who, required, address) in &u.needs {
@@ -842,15 +936,25 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
                     bad(format!(
                         "member `{}` needs {var} ({who}): add it to secrets.keys{}",
                         u.name,
-                        if *address { ", or give its value in `config` (an address is no secret) or as a `model`" } else { "" }
+                        if *address {
+                            ", or give its value in `config` (an address is no secret) or as a `model`"
+                        } else {
+                            ""
+                        }
                     ));
                 } else {
-                    warnings.push(format!("member `{}` can use {var} ({who}) and is not given it", u.name));
+                    warnings.push(format!(
+                        "member `{}` can use {var} ({who}) and is not given it",
+                        u.name
+                    ));
                 }
             }
         }
         if m.host.is_some() && !m.expose {
-            bad(format!("member.{}.host: without `expose = true` nothing is routed to it", u.name));
+            bad(format!(
+                "member.{}.host: without `expose = true` nothing is routed to it",
+                u.name
+            ));
         }
         if let Some(h) = &m.host {
             if !is_dns(h) {
@@ -860,14 +964,21 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         if let Some(t) = &m.tenants {
             let dir = plan.file.parent().unwrap_or(Path::new("")).join(t);
             match std::fs::read_dir(&dir) {
-                Err(e) => bad(format!("member.{}.tenants `{t}`: {}: {e}", u.name, dir.display())),
+                Err(e) => bad(format!(
+                    "member.{}.tenants `{t}`: {}: {e}",
+                    u.name,
+                    dir.display()
+                )),
                 Ok(rd) => {
                     let json = rd
                         .flatten()
                         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
                         .count();
                     if json == 0 {
-                        bad(format!("member.{}.tenants `{t}`: no `ID.json` file there", u.name));
+                        bad(format!(
+                            "member.{}.tenants `{t}`: no `ID.json` file there",
+                            u.name
+                        ));
                     }
                 }
             }
@@ -881,10 +992,17 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
     }
 
     // Ingress.
-    let exposed: Vec<&Unit> = plan.units.iter().filter(|u| plan.member(&u.name).expose).collect();
+    let exposed: Vec<&Unit> = plan
+        .units
+        .iter()
+        .filter(|u| plan.member(&u.name).expose)
+        .collect();
     match (&spec.ingress, exposed.is_empty()) {
         (None, false) if target == Target::Kubernetes => {
-            bad(format!("member `{}` has `expose = true` and there is no [ingress]", exposed[0].name));
+            bad(format!(
+                "member `{}` has `expose = true` and there is no [ingress]",
+                exposed[0].name
+            ));
         }
         (Some(_), true) => bad("[ingress] routes nothing: no member has `expose = true`".into()),
         _ => {}
@@ -893,7 +1011,11 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         if !is_dns(&i.host) {
             bad(format!("ingress.host `{}`: a host name", i.host));
         }
-        let ways = [i.tls_secret.is_some(), i.cluster_issuer.is_some(), i.issuer.is_some()];
+        let ways = [
+            i.tls_secret.is_some(),
+            i.cluster_issuer.is_some(),
+            i.issuer.is_some(),
+        ];
         if ways.iter().filter(|w| **w).count() != 1 {
             bad("ingress: TLS is required (the server speaks plain HTTP and the token is in every call): give exactly one of `tls_secret` (an existing Secret), `cluster_issuer` or `issuer` (cert-manager)".into());
         }
@@ -920,15 +1042,24 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         if let Some(u) = &n.url {
             let scheme = u.split("://").next().unwrap_or("");
             if !matches!(scheme, "nats" | "tls") || !u.contains("://") {
-                bad(format!("nats.url `{u}`: nats://host:4222 or tls://host:4222"));
+                bad(format!(
+                    "nats.url `{u}`: nats://host:4222 or tls://host:4222"
+                ));
             } else if scheme == "nats" && !on_this_machine(u) {
-                bad(format!("nats.url `{u}`: clear text beyond this machine is refused: use `tls://`"));
+                bad(format!(
+                    "nats.url `{u}`: clear text beyond this machine is refused: use `tls://`"
+                ));
             }
             if on_this_machine(u) {
-                bad(format!("nats.url `{u}`: inside a container that address is the container itself"));
+                bad(format!(
+                    "nats.url `{u}`: inside a container that address is the container itself"
+                ));
             }
             if u.contains('@') {
-                bad("nats.url: no password in the address: use `nkey_secret` or `creds_secret`".into());
+                bad(
+                    "nats.url: no password in the address: use `nkey_secret` or `creds_secret`"
+                        .into(),
+                );
             }
         }
         if n.nkey_secret.is_some() && n.creds_secret.is_some() {
@@ -960,8 +1091,14 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         } else if n.nkey_secret.is_none() && n.creds_secret.is_none() {
             warnings.push("nats: no `nkey_secret` or `creds_secret`: the members connect without a user. Only a server that lets anyone in answers".into());
         }
-        let nk = n.nkey_secret.clone().or_else(|| n.deploy.then(|| format!("{}-nats-nkeys", spec.name)));
-        for s in [&n.tls_secret, &n.ca_secret, &n.creds_secret, &nk].into_iter().flatten() {
+        let nk = n
+            .nkey_secret
+            .clone()
+            .or_else(|| n.deploy.then(|| format!("{}-nats-nkeys", spec.name)));
+        for s in [&n.tls_secret, &n.ca_secret, &n.creds_secret, &nk]
+            .into_iter()
+            .flatten()
+        {
             if !is_dns(s) {
                 bad(format!("nats: secret `{s}` is not a Kubernetes name"));
             }
@@ -972,29 +1109,56 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
     let mut seen = BTreeSet::new();
     for m in &spec.models {
         if !seen.insert(&m.name) || !is_label(&container::image_name(&m.name)) {
-            bad(format!("model.{}: a name once, of letters and digits", m.name));
+            bad(format!(
+                "model.{}: a name once, of letters and digits",
+                m.name
+            ));
         }
         if m.url.is_some() == m.image.is_some() {
             bad(format!("model.{}: exactly one of `url` (a server that exists, e.g. vLLM on Inferentia) and `image` (one this deployment runs)", m.name));
         }
         if !is_var(&m.var) {
-            bad(format!("model.{}.var `{}`: not a variable's name", m.name, m.var));
+            bad(format!(
+                "model.{}.var `{}`: not a variable's name",
+                m.name, m.var
+            ));
         }
         if let Some(u) = &m.url {
             if on_this_machine(u) {
-                bad(format!("model.{}.url `{u}`: inside a container that address is the container itself", m.name));
+                bad(format!(
+                    "model.{}.url `{u}`: inside a container that address is the container itself",
+                    m.name
+                ));
             }
-            if u.starts_with("http://") && !u.contains(".svc") && !u.contains(".internal") && !u.contains(".local") && !is_private_host(u) {
-                warnings.push(format!("model.{}.url `{u}` is plain HTTP: keep it inside the network, or use https", m.name));
+            if u.starts_with("http://")
+                && !u.contains(".svc")
+                && !u.contains(".internal")
+                && !u.contains(".local")
+                && !is_private_host(u)
+            {
+                warnings.push(format!(
+                    "model.{}.url `{u}` is plain HTTP: keep it inside the network, or use https",
+                    m.name
+                ));
             }
         }
         for e in &m.env {
             if !spec.secret_keys.contains(e) {
-                bad(format!("model.{}.env: `{e}` is not in secrets.keys", m.name));
+                bad(format!(
+                    "model.{}.env: `{e}` is not in secrets.keys",
+                    m.name
+                ));
             }
         }
-        if !plan.units.iter().any(|u| u.needs.iter().any(|(v, ..)| *v == m.var)) {
-            warnings.push(format!("model.{}: no member names `{}` (`url: {}` of an agent): nothing uses it", m.name, m.var, m.var));
+        if !plan
+            .units
+            .iter()
+            .any(|u| u.needs.iter().any(|(v, ..)| *v == m.var))
+        {
+            warnings.push(format!(
+                "model.{}: no member names `{}` (`url: {}` of an agent): nothing uses it",
+                m.name, m.var, m.var
+            ));
         }
         if let Some(s) = &m.storage {
             if !quantity(s) {
@@ -1019,7 +1183,9 @@ fn is_private_host(u: &str) -> bool {
 // YAML
 
 fn plain_ok(s: &str) -> bool {
-    let Some(first) = s.chars().next() else { return false };
+    let Some(first) = s.chars().next() else {
+        return false;
+    };
     if !(first.is_ascii_alphabetic() || first == '/') {
         return false;
     }
@@ -1066,7 +1232,11 @@ fn emit(v: &Value, indent: usize, out: &mut String) {
                     Value::Object(m) if !m.is_empty() => {
                         let mut first = true;
                         for (k, y) in m {
-                            let lead = if first { format!("{pad}- ") } else { format!("{pad}  ") };
+                            let lead = if first {
+                                format!("{pad}- ")
+                            } else {
+                                format!("{pad}  ")
+                            };
                             first = false;
                             emit_entry(&lead, &key(k), y, indent + 2, out);
                         }
@@ -1157,7 +1327,9 @@ pub fn dockerfile(plan: &Plan) -> String {
     let listed: String = if vars.is_empty() {
         "#   (the programs name none)\n".into()
     } else {
-        vars.iter().map(|(v, w)| format!("#   {v:<24} {w}\n")).collect()
+        vars.iter()
+            .map(|(v, w)| format!("#   {v:<24} {w}\n"))
+            .collect()
     };
     format!(
         r#"# Written by `leash deploy`. One image for every member of {}, on the engine's:
@@ -1211,10 +1383,12 @@ fn command(plan: &Plan, unit: &Unit, target: Target) -> Vec<String> {
     } else {
         format!("/app/{}", unit.rel)
     };
-    let mut c: Vec<String> = ["serve", &path, "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut c: Vec<String> = [
+        "serve", &path, "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     if let Some(n) = m.max_runs.or(plan.spec.max_runs) {
         c.push("--max-runs".into());
         c.push(n.to_string());
@@ -1226,31 +1400,54 @@ pub fn generate(plan: &Plan, target: Target, out_dir: &Path, apply_note: bool) -
     let _ = apply_note;
     let context = relative(out_dir, &plan.root);
     let into_context = relative(&plan.root, out_dir);
-    let ignored = (!into_context.starts_with("..") && into_context != ".").then(|| into_context.clone());
+    let ignored =
+        (!into_context.starts_with("..") && into_context != ".").then(|| into_context.clone());
     let mut files = vec![
         ("Dockerfile".to_string(), dockerfile(plan)),
         ("Dockerfile.dockerignore".to_string(), dockerignore(ignored)),
     ];
     let mut notes = vec![];
     let image = plan.spec.image.clone();
-    let tag = image.clone().unwrap_or_else(|| format!("{}:latest", plan.spec.name));
+    let tag = image
+        .clone()
+        .unwrap_or_else(|| format!("{}:latest", plan.spec.name));
     let mut commands = vec![
         "docker build -t leash <the leash repository>    # the engine's image, once".to_string(),
         format!(
             "docker build -f {}/Dockerfile -t {tag} {}",
-            if out_dir.is_absolute() { out_dir.display().to_string() } else { relative(Path::new("."), out_dir) },
-            if plan.root.is_absolute() { plan.root.display().to_string() } else { relative(Path::new("."), &plan.root) },
+            if out_dir.is_absolute() {
+                out_dir.display().to_string()
+            } else {
+                relative(Path::new("."), out_dir)
+            },
+            if plan.root.is_absolute() {
+                plan.root.display().to_string()
+            } else {
+                relative(Path::new("."), &plan.root)
+            },
         ),
     ];
     if plan.layers.local {
         notes.push("some agents run a model on the machine itself: the member's container builds the model server at its first start (minutes, once) and keeps it with the models in a volume. For a shared or faster one, make the agent `provider: openai` with `url: VAR` and give a [model.NAME] (a llama.cpp or vLLM server of this deployment, or one that exists, as vLLM on AWS Inferentia)".to_string());
     }
     match target {
-        Target::Compose => compose(plan, out_dir, &context, &mut files, &mut notes, &mut commands),
+        Target::Compose => compose(
+            plan,
+            out_dir,
+            &context,
+            &mut files,
+            &mut notes,
+            &mut commands,
+        ),
         Target::Kubernetes => kubernetes(plan, &mut files, &mut notes, &mut commands),
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    Output { files, notes, commands, context }
+    Output {
+        files,
+        notes,
+        commands,
+        context,
+    }
 }
 
 fn secret_env(secret: &str, var: &str) -> Value {
@@ -1299,7 +1496,12 @@ fn compose(
         }
         if let Some(t) = &m.tenants {
             let from = plan.file.parent().unwrap_or(Path::new("")).join(t);
-            vols.push(json!(format!("{}:/app/{}/tenants:ro", relative(out_dir, &from), u.rel).replace("/app/./", "/app/")));
+            vols.push(json!(format!(
+                "{}:/app/{}/tenants:ro",
+                relative(out_dir, &from),
+                u.rel
+            )
+            .replace("/app/./", "/app/")));
         }
         let mut depends = vec![];
         if let Some(n) = nats {
@@ -1313,12 +1515,24 @@ fn compose(
                 }
             }
             if n.nkey_secret.is_some() || n.deploy {
-                env.insert("LEASH_NATS_NKEY".into(), json!(format!("/keys/{}.seed", u.name)));
-                vols.push(json!(format!("./{nk_dir}/{}.seed:/keys/{}.seed:ro", u.name, u.name)));
+                env.insert(
+                    "LEASH_NATS_NKEY".into(),
+                    json!(format!("/keys/{}.seed", u.name)),
+                );
+                vols.push(json!(format!(
+                    "./{nk_dir}/{}.seed:/keys/{}.seed:ro",
+                    u.name, u.name
+                )));
             }
             if n.creds_secret.is_some() {
-                env.insert("LEASH_NATS_CREDS".into(), json!(format!("/keys/{}.creds", u.name)));
-                vols.push(json!(format!("./{nk_dir}/{}.creds:/keys/{}.creds:ro", u.name, u.name)));
+                env.insert(
+                    "LEASH_NATS_CREDS".into(),
+                    json!(format!("/keys/{}.creds", u.name)),
+                );
+                vols.push(json!(format!(
+                    "./{nk_dir}/{}.creds:/keys/{}.creds:ro",
+                    u.name, u.name
+                )));
             }
             if n.deploy {
                 depends.push("nats");
@@ -1330,7 +1544,13 @@ fn compose(
             }
         }
         let mut svc = Map::new();
-        svc.insert("image".into(), json!(spec.image.clone().unwrap_or_else(|| format!("{}:latest", spec.name))));
+        svc.insert(
+            "image".into(),
+            json!(spec
+                .image
+                .clone()
+                .unwrap_or_else(|| format!("{}:latest", spec.name))),
+        );
         svc.insert("build".into(), build.clone());
         // One copy: the same name each time, so the container that replaces
         // it takes its runs over at once. Several: each keeps the name the
@@ -1350,7 +1570,10 @@ fn compose(
         if m.expose {
             if m.replicas > 1 {
                 let last = port + m.replicas as u16 - 1;
-                svc.insert("ports".into(), json!([format!("127.0.0.1:{port}-{last}:{PORT}")]));
+                svc.insert(
+                    "ports".into(),
+                    json!([format!("127.0.0.1:{port}-{last}:{PORT}")]),
+                );
                 port = last + 1;
             } else {
                 svc.insert("ports".into(), json!([format!("127.0.0.1:{port}:{PORT}")]));
@@ -1396,8 +1619,18 @@ fn compose(
             svc.insert("environment".into(), Value::Object(env));
         }
         if s.storage.is_some() {
-            svc.insert("volumes".into(), json!([format!("{}-cache:{}", container::image_name(&s.name), s.cache_path)]));
-            volumes.insert(format!("{}-cache", container::image_name(&s.name)), json!({}));
+            svc.insert(
+                "volumes".into(),
+                json!([format!(
+                    "{}-cache:{}",
+                    container::image_name(&s.name),
+                    s.cache_path
+                )]),
+            );
+            volumes.insert(
+                format!("{}-cache", container::image_name(&s.name)),
+                json!({}),
+            );
         }
         svc.insert("restart".into(), json!("unless-stopped"));
         services.insert(container::image_name(&s.name), Value::Object(svc));
@@ -1407,8 +1640,14 @@ fn compose(
     top.insert("services".into(), Value::Object(services));
     top.insert("volumes".into(), Value::Object(volumes));
     let header = "Written by `leash deploy`; written again each time, so a change goes in deploy.toml.\nKeys are taken from the shell that starts compose, or the `.env` beside this file: only their names are here.\n  docker compose up -d";
-    files.push(("compose.yaml".into(), docs_free(header, &Value::Object(top))));
-    commands.push(format!("docker compose -f {}/compose.yaml up -d", out_dir.display()));
+    files.push((
+        "compose.yaml".into(),
+        docs_free(header, &Value::Object(top)),
+    ));
+    commands.push(format!(
+        "docker compose -f {}/compose.yaml up -d",
+        out_dir.display()
+    ));
     if spec.ingress.is_some() {
         notes.push("[ingress] is for Kubernetes: with compose, put a proxy with TLS in front of the published ports (127.0.0.1 only)".to_string());
     }
@@ -1481,7 +1720,8 @@ fn kubernetes(
     let image = spec.image.clone().unwrap_or_default();
     let nats = spec.nats.as_ref();
     let mut resources: Vec<String> = vec![];
-    let note_header = "Written by `leash deploy` from deploy.toml; written again each time: a change goes there.";
+    let note_header =
+        "Written by `leash deploy` from deploy.toml; written again each time: a change goes there.";
 
     if let Some(ns) = &spec.namespace {
         files.push((
@@ -1493,7 +1733,11 @@ fn kubernetes(
 
     // NATS.
     let nats_name = format!("{}-nats", spec.name);
-    let nkey_secret = nats.and_then(|n| n.nkey_secret.clone().or_else(|| n.deploy.then(|| format!("{}-nats-nkeys", spec.name))));
+    let nkey_secret = nats.and_then(|n| {
+        n.nkey_secret
+            .clone()
+            .or_else(|| n.deploy.then(|| format!("{}-nats-nkeys", spec.name)))
+    });
     let tls_secret = nats.and_then(|n| {
         n.tls_secret
             .clone()
@@ -1509,12 +1753,14 @@ fn kubernetes(
                 dns.push(format!("{nats_name}.{ns}.svc"));
                 dns.push(format!("{nats_name}.{ns}.svc.cluster.local"));
             }
-            items.push(json!({"apiVersion": "cert-manager.io/v1", "kind": "Certificate",
+            items.push(
+                json!({"apiVersion": "cert-manager.io/v1", "kind": "Certificate",
                 "metadata": meta(plan, &format!("{}-nats-tls", spec.name), "nats"),
                 "spec": {"secretName": format!("{}-nats-tls", spec.name), "dnsNames": dns,
                     "usages": ["server auth", "client auth"],
                     "privateKey": {"algorithm": "ECDSA", "size": 256},
-                    "issuerRef": {"group": "cert-manager.io", "kind": kind, "name": issuer}}}));
+                    "issuerRef": {"group": "cert-manager.io", "kind": kind, "name": issuer}}}),
+            );
         }
         items.push(json!({"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta(plan, &format!("{nats_name}-config"), "nats"),
             "data": {"nats.conf": nats_conf(n, "/etc/nats-tls", false)}}));
@@ -1563,8 +1809,15 @@ fn kubernetes(
         if !s.args.is_empty() {
             c.insert("args".into(), json!(s.args));
         }
-        c.insert("ports".into(), json!([{"name": "http", "containerPort": s.port}]));
-        let env: Vec<Value> = s.env.iter().map(|e| secret_env(&spec.secrets_name, e)).collect();
+        c.insert(
+            "ports".into(),
+            json!([{"name": "http", "containerPort": s.port}]),
+        );
+        let env: Vec<Value> = s
+            .env
+            .iter()
+            .map(|e| secret_env(&spec.secrets_name, e))
+            .collect();
         if !env.is_empty() {
             c.insert("env".into(), Value::Array(env));
         }
@@ -1575,9 +1828,18 @@ fn kubernetes(
         if !limits.is_empty() {
             c.insert("resources".into(), json!({"limits": Value::Object(limits)}));
         }
-        c.insert("startupProbe".into(), json!({"tcpSocket": {"port": "http"}, "periodSeconds": 10, "failureThreshold": 180}));
-        c.insert("readinessProbe".into(), json!({"tcpSocket": {"port": "http"}, "periodSeconds": 10}));
-        c.insert("securityContext".into(), json!({"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}));
+        c.insert(
+            "startupProbe".into(),
+            json!({"tcpSocket": {"port": "http"}, "periodSeconds": 10, "failureThreshold": 180}),
+        );
+        c.insert(
+            "readinessProbe".into(),
+            json!({"tcpSocket": {"port": "http"}, "periodSeconds": 10}),
+        );
+        c.insert(
+            "securityContext".into(),
+            json!({"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}),
+        );
         c.insert("volumeMounts".into(), Value::Array(mounts));
         items.push(json!({"apiVersion": "v1", "kind": "Service", "metadata": meta(plan, &rn, &comp),
             "spec": {"selector": selector(plan, &comp), "ports": [{"name": "http", "port": s.port, "targetPort": "http"}]}}));
@@ -1605,14 +1867,21 @@ fn kubernetes(
                 Source::Value(v) => json!({"name": var, "value": v}),
             });
         }
-        let mut mounts = vec![json!({"name": "runs", "mountPath": "/runs"}), json!({"name": "tmp", "mountPath": "/tmp"})];
+        let mut mounts = vec![
+            json!({"name": "runs", "mountPath": "/runs"}),
+            json!({"name": "tmp", "mountPath": "/tmp"}),
+        ];
         let mut vols = vec![json!({"name": "tmp", "emptyDir": {}})];
         let mut claims = vec![];
         let mut items: Vec<Value> = vec![];
         // One pod: its volumes are its own (a claim template). Several: the
         // runs, and what they made, are one volume every pod mounts, which
         // the validation has made sure is ReadWriteMany.
-        let volume = |name: &str, size: &str, claims: &mut Vec<Value>, vols: &mut Vec<Value>, items: &mut Vec<Value>| {
+        let volume = |name: &str,
+                      size: &str,
+                      claims: &mut Vec<Value>,
+                      vols: &mut Vec<Value>,
+                      items: &mut Vec<Value>| {
             if m.replicas > 1 {
                 let claim = format!("{rn}-{name}");
                 let mut c = pvc(name, size, &m.storage_class);
@@ -1644,14 +1913,21 @@ fn kubernetes(
                 .map(|rd| rd.flatten().map(|e| e.path()).collect())
                 .unwrap_or_default();
             names.sort();
-            for p in names.iter().filter(|p| p.extension().is_some_and(|x| x == "json")) {
+            for p in names
+                .iter()
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            {
                 if let (Some(n), Ok(text)) = (p.file_name(), std::fs::read_to_string(p)) {
                     data.insert(n.to_string_lossy().to_string(), Value::String(text));
                 }
             }
             items.push(json!({"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta(plan, &format!("{rn}-tenants"), &comp),
                 "data": Value::Object(data)}));
-            let at = if u.rel == "." { "/app/tenants".to_string() } else { format!("/app/{}/tenants", u.rel) };
+            let at = if u.rel == "." {
+                "/app/tenants".to_string()
+            } else {
+                format!("/app/{}/tenants", u.rel)
+            };
             mounts.push(json!({"name": "tenants", "mountPath": at, "readOnly": true}));
             vols.push(json!({"name": "tenants", "configMap": {"name": format!("{rn}-tenants")}}));
         }
@@ -1666,18 +1942,23 @@ fn kubernetes(
             };
             if let Some(s) = ca {
                 env.push(json!({"name": "LEASH_NATS_CA", "value": "/nats-tls/ca.crt"}));
-                mounts.push(json!({"name": "nats-tls", "mountPath": "/nats-tls", "readOnly": true}));
+                mounts
+                    .push(json!({"name": "nats-tls", "mountPath": "/nats-tls", "readOnly": true}));
                 vols.push(json!({"name": "nats-tls", "secret": {"secretName": s, "items": [{"key": "ca.crt", "path": "ca.crt"}]}}));
             }
             if let Some(s) = &nkey_secret {
                 env.push(json!({"name": "LEASH_NATS_NKEY", "value": format!("/nats-keys/{}.seed", u.name)}));
-                mounts.push(json!({"name": "nats-keys", "mountPath": "/nats-keys", "readOnly": true}));
+                mounts.push(
+                    json!({"name": "nats-keys", "mountPath": "/nats-keys", "readOnly": true}),
+                );
                 vols.push(json!({"name": "nats-keys", "secret": {"secretName": s, "defaultMode": 0o400,
                     "items": [{"key": format!("{}.seed", u.name), "path": format!("{}.seed", u.name)}]}}));
             }
             if let Some(s) = &n.creds_secret {
                 env.push(json!({"name": "LEASH_NATS_CREDS", "value": format!("/nats-keys/{}.creds", u.name)}));
-                mounts.push(json!({"name": "nats-keys", "mountPath": "/nats-keys", "readOnly": true}));
+                mounts.push(
+                    json!({"name": "nats-keys", "mountPath": "/nats-keys", "readOnly": true}),
+                );
                 vols.push(json!({"name": "nats-keys", "secret": {"secretName": s, "defaultMode": 0o400,
                     "items": [{"key": format!("{}.creds", u.name), "path": format!("{}.creds", u.name)}]}}));
             }
@@ -1711,8 +1992,13 @@ fn kubernetes(
                         "containers": [container_v], "volumes": vols}},
                 "volumeClaimTemplates": claims}}));
         if let Some(set) = items.last_mut() {
-            if set["spec"]["volumeClaimTemplates"].as_array().is_some_and(|c| c.is_empty()) {
-                set["spec"].as_object_mut().map(|o| o.remove("volumeClaimTemplates"));
+            if set["spec"]["volumeClaimTemplates"]
+                .as_array()
+                .is_some_and(|c| c.is_empty())
+            {
+                set["spec"]
+                    .as_object_mut()
+                    .map(|o| o.remove("volumeClaimTemplates"));
             }
         }
         let file = format!("member-{comp}.yaml");
@@ -1721,12 +2007,12 @@ fn kubernetes(
         if m.expose {
             match (&m.host, &spec.ingress) {
                 (Some(h), _) => ingress_rules.push((h.clone(), vec![("/".into(), rn.clone())])),
-                (None, Some(i)) => {
-                    match ingress_rules.iter_mut().find(|(h, _)| *h == i.host) {
-                        Some((_, p)) => p.push((format!("/{comp}"), rn.clone())),
-                        None => ingress_rules.push((i.host.clone(), vec![(format!("/{comp}"), rn.clone())])),
+                (None, Some(i)) => match ingress_rules.iter_mut().find(|(h, _)| *h == i.host) {
+                    Some((_, p)) => p.push((format!("/{comp}"), rn.clone())),
+                    None => {
+                        ingress_rules.push((i.host.clone(), vec![(format!("/{comp}"), rn.clone())]))
                     }
-                }
+                },
                 _ => {}
             }
         }
@@ -1734,7 +2020,10 @@ fn kubernetes(
 
     // Ingress.
     if let Some(i) = spec.ingress.as_ref().filter(|_| !ingress_rules.is_empty()) {
-        let secret = i.tls_secret.clone().unwrap_or_else(|| format!("{}-web-tls", spec.name));
+        let secret = i
+            .tls_secret
+            .clone()
+            .unwrap_or_else(|| format!("{}-web-tls", spec.name));
         let mut ann = Map::new();
         if let Some(c) = &i.cluster_issuer {
             ann.insert("cert-manager.io/cluster-issuer".into(), json!(c));
@@ -1743,9 +2032,19 @@ fn kubernetes(
             ann.insert("cert-manager.io/issuer".into(), json!(c));
         }
         let nginx = i.class.as_deref() == Some("nginx");
-        if nginx && ingress_rules.iter().any(|(h, p)| *h == i.host && p.iter().any(|(path, _)| path != "/")) {
-            ann.insert("nginx.ingress.kubernetes.io/use-regex".into(), json!("true"));
-            ann.insert("nginx.ingress.kubernetes.io/rewrite-target".into(), json!("/$2"));
+        if nginx
+            && ingress_rules
+                .iter()
+                .any(|(h, p)| *h == i.host && p.iter().any(|(path, _)| path != "/"))
+        {
+            ann.insert(
+                "nginx.ingress.kubernetes.io/use-regex".into(),
+                json!("true"),
+            );
+            ann.insert(
+                "nginx.ingress.kubernetes.io/rewrite-target".into(),
+                json!("/$2"),
+            );
         }
         let mut rules = vec![];
         let mut hosts = vec![];
@@ -1773,7 +2072,10 @@ fn kubernetes(
         if let Some(c) = &i.class {
             sp.insert("ingressClassName".into(), json!(c));
         }
-        sp.insert("tls".into(), json!([{"hosts": hosts, "secretName": secret}]));
+        sp.insert(
+            "tls".into(),
+            json!([{"hosts": hosts, "secretName": secret}]),
+        );
         sp.insert("rules".into(), Value::Array(rules));
         files.push((
             "ingress.yaml".into(),
@@ -1791,7 +2093,10 @@ fn kubernetes(
             &json!({"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": resources}),
         ),
     ));
-    files.push(("examples/secrets.example.yaml".into(), secrets_example(plan, nkey_secret.as_deref(), tls_secret.as_deref())));
+    files.push((
+        "examples/secrets.example.yaml".into(),
+        secrets_example(plan, nkey_secret.as_deref(), tls_secret.as_deref()),
+    ));
     let out = "<out>";
     commands.push(format!("kubectl apply -f <out>/examples/secrets.example.yaml    # after replacing every REPLACE_ME, or make the Secrets as you keep yours"));
     commands.push(format!("kubectl apply -k {out}"));
@@ -1805,7 +2110,9 @@ fn kubernetes(
         }
     ));
     if let Some(ns) = &spec.namespace {
-        notes.push(format!("namespace `{ns}` is made by 00-namespace.yaml; the Secrets go in it"));
+        notes.push(format!(
+            "namespace `{ns}` is made by 00-namespace.yaml; the Secrets go in it"
+        ));
     }
     if spec.ingress.is_some() {
         notes.push("the ingress speaks to the members' own plain HTTP; the token (LEASH_TOKEN) is what lets a caller in, and TLS ends at the ingress".to_string());
@@ -1829,17 +2136,32 @@ fn secrets_example(plan: &Plan, nkeys: Option<&str>, tls: Option<&str>) -> Strin
     };
     let mut items = vec![mk(&spec.secrets_name, spec.secret_keys.clone())];
     if let Some(n) = nkeys {
-        items.push(mk(n, plan.units.iter().map(|u| format!("{}.seed", u.name)).collect()));
+        items.push(mk(
+            n,
+            plan.units
+                .iter()
+                .map(|u| format!("{}.seed", u.name))
+                .collect(),
+        ));
     }
     let nats = spec.nats.as_ref();
     if let (Some(t), Some(n)) = (tls, nats) {
         if n.tls_secret.is_some() {
-            items.push(mk(t, vec!["tls.crt".into(), "tls.key".into(), "ca.crt".into()]));
+            items.push(mk(
+                t,
+                vec!["tls.crt".into(), "tls.key".into(), "ca.crt".into()],
+            ));
         }
     }
     if let Some(n) = nats {
         if let Some(c) = &n.creds_secret {
-            items.push(mk(c, plan.units.iter().map(|u| format!("{}.creds", u.name)).collect()));
+            items.push(mk(
+                c,
+                plan.units
+                    .iter()
+                    .map(|u| format!("{}.creds", u.name))
+                    .collect(),
+            ));
         }
         if let Some(c) = &n.ca_secret {
             items.push(mk(c, vec!["ca.crt".into()]));
@@ -1861,11 +2183,18 @@ pub fn diff(out_dir: &Path, files: &[(String, String)]) -> Vec<String> {
     for (name, text) in files {
         seen.insert(name.clone());
         match std::fs::read_to_string(out_dir.join(name)) {
-            Err(_) => lines.push(format!("+ new file {name} ({} lines)", text.lines().count())),
+            Err(_) => lines.push(format!(
+                "+ new file {name} ({} lines)",
+                text.lines().count()
+            )),
             Ok(old) if old == *text => {}
             Ok(old) => {
                 lines.push(format!("~ changed {name}"));
-                lines.extend(line_diff(&old, text).into_iter().map(|l| format!("    {l}")));
+                lines.extend(
+                    line_diff(&old, text)
+                        .into_iter()
+                        .map(|l| format!("    {l}")),
+                );
             }
         }
     }
@@ -1910,7 +2239,11 @@ fn line_diff(old: &str, new: &str) -> Vec<String> {
     let mut t = vec![vec![0u32; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {
-            t[i][j] = if a[i] == b[j] { t[i + 1][j + 1] + 1 } else { t[i + 1][j].max(t[i][j + 1]) };
+            t[i][j] = if a[i] == b[j] {
+                t[i + 1][j + 1] + 1
+            } else {
+                t[i + 1][j].max(t[i][j + 1])
+            };
         }
     }
     let (mut i, mut j) = (0, 0);

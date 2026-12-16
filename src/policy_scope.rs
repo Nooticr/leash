@@ -162,7 +162,12 @@ fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
 pub fn skips(file: &File, full: &str) -> bool {
     std::iter::once(&file.policy[..])
         .chain(file.agent_policies.iter().map(|a| &a.lines[..]))
-        .any(|lines| need_of(lines, full, "").into_iter().take(1).any(|n| n.skip.is_some()))
+        .any(|lines| {
+            need_of(lines, full, "")
+                .into_iter()
+                .take(1)
+                .any(|n| n.skip.is_some())
+        })
         || rule_skips(file, full)
 }
 
@@ -828,7 +833,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                     });
                     if let Some((b, _)) = duty.and_then(|d| d.backup.as_ref()) {
                         if !role_ok(b) {
-                            out.push((*line, format!("{scope}: `else {b}`: role `{b}` is not declared{}", hint(b))));
+                            out.push((
+                                *line,
+                                format!(
+                                    "{scope}: `else {b}`: role `{b}` is not declared{}",
+                                    hint(b)
+                                ),
+                            ));
                         } else if b == role {
                             out.push((*line, format!("{scope}: `else {b}`: the backup is another role than `{role}`, who is asked first")));
                         }

@@ -123,7 +123,9 @@ impl NKey {
         let decoded = base32_decode(text.trim());
         if let Some(r) = decoded.as_ref().filter(|r| r.len() == 35) {
             if crc16(&r[..33]).to_le_bytes() == [r[33], r[34]] {
-                return Err("this is an NKey, but a public key, not a seed (a seed starts with `S`)".into());
+                return Err(
+                    "this is an NKey, but a public key, not a seed (a seed starts with `S`)".into(),
+                );
             }
         }
         let raw = decoded
@@ -134,7 +136,9 @@ impl NKey {
             return Err("not an NKey seed: its checksum is wrong (cut short or mistyped?)".into());
         }
         if raw[0] & 248 != PREFIX_SEED {
-            return Err("this is an NKey, but a public key, not a seed (a seed starts with `S`)".into());
+            return Err(
+                "this is an NKey, but a public key, not a seed (a seed starts with `S`)".into(),
+            );
         }
         let kind = ((raw[0] & 7) << 5) | ((raw[1] & 248) >> 3);
         let pair = Ed25519KeyPair::from_seed_unchecked(&raw[2..34])
@@ -150,10 +154,7 @@ impl NKey {
         let mut seed = [0u8; 32];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed)
             .expect("the system has randomness");
-        let mut raw = vec![
-            PREFIX_SEED | (KIND_USER >> 5),
-            (KIND_USER & 31) << 3,
-        ];
+        let mut raw = vec![PREFIX_SEED | (KIND_USER >> 5), (KIND_USER & 31) << 3];
         raw.extend_from_slice(&seed);
         let c = crc16(&raw);
         raw.extend_from_slice(&c.to_le_bytes());
@@ -187,7 +188,10 @@ pub fn parse_creds(text: &str) -> Result<(String, NKey), String> {
         let mut lines = text.lines();
         while let Some(l) = lines.next() {
             if l.trim().starts_with("-----BEGIN") && l.contains(what) {
-                return lines.next().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                return lines
+                    .next()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty());
             }
         }
         None
@@ -197,7 +201,10 @@ pub fn parse_creds(text: &str) -> Result<(String, NKey), String> {
     if jwt.split('.').count() != 3 {
         return Err("the JWT block is not a JWT".into());
     }
-    Ok((jwt, NKey::from_seed(&seed).map_err(|e| format!("the seed: {e}"))?))
+    Ok((
+        jwt,
+        NKey::from_seed(&seed).map_err(|e| format!("the seed: {e}"))?,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -448,19 +455,14 @@ impl Options {
         let config = match (&self.cert, &self.key) {
             (Some(c), Some(k)) => {
                 let chain = certs_of(c, "LEASH_NATS_CERT")?;
-                let key = PrivateKeyDer::from_pem_file(k).map_err(|e| {
-                    format!("LEASH_NATS_KEY {}: {e}", k.display())
-                })?;
+                let key = PrivateKeyDer::from_pem_file(k)
+                    .map_err(|e| format!("LEASH_NATS_KEY {}: {e}", k.display()))?;
                 builder
                     .with_client_auth_cert(chain, key)
                     .map_err(|e| format!("LEASH_NATS_CERT/LEASH_NATS_KEY: {e}"))?
             }
             (None, None) => builder.with_no_client_auth(),
-            _ => {
-                return Err(
-                    "mutual TLS needs both LEASH_NATS_CERT and LEASH_NATS_KEY".into(),
-                )
-            }
+            _ => return Err("mutual TLS needs both LEASH_NATS_CERT and LEASH_NATS_KEY".into()),
         };
         Ok(Arc::new(config))
     }
@@ -492,7 +494,10 @@ fn read_secret(p: &std::path::Path, var: &str) -> Result<String, String> {
 }
 
 pub fn server_name(host: &str) -> Result<ServerName<'static>, String> {
-    let h = host.trim_start_matches('[').trim_end_matches(']').to_string();
+    let h = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
     ServerName::try_from(h).map_err(|_| format!("`{host}` is not a name TLS can check"))
 }
 
@@ -559,7 +564,10 @@ mod tests {
         a.apply(&mut c, Some("abc")).unwrap();
         assert!(c["jwt"].is_string() && c["sig"].is_string());
         assert!(!c.to_string().contains(&seed));
-        assert!(a.apply(&mut serde_json::json!({}), None).unwrap_err().contains("nonce"));
+        assert!(a
+            .apply(&mut serde_json::json!({}), None)
+            .unwrap_err()
+            .contains("nonce"));
     }
 
     #[test]
@@ -576,7 +584,9 @@ mod tests {
         // nats:// to a server that requires TLS: upgraded all the same.
         assert_eq!(upgrade(false, &req, "h:1"), Ok(true));
         // tls:// to a server that offers none: refused, not downgraded.
-        assert!(upgrade(true, &plain, "h:1").unwrap_err().contains("clear text"));
+        assert!(upgrade(true, &plain, "h:1")
+            .unwrap_err()
+            .contains("clear text"));
     }
 
     #[test]
@@ -585,10 +595,24 @@ mod tests {
         let tok = Auth::Token("t".into());
         let (_, k) = NKey::generate_user();
         for host in ["localhost", "127.0.0.1", "[::1]", "127.1.2.3"] {
-            assert!(check_cleartext(&pw, false, host_of(&format!("{host}:4222")), false, "x").is_ok(), "{host}");
+            assert!(
+                check_cleartext(&pw, false, host_of(&format!("{host}:4222")), false, "x").is_ok(),
+                "{host}"
+            );
         }
-        let e = check_cleartext(&pw, false, "nats.example.com", false, "nats://nats.example.com:4222").unwrap_err();
-        assert!(e.contains("without TLS") && e.contains("LEASH_NATS_ALLOW_CLEARTEXT_AUTH") && !e.contains("p@"));
+        let e = check_cleartext(
+            &pw,
+            false,
+            "nats.example.com",
+            false,
+            "nats://nats.example.com:4222",
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("without TLS")
+                && e.contains("LEASH_NATS_ALLOW_CLEARTEXT_AUTH")
+                && !e.contains("p@")
+        );
         assert!(check_cleartext(&tok, false, "10.0.0.5", false, "x").is_err());
         assert!(check_cleartext(&pw, true, "10.0.0.5", false, "x").is_ok());
         assert!(check_cleartext(&pw, false, "10.0.0.5", true, "x").is_ok());
@@ -604,7 +628,10 @@ mod tests {
             scrub("could not reach nats://alice:s3cret@h1:4222,h2 (retry)"),
             "could not reach nats://h1:4222,h2 (retry)"
         );
-        assert_eq!(scrub("tls://tok@h/x and nats://h2"), "tls://h/x and nats://h2");
+        assert_eq!(
+            scrub("tls://tok@h/x and nats://h2"),
+            "tls://h/x and nats://h2"
+        );
         assert_eq!(scrub("no address"), "no address");
     }
 

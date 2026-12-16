@@ -111,8 +111,10 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     // what it got to; only one that ended is owed whole.
     let mut walked: HashSet<String> = HashSet::new();
     for ev in events.iter().filter(|e| e["kind"] == "workflow.called") {
-        let (Some(child), Some(name)) = (ev["data"]["child"].as_str(), ev["data"]["workflow"].as_str())
-        else {
+        let (Some(child), Some(name)) = (
+            ev["data"]["child"].as_str(),
+            ev["data"]["workflow"].as_str(),
+        ) else {
             continue;
         };
         // One an agent made is compiled again from the source on record.
@@ -134,7 +136,9 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
             continue;
         }
         let ended = events.iter().any(|e| {
-            e["kind"] == "workflow.returned" && e["data"]["child"] == child && e["data"]["ok"] == true
+            e["kind"] == "workflow.returned"
+                && e["data"]["child"] == child
+                && e["data"]["ok"] == true
         });
         let kept = (w.audit.planned, w.audit.done, w.audit.remaining.len());
         w.step(child, &wf.name, "workflow.done", 0);
@@ -282,7 +286,10 @@ impl Walker<'_> {
                 }
                 Step::WaitSignal(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
-                    let kind = if self.at.contains_key(&(a.clone(), "signal.timeout".to_string())) {
+                    let kind = if self
+                        .at
+                        .contains_key(&(a.clone(), "signal.timeout".to_string()))
+                    {
                         "signal.timeout"
                     } else {
                         "signal.received"
@@ -529,18 +536,15 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
             .cloned()
             .or_else(|| {
                 (!answers.is_empty()).then(|| {
-                    (
-                        "approve".to_string(),
-                        {
-                            let mut by: Vec<String> = vec![];
-                            for (_, b) in &answers {
-                                if !by.contains(b) {
-                                    by.push(b.clone());
-                                }
+                    ("approve".to_string(), {
+                        let mut by: Vec<String> = vec![];
+                        for (_, b) in &answers {
+                            if !by.contains(b) {
+                                by.push(b.clone());
                             }
-                            by.join(", ")
-                        },
-                    )
+                        }
+                        by.join(", ")
+                    })
                 })
             });
         out.push(Action {

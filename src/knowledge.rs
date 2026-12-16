@@ -121,7 +121,12 @@ fn walk(dir: &Path, parts: &[&str], out: &mut Vec<PathBuf>) {
 /// Reads the files a source names, from the folder of the file that declares
 /// it. Each is read whole, as the program's own: from here on the source is
 /// served from what was read, never from the disk.
-pub fn load(k: &KnowledgeDecl, base: &Path, root: &Path, at: &str) -> Result<Vec<KnowFile>, String> {
+pub fn load(
+    k: &KnowledgeDecl,
+    base: &Path,
+    root: &Path,
+    at: &str,
+) -> Result<Vec<KnowFile>, String> {
     let canon_root = root.canonicalize().unwrap_or(root.to_path_buf());
     let mut found: Vec<PathBuf> = vec![];
     for pattern in &k.from {
@@ -131,7 +136,10 @@ pub fn load(k: &KnowledgeDecl, base: &Path, root: &Path, at: &str) -> Result<Vec
                 k.name
             ));
         }
-        let parts: Vec<&str> = pattern.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+        let parts: Vec<&str> = pattern
+            .split('/')
+            .filter(|p| !p.is_empty() && *p != ".")
+            .collect();
         let before = found.len();
         if !pattern.contains(['*', '?']) {
             let p = base.join(pattern);
@@ -161,7 +169,9 @@ pub fn load(k: &KnowledgeDecl, base: &Path, root: &Path, at: &str) -> Result<Vec
     let mut total = 0usize;
     let mut files = vec![];
     for p in found {
-        let canon = p.canonicalize().map_err(|e| format!("{at}: {}: {e}", p.display()))?;
+        let canon = p
+            .canonicalize()
+            .map_err(|e| format!("{at}: {}: {e}", p.display()))?;
         let rel = canon.strip_prefix(&canon_root).map_err(|_| {
             format!(
                 "{at}: knowledge `{}`: {} is outside the program's folder",
@@ -237,7 +247,13 @@ fn names_of(files: &[KnowFile]) -> Vec<String> {
     }
     files
         .iter()
-        .map(|f| f.path.split('/').skip(common.len()).collect::<Vec<_>>().join("/"))
+        .map(|f| {
+            f.path
+                .split('/')
+                .skip(common.len())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
         .collect()
 }
 
@@ -283,7 +299,11 @@ fn passages(name: &str, text: &str, used: &mut Vec<String>) -> Vec<Chunk> {
             pieces.push(cur);
         }
         for (i, piece) in pieces.into_iter().enumerate() {
-            let base = if slug.is_empty() { "section".to_string() } else { slug.clone() };
+            let base = if slug.is_empty() {
+                "section".to_string()
+            } else {
+                slug.clone()
+            };
             let mut id = if i == 0 {
                 format!("{name}#{base}")
             } else {
@@ -320,9 +340,10 @@ pub fn chunks_of(k: &KnowledgeDecl) -> Vec<Chunk> {
 // ---- BM25 ----
 
 const STOP: [&str; 42] = [
-    "the", "of", "and", "to", "in", "is", "it", "that", "for", "on", "are", "as", "with", "be", "by",
-    "this", "was", "at", "or", "an", "from", "can", "will", "not", "you", "your", "we", "our", "if",
-    "do", "does", "has", "have", "how", "what", "when", "which", "who", "any", "all", "may", "its",
+    "the", "of", "and", "to", "in", "is", "it", "that", "for", "on", "are", "as", "with", "be",
+    "by", "this", "was", "at", "or", "an", "from", "can", "will", "not", "you", "your", "we",
+    "our", "if", "do", "does", "has", "have", "how", "what", "when", "which", "who", "any", "all",
+    "may", "its",
 ];
 
 /// The words of a text, lower case, without the ones every text has, and
@@ -425,7 +446,11 @@ impl Index {
                 scored.push((i, score));
             }
         }
-        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+        scored.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.0.cmp(&b.0))
+        });
         scored
             .into_iter()
             .take(top)
@@ -555,7 +580,10 @@ pub fn lock_text(f: &File) -> String {
 fn read_lock(root: &Path) -> Option<BTreeMap<String, String>> {
     let text = std::fs::read_to_string(root.join(LOCK)).ok()?;
     let mut m = BTreeMap::new();
-    for l in text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+    for l in text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+    {
         let mut parts = l.splitn(3, '\t');
         if let (Some(s), Some(p), Some(h)) = (parts.next(), parts.next(), parts.next()) {
             m.insert(format!("{s}\t{p}"), h.trim().to_string());
@@ -664,7 +692,11 @@ pub fn check_decl(f: &File, k: &KnowledgeDecl, out: &mut Vec<(usize, String)>) {
                 ),
             ));
         } else if let Some(c) = full.as_deref().and_then(|full| f.contract(full)) {
-            if !c.inputs.iter().any(|(n, t)| n == "query" && *t == crate::ast::Type::Text) {
+            if !c
+                .inputs
+                .iter()
+                .any(|(n, t)| n == "query" && *t == crate::ast::Type::Text)
+            {
                 out.push((
                     k.line,
                     format!("knowledge `{}`: `{tool}` takes a `query: Text`, which is what the engine asks it (and `limit: Int` if it has one)", k.name),
@@ -751,20 +783,37 @@ mod tests {
         ]);
         let chunks = chunks_of(&k);
         let ids: Vec<&str> = chunks.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["returns.md#returns", "returns.md#refunds", "shipping.md#shipping"]);
+        assert_eq!(
+            ids,
+            [
+                "returns.md#returns",
+                "returns.md#refunds",
+                "shipping.md#shipping"
+            ]
+        );
         let hits = search(&k, "how long does a refund take to reach my card", 2);
         assert_eq!(hits[0].chunk.id, "returns.md#refunds");
         // The same words always give the same passages.
         let again = search(&k, "how long does a refund take to reach my card", 2);
-        assert_eq!(hits.iter().map(|h| &h.chunk.id).collect::<Vec<_>>(), again.iter().map(|h| &h.chunk.id).collect::<Vec<_>>());
+        assert_eq!(
+            hits.iter().map(|h| &h.chunk.id).collect::<Vec<_>>(),
+            again.iter().map(|h| &h.chunk.id).collect::<Vec<_>>()
+        );
         // Nothing shares a word: nothing is found.
         assert!(search(&k, "zebra", 3).is_empty());
     }
 
     #[test]
     fn a_tool_answer_is_read_in_the_shapes_tools_have() {
-        let list = from_answer("crm", &json!([{"id": "a1", "text": "one"}, "two", {"title": "T", "body": "three"}]), 5);
-        assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a1", "crm#2", "T"]);
+        let list = from_answer(
+            "crm",
+            &json!([{"id": "a1", "text": "one"}, "two", {"title": "T", "body": "three"}]),
+            5,
+        );
+        assert_eq!(
+            list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["a1", "crm#2", "T"]
+        );
         let nested = from_answer("crm", &json!({"results": [{"content": "x"}]}), 5);
         assert_eq!(nested[0].text, "x");
         let text = from_answer("crm", &json!("first\n\nsecond"), 1);
@@ -773,7 +822,12 @@ mod tests {
 
     #[test]
     fn globs_match_names() {
-        let f = |p: &str, n: &str| fits(&p.chars().collect::<Vec<_>>(), &n.chars().collect::<Vec<_>>());
+        let f = |p: &str, n: &str| {
+            fits(
+                &p.chars().collect::<Vec<_>>(),
+                &n.chars().collect::<Vec<_>>(),
+            )
+        };
         assert!(f("*.md", "a.md") && !f("*.md", "a.txt") && f("a?c", "abc"));
     }
 }

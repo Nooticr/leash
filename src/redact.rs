@@ -542,19 +542,31 @@ mod tests {
 
     #[test]
     fn what_is_found_is_what_was_written_and_the_text_is_what_was_made() {
-        let all = [Kind::Emails, Kind::Cards, Kind::Ibans, Kind::Phones, Kind::Ssns];
+        let all = [
+            Kind::Emails,
+            Kind::Cards,
+            Kind::Ibans,
+            Kind::Phones,
+            Kind::Ssns,
+        ];
         let text = "ana@example.com, card 4111 1111 1111 1111, GB82 WEST 1234 5698 7654 32, call +33 6 12 34 56 78, ssn 078-05-1120.";
         let found = found(text, &all);
         let by: Vec<(Kind, &str)> = found.iter().map(|(k, v)| (*k, v.as_str())).collect();
         assert!(by.contains(&(Kind::Emails, "ana@example.com")), "{by:?}");
         assert!(by.contains(&(Kind::Cards, "4111 1111 1111 1111")), "{by:?}");
-        assert!(by.contains(&(Kind::Ibans, "GB82 WEST 1234 5698 7654 32")), "{by:?}");
+        assert!(
+            by.contains(&(Kind::Ibans, "GB82 WEST 1234 5698 7654 32")),
+            "{by:?}"
+        );
         assert!(by.contains(&(Kind::Phones, "+33 6 12 34 56 78")), "{by:?}");
         assert!(by.contains(&(Kind::Ssns, "078-05-1120")), "{by:?}");
         // The marks `personal` always made are what `replace_each` makes of
         // a mark.
         assert_eq!(
-            replace_each("a@b.co", &[Kind::Emails], &mut |k, v| format!("<{}:{v}>", k.single())),
+            replace_each("a@b.co", &[Kind::Emails], &mut |k, v| format!(
+                "<{}:{v}>",
+                k.single()
+            )),
             "<email:a@b.co>"
         );
         assert_eq!(Kind::named("email"), Some(Kind::Emails));

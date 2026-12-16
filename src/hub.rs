@@ -38,7 +38,9 @@ pub struct Cleaned {
 /// left behind go too. `dry`: only says what would go.
 pub fn clean(root: &Path, keep: &[(String, String)], dry: bool) -> Result<Vec<Cleaned>, String> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in rd.flatten() {
             let p = e.path();
             match e.file_type() {
@@ -53,9 +55,14 @@ pub fn clean(root: &Path, keep: &[(String, String)], dry: bool) -> Result<Vec<Cl
     files.sort();
     let mut gone = vec![];
     for f in files {
-        let Ok(rel) = f.strip_prefix(root) else { continue };
+        let Ok(rel) = f.strip_prefix(root) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = f
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let half_done = name.contains(".part-");
         let kept = !half_done
             && keep.iter().any(|(repo, pattern)| {
@@ -666,11 +673,7 @@ pub fn fetch_bar(f: &Fetching, width: usize) -> String {
             );
             let bar_w = width.saturating_sub(tail.chars().count() + 2).clamp(10, 40);
             let full = (frac * bar_w as f64).round() as usize;
-            format!(
-                "[{}{}]{tail}",
-                "█".repeat(full),
-                "░".repeat(bar_w - full)
-            )
+            format!("[{}{}]{tail}", "█".repeat(full), "░".repeat(bar_w - full))
         }
         _ => format!("{} · {speed}", mb(f.got)),
     }
@@ -715,7 +718,12 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
     }
     let began = std::time::Instant::now();
     let what = format!("{repo}/{file}");
-    set_fetching(Some(Fetching { what: what.clone(), got: 0, total: expected, began }));
+    set_fetching(Some(Fetching {
+        what: what.clone(),
+        got: 0,
+        total: expected,
+        began,
+    }));
     // Without a run's screen: a bar redrawn in place on a terminal, and a
     // line now and then anywhere else (a log, a pipe).
     let tty = {
@@ -737,7 +745,12 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
             out.write_all(&buf[..n])?;
             hash.update(&buf[..n]);
             got += n as u64;
-            let now = Fetching { what: what.clone(), got, total: expected, began };
+            let now = Fetching {
+                what: what.clone(),
+                got,
+                total: expected,
+                began,
+            };
             set_fetching(Some(now.clone()));
             let screen = SCREEN_SHOWS_FETCH.load(std::sync::atomic::Ordering::Relaxed);
             if screen {
@@ -750,7 +763,10 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
                         .ok()
                         .and_then(|c| c.parse().ok())
                         .unwrap_or(100usize);
-                    eprint!("\r\x1b[2Kleash: {}", fetch_bar(&now, cols.saturating_sub(8)));
+                    eprint!(
+                        "\r\x1b[2Kleash: {}",
+                        fetch_bar(&now, cols.saturating_sub(8))
+                    );
                     barred = true;
                 }
             } else if told.elapsed() >= Duration::from_secs(15) {

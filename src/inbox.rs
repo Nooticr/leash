@@ -69,9 +69,9 @@ impl Signal {
     /// names equals the text given.
     pub fn fits(&self, hint: &Value) -> bool {
         match hint.as_object() {
-            Some(m) => m
-                .iter()
-                .all(|(field, want)| key_text(&self.value[field.as_str()]) == want.as_str().map(String::from)),
+            Some(m) => m.iter().all(|(field, want)| {
+                key_text(&self.value[field.as_str()]) == want.as_str().map(String::from)
+            }),
             None => true,
         }
     }
@@ -99,7 +99,10 @@ pub fn signal_for(
 ) -> Result<Signal, String> {
     let decl = file.signal(name).ok_or_else(|| {
         let known: Vec<&str> = file.signals.iter().map(|s| s.name.as_str()).collect();
-        format!("no signal `{name}` (this program has: {})", known.join(", "))
+        format!(
+            "no signal `{name}` (this program has: {})",
+            known.join(", ")
+        )
     })?;
     crate::expr::conform(value, &decl.ty, file).map_err(|m| format!("signal `{name}`: {m}"))?;
     Ok(Signal {
@@ -254,7 +257,8 @@ impl FileInbox {
 
 impl Inbox for FileInbox {
     fn put(&self, s: &Signal) -> Result<bool, String> {
-        crate::private::create_dir_all(&self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
+        crate::private::create_dir_all(&self.0)
+            .map_err(|e| format!("{}: {e}", self.0.display()))?;
         let target = self.file_of(&s.id);
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let tmp = self.0.join(format!(
@@ -323,8 +327,10 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .filter(|e| e["kind"] == "signal.waiting")
         .filter(|w| {
             !events.iter().any(|e| {
-                matches!(e["kind"].as_str(), Some("signal.received" | "signal.timeout"))
-                    && e["addr"] == w["addr"]
+                matches!(
+                    e["kind"].as_str(),
+                    Some("signal.received" | "signal.timeout")
+                ) && e["addr"] == w["addr"]
                     && e["data"]["round"] == w["data"]["round"]
             })
         })
@@ -349,8 +355,10 @@ pub fn ready(events: &[Value], inbox: &dyn Inbox) -> bool {
     let since = began(events);
     let taken = taken(events);
     open_waits(events).iter().any(|w| {
-        let (Some(name), until) = (w["signal"].as_str(), w["until"].as_u64().unwrap_or(u64::MAX))
-        else {
+        let (Some(name), until) = (
+            w["signal"].as_str(),
+            w["until"].as_u64().unwrap_or(u64::MAX),
+        ) else {
             return false;
         };
         inbox
@@ -428,8 +436,10 @@ mod tests {
     fn the_same_id_is_kept_once_and_the_earliest_comes_first() {
         let dir = std::env::temp_dir().join(format!("leash-inbox-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let inboxes: Vec<Box<dyn Inbox>> =
-            vec![Box::new(MemoryInbox::new()), Box::new(FileInbox(dir.clone()))];
+        let inboxes: Vec<Box<dyn Inbox>> = vec![
+            Box::new(MemoryInbox::new()),
+            Box::new(FileInbox(dir.clone())),
+        ];
         for i in inboxes {
             assert!(i.put(&sig("b", "t1", now_ms())).unwrap());
             assert!(!i.put(&sig("b", "t1", now_ms())).unwrap());
@@ -439,7 +449,10 @@ mod tests {
             let all = i.list("s", 0, u64::MAX, &none).unwrap();
             assert_eq!(all.len(), 3);
             assert_eq!(all.last().unwrap().id, "a");
-            let t1: Vec<_> = all.iter().filter(|s| s.fits(&json!({"thread": "t1"}))).collect();
+            let t1: Vec<_> = all
+                .iter()
+                .filter(|s| s.fits(&json!({"thread": "t1"})))
+                .collect();
             assert_eq!(t1.len(), 2);
             let taken: HashSet<String> = ["b".to_string()].into();
             assert_eq!(i.list("s", 0, u64::MAX, &taken).unwrap().len(), 2);

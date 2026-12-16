@@ -174,7 +174,10 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                     depth,
                     "follow",
                     "follow  ",
-                    &format!("every {} for {} until {}", fo.every, fo.within, fo.until_src),
+                    &format!(
+                        "every {} for {} until {}",
+                        fo.every, fo.within, fo.until_src
+                    ),
                 );
                 steps(f, &fo.look, addr, depth + 1, &format!("{idx}[i]"), out);
                 steps(f, &fo.steps, addr, depth + 1, &format!("{idx}[i]"), out);

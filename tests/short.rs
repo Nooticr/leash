@@ -266,7 +266,10 @@ test "t" {{
     // A name the file reads and is not given is refused too.
     std::fs::write(&at, main("ticket: Text")).unwrap();
     let errs = Program::load(dir.to_str().unwrap()).err().unwrap();
-    assert!(errs.iter().any(|e| e.contains("reads `{team}`")), "{errs:?}");
+    assert!(
+        errs.iter().any(|e| e.contains("reads `{team}`")),
+        "{errs:?}"
+    );
 }
 
 #[test]

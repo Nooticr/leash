@@ -31,7 +31,11 @@ pub fn describe(example: &str) -> String {
     let text = files(example)
         .into_iter()
         .find(|(p, _)| *p == "main.leash")
-        .or_else(|| files(example).into_iter().find(|(p, _)| *p == "workspace.leash"))
+        .or_else(|| {
+            files(example)
+                .into_iter()
+                .find(|(p, _)| *p == "workspace.leash")
+        })
         .map(|(_, b)| String::from_utf8_lossy(b).to_string())
         .unwrap_or_default();
     first_sentence(&text)
@@ -71,7 +75,10 @@ fn first_sentence(source: &str) -> String {
     }
     // Too long for a line: at the last clause that fits, else the last word.
     let head: String = sentence.chars().take(100).collect();
-    let clause = [", ", ": ", "; "].iter().filter_map(|m| head.rfind(m)).max();
+    let clause = [", ", ": ", "; "]
+        .iter()
+        .filter_map(|m| head.rfind(m))
+        .max();
     match clause {
         Some(i) if i >= 40 => head[..i].to_string(),
         _ => match head.rsplit_once(' ') {
@@ -114,7 +121,10 @@ mod tests {
 
     #[test]
     fn a_sentence_of_the_opening_comment() {
-        assert_eq!(first_sentence("// A first line,\n// carried on. More.\n\nx"), "A first line, carried on");
+        assert_eq!(
+            first_sentence("// A first line,\n// carried on. More.\n\nx"),
+            "A first line, carried on"
+        );
         assert_eq!(first_sentence("\n/// Doc.\nworkflow"), "Doc");
         assert_eq!(first_sentence("workflow"), "");
     }
@@ -123,6 +133,9 @@ mod tests {
     fn a_path_stays_inside() {
         assert!(inside(Path::new("d"), "../x").is_err());
         assert!(inside(Path::new("d"), "/x").is_err());
-        assert_eq!(inside(Path::new("d"), "a/b.leash").unwrap(), Path::new("d/a/b.leash"));
+        assert_eq!(
+            inside(Path::new("d"), "a/b.leash").unwrap(),
+            Path::new("d/a/b.leash")
+        );
     }
 }

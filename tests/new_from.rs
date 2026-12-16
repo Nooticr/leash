@@ -5,11 +5,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn leash(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_leash")).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -23,7 +30,11 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
     fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let here = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let here = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
             if e.file_type().unwrap().is_dir() {
                 if !name.starts_with('.') && name != "runs" {
                     walk(&e.path(), &here, out);
@@ -70,9 +81,14 @@ fn list_names_the_examples_with_a_line_each() {
     }
     // Every example has a description.
     for n in examples() {
-        let line = out.lines().find(|l| l.split_whitespace().next() == Some(n.as_str()));
+        let line = out
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(n.as_str()));
         let line = line.unwrap_or_else(|| panic!("{n} is not listed"));
-        assert!(line.trim_start_matches(n.as_str()).trim().len() > 5, "{n} has no description: {line}");
+        assert!(
+            line.trim_start_matches(n.as_str()).trim().len() > 5,
+            "{n} has no description: {line}"
+        );
     }
 }
 
@@ -82,7 +98,10 @@ fn from_welcome_writes_the_example_as_it_is() {
     let o = leash(&["new", dir.to_str().unwrap(), "--from", "welcome"]);
     assert!(o.status.success(), "{}", text(&o));
     let out = text(&o);
-    assert!(out.contains("leash check") && out.contains("leash test") && out.contains("cd "), "{out}");
+    assert!(
+        out.contains("leash check") && out.contains("leash test") && out.contains("cd "),
+        "{out}"
+    );
     assert_eq!(tree(&dir), tree(Path::new("examples/welcome")));
     let c = leash(&["check", dir.to_str().unwrap()]);
     assert!(c.status.success(), "{}", text(&c));
@@ -95,7 +114,11 @@ fn every_example_is_written_and_checks() {
         let dir = scratch(&format!("all-{name}"));
         let o = leash(&["new", dir.to_str().unwrap(), "--from", &name]);
         assert!(o.status.success(), "{name}: {}", text(&o));
-        assert_eq!(tree(&dir), tree(&Path::new("examples").join(&name)), "{name}");
+        assert_eq!(
+            tree(&dir),
+            tree(&Path::new("examples").join(&name)),
+            "{name}"
+        );
         let c = leash(&["check", dir.to_str().unwrap()]);
         assert!(c.status.success(), "{name}: {}", text(&c));
         let _ = std::fs::remove_dir_all(&dir);
@@ -120,7 +143,10 @@ fn refusals() {
     let o = leash(&["new", dir.to_str().unwrap(), "--from", "welcome"]);
     assert!(!o.status.success());
     assert!(text(&o).contains("not an empty folder"), "{}", text(&o));
-    assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "mine");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("keep.txt")).unwrap(),
+        "mine"
+    );
     assert!(!dir.join("main.leash").exists());
     // An empty one is fine.
     std::fs::remove_file(dir.join("keep.txt")).unwrap();
@@ -133,11 +159,21 @@ fn refusals() {
     let o = leash(&["new", dir.to_str().unwrap(), "--from", "welcom"]);
     assert!(!o.status.success());
     let t = text(&o);
-    assert!(t.contains("did you mean `welcome`") && t.contains("hello"), "{t}");
+    assert!(
+        t.contains("did you mean `welcome`") && t.contains("hello"),
+        "{t}"
+    );
     assert!(!dir.exists());
 
     // With --agent.
-    let o = leash(&["new", dir.to_str().unwrap(), "--from", "welcome", "--agent", "local"]);
+    let o = leash(&[
+        "new",
+        dir.to_str().unwrap(),
+        "--from",
+        "welcome",
+        "--agent",
+        "local",
+    ]);
     assert!(!o.status.success());
     assert!(text(&o).contains("--agent"), "{}", text(&o));
     assert!(!dir.exists());

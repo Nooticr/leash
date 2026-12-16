@@ -39,17 +39,29 @@ impl HouseRules {
             }
         }
         for c in &more.checks {
-            if !self.checks.iter().any(|d| d.origin == c.origin && d.ensure.src() == c.ensure.src()) {
+            if !self
+                .checks
+                .iter()
+                .any(|d| d.origin == c.origin && d.ensure.src() == c.ensure.src())
+            {
                 self.checks.push(c.clone());
             }
         }
         for f in &more.fixes {
-            if !self.fixes.iter().any(|g| g.origin == f.origin && g.src == f.src) {
+            if !self
+                .fixes
+                .iter()
+                .any(|g| g.origin == f.origin && g.src == f.src)
+            {
                 self.fixes.push(f.clone());
             }
         }
         for d in &more.disclose {
-            if !self.disclose.iter().any(|e| e.origin == d.origin && e.text == d.text) {
+            if !self
+                .disclose
+                .iter()
+                .any(|e| e.origin == d.origin && e.text == d.text)
+            {
                 self.disclose.push(d.clone());
             }
         }
@@ -136,7 +148,10 @@ pub fn settle(file: &mut File) -> Vec<String> {
     let mut seen: Vec<&str> = vec![];
     for s in &file.rule_sets {
         if seen.contains(&s.name.as_str()) {
-            wrong.push(format!("line {}: `rules {}` is declared twice", s.line, s.name));
+            wrong.push(format!(
+                "line {}: `rules {}` is declared twice",
+                s.line, s.name
+            ));
         }
         seen.push(&s.name);
     }
@@ -156,7 +171,8 @@ pub fn settle(file: &mut File) -> Vec<String> {
         // Each field of the persona says one thing: two origins that say
         // different things are refused, both named.
         for field in ["role", "voice", "language"] {
-            let items: Vec<&PersonaItem> = house.persona.iter().filter(|p| p.field == field).collect();
+            let items: Vec<&PersonaItem> =
+                house.persona.iter().filter(|p| p.field == field).collect();
             for p in &items {
                 if let Some(q) = items.iter().find(|q| q.src != p.src) {
                     wrong.push(format!(
@@ -200,7 +216,10 @@ fn settings(a: &AgentDecl) -> Vec<String> {
     .map(|(k, _)| *k)
     .collect();
     let mut refuse = |key: &str, why: &str| {
-        wrong.push(format!("line {}: agent `{}`: `{key}` {why}", a.line, a.name));
+        wrong.push(format!(
+            "line {}: agent `{}`: `{key}` {why}",
+            a.line, a.name
+        ));
     };
     for k in &said {
         match (a.provider.as_str(), *k) {
@@ -253,7 +272,10 @@ fn disclosure(out: &str, text: &str) -> Expr {
             "contains".into(),
             vec![Arg::Expr(lit(text))],
         )),
-        Box::new(Block { lets: vec![], value: var() }),
+        Box::new(Block {
+            lets: vec![],
+            value: var(),
+        }),
         Box::new(Block {
             lets: vec![],
             value: Expr::Str(vec![
@@ -299,7 +321,9 @@ pub fn write_into(t: &mut Task, h: &HouseRules) {
             Expr::Call(
                 Box::new(Expr::Var(out.clone())),
                 "in_language".into(),
-                vec![Arg::Expr(Expr::Lit(serde_json::Value::String(p.src.clone())))],
+                vec![Arg::Expr(Expr::Lit(serde_json::Value::String(
+                    p.src.clone(),
+                )))],
             ),
             format!("{}: persona language {}", p.origin, p.src),
             Some(vec![Part::Lit(format!("written in {name}"))]),
@@ -325,7 +349,10 @@ pub fn held<'a>(t: &'a Task, agent: &AgentDecl) -> &'a Task {
         return t;
     }
     static MADE: OnceLock<Mutex<HashMap<(usize, String), &'static Task>>> = OnceLock::new();
-    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let mut made = MADE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let key = (t as *const Task as usize, agent.name.clone());
     if let Some(k) = made.get(&key) {
         return k;
@@ -352,7 +379,10 @@ pub fn prompt(
     }
     if let Some(p) = h.persona.iter().find(|p| p.field == "voice") {
         let v = said(p)?;
-        lines.push(format!("Write in this voice: {}.", v.trim().trim_end_matches('.')));
+        lines.push(format!(
+            "Write in this voice: {}.",
+            v.trim().trim_end_matches('.')
+        ));
     }
     if let Some(p) = h.persona.iter().find(|p| p.field == "language") {
         let name = crate::language::name_of(&p.src).unwrap_or("the language asked");
@@ -397,8 +427,8 @@ fn probe(file: &File) -> Vec<String> {
         reads: vec![],
         requires: vec![],
         answer_from: vec![],
-            delegates: vec![],
-            makes: None,
+        delegates: vec![],
+        makes: None,
         autonomy: None,
         fixes: vec![],
         example: None,
@@ -501,7 +531,11 @@ fn probe(file: &File) -> Vec<String> {
         e.strip_prefix("line ")
             .and_then(|r| r.split(':').next())
             .and_then(|n| n.parse::<usize>().ok())
-            .and_then(|n| at.iter().find(|(l, _)| *l == n).map(|(_, o)| (n, o.clone())))
+            .and_then(|n| {
+                at.iter()
+                    .find(|(l, _)| *l == n)
+                    .map(|(_, o)| (n, o.clone()))
+            })
     };
     errs.retain(|e| mine(e).is_some());
     if errs.is_empty() {
@@ -538,14 +572,18 @@ struct Writing<'a> {
 
 impl Writing<'_> {
     fn doer(&self, r: &AgentRef) -> Doer {
-        (!r.handed && r.path.is_empty() && self.houses.contains_key(&r.name)).then(|| r.name.clone())
+        (!r.handed && r.path.is_empty() && self.houses.contains_key(&r.name))
+            .then(|| r.name.clone())
     }
 
     fn steps(&mut self, steps: &mut [Step], first: &Doer) {
         for s in steps {
             match s {
                 Step::Task(t) => {
-                    let who = t.by.as_ref().map(|r| self.doer(r)).unwrap_or_else(|| first.clone());
+                    let who =
+                        t.by.as_ref()
+                            .map(|r| self.doer(r))
+                            .unwrap_or_else(|| first.clone());
                     match who {
                         Some(name) => {
                             let e = self.seen.entry(name.clone()).or_default();
@@ -559,7 +597,12 @@ impl Writing<'_> {
                     }
                 }
                 Step::Workflow(w) => {
-                    let own = w.body.agents.first().map(|r| self.doer(r)).unwrap_or_else(|| first.clone());
+                    let own = w
+                        .body
+                        .agents
+                        .first()
+                        .map(|r| self.doer(r))
+                        .unwrap_or_else(|| first.clone());
                     self.steps(&mut w.body.steps, &own);
                 }
                 other => {
@@ -590,7 +633,11 @@ pub fn apply(file: &mut File) -> Vec<String> {
     if !houses.values().any(binds) {
         return vec![];
     }
-    let mut w = Writing { houses: &houses, seen: HashMap::new(), open_text: false };
+    let mut w = Writing {
+        houses: &houses,
+        seen: HashMap::new(),
+        open_text: false,
+    };
     for wf in &mut file.workflows {
         let first = wf.body.agents.first().and_then(|r| w.doer(r));
         w.steps(&mut wf.body.steps, &first);
@@ -639,7 +686,11 @@ pub fn verdict(answer: &serde_json::Value) -> Result<String, String> {
     use serde_json::Value;
     if let Value::String(s) = answer {
         let s = s.trim();
-        return Ok(if s.is_empty() { "flagged".into() } else { s.to_string() });
+        return Ok(if s.is_empty() {
+            "flagged".into()
+        } else {
+            s.to_string()
+        });
     }
     let r = answer["results"]
         .as_array()
@@ -660,7 +711,10 @@ pub fn verdict(answer: &serde_json::Value) -> Result<String, String> {
             .filter(|(_, v)| v.as_bool() == Some(true))
             .map(|(k, _)| k.clone())
             .collect(),
-        Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
         _ => vec![],
     };
     if let Some(why) = r["reason"].as_str().filter(|w| !w.is_empty()) {

@@ -115,7 +115,10 @@ fn filter_plays_only_the_tests_whose_name_holds_the_text_and_counts_the_rest() {
     ] {
         let (code, out, _) = leash_in(&d, &args);
         assert_eq!(code, 0, "{out}");
-        assert!(out.contains("ok    big other") && out.contains("ok    small bug"), "{out}");
+        assert!(
+            out.contains("ok    big other") && out.contains("ok    small bug"),
+            "{out}"
+        );
         assert!(!out.contains("big bug"), "{out}");
         assert!(out.contains("2 test(s), 0 failed, 1 filtered out"), "{out}");
     }
@@ -123,7 +126,10 @@ fn filter_plays_only_the_tests_whose_name_holds_the_text_and_counts_the_rest() {
     // None: said, and no failure.
     let (code, out, _) = leash_in(&d, &["test", ".", "--filter", "nothing like it"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("no test's name holds `nothing like it`"), "{out}");
+    assert!(
+        out.contains("no test's name holds `nothing like it`"),
+        "{out}"
+    );
     assert!(out.contains("0 test(s), 0 failed, 3 filtered out"), "{out}");
 
     // With no filter, nothing is said of one.
@@ -136,17 +142,31 @@ fn an_else_never_taken_is_said_at_its_line() {
     let d = program("else", PLAN);
     let (code, out, err) = leash_in(
         &d,
-        &["test", ".", "--filter", "big", "--coverage", "yes", "--holes", "off"],
+        &[
+            "test",
+            ".",
+            "--filter",
+            "big",
+            "--coverage",
+            "yes",
+            "--holes",
+            "off",
+        ],
     );
     assert_eq!(code, 0, "{out}{err}");
     let at = line_of(PLAN, "} else {");
     assert!(
-        out.contains(&format!("main.leash:{at}  branch `else` of `if n > 3`: never taken")),
+        out.contains(&format!(
+            "main.leash:{at}  branch `else` of `if n > 3`: never taken"
+        )),
         "{out}"
     );
     // The step in it was never played either.
     let small = line_of(PLAN, "say \"small\"");
-    assert!(out.contains(&format!("main.leash:{small}  step   say: never played")), "{out}");
+    assert!(
+        out.contains(&format!("main.leash:{small}  step   say: never played")),
+        "{out}"
+    );
     // A test with a small number takes it: it is not said any more.
     let (_, out, _) = leash_in(&d, &["test", ".", "--coverage", "yes", "--holes", "off"]);
     assert!(!out.contains("`else` of `if n > 3`"), "{out}");
@@ -176,17 +196,28 @@ fn a_match_arm_never_matched_and_an_on_fail_never_played_are_said() {
     );
     let ask = line_of(PLAN, "ask owner");
     assert!(
-        out.contains(&format!("main.leash:{ask}  branch ask `ok`: never answered no")),
+        out.contains(&format!(
+            "main.leash:{ask}  branch ask `ok`: never answered no"
+        )),
         "{out}"
     );
     let stop = line_of(PLAN, "if i == \"stop\"");
-    assert!(out.contains(&format!("main.leash:{stop}  branch `break`: never hit")), "{out}");
+    assert!(
+        out.contains(&format!("main.leash:{stop}  branch `break`: never hit")),
+        "{out}"
+    );
     // A loop entered by one test is not said.
     assert!(!out.contains("never had an item"), "{out}");
     // Seven steps (task, two `say` of the `if`, three of the `match`, the
     // ask), six played; eleven branches, six taken.
-    assert!(out.contains("main  steps 6/7  branches 6/11  66.6%"), "{out}");
-    assert!(out.contains("total: steps 6/7, branches 6/11, 66.6% of the plan"), "{out}");
+    assert!(
+        out.contains("main  steps 6/7  branches 6/11  66.6%"),
+        "{out}"
+    );
+    assert!(
+        out.contains("total: steps 6/7, branches 6/11, 66.6% of the plan"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -194,11 +225,22 @@ fn a_loop_never_entered_is_said() {
     let d = program("loop", PLAN);
     let (_, out, _) = leash_in(
         &d,
-        &["test", ".", "--filter", "big bug", "--coverage", "yes", "--holes", "off"],
+        &[
+            "test",
+            ".",
+            "--filter",
+            "big bug",
+            "--coverage",
+            "yes",
+            "--holes",
+            "off",
+        ],
     );
     let at = line_of(PLAN, "for i in items");
     assert!(
-        out.contains(&format!("main.leash:{at}  branch `for i in ...`: never had an item")),
+        out.contains(&format!(
+            "main.leash:{at}  branch `for i in ...`: never had an item"
+        )),
         "{out}"
     );
 }
@@ -209,11 +251,26 @@ fn every_step_and_branch_played_is_the_whole_plan() {
     let d = program("whole", &src);
     let (code, out, err) = leash_in(
         &d,
-        &["test", ".", "--coverage", "yes", "--coverage-min", "100", "--holes", "off"],
+        &[
+            "test",
+            ".",
+            "--coverage",
+            "yes",
+            "--coverage-min",
+            "100",
+            "--holes",
+            "off",
+        ],
     );
     assert_eq!(code, 0, "{out}{err}");
-    assert!(out.contains("main  steps 7/7  branches 11/11  100.0%"), "{out}");
-    assert!(out.contains("total: steps 7/7, branches 11/11, 100.0% of the plan"), "{out}");
+    assert!(
+        out.contains("main  steps 7/7  branches 11/11  100.0%"),
+        "{out}"
+    );
+    assert!(
+        out.contains("total: steps 7/7, branches 11/11, 100.0% of the plan"),
+        "{out}"
+    );
     assert!(!out.contains("never"), "{out}");
 }
 
@@ -222,7 +279,10 @@ fn coverage_min_fails_the_command_under_the_threshold() {
     let d = program("min", PLAN);
     let (code, out, err) = leash_in(&d, &["test", ".", "--coverage-min", "90", "--holes", "off"]);
     assert_eq!(code, 1, "{out}{err}");
-    assert!(err.contains("coverage 66.6% is under --coverage-min 90"), "{err}");
+    assert!(
+        err.contains("coverage 66.6% is under --coverage-min 90"),
+        "{err}"
+    );
     // The coverage is said, without `--coverage yes`.
     assert!(out.contains("total: steps 6/7"), "{out}");
 
@@ -235,15 +295,30 @@ fn coverage_min_fails_the_command_under_the_threshold() {
     for bad in ["101", "ninety", "-3"] {
         let (code, out, err) = leash_in(&d, &["test", ".", "--coverage-min", bad]);
         assert_ne!(code, 0, "{bad}: {out}");
-        assert!(err.contains("--coverage-min takes a percentage from 0 to 100"), "{bad}: {err}");
+        assert!(
+            err.contains("--coverage-min takes a percentage from 0 to 100"),
+            "{bad}: {err}"
+        );
     }
     let (code, _, err) = leash_in(&d, &["test", ".", "--coverage", "lines"]);
     assert_ne!(code, 0);
-    assert!(err.contains("--coverage takes `yes`, `json` or `no`"), "{err}");
+    assert!(
+        err.contains("--coverage takes `yes`, `json` or `no`"),
+        "{err}"
+    );
 
     // A failed test fails the command whatever the coverage.
-    let broken = program("min-broken", &PLAN.replace("expect done\n}\n\ntest \"big other\"", "expect failed\n}\n\ntest \"big other\""));
-    let (code, out, _) = leash_in(&broken, &["test", ".", "--coverage-min", "0", "--holes", "off"]);
+    let broken = program(
+        "min-broken",
+        &PLAN.replace(
+            "expect done\n}\n\ntest \"big other\"",
+            "expect failed\n}\n\ntest \"big other\"",
+        ),
+    );
+    let (code, out, _) = leash_in(
+        &broken,
+        &["test", ".", "--coverage-min", "0", "--holes", "off"],
+    );
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("FAIL  big bug"), "{out}");
 }
@@ -258,7 +333,10 @@ fn the_json_report_is_alone_on_stdout_with_numbers_for_each_workflow() {
     let report: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}:\n{out}"));
     let wf = &report["workflows"][0];
     assert_eq!(wf["workflow"], "main");
-    assert_eq!(wf["file"].as_str().unwrap().rsplit('/').next(), Some("main.leash"));
+    assert_eq!(
+        wf["file"].as_str().unwrap().rsplit('/').next(),
+        Some("main.leash")
+    );
     assert_eq!(wf["line"], line_of(PLAN, "workflow main"));
     assert_eq!(wf["played"], true);
     assert_eq!(wf["steps"]["covered"], 6);
@@ -281,7 +359,10 @@ fn the_json_report_is_alone_on_stdout_with_numbers_for_each_workflow() {
     assert_eq!(out, again);
 
     // To a file, with the text on stdout as `--coverage yes` says it.
-    let (code, out, err) = leash_in(&d, &["test", ".", "--coverage-out", "cov.json", "--holes", "off"]);
+    let (code, out, err) = leash_in(
+        &d,
+        &["test", ".", "--coverage-out", "cov.json", "--holes", "off"],
+    );
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("total: steps 6/7"), "{out}");
     let file: Value =
@@ -295,16 +376,17 @@ fn the_welcome_example_is_covered_but_for_a_no_to_its_question() {
     let (code, out, err) = leash_in(root, &["test", "examples/welcome", "--coverage", "yes"]);
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("1 test(s), 0 failed"), "{out}");
-    assert!(out.contains("welcome  steps 3/3  branches 1/2  80.0%  (examples/welcome/main.leash:14)"), "{out}");
+    assert!(
+        out.contains("welcome  steps 3/3  branches 1/2  80.0%  (examples/welcome/main.leash:14)"),
+        "{out}"
+    );
     assert!(
         out.contains("examples/welcome/main.leash:28  branch ask `ok`: never answered no"),
         "{out}"
     );
-    let (code, _, err) =
-        leash_in(root, &["test", "examples/welcome", "--coverage-min", "80"]);
+    let (code, _, err) = leash_in(root, &["test", "examples/welcome", "--coverage-min", "80"]);
     assert_eq!(code, 0, "{err}");
-    let (code, _, err) =
-        leash_in(root, &["test", "examples/welcome", "--coverage-min", "81"]);
+    let (code, _, err) = leash_in(root, &["test", "examples/welcome", "--coverage-min", "81"]);
     assert_eq!(code, 1, "{err}");
 }
 
@@ -349,8 +431,14 @@ test "the second is passed over" {
     let d = program("continue", src);
     let (code, out, err) = leash_in(&d, &["test", ".", "--coverage", "yes", "--holes", "off"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert!(out.contains("inner  steps 1/1  branches 2/2  100.0%"), "{out}");
-    assert!(out.contains("main   steps 1/1  branches 4/4  100.0%"), "{out}");
+    assert!(
+        out.contains("inner  steps 1/1  branches 2/2  100.0%"),
+        "{out}"
+    );
+    assert!(
+        out.contains("main   steps 1/1  branches 4/4  100.0%"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -360,9 +448,15 @@ fn a_workspace_is_filtered_and_covered_member_by_member() {
     std::fs::create_dir_all(&base).unwrap();
     let (code, out, err) = leash_in(&base, &["new", "--workspace", "shop"]);
     assert_eq!(code, 0, "{out}{err}");
-    let (code, out, err) = leash_in(&base, &["test", "shop", "--coverage", "yes", "--filter", "review"]);
+    let (code, out, err) = leash_in(
+        &base,
+        &["test", "shop", "--coverage", "yes", "--filter", "review"],
+    );
     assert_eq!(code, 0, "{out}{err}");
-    assert!(out.contains("1 test(s) in 2 member(s), 0 failed, 1 filtered out"), "{out}");
+    assert!(
+        out.contains("1 test(s) in 2 member(s), 0 failed, 1 filtered out"),
+        "{out}"
+    );
     assert!(out.contains("editor: coverage of the plan"), "{out}");
     assert!(out.contains("the whole workspace: "), "{out}");
     let (code, out, err) = leash_in(&base, &["test", "shop", "--coverage", "json"]);

@@ -144,7 +144,9 @@ impl TestHost<'_> {
         // Answered in turn: the last answer stands from then on.
         let nth = {
             let mut asked = self.asked.lock().unwrap();
-            let n = asked.entry(format!("{task}\u{0}{}", agent.name)).or_insert(0usize);
+            let n = asked
+                .entry(format!("{task}\u{0}{}", agent.name))
+                .or_insert(0usize);
             let at = *n;
             *n += 1;
             at
@@ -219,7 +221,9 @@ impl TestHost<'_> {
             .any(|t| t.name == req.task && t.best.is_some());
         let nth = if makes_candidates {
             let mut asked = self.asked.lock().unwrap();
-            let n = asked.entry(format!("{}\u{0}candidate", req.task)).or_insert(0usize);
+            let n = asked
+                .entry(format!("{}\u{0}candidate", req.task))
+                .or_insert(0usize);
             if req.turn == 0 {
                 *n += 1;
             }
@@ -393,7 +397,13 @@ impl Host for TestHost<'_> {
         self.judge_why(agent, task, p, o).map(|v| v.0)
     }
 
-    fn judge_why(&mut self, agent: &AgentDecl, task: &str, _: &str, _: &Value) -> Option<(bool, String)> {
+    fn judge_why(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        _: &str,
+        _: &Value,
+    ) -> Option<(bool, String)> {
         self.scripted_judge(agent, task).map(|(v, why, _)| (v, why))
     }
 
@@ -406,14 +416,21 @@ impl Host for TestHost<'_> {
         kit: &crate::host::JudgeKit,
     ) -> Option<crate::host::Said> {
         // What it is shown is on the journal; the script says what it answers.
-        self.scripted_judge(agent, task).map(|(pass, why, sure)| crate::host::Said {
-            pass,
-            why,
-            sure: kit.sure.then_some(sure),
-        })
+        self.scripted_judge(agent, task)
+            .map(|(pass, why, sure)| crate::host::Said {
+                pass,
+                why,
+                sure: kit.sure.then_some(sure),
+            })
     }
 
-    fn pick_one(&mut self, agent: &AgentDecl, task: &str, _: &str, _: &[Value]) -> Option<(usize, String)> {
+    fn pick_one(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        _: &str,
+        _: &[Value],
+    ) -> Option<(usize, String)> {
         let lines: Vec<(&Option<String>, usize, &Option<String>)> = self
             .test
             .steps
@@ -437,7 +454,9 @@ impl Host for TestHost<'_> {
         }
         let nth = {
             let mut asked = self.asked.lock().unwrap();
-            let n = asked.entry(format!("{task}\u{0}{}\u{0}pick", agent.name)).or_insert(0usize);
+            let n = asked
+                .entry(format!("{task}\u{0}{}\u{0}pick", agent.name))
+                .or_insert(0usize);
             let at = *n;
             *n += 1;
             at
@@ -476,14 +495,22 @@ fn given_kept(
     }
     let key = crate::memory::key_of(&eval_in(file, key, &Value::Null)?)?;
     let v = eval_in(file, value, &Value::Null)?;
-    let ty = crate::memory::read_type(file, name).ok_or_else(|| format!("no memory or session `{name}`"))?;
+    let ty = crate::memory::read_type(file, name)
+        .ok_or_else(|| format!("no memory or session `{name}`"))?;
     crate::expr::conform(&v, &ty, file)
         .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&ty)))?;
-    let stored = if file.session(name).is_some() { json!({"turns": v}) } else { v };
+    let stored = if file.session(name).is_some() {
+        json!({"turns": v})
+    } else {
+        v
+    };
     let got = crate::board::kept(
         board,
         "",
-        &Op::Memory(Mop::Get { memory: name.into(), key: key.clone() }),
+        &Op::Memory(Mop::Get {
+            memory: name.into(),
+            key: key.clone(),
+        }),
         0,
     )?;
     crate::board::kept(
@@ -511,7 +538,9 @@ fn given_queue(
     list: &Expr,
     now: u64,
 ) -> Result<(), String> {
-    let q = file.queue(queue).ok_or_else(|| format!("no queue `{queue}`"))?;
+    let q = file
+        .queue(queue)
+        .ok_or_else(|| format!("no queue `{queue}`"))?;
     let v = eval_in(file, list, &Value::Null)?;
     let items = match v {
         Value::Array(a) => a,
@@ -541,8 +570,8 @@ fn given_queue(
         };
         let mut engine = Map::new();
         for k in [
-            "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened", "attempts",
-            "reason", "until", "handoff",
+            "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened",
+            "attempts", "reason", "until", "handoff",
         ] {
             if !own.iter().any(|f| f == k) {
                 if let Some(x) = o.remove(k) {
@@ -554,13 +583,25 @@ fn given_queue(
         crate::expr::conform(&value, &q.ty, file)
             .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&q.ty)))?;
         let id = crate::keep::identity(&value, &q.by)?;
-        let state = engine.get("state").and_then(|s| s.as_str()).unwrap_or("ready").to_string();
+        let state = engine
+            .get("state")
+            .and_then(|s| s.as_str())
+            .unwrap_or("ready")
+            .to_string();
         if !["ready", "deferred", "taken", "done", "blocked"].contains(&state.as_str()) {
-            return Err(format!("`state` is ready, deferred, taken, done or blocked, and got {state:?}"));
+            return Err(format!(
+                "`state` is ready, deferred, taken, done or blocked, and got {state:?}"
+            ));
         }
-        let priority = engine.get("priority").and_then(|s| s.as_str()).unwrap_or("normal").to_string();
+        let priority = engine
+            .get("priority")
+            .and_then(|s| s.as_str())
+            .unwrap_or("normal")
+            .to_string();
         if !crate::ast::PRIORITIES.contains(&priority.as_str()) {
-            return Err(format!("`priority` is urgent, high, normal or low, and got {priority:?}"));
+            return Err(format!(
+                "`priority` is urgent, high, normal or low, and got {priority:?}"
+            ));
         }
         let until = match moment(engine.get("until").unwrap_or(&Value::Null), "until")? {
             Value::Null => Value::Null,
@@ -619,15 +660,28 @@ fn given_queue(
 }
 
 /// What an expectation can read: the run's result and the team's figures.
-fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::Board, now: u64) -> Value {
+fn scope_after(
+    file: &File,
+    wf: &str,
+    result: &Value,
+    board: &dyn crate::board::Board,
+    now: u64,
+) -> Value {
     use crate::keep::Op;
     let mut scope = Map::new();
     scope.insert("result".into(), result.clone());
     // What the workflow kept, as the run left it; and each queue's items,
     // each as its fields with `id`, `state`, `attempts` and `reason`.
     if let Some(w) = file.workflow(wf) {
-        let kept = crate::board::kept(board, "", &Op::Notes { workflow: wf.to_string() }, 0)
-            .unwrap_or_default();
+        let kept = crate::board::kept(
+            board,
+            "",
+            &Op::Notes {
+                workflow: wf.to_string(),
+            },
+            0,
+        )
+        .unwrap_or_default();
         for n in &w.body.notes {
             if let Some(h) = kept.get(&n.name) {
                 scope.insert(n.name.clone(), h["value"].clone());
@@ -637,8 +691,15 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
     // Each shared set, as a record of its notes as the run left them (what
     // was never written reads as its start).
     for set in &file.shared_notes {
-        let kept = crate::board::kept(board, "", &Op::Notes { workflow: set.name.clone() }, 0)
-            .unwrap_or_default();
+        let kept = crate::board::kept(
+            board,
+            "",
+            &Op::Notes {
+                workflow: set.name.clone(),
+            },
+            0,
+        )
+        .unwrap_or_default();
         let mut rec = Map::new();
         for n in &set.notes {
             let v = match kept.get(&n.name) {
@@ -650,8 +711,15 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
         scope.insert(set.name.clone(), Value::Object(rec));
     }
     for q in &file.queues {
-        let items = crate::board::kept(board, "", &Op::Items { queue: q.name.clone() }, 0)
-            .unwrap_or_default();
+        let items = crate::board::kept(
+            board,
+            "",
+            &Op::Items {
+                queue: q.name.clone(),
+            },
+            0,
+        )
+        .unwrap_or_default();
         let own: Vec<String> = match &q.ty {
             crate::ast::Type::Named(b) => file
                 .type_decl(b)
@@ -672,7 +740,10 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
                     // Where its handoff stands, and what it went through.
                     let h = &i["handoff"];
                     o.insert("accepted".into(), json!(h["accepted_at"].is_u64()));
-                    o.insert("escalated".into(), json!(h["escalated"].as_array().is_some_and(|e| !e.is_empty())));
+                    o.insert(
+                        "escalated".into(),
+                        json!(h["escalated"].as_array().is_some_and(|e| !e.is_empty())),
+                    );
                     o.insert("refused".into(), json!(h["refused"].is_object()));
                     o.insert("handed_by".into(), json!(h["by"].as_str().unwrap_or("")));
                     let events: Vec<Value> = i["history"]
@@ -691,11 +762,18 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
     // What is remembered: each memory as the list of what it holds of its
     // subjects, by key; each session as the list of its conversations, each
     // the list of its turns.
-    for name in file.memories.iter().map(|m| &m.name).chain(file.sessions.iter().map(|s| &s.name)) {
+    for name in file
+        .memories
+        .iter()
+        .map(|m| &m.name)
+        .chain(file.sessions.iter().map(|s| &s.name))
+    {
         let all = crate::board::kept(
             board,
             "",
-            &Op::Memory(crate::memory::Mop::List { memory: name.clone() }),
+            &Op::Memory(crate::memory::Mop::List {
+                memory: name.clone(),
+            }),
             0,
         )
         .unwrap_or_default();
@@ -774,7 +852,17 @@ fn set_rule(
     };
     let scope = crate::autonomy::parse_scope(file, r, scope).map_err(|m| format!("{said}: {m}"))?;
     match level {
-        Some(l) => crate::autonomy::set_for(file, board, rule, l, when.as_deref(), &scope, &role, "", "test"),
+        Some(l) => crate::autonomy::set_for(
+            file,
+            board,
+            rule,
+            l,
+            when.as_deref(),
+            &scope,
+            &role,
+            "",
+            "test",
+        ),
         None => crate::autonomy::reset_for(file, board, rule, &scope, &role, "", "test"),
     }
     .map(|_| ())
@@ -833,9 +921,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 (Ok(v), None) => {
                     // A shared note (`given care.last_run = ...`), as an
                     // earlier run of any workflow left it.
-                    let shared = name
-                        .split_once('.')
-                        .and_then(|(set, note)| Some((set, file.note_decl("", Some(set), note)?, note)));
+                    let shared = name.split_once('.').and_then(|(set, note)| {
+                        Some((set, file.note_decl("", Some(set), note)?, note))
+                    });
                     if let Some((set, n, note)) = shared {
                         if let Err(m) = crate::expr::conform(&v, &n.ty, file) {
                             fail(&mut report, format!("given `{name}`: {m}"));
@@ -875,7 +963,10 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     // A judged step that has its record: every `sample` of the task holds.
     for s in &test.steps {
         if let TestStep::Trusted(name, since) = s {
-            for t in crate::memory::tasks(file).into_iter().filter(|t| &t.name == name) {
+            for t in crate::memory::tasks(file)
+                .into_iter()
+                .filter(|t| &t.name == name)
+            {
                 for en in &t.ensures {
                     if let Ensure::Judge(_, _, Some(by), _) = en {
                         if let Some(sample) = &by.sample {
@@ -966,7 +1057,12 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     // if each signal it is given had come in as the run began: `<signal>-test-1`, ...
     let test_origin = match wf.body.listens.first() {
         Some(l) => {
-            let first = wf.params.first().and_then(|p| inputs.get(&p.name)).cloned().unwrap_or(Value::Null);
+            let first = wf
+                .params
+                .first()
+                .and_then(|p| inputs.get(&p.name))
+                .cloned()
+                .unwrap_or(Value::Null);
             let n = match (&first, &l.gather) {
                 (Value::Array(a), Some(_)) => a.len(),
                 (Value::Null, _) => 0,
@@ -1097,8 +1193,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                         Ok(s) => {
                             for (w, l) in file.listeners(name) {
                                 let skipped = l.skip.as_ref().is_some_and(|(b, c, src)| {
-                                    crate::events::skips(file, b, c, src, &s.value)
-                                        .unwrap_or(false)
+                                    crate::events::skips(file, b, c, src, &s.value).unwrap_or(false)
                                 });
                                 if !skipped && l.gather.is_none() {
                                     begun.lock().unwrap().push(w.name.clone());
@@ -1144,10 +1239,16 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                         Ok(mut c) => {
                             c.reason = format!("{choice} always, answering {id}");
                             c.via = "test".into();
-                            match crate::autonomy::record(&*board, &c, crate::inbox::now_ms() + skew) {
+                            match crate::autonomy::record(
+                                &*board,
+                                &c,
+                                crate::inbox::now_ms() + skew,
+                            ) {
                                 Ok(done) => {
                                     let value = json!({"always": true, "rule": c.rule, "version": done["version"], "to": done["to"]});
-                                    if let Err(m) = journal.record_answer(&id, choice, Some(value), &role) {
+                                    if let Err(m) =
+                                        journal.record_answer(&id, choice, Some(value), &role)
+                                    {
                                         fail(&mut report, format!("{said}: {m}"));
                                     }
                                 }
@@ -1247,7 +1348,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 .unwrap_or(0),
             tool: e["data"]["tool"].as_str().unwrap_or("").to_string(),
             reason: match e["data"]["reason"].as_str() {
-                Some(r) if !r.is_empty() => format!("{r}: {}", e["data"]["why"].as_str().unwrap_or("")),
+                Some(r) if !r.is_empty() => {
+                    format!("{r}: {}", e["data"]["why"].as_str().unwrap_or(""))
+                }
                 _ => e["data"]["why"].as_str().unwrap_or("").to_string(),
             },
         })
@@ -1311,7 +1414,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     && (test.steps.iter().enumerate().any(|(j, x)| {
                         matches!(x, TestStep::Task(m, ..) if m == n) && played.contains(&j)
                     }) || !journal.events.iter().any(|ev| {
-                        ev["kind"].as_str().is_some_and(|k| k == "task.started" || k.starts_with("ask."))
+                        ev["kind"]
+                            .as_str()
+                            .is_some_and(|k| k == "task.started" || k.starts_with("ask."))
                             && step_name(ev["path"].as_str().unwrap_or("")) == n.as_str()
                     })) =>
             {
@@ -1386,10 +1491,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             Expectation::Begun(w) if begun.lock().unwrap().contains(w) => None,
             // Started by an agent, as a tool: played in this run.
             Expectation::Begun(w)
-                if journal
-                    .events
-                    .iter()
-                    .any(|ev| ev["kind"] == "workflow.called" && ev["data"]["workflow"] == w.as_str()) =>
+                if journal.events.iter().any(|ev| {
+                    ev["kind"] == "workflow.called" && ev["data"]["workflow"] == w.as_str()
+                }) =>
             {
                 None
             }
@@ -1398,10 +1502,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 begun.lock().unwrap().join(", ")
             )),
             Expectation::Emitted(sig)
-                if journal
-                    .events
-                    .iter()
-                    .any(|ev| ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()) =>
+                if journal.events.iter().any(|ev| {
+                    ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()
+                }) =>
             {
                 None
             }
@@ -1432,7 +1535,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 if told.is_empty() {
                     Some(format!("`{task}`'s agent was never asked anything"))
                 } else if told.iter().any(|x| {
-                    x.messages.iter().any(|(who, m)| *who == "engine" && m.contains(text.as_str()))
+                    x.messages
+                        .iter()
+                        .any(|(who, m)| *who == "engine" && m.contains(text.as_str()))
                 }) {
                     None
                 } else {
@@ -1462,11 +1567,10 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 }
             }
             Expectation::Rule(name, level) => {
-                let last = journal
-                    .events
-                    .iter()
-                    .rev()
-                    .find(|ev| ev["kind"] == "rule.applied" && ev["data"]["rule"] == name.as_str());
+                let last =
+                    journal.events.iter().rev().find(|ev| {
+                        ev["kind"] == "rule.applied" && ev["data"]["rule"] == name.as_str()
+                    });
                 match last {
                     Some(ev) if ev["data"]["level"] == level.as_str() => None,
                     Some(ev) => Some(format!(

@@ -84,7 +84,11 @@ impl Rules {
         crate::keep::Op::Sweep {
             notes_after: self.keep_notes.map(ms),
             carried_after: self.keep_carried.map(ms),
-            redact: self.redact.iter().map(|(k, d)| (k.clone(), ms(*d))).collect(),
+            redact: self
+                .redact
+                .iter()
+                .map(|(k, d)| (k.clone(), ms(*d)))
+                .collect(),
             memory: self.memory.clone(),
         }
     }
@@ -258,7 +262,10 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
         return Ok(false);
     };
     // A chained journal is chained again, and says it was changed.
-    let words: Vec<String> = kinds.iter().map(|k| format!("{k:?}").to_lowercase()).collect();
+    let words: Vec<String> = kinds
+        .iter()
+        .map(|k| format!("{k:?}").to_lowercase())
+        .collect();
     let new = crate::chain::resealed(&text, &new, "redact", serde_json::json!({"kinds": words}))
         .map_err(|e| format!("{name}: {e}"))?;
     let tmp = PathBuf::from(format!("{name}.scrubbing"));

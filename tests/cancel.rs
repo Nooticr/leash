@@ -2,9 +2,9 @@
 //! who may tell it, what is wound up, and what a caller of an endpoint and
 //! a task handed to a remote agent each see of it.
 
-use serde_json::json;
 use leash::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 use std::sync::{Arc, Condvar, Mutex};
 
 const HEAD: &str = r#"

@@ -72,13 +72,19 @@ fn tls_refuses_a_server_no_trusted_ca_signed() {
         ..Options::default()
     };
     let e = works("tls://localhost:4301", other).unwrap_err();
-    assert!(e.contains("UnknownIssuer") && e.contains("LEASH_NATS_CA"), "{e}");
+    assert!(
+        e.contains("UnknownIssuer") && e.contains("LEASH_NATS_CA"),
+        "{e}"
+    );
     // Trusting the system's roots, which do not know it.
     let e = works("tls://localhost:4301", Options::default()).unwrap_err();
     assert!(e.contains("UnknownIssuer"), "{e}");
     // A certificate for another name.
     let e = works("tls://127.0.0.2:4301", ca()).unwrap_err();
-    assert!(e.contains("NotValidForName") || e.contains("not valid"), "{e}");
+    assert!(
+        e.contains("NotValidForName") || e.contains("not valid"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -125,7 +131,10 @@ fn an_nkey_signs_the_servers_nonce() {
     )
     .unwrap_err();
     let _ = std::fs::remove_file(&p);
-    assert!(e.to_lowercase().contains("authorization") && !e.contains(&seed), "{e}");
+    assert!(
+        e.to_lowercase().contains("authorization") && !e.contains(&seed),
+        "{e}"
+    );
 }
 
 #[test]

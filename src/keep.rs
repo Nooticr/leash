@@ -81,10 +81,19 @@ pub fn item_types(file: &mut File) {
             name: s.type_name(),
             params: vec![],
             origin: None,
-            fields: s.notes.iter().map(|n| (n.name.clone(), n.ty.clone())).collect(),
+            fields: s
+                .notes
+                .iter()
+                .map(|n| (n.name.clone(), n.ty.clone()))
+                .collect(),
             docs: vec![],
             choices: vec![],
-            untrusted: s.notes.iter().filter(|n| n.untrusted).map(|n| n.name.clone()).collect(),
+            untrusted: s
+                .notes
+                .iter()
+                .filter(|n| n.untrusted)
+                .map(|n| n.name.clone())
+                .collect(),
             labels: vec![],
             variants: vec![],
             line: s.line,
@@ -114,9 +123,15 @@ fn status_types() -> Vec<TypeDecl> {
         line: 0,
     };
     let mut state = blank(crate::ast::ITEM_STATE);
-    state.choices = crate::ast::ITEM_STATES.iter().map(|s| s.to_string()).collect();
+    state.choices = crate::ast::ITEM_STATES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let mut priority = blank(crate::ast::PRIORITY);
-    priority.choices = crate::ast::PRIORITIES.iter().map(|s| s.to_string()).collect();
+    priority.choices = crate::ast::PRIORITIES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let mut status = blank(crate::ast::ITEM_STATUS);
     status.fields = vec![
         ("state".into(), Type::Named(crate::ast::ITEM_STATE.into())),
@@ -140,7 +155,10 @@ fn status_types() -> Vec<TypeDecl> {
         ("refused".into(), Type::Bool),
     ];
     let mut figures = blank(crate::ast::FIGURES);
-    figures.fields = FIGURE_FIELDS.iter().map(|(n, _)| (n.to_string(), Type::Int)).collect();
+    figures.fields = FIGURE_FIELDS
+        .iter()
+        .map(|(n, _)| (n.to_string(), Type::Int))
+        .collect();
     vec![state, priority, status, figures]
 }
 
@@ -215,7 +233,10 @@ pub fn engine_types(q: &QueueDecl) -> Vec<(&'static str, crate::ast::Type)> {
         ("responsible", Type::Text),
         ("stage", Type::Text),
         ("next", Type::Text),
-        ("evidence", Type::List(Box::new(q.evidence.clone().unwrap_or(Type::Text)))),
+        (
+            "evidence",
+            Type::List(Box::new(q.evidence.clone().unwrap_or(Type::Text))),
+        ),
         ("reopened", Type::Int),
     ]
 }
@@ -284,7 +305,9 @@ pub fn moment(text: &str) -> Option<u64> {
 #[derive(Debug, Clone)]
 pub enum Op {
     /// The notes of a workflow: `{name: {value, version}}`. Changes nothing.
-    Notes { workflow: String },
+    Notes {
+        workflow: String,
+    },
     /// `note name = value` (or `+=`). `expect` is the version of the note
     /// the run last saw; `None` (`anyway`) writes over whatever is there.
     /// `start` is what the note is before anyone has written it.
@@ -298,7 +321,9 @@ pub enum Op {
         run: String,
     },
     /// The items of a queue, in the order they were first carried.
-    Items { queue: String },
+    Items {
+        queue: String,
+    },
     /// `add` and `defer`. `until` is `null`, `{"at": ms}` or `{"rule":
     /// name, "args": [...]}`.
     Put {
@@ -372,12 +397,20 @@ pub enum Op {
     /// The times of handoffs that have passed: each escalates, once.
     Escalate,
     /// The work figures of a queue, from its items' history.
-    Figures { queue: String },
+    Figures {
+        queue: String,
+    },
     /// What state the item of that id is in, without taking it: `{state,
     /// by, reason, attempts}`, `none` for an item the queue does not hold.
-    Status { queue: String, id: String },
+    Status {
+        queue: String,
+        id: String,
+    },
     /// A run is over: what it still holds is let go.
-    Release { run: String, why: String },
+    Release {
+        run: String,
+        why: String,
+    },
     /// What a person does with a note or an item (`leash notes`, `leash
     /// carried`, and the server's routes).
     NoteSet {
@@ -389,17 +422,29 @@ pub enum Op {
         workflow: String,
         name: Option<String>,
     },
-    ItemRelease { queue: String, id: String },
-    ItemReady { queue: String, id: String },
+    ItemRelease {
+        queue: String,
+        id: String,
+    },
+    ItemReady {
+        queue: String,
+        id: String,
+    },
     ItemClose {
         queue: String,
         id: String,
         done: bool,
         reason: String,
     },
-    ItemDrop { queue: String, id: String },
+    ItemDrop {
+        queue: String,
+        id: String,
+    },
     /// An item as a test says an earlier run left it: put as it is.
-    Load { queue: String, item: Value },
+    Load {
+        queue: String,
+        item: Value,
+    },
     /// `keep notes`, `keep carried` and `redact`, carried out; and what each
     /// memory and session says of how long it is kept.
     Sweep {
@@ -535,14 +580,33 @@ pub fn view_as(item: &Value, now: u64, owner: &str, own: &[String]) -> Value {
         let fields = [
             ("attempts", item["attempts"].clone()),
             ("reason", item["reason"].clone()),
-            ("priority", json!(item["priority"].as_str().unwrap_or("normal"))),
-            ("due", json!(item["due"].as_u64().map(stamp).unwrap_or_default())),
+            (
+                "priority",
+                json!(item["priority"].as_str().unwrap_or("normal")),
+            ),
+            (
+                "due",
+                json!(item["due"].as_u64().map(stamp).unwrap_or_default()),
+            ),
             ("overdue", json!(overdue(item, now))),
-            ("responsible", json!(if assignee.is_empty() { owner.to_string() } else { assignee.clone() })),
+            (
+                "responsible",
+                json!(if assignee.is_empty() {
+                    owner.to_string()
+                } else {
+                    assignee.clone()
+                }),
+            ),
             ("assignee", json!(assignee)),
             ("stage", json!(item["stage"].as_str().unwrap_or(""))),
             ("next", json!(item["next"].as_str().unwrap_or(""))),
-            ("evidence", item.get("evidence").filter(|e| e.is_array()).cloned().unwrap_or_else(|| json!([]))),
+            (
+                "evidence",
+                item.get("evidence")
+                    .filter(|e| e.is_array())
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+            ),
             ("reopened", json!(item["reopened"].as_u64().unwrap_or(0))),
         ];
         for (k, val) in fields {
@@ -625,8 +689,14 @@ pub fn figures(items: &[Value], now: u64) -> Value {
         reopened += it["reopened"].as_u64().unwrap_or(0);
         if let Some(h) = it["handoff"].as_object() {
             handed += 1;
-            escalated += h.get("escalated").and_then(|e| e.as_array()).map_or(0, |e| e.len() as u64);
-            if let (Some(a), Some(b)) = (h.get("at").and_then(|v| v.as_u64()), h.get("accepted_at").and_then(|v| v.as_u64())) {
+            escalated += h
+                .get("escalated")
+                .and_then(|e| e.as_array())
+                .map_or(0, |e| e.len() as u64);
+            if let (Some(a), Some(b)) = (
+                h.get("at").and_then(|v| v.as_u64()),
+                h.get("accepted_at").and_then(|v| v.as_u64()),
+            ) {
                 accept.push(b.saturating_sub(a));
             }
         }
@@ -675,7 +745,10 @@ pub fn figures(items: &[Value], now: u64) -> Value {
 
 fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
     match op {
-        Op::Notes { workflow } => Ok(m["notes"].get(workflow).cloned().unwrap_or_else(|| json!({}))),
+        Op::Notes { workflow } => Ok(m["notes"]
+            .get(workflow)
+            .cloned()
+            .unwrap_or_else(|| json!({}))),
         Op::Write {
             workflow,
             name,
@@ -691,7 +764,9 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 .entry(workflow)
                 .or_insert_with(|| json!({}));
             let held = notes.get(name).cloned();
-            let version = held.as_ref().map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+            let version = held
+                .as_ref()
+                .map_or(0, |h| h["version"].as_u64().unwrap_or(0));
             if let (false, Some(seen)) = (*add, expect) {
                 if *seen != version {
                     let by = held
@@ -829,7 +904,13 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     o["until"] = Value::Null;
                     o["stage"] = json!(format!("refused by {queue}"));
                     o["reopened"] = json!(o["reopened"].as_u64().unwrap_or(0) + 1);
-                    log(o, now, run, "reopened", &format!("refused by {queue}: {reason}"));
+                    log(
+                        o,
+                        now,
+                        run,
+                        "reopened",
+                        &format!("refused by {queue}: {reason}"),
+                    );
                     back = json!(src);
                 }
             }
@@ -848,7 +929,10 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             set_work(it, work, now, run);
             it["by"] = json!(by);
             it["updated"] = json!(now);
-            let changed: Vec<String> = work.as_object().map(|w| w.keys().cloned().collect()).unwrap_or_default();
+            let changed: Vec<String> = work
+                .as_object()
+                .map(|w| w.keys().cloned().collect())
+                .unwrap_or_default();
             history(it, now, run, "marked", &changed.join(", "));
             Ok(json!({"id": id, "state": it["state"]}))
         }
@@ -869,7 +953,10 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
         } => {
             let mut out = vec![];
             // Work in progress: what runs hold already counts.
-            let held = items(m, queue).values().filter(|i| i["state"] == "taken").count();
+            let held = items(m, queue)
+                .values()
+                .filter(|i| i["state"] == "taken")
+                .count();
             let room = wip.map(|w| w.saturating_sub(held));
             for (id, until) in ids {
                 if limit.is_some_and(|l| out.len() >= l) || room.is_some_and(|r| out.len() >= r) {
@@ -976,7 +1063,8 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 .get(name)
                 .and_then(|h| h["version"].as_u64())
                 .unwrap_or(0);
-            notes[name] = json!({"value": value, "version": version + 1, "at": now, "by": "a person"});
+            notes[name] =
+                json!({"value": value, "version": version + 1, "at": now, "by": "a person"});
             Ok(json!({"version": version + 1}))
         }
         Op::NoteClear { workflow, name } => {
@@ -1096,7 +1184,8 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     .iter()
                     .filter(|(_, i)| {
                         closed(i)
-                            && carried_after.is_some_and(|d| age(i["updated"].as_u64().unwrap_or(0)) >= d)
+                            && carried_after
+                                .is_some_and(|d| age(i["updated"].as_u64().unwrap_or(0)) >= d)
                     })
                     .map(|(k, _)| k.clone())
                     .collect();
@@ -1144,11 +1233,15 @@ fn put(
                     let mine = it["taken_by"] == run;
                     let reopens = st == "done" || st == "blocked";
                     if st == "taken" && !mine {
-                        return Ok(json!({"id": id, "state": st, "created": false, "changed": false}));
+                        return Ok(
+                            json!({"id": id, "state": st, "created": false, "changed": false}),
+                        );
                     }
                     if !(mine || reopens) {
                         // Found again, not carried twice.
-                        return Ok(json!({"id": id, "state": st, "created": false, "changed": false}));
+                        return Ok(
+                            json!({"id": id, "state": st, "created": false, "changed": false}),
+                        );
                     }
                     it["value"] = value.clone();
                     it["state"] = json!(state);
@@ -1201,7 +1294,11 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
             let h = it["handoff"].clone();
             let said: Vec<String> = h["escalated"]
                 .as_array()
-                .map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             let mut late = vec![];
             if h["accepted_at"].is_null()
@@ -1210,11 +1307,15 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
             {
                 late.push(("accept", "not taken in time"));
             }
-            if h["done_by"].as_u64().is_some_and(|t| t <= now) && !said.iter().any(|x| x == "done") {
+            if h["done_by"].as_u64().is_some_and(|t| t <= now) && !said.iter().any(|x| x == "done")
+            {
                 late.push(("done", "not done in time"));
             }
             for (what, words) in late {
-                it["handoff"]["escalated"].as_array_mut().unwrap().push(json!(what));
+                it["handoff"]["escalated"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(what));
                 it["priority"] = json!("urgent");
                 let to = h["notify"].as_str().unwrap_or("");
                 let msg = h["message"].as_str().unwrap_or("");
@@ -1225,14 +1326,15 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
                 };
                 history(it, now, "the engine", "escalated", &line);
                 it["updated"] = json!(now);
-                out.push(json!({"queue": q, "id": it["id"], "late": what, "notify": to,
-                    "message": msg, "by": h["by"], "at": now}));
+                out.push(
+                    json!({"queue": q, "id": it["id"], "late": what, "notify": to,
+                    "message": msg, "by": h["by"], "at": now}),
+                );
             }
         }
     }
     out
 }
-
 
 fn merge(into: &mut Value, from: Value) {
     if let (Some(a), Value::Object(b)) = (into.as_object_mut(), from) {
@@ -1291,7 +1393,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         let Type::Named(base) = &q.ty else {
             out.push((
                 q.line,
-                format!("queue `{}`: an item is a record: a type with fields", q.name),
+                format!(
+                    "queue `{}`: an item is a record: a type with fields",
+                    q.name
+                ),
             ));
             continue;
         };
@@ -1353,8 +1458,12 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                     KeepOp::Take { queue, .. } => (Some(queue), "takes"),
                     KeepOp::Close { queue, .. } => (Some(queue), "closes"),
                     KeepOp::Refuse { queue, .. } => (Some(queue), "refuses"),
-                    KeepOp::Hand { from: Some(queue), .. } => (Some(queue), "closes, as handed,"),
-                    KeepOp::Mark { queue, work, .. } if !work.helps_only() => (Some(queue), "says what is to be done with"),
+                    KeepOp::Hand {
+                        from: Some(queue), ..
+                    } => (Some(queue), "closes, as handed,"),
+                    KeepOp::Mark { queue, work, .. } if !work.helps_only() => {
+                        (Some(queue), "says what is to be done with")
+                    }
                     _ => (None, ""),
                 };
                 // A helper adds evidence and comments; nobody else does.
@@ -1362,7 +1471,8 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                     if work.helps_only() {
                         if let Some(d) = f.queue(queue) {
                             if let Some(owner) = &d.owner {
-                                let may = agents.contains(owner) || d.helpers.iter().any(|h| agents.contains(h));
+                                let may = agents.contains(owner)
+                                    || d.helpers.iter().any(|h| agents.contains(h));
                                 if !may && f.agent(owner).is_some() {
                                     out.push((
                                         k.line,
@@ -1377,7 +1487,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         }
                     }
                 }
-                if let Some(owner) = queue.and_then(|q| f.queue(q)).and_then(|q| q.owner.as_ref()) {
+                if let Some(owner) = queue
+                    .and_then(|q| f.queue(q))
+                    .and_then(|q| q.owner.as_ref())
+                {
                     if !agents.contains(owner) && f.agent(owner).is_some() {
                         out.push((
                             k.line,
@@ -1566,7 +1679,11 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         b.notes.iter().map(|n| n.name.clone()).collect()
     }
     fn agents_of(b: &Body) -> Vec<String> {
-        b.agents.iter().filter(|a| !a.handed).map(|a| a.name.clone()).collect()
+        b.agents
+            .iter()
+            .filter(|a| !a.handed)
+            .map(|a| a.name.clone())
+            .collect()
     }
     for q in &f.queues {
         for h in &q.helpers {
@@ -1581,7 +1698,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 ));
             }
             if q.owner.as_ref() == Some(h) {
-                out.push((q.line, format!("queue `{}`: `{h}` owns it, and does not also help with it", q.name)));
+                out.push((
+                    q.line,
+                    format!(
+                        "queue `{}`: `{h}` owns it, and does not also help with it",
+                        q.name
+                    ),
+                ));
             }
         }
         if !q.helpers.is_empty() && q.owner.is_none() {
@@ -1607,7 +1730,8 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             }
         }
     }
-    if f.type_decl(crate::ast::RECEIVED).is_some_and(|t| t.line != 0)
+    if f.type_decl(crate::ast::RECEIVED)
+        .is_some_and(|t| t.line != 0)
         && f.workflows.iter().any(|w| !w.body.listens.is_empty())
     {
         out.push((
@@ -1636,7 +1760,10 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut sets = std::collections::HashSet::new();
     for set in &f.shared_notes {
         if !sets.insert(&set.name) {
-            out.push((set.line, format!("shared notes `{}` are declared twice", set.name)));
+            out.push((
+                set.line,
+                format!("shared notes `{}` are declared twice", set.name),
+            ));
         }
         let n = &set.name;
         if f.workflow(n).is_some()
@@ -1692,7 +1819,14 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 ));
             }
         }
-        walk(f, &w.name, &agents_of(&w.body), &notes, &w.body.steps, &mut out);
+        walk(
+            f,
+            &w.name,
+            &agents_of(&w.body),
+            &notes,
+            &w.body.steps,
+            &mut out,
+        );
         for l in &w.body.ready_listens {
             if let Some(owner) = f.queue(&l.queue).and_then(|q| q.owner.as_ref()) {
                 if !agents_of(&w.body).contains(owner) && f.agent(owner).is_some() {
@@ -1747,8 +1881,15 @@ pub fn escalate_now(board: &dyn crate::board::Board, now: u64) -> Result<Vec<Val
 /// moment (none last), the order it was first carried in.
 pub fn order(item: &Value) -> (usize, u64, u64) {
     let p = item["priority"].as_str().unwrap_or("normal");
-    let rank = crate::ast::PRIORITIES.iter().position(|x| *x == p).unwrap_or(2);
-    (rank, item["due"].as_u64().unwrap_or(u64::MAX), item["seq"].as_u64().unwrap_or(0))
+    let rank = crate::ast::PRIORITIES
+        .iter()
+        .position(|x| *x == p)
+        .unwrap_or(2);
+    (
+        rank,
+        item["due"].as_u64().unwrap_or(u64::MAX),
+        item["seq"].as_u64().unwrap_or(0),
+    )
 }
 
 /// What a program reads of a queue's figures (`q.figures()`): the type
@@ -1769,7 +1910,10 @@ pub const FIGURE_FIELDS: [(&str, &str); 12] = [
     ("done", "items closed done"),
     ("blocked", "items closed blocked"),
     ("overdue", "open items past their due moment"),
-    ("reopened", "times items were opened again after being closed"),
+    (
+        "reopened",
+        "times items were opened again after being closed",
+    ),
     ("escalated", "times a handoff's time passed"),
     ("handed_in", "items handed in by another queue or workflow"),
     ("take_minutes", "mean minutes from carried to first taken"),
@@ -1784,7 +1928,11 @@ pub fn escalation_line(e: &Value) -> String {
         e["id"].as_str().unwrap_or(""),
         e["queue"].as_str().unwrap_or(""),
         e["by"].as_str().unwrap_or("?"),
-        if e["late"] == "accept" { "not taken in time" } else { "not done in time" },
+        if e["late"] == "accept" {
+            "not taken in time"
+        } else {
+            "not done in time"
+        },
         match e["notify"].as_str().filter(|n| !n.is_empty()) {
             Some(n) => format!("; {n} told: {}", e["message"].as_str().unwrap_or("")),
             None => String::new(),
@@ -1866,15 +2014,17 @@ pub fn ready_listeners(
             ) else {
                 continue;
             };
-            let ready = items.as_array().into_iter().flatten().any(|i| {
-                match i["state"].as_str() {
+            let ready = items
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|i| match i["state"].as_str() {
                     Some("ready" | "deferred") => {
                         i["attempts"].as_u64().unwrap_or(0) < 3
                             && due(&i["until"], now).unwrap_or(false)
                     }
                     _ => false,
-                }
-            });
+                });
             if ready {
                 out.push((w.name.clone(), l.role.clone(), l.queue.clone()));
             }

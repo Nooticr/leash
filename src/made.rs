@@ -45,7 +45,8 @@ const SPAN: usize = 999 * crate::FILE_SPAN;
 
 /// Whether a tool, by its full name, is one of these two.
 pub fn is(full: &str) -> bool {
-    full.strip_prefix("leash.").is_some_and(|n| NAMES.contains(&n))
+    full.strip_prefix("leash.")
+        .is_some_and(|n| NAMES.contains(&n))
 }
 
 /// The two tools as the engine brings them: name, what the agent is told,
@@ -117,7 +118,13 @@ impl Allowed {
     fn key(&self) -> String {
         format!(
             "{:?}|{:?}|{:?}|{}|{}|{}|{}",
-            self.tools, self.workflows, self.agents, self.agent, self.untrusted, self.approved, self.replayed
+            self.tools,
+            self.workflows,
+            self.agents,
+            self.agent,
+            self.untrusted,
+            self.approved,
+            self.replayed
         )
     }
 }
@@ -170,11 +177,17 @@ fn besides(f: &File) -> Vec<&'static str> {
     say(!f.agents.is_empty(), "an `agent`");
     say(!f.skills.is_empty(), "a `skill`");
     say(!f.tools.is_empty(), "`tools` or an `api`");
-    say(!f.handler_sets.is_empty() || !f.handlers.is_empty(), "`handlers`");
+    say(
+        !f.handler_sets.is_empty() || !f.handlers.is_empty(),
+        "`handlers`",
+    );
     say(!f.roles.is_empty(), "`use roles`");
     say(!f.context.is_empty(), "`context`");
     say(!f.types.is_empty(), "a `type`");
-    say(!f.traits.is_empty() || !f.impls.is_empty(), "a `trait` or an `impl`");
+    say(
+        !f.traits.is_empty() || !f.impls.is_empty(),
+        "a `trait` or an `impl`",
+    );
     say(!f.rules.is_empty() || !f.rule_sets.is_empty(), "a `rule`");
     say(!f.rubrics.is_empty(), "a `rubric`");
     say(!f.screens.is_empty(), "a `screen`");
@@ -189,13 +202,25 @@ fn besides(f: &File) -> Vec<&'static str> {
     );
     say(!f.egress.is_empty(), "`egress`");
     say(!f.signals.is_empty(), "a `signal`");
-    say(!f.queues.is_empty() || !f.shared_notes.is_empty(), "a queue or shared notes");
-    say(f.tenant.is_some() || f.quota.is_some(), "a `tenant` or a `quota`");
+    say(
+        !f.queues.is_empty() || !f.shared_notes.is_empty(),
+        "a queue or shared notes",
+    );
+    say(
+        f.tenant.is_some() || f.quota.is_some(),
+        "a `tenant` or a `quota`",
+    );
     say(f.zone.is_some(), "a `zone`");
     say(f.team.is_some(), "a `team`");
-    say(!f.memories.is_empty() || !f.knowledge.is_empty() || !f.sessions.is_empty(), "a memory, knowledge or a session");
+    say(
+        !f.memories.is_empty() || !f.knowledge.is_empty() || !f.sessions.is_empty(),
+        "a memory, knowledge or a session",
+    );
     say(!f.tests.is_empty(), "a `test`");
-    say(!f.evals.is_empty() || !f.eval_templates.is_empty() || !f.live_evals.is_empty(), "an `eval`");
+    say(
+        !f.evals.is_empty() || !f.eval_templates.is_empty() || !f.live_evals.is_empty(),
+        "an `eval`",
+    );
     say(!f.texts.is_empty(), "a text file");
     out
 }
@@ -223,7 +248,11 @@ impl Walk<'_> {
                 format!(
                     "agent `{}` is not one this task may hand work to: it may name {}",
                     r.name,
-                    a.agents.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                    a.agents
+                        .iter()
+                        .map(|n| format!("`{n}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             );
         }
@@ -234,7 +263,14 @@ impl Walk<'_> {
             let have = if a.tools.is_empty() {
                 "it has none".to_string()
             } else {
-                format!("it may use {}", a.tools.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "))
+                format!(
+                    "it may use {}",
+                    a.tools
+                        .iter()
+                        .map(|n| format!("`{n}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
             };
             self.err(
                 line,
@@ -246,7 +282,10 @@ impl Walk<'_> {
         for act in acts {
             match act {
                 Action::Escalate(r) => self.agent(r, line),
-                Action::Call(_) => self.err(line, "`call` in an `on fail` is the application's, not an agent's".into()),
+                Action::Call(_) => self.err(
+                    line,
+                    "`call` in an `on fail` is the application's, not an agent's".into(),
+                ),
                 _ => {}
             }
         }
@@ -255,19 +294,33 @@ impl Walk<'_> {
         let b = &w.body;
         let line = w.line;
         if !b.schedules.is_empty() {
-            self.err(line, "a workflow written by an agent is played inside this run: it has no `schedule`".into());
+            self.err(
+                line,
+                "a workflow written by an agent is played inside this run: it has no `schedule`"
+                    .into(),
+            );
         }
         if !b.listens.is_empty() || !b.ready_listens.is_empty() {
             self.err(line, "a workflow written by an agent is played inside this run: no signal or queue begins it".into());
         }
         if !b.exposes.is_empty() {
-            self.err(line, "a workflow written by an agent is not reached from outside: no `expose`".into());
+            self.err(
+                line,
+                "a workflow written by an agent is not reached from outside: no `expose`".into(),
+            );
         }
         if !b.notes.is_empty() {
-            self.err(line, "a workflow written by an agent keeps nothing from one run to the next: no `notes`".into());
+            self.err(
+                line,
+                "a workflow written by an agent keeps nothing from one run to the next: no `notes`"
+                    .into(),
+            );
         }
         if b.access.is_some() {
-            self.err(line, "a workflow written by an agent runs as the run's role: no `access`".into());
+            self.err(
+                line,
+                "a workflow written by an agent runs as the run's role: no `access`".into(),
+            );
         }
         for r in &b.agents {
             self.agent(r, line);
@@ -378,7 +431,9 @@ impl Walk<'_> {
 /// into other steps.
 fn words_refused(src: &str) -> Vec<String> {
     use crate::lexer::Tok;
-    let Ok(toks) = crate::lexer::lex(src) else { return vec![] };
+    let Ok(toks) = crate::lexer::lex(src) else {
+        return vec![];
+    };
     let mut out = vec![];
     for (i, t) in toks.iter().enumerate() {
         let Tok::Ident(w) = &t.tok else { continue };
@@ -422,28 +477,30 @@ pub fn compile(now: &File, src: &str, allowed: &Allowed) -> Result<Made, Vec<Str
     };
     // Where it works and the locks it reads are those of the program as it
     // runs now (a kept version works in the program's folder).
-    let key = format!(
-        "{}|{:?}|{:?}",
-        allowed.key(),
-        now.root,
-        now.pins
-    );
+    let key = format!("{}|{:?}|{:?}", allowed.key(), now.root, now.pins);
     {
         let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, _, _, file, name)) = kept
             .iter()
             .find(|(b, s, k, _, _)| Arc::ptr_eq(b, base) && s == src && *k == key)
         {
-            return Ok(Made { file, name: name.clone() });
+            return Ok(Made {
+                file,
+                name: name.clone(),
+            });
         }
     }
     let (mut file, name) = build(base, src, allowed).map_err(located)?;
     file.root = now.root.clone();
     file.pins = now.pins.clone();
     let file: &'static File = Box::leak(Box::new(file));
-    KEPT.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((base.clone(), src.to_string(), key, file, name.clone()));
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).push((
+        base.clone(),
+        src.to_string(),
+        key,
+        file,
+        name.clone(),
+    ));
     Ok(Made { file, name })
 }
 
@@ -455,7 +512,9 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
         )]);
     }
     if src.trim().is_empty() {
-        return Err(vec!["the source is empty: write one `workflow name(inputs) -> Type { ... }`".into()]);
+        return Err(vec![
+            "the source is empty: write one `workflow name(inputs) -> Type { ... }`".into(),
+        ]);
     }
     let refused = words_refused(src);
     if !refused.is_empty() {
@@ -472,8 +531,16 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
     }
     match alone.workflows.len() {
         1 => {}
-        0 => return Err(vec!["no workflow here: write one `workflow name(inputs) -> Type { ... }`".into()]),
-        n => return Err(vec![format!("{n} workflows here: an agent writes one at a time")]),
+        0 => {
+            return Err(vec![
+                "no workflow here: write one `workflow name(inputs) -> Type { ... }`".into(),
+            ])
+        }
+        n => {
+            return Err(vec![format!(
+                "{n} workflows here: an agent writes one at a time"
+            )])
+        }
     }
     if alone.workflows[0].from_task {
         return Err(vec![format!(
@@ -535,7 +602,10 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
     {
         let a = allowed;
         // Its tasks are done by the calling task's agent unless it says.
-        if wf.body.agents.is_empty() && !a.agent.is_empty() && base.agents.iter().any(|x| x.name == a.agent) {
+        if wf.body.agents.is_empty()
+            && !a.agent.is_empty()
+            && base.agents.iter().any(|x| x.name == a.agent)
+        {
             wf.body.agents.push(AgentRef {
                 name: a.agent.clone(),
                 ..Default::default()
@@ -558,7 +628,11 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
     }
     for a in &mut file.agents {
         if let Some(n) = &a.system_ref {
-            a.system = file.texts.iter().find(|t| &t.name == n).map(|t| t.content.clone());
+            a.system = file
+                .texts
+                .iter()
+                .find(|t| &t.name == n)
+                .map(|t| t.content.clone());
         }
     }
     crate::migrate::seal(&mut file);
@@ -598,7 +672,8 @@ fn quoted(s: &str) -> String {
 
 fn is_name(s: &str) -> bool {
     let mut c = s.chars();
-    c.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    c.next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -619,30 +694,56 @@ impl Described {
         let list = |k: &str| -> Vec<String> {
             args[k]
                 .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         let d = Described {
-            name: args["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(SUBTASK).to_string(),
+            name: args["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(SUBTASK)
+                .to_string(),
             goal: args["goal"].as_str().unwrap_or("").trim().to_string(),
             tools: list("tools"),
-            checks: list("checks").into_iter().filter(|c| !c.is_empty()).collect(),
-            agent: args["agent"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(agent).to_string(),
+            checks: list("checks")
+                .into_iter()
+                .filter(|c| !c.is_empty())
+                .collect(),
+            agent: args["agent"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(agent)
+                .to_string(),
         };
         if d.goal.is_empty() {
             return Err("`goal` is empty: say what the task must do".into());
         }
         if !is_name(&d.name) {
-            return Err(format!("`name` is `{}`: a task's name is one word of letters, digits and _", d.name));
+            return Err(format!(
+                "`name` is `{}`: a task's name is one word of letters, digits and _",
+                d.name
+            ));
         }
-        if let Some(t) = d.tools.iter().find(|t| !t.split(['.', ':']).filter(|p| !p.is_empty()).all(is_name)) {
+        if let Some(t) = d
+            .tools
+            .iter()
+            .find(|t| !t.split(['.', ':']).filter(|p| !p.is_empty()).all(is_name))
+        {
             return Err(format!("`{t}` is not the name of a tool"));
         }
         if !is_name(&d.agent) {
             return Err(format!("`{}` is not the name of an agent", d.agent));
         }
         if let Some(c) = d.checks.iter().find(|c| c.contains(['\n', '\r'])) {
-            return Err(format!("the check `{c}` holds a line break: write each check on one line"));
+            return Err(format!(
+                "the check `{c}` holds a line break: write each check on one line"
+            ));
         }
         Ok(d)
     }
@@ -711,7 +812,9 @@ impl Described {
     /// The task is what it says, and nothing a check could add: one task,
     /// with as many checks as were given.
     pub fn holds(&self, file: &File, name: &str) -> bool {
-        let Some(w) = file.workflow(name) else { return false };
+        let Some(w) = file.workflow(name) else {
+            return false;
+        };
         let tasks: Vec<&Task> = w
             .body
             .steps
@@ -731,7 +834,11 @@ impl Described {
 /// How deep the task at this place stands among things agents made: 0 for
 /// a task of the program.
 pub fn depth(addr: &str) -> usize {
-    addr.split('.').filter(|p| p.starts_with("made") && p[4..].chars().all(|c| c.is_ascii_digit()) && p.len() > 4).count()
+    addr.split('.')
+        .filter(|p| {
+            p.starts_with("made") && p[4..].chars().all(|c| c.is_ascii_digit()) && p.len() > 4
+        })
+        .count()
 }
 
 /// The workflows agents made in a run, from its journal: for the passes
@@ -759,14 +866,24 @@ pub fn shown(full: &str, args: &serde_json::Value) -> Option<String> {
 /// Where a workflow an agent wrote is kept for a person to read and add
 /// to the program: `workflows/<name>.leash`, with the name it is given and,
 /// when it named no agent, the one that did its tasks (`agent`).
-pub fn adopted(src: &str, name: Option<&str>, agent: Option<&str>) -> Result<(String, String), String> {
+pub fn adopted(
+    src: &str,
+    name: Option<&str>,
+    agent: Option<&str>,
+) -> Result<(String, String), String> {
     use crate::lexer::Tok;
-    let f = crate::parser::parse_file(src).map_err(|e| format!("the source on record does not read: {e}"))?;
-    let wf = f.workflows.first().ok_or("the source on record holds no workflow")?;
+    let f = crate::parser::parse_file(src)
+        .map_err(|e| format!("the source on record does not read: {e}"))?;
+    let wf = f
+        .workflows
+        .first()
+        .ok_or("the source on record holds no workflow")?;
     let old = wf.name.clone();
     let new = name.unwrap_or(&old).to_string();
     if !is_name(&new) {
-        return Err(format!("`{new}` is not a workflow's name: one word of letters, digits and _"));
+        return Err(format!(
+            "`{new}` is not a workflow's name: one word of letters, digits and _"
+        ));
     }
     let toks = crate::lexer::lex(src).map_err(|e| e.to_string())?;
     let mut edits: Vec<(usize, usize, String)> = vec![];
@@ -775,7 +892,8 @@ pub fn adopted(src: &str, name: Option<&str>, agent: Option<&str>) -> Result<(St
         let at = toks
             .windows(2)
             .find(|w| {
-                matches!(&w[0].tok, Tok::Ident(k) if k == "workflow") && matches!(&w[1].tok, Tok::Ident(n) if *n == old)
+                matches!(&w[0].tok, Tok::Ident(k) if k == "workflow")
+                    && matches!(&w[1].tok, Tok::Ident(n) if *n == old)
             })
             .map(|w| (w[1].start, w[1].end))
             .ok_or("the workflow's name was not found in its source")?;
@@ -839,9 +957,15 @@ pub fn test_tasks(file: &File) -> HashSet<String> {
     out.insert(SUBTASK.to_string());
     for t in &file.tests {
         for s in &t.steps {
-            let TestStep::Task(_, attempts, _) = s else { continue };
+            let TestStep::Task(_, attempts, _) = s else {
+                continue;
+            };
             for (tool, args) in attempts.iter().flat_map(|a| &a.calls) {
-                let arg = |k: &str| args.iter().find(|(n, _)| n == k).and_then(|(_, e)| literal(e));
+                let arg = |k: &str| {
+                    args.iter()
+                        .find(|(n, _)| n == k)
+                        .and_then(|(_, e)| literal(e))
+                };
                 match bare(tool) {
                     NEW_TASK => {
                         if let Some(n) = arg("name") {
@@ -849,7 +973,9 @@ pub fn test_tasks(file: &File) -> HashSet<String> {
                         }
                     }
                     NEW_WORKFLOW => {
-                        if let Some(f) = arg("source").and_then(|s| crate::parser::parse_file(&s).ok()) {
+                        if let Some(f) =
+                            arg("source").and_then(|s| crate::parser::parse_file(&s).ok())
+                        {
                             for w in &f.workflows {
                                 task_names(&w.body.steps, &mut out);
                             }

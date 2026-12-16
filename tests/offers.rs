@@ -1,8 +1,8 @@
 //! What an editor is offered while a line is typed: by the place, and by
 //! the type of the value before a `.`.
 
-use serde_json::{json, Value};
 use leash::offers::offers;
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -298,7 +298,10 @@ fn a_line_begins_with_the_words_of_its_place() {
     let test = offered(&dir, "  expect done", "  §\n  expect done");
     assert_eq!(
         test,
-        ["run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect", "tenant"]
+        [
+            "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel",
+            "expect", "tenant"
+        ]
     );
     // An agent.
     let agent = offered(&dir, "  provider: anthropic", "  §\n  provider: anthropic");

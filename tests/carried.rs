@@ -2,11 +2,11 @@
 //! writes by name, and work carried to a later run. Each is played on a real
 //! board file, with real journals, as the command line and the server do.
 
-use serde_json::{json, Value};
 use leash::board::FileBoard;
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::keep::Op;
 use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
 use std::sync::{Arc, Barrier, Mutex};
 
 const PROGRAM: &str = r#"
@@ -209,7 +209,10 @@ impl Desk {
 
 fn done(o: Outcome) -> String {
     match o {
-        Outcome::Done(v) => v.as_str().map(String::from).unwrap_or_else(|| v.to_string()),
+        Outcome::Done(v) => v
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| v.to_string()),
         other => panic!("{other:?}"),
     }
 }
@@ -232,14 +235,25 @@ fn what_one_run_writes_the_next_reads() {
     let second = done(d.go(&shop, &j2, "desk", json!({}), 0));
     assert!(second.ends_with("/2"), "{second}");
     assert_eq!(d.notes("desk")["themes"]["value"], json!(["r1", "r2"]));
-    let started: Value =
-        serde_json::from_str(std::fs::read_to_string(&j2).unwrap().lines().next().unwrap())
-            .unwrap();
+    let started: Value = serde_json::from_str(
+        std::fs::read_to_string(&j2)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
     // The notes the run read are on its first line, with their versions.
-    assert_eq!(started["data"]["notes"]["runs"], json!({"value": 1, "version": 1}));
+    assert_eq!(
+        started["data"]["notes"]["runs"],
+        json!({"value": 1, "version": 1})
+    );
     assert_eq!(started["data"]["notes"]["last_run"]["version"], 1);
     // Another workflow's notes are its own.
-    assert_eq!(done(d.go(&shop, &d.journal(), "reader", json!({}), 0)), "never");
+    assert_eq!(
+        done(d.go(&shop, &d.journal(), "reader", json!({}), 0)),
+        "never"
+    );
 }
 
 #[test]
@@ -262,9 +276,15 @@ fn a_run_played_again_writes_nothing_and_reads_what_it_read() {
     // the notes are now at version 2 and the fix is closed.
     let again = done(d.go(&shop, &j1, "desk", json!({}), 0));
     assert_eq!(again, first);
-    assert_eq!(std::fs::read(d.dir.join("board.json")).unwrap(), board_before);
     assert_eq!(
-        std::fs::metadata(d.dir.join("board.json")).unwrap().modified().unwrap(),
+        std::fs::read(d.dir.join("board.json")).unwrap(),
+        board_before
+    );
+    assert_eq!(
+        std::fs::metadata(d.dir.join("board.json"))
+            .unwrap()
+            .modified()
+            .unwrap(),
         stamp
     );
     // No tool was called, nothing was repaired: nothing was played.
@@ -272,7 +292,11 @@ fn a_run_played_again_writes_nothing_and_reads_what_it_read() {
     assert_eq!(shop.repaired.lock().unwrap().len(), repaired);
     // And the run's own journal proves its whole plan was played.
     let a = d.program.audit(&j1).unwrap();
-    assert!(a.problems.is_empty() && a.remaining.is_empty(), "{:?}", a.problems);
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?}",
+        a.problems
+    );
 }
 
 #[test]
@@ -298,7 +322,11 @@ fn a_crash_between_the_store_and_the_journal_does_not_write_twice() {
     assert_eq!(d.notes("desk")["runs"]["version"], 1);
     assert!(out.ends_with("/1"), "{out}");
     let a = d.program.audit(&j).unwrap();
-    assert!(a.problems.is_empty() && a.remaining.is_empty(), "{:?}", a.problems);
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?}",
+        a.problems
+    );
 }
 
 /// Two runs of one workflow side by side, the first held at its pause until
@@ -326,7 +354,13 @@ fn a_run_reads_the_notes_as_they_were_when_it_began_and_is_told_of_a_conflict() 
     let d = Desk::new("conflict");
     // `strict` reads "never", pauses; `overwrite` (another workflow of the
     // same notes' name) is not the same note. Two runs of one workflow:
-    let (a, b) = side_by_side(&d, "strict", "strict", json!({"v": "first"}), json!({"v": "second"}));
+    let (a, b) = side_by_side(
+        &d,
+        "strict",
+        "strict",
+        json!({"v": "first"}),
+        json!({"v": "second"}),
+    );
     // The second ran while the first waited and wrote first.
     assert_eq!(done(b), "second");
     // The first had read version 0: it is told, and writes nothing.
@@ -345,7 +379,13 @@ fn a_run_reads_the_notes_as_they_were_when_it_began_and_is_told_of_a_conflict() 
 #[test]
 fn last_writer_wins_only_when_the_program_says_so() {
     let d = Desk::new("anyway");
-    let (a, b) = side_by_side(&d, "overwrite", "overwrite", json!({"v": "first"}), json!({"v": "second"}));
+    let (a, b) = side_by_side(
+        &d,
+        "overwrite",
+        "overwrite",
+        json!({"v": "first"}),
+        json!({"v": "second"}),
+    );
     assert_eq!(done(b), "second");
     assert_eq!(done(a), "first");
     assert_eq!(d.notes("overwrite")["last_run"]["value"], "first");
@@ -367,7 +407,13 @@ fn deferred_work_waits_for_its_condition_then_a_later_run_takes_and_closes_it() 
     let d = Desk::new("defer");
     let shop = Shop::default();
     // Run 1 finds a fix for a store that is not connected: it is carried.
-    done(d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("north")]}), 0));
+    done(d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("north")]}),
+        0,
+    ));
     let it = d.item("north");
     assert_eq!(it["state"], "deferred");
     assert_eq!(it["attempts"], 0);
@@ -378,7 +424,10 @@ fn deferred_work_waits_for_its_condition_then_a_later_run_takes_and_closes_it() 
     let j2 = d.journal();
     done(d.go(&shop, &j2, "desk", json!({}), 0));
     let log = std::fs::read_to_string(&j2).unwrap();
-    assert!(log.contains("\"queue.taken\"") && log.contains("\"waiting\":1"), "{log}");
+    assert!(
+        log.contains("\"queue.taken\"") && log.contains("\"waiting\":1"),
+        "{log}"
+    );
     assert_eq!(d.item("north")["state"], "deferred");
 
     // The store connects. The next run takes it, repairs it, closes it done.
@@ -404,15 +453,25 @@ fn deferred_work_waits_for_its_condition_then_a_later_run_takes_and_closes_it() 
 
 #[test]
 fn deferred_until_a_moment_is_ready_when_the_clock_gets_there() {
-    let src = PROGRAM.replace(
-        "defer fixes f until connected(f.store) \"waiting for the store\"",
-        "defer fixes f for 1d \"tomorrow\"",
-    )
-    .replace("check store_status(store: store) == \"connected\"", "store == \"x\"");
+    let src = PROGRAM
+        .replace(
+            "defer fixes f until connected(f.store) \"waiting for the store\"",
+            "defer fixes f for 1d \"tomorrow\"",
+        )
+        .replace(
+            "check store_status(store: store) == \"connected\"",
+            "store == \"x\"",
+        );
     let mut d = Desk::new("time");
     d.program = Program::parse(&src).unwrap();
     let shop = Shop::default();
-    done(d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("south")]}), 0));
+    done(d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("south")]}),
+        0,
+    ));
     assert_eq!(d.item("south")["state"], "deferred");
     // Half a day on: not yet. A day and a minute on: ready, taken, repaired.
     done(d.go(&shop, &d.journal(), "desk", json!({}), 12 * 3_600_000));
@@ -429,16 +488,31 @@ fn an_item_keeps_its_identity_attempts_and_last_reason_across_runs() {
     shop.connected.lock().unwrap().push("east".into());
     // Found, ready at once, taken, and the repair fails: the run fails with
     // the item in hand, and lets it go as it ends.
-    let out = d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("east")]}), 0);
+    let out = d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("east")]}),
+        0,
+    );
     assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     let it = d.item("east");
-    assert_eq!((it["state"].as_str(), it["attempts"].as_u64()), (Some("ready"), Some(1)));
+    assert_eq!(
+        (it["state"].as_str(), it["attempts"].as_u64()),
+        (Some("ready"), Some(1))
+    );
     assert!(it["reason"].as_str().unwrap().contains("failed"), "{it}");
     let id = it["id"].clone();
     let created = it["created"].clone();
 
     // Found again by the next run: the same item, not a second one.
-    let out = d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("east")]}), 0);
+    let out = d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("east")]}),
+        0,
+    );
     assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     assert_eq!(d.items().len(), 1);
     let it = d.item("east");
@@ -453,13 +527,23 @@ fn an_item_keeps_its_identity_attempts_and_last_reason_across_runs() {
     assert_eq!(it["state"], "blocked");
     assert_eq!(it["attempts"], 3);
     assert!(
-        it["reason"].as_str().unwrap().starts_with("tried 2 times: ") && it["reason"].as_str().unwrap().contains("failed"),
+        it["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("tried 2 times: ")
+            && it["reason"].as_str().unwrap().contains("failed"),
         "{}",
         it["reason"]
     );
     // A closed item found again is opened again, with its history kept.
     *shop.fail_repair.lock().unwrap() = false;
-    done(d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("east")]}), 0));
+    done(d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("east")]}),
+        0,
+    ));
     let it = d.item("east");
     assert_eq!(it["state"], "done");
     assert_eq!(it["attempts"], 1);
@@ -469,7 +553,10 @@ fn an_item_keeps_its_identity_attempts_and_last_reason_across_runs() {
         .iter()
         .map(|h| h["event"].as_str().unwrap())
         .collect();
-    assert!(events.contains(&"reopened") && events.contains(&"blocked"), "{events:?}");
+    assert!(
+        events.contains(&"reopened") && events.contains(&"blocked"),
+        "{events:?}"
+    );
     assert_eq!(d.items().len(), 1);
 }
 
@@ -495,7 +582,10 @@ fn two_runs_never_take_the_same_item() {
         )
         .unwrap();
     }
-    let ids: Vec<(String, Value)> = ["a", "b", "c"].iter().map(|s| (s.to_string(), Value::Null)).collect();
+    let ids: Vec<(String, Value)> = ["a", "b", "c"]
+        .iter()
+        .map(|s| (s.to_string(), Value::Null))
+        .collect();
     let take = |run: &str, limit| {
         leash::board::kept(
             &board,
@@ -542,7 +632,13 @@ fn a_waiting_run_keeps_what_it_took_and_a_finished_one_lets_it_go() {
     let shop = Shop::default();
     shop.connected.lock().unwrap().push("west".into());
     // The run takes the fix and closes it: nothing is left held.
-    done(d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("west")]}), 0));
+    done(d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("west")]}),
+        0,
+    ));
     assert!(d.items().iter().all(|i| i["taken_by"].is_null()));
 }
 
@@ -552,9 +648,13 @@ fn a_note_that_no_longer_fits_the_program_stops_the_run_before_it_does_anything(
     let shop = Shop::default();
     done(d.go(&shop, &d.journal(), "desk", json!({}), 0));
     // The program changes: `runs` is now a Text.
-    let changed = PROGRAM.replace("runs:     Int = 0", "runs:     Text = \"\"")
+    let changed = PROGRAM
+        .replace("runs:     Int = 0", "runs:     Text = \"\"")
         .replace("note runs += 1\n", "note runs = \"x\"\n")
-        .replace("say \"run {runs + 1}, after {last_run}\"", "say \"after {last_run}\"");
+        .replace(
+            "say \"run {runs + 1}, after {last_run}\"",
+            "say \"after {last_run}\"",
+        );
     let p = Program::parse(&changed).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let j = d.journal();
     let out = Engine::new(&p, Shop::default())
@@ -565,7 +665,8 @@ fn a_note_that_no_longer_fits_the_program_stops_the_run_before_it_does_anything(
         .outcome;
     match out {
         Outcome::Failed(m) => assert!(
-            m.contains("note `runs` of `desk` holds 1, which is not a Text") && m.contains("leash notes"),
+            m.contains("note `runs` of `desk` holds 1, which is not a Text")
+                && m.contains("leash notes"),
             "{m}"
         ),
         other => panic!("{other:?}"),
@@ -588,7 +689,13 @@ fn a_note_that_no_longer_fits_the_program_stops_the_run_before_it_does_anything(
 fn a_person_reads_edits_and_clears_notes_and_items() {
     let d = Desk::new("admin");
     let shop = Shop::default();
-    done(d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("north")]}), 0));
+    done(d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [fix("north")]}),
+        0,
+    ));
     let f = &d.program.file;
     let b = d.board();
     let n = leash::keep_admin::notes(f, &b, Some("desk")).unwrap();
@@ -603,7 +710,15 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     leash::keep_admin::note_clear(&b, "desk", None).unwrap();
     assert!(d.notes("desk").as_object().unwrap().is_empty());
     // Work: handed in from outside, made ready by hand, closed by hand.
-    leash::keep_admin::add(f, &b, "fixes", &fix("moon"), Some("2099-01-01"), "from the app").unwrap();
+    leash::keep_admin::add(
+        f,
+        &b,
+        "fixes",
+        &fix("moon"),
+        Some("2099-01-01"),
+        "from the app",
+    )
+    .unwrap();
     assert_eq!(d.item("moon")["state"], "deferred");
     leash::keep_admin::act(f, &b, "fixes", "moon", "ready", true, "").unwrap();
     assert_eq!(d.item("moon")["state"], "ready");
@@ -611,15 +726,47 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     assert_eq!(d.item("moon")["state"], "blocked");
     assert!(leash::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "").is_err());
     // The same through the server's routes.
-    let (s, body) = leash::keep_admin::route(f, &b, None, "GET", &["carried", "fixes"], "state=blocked", &Value::Null);
+    let (s, body) = leash::keep_admin::route(
+        f,
+        &b,
+        None,
+        "GET",
+        &["carried", "fixes"],
+        "state=blocked",
+        &Value::Null,
+    );
     assert_eq!(s, 200);
     assert_eq!(body["items"][0]["reason"], "nobody home");
-    let (s, _) = leash::keep_admin::route(f, &b, None, "DELETE", &["carried", "fixes", "moon"], "", &Value::Null);
+    let (s, _) = leash::keep_admin::route(
+        f,
+        &b,
+        None,
+        "DELETE",
+        &["carried", "fixes", "moon"],
+        "",
+        &Value::Null,
+    );
     assert_eq!(s, 200);
     assert!(d.items().iter().all(|i| i["id"] != "moon"));
-    let (s, _) = leash::keep_admin::route(f, &b, None, "PUT", &["notes", "desk", "runs"], "", &json!({"value": 3}));
+    let (s, _) = leash::keep_admin::route(
+        f,
+        &b,
+        None,
+        "PUT",
+        &["notes", "desk", "runs"],
+        "",
+        &json!({"value": 3}),
+    );
     assert_eq!(s, 200);
-    let (s, _) = leash::keep_admin::route(f, &b, None, "PUT", &["notes", "desk", "runs"], "", &json!({"value": "x"}));
+    let (s, _) = leash::keep_admin::route(
+        f,
+        &b,
+        None,
+        "PUT",
+        &["notes", "desk", "runs"],
+        "",
+        &json!({"value": "x"}),
+    );
     assert_eq!(s, 400);
 }
 
@@ -628,12 +775,30 @@ fn what_is_kept_is_kept_as_long_as_the_policy_says() {
     let d = Desk::new("retention");
     let shop = Shop::default();
     shop.connected.lock().unwrap().push("north".into());
-    done(d.go(&shop, &d.journal(), "desk", json!({"scan": [json!({"store": "north", "problem": "write to ana@example.org"})]}), 0));
+    done(d.go(
+        &shop,
+        &d.journal(),
+        "desk",
+        json!({"scan": [json!({"store": "north", "problem": "write to ana@example.org"})]}),
+        0,
+    ));
     // Closed done, with an email in what it carried and in its history.
     assert_eq!(d.item("north")["state"], "done");
-    leash::keep_admin::act(&d.program.file, &d.board(), "fixes", "north", "close", true, "told ana@example.org").unwrap();
+    leash::keep_admin::act(
+        &d.program.file,
+        &d.board(),
+        "fixes",
+        "north",
+        "close",
+        true,
+        "told ana@example.org",
+    )
+    .unwrap();
     let rules = leash::retention::Rules::of(&d.program.file);
-    assert_eq!(rules.keep_notes, Some(std::time::Duration::from_secs(30 * 86_400)));
+    assert_eq!(
+        rules.keep_notes,
+        Some(std::time::Duration::from_secs(30 * 86_400))
+    );
     let day = 86_400_000u64;
     let at = |ms: u64| {
         // The store dates what it writes by the real clock: sweeps are
@@ -673,7 +838,15 @@ fn ready_work_names_the_workflows_it_begins() {
     assert!(leash::keep::ready_listeners(&d.program.file, &b, now).is_empty());
     // Deferred until a moment: ready once the clock is there. A rule is not
     // asked from here.
-    leash::keep_admin::add(&d.program.file, &b, "fixes", &fix("a"), Some("2099-01-01"), "").unwrap();
+    leash::keep_admin::add(
+        &d.program.file,
+        &b,
+        "fixes",
+        &fix("a"),
+        Some("2099-01-01"),
+        "",
+    )
+    .unwrap();
     assert!(leash::keep::ready_listeners(&d.program.file, &b, now).is_empty());
     let far = 5_000_000_000_000u64;
     assert_eq!(
@@ -681,28 +854,57 @@ fn ready_work_names_the_workflows_it_begins() {
         vec![("desk".to_string(), "ops".to_string(), "fixes".to_string())]
     );
     leash::keep_admin::add(&d.program.file, &b, "fixes", &fix("b"), None, "").unwrap();
-    assert_eq!(leash::keep::ready_listeners(&d.program.file, &b, now).len(), 1);
+    assert_eq!(
+        leash::keep::ready_listeners(&d.program.file, &b, now).len(),
+        1
+    );
 }
 
 #[test]
 fn the_compiler_refuses_what_it_cannot_keep() {
-    let base = |extra: &str| format!("use roles {{ owner }}\ntype Fix {{ store: Text, n: Int }}\n{extra}");
+    let base =
+        |extra: &str| format!("use roles {{ owner }}\ntype Fix {{ store: Text, n: Int }}\n{extra}");
     let refused = |src: &str, why: &str| match Program::parse(src) {
         Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
-        Err(e) => assert!(e.iter().any(|m| m.contains(why)), "{}\nwanted: {why}", e.join("\n")),
+        Err(e) => assert!(
+            e.iter().any(|m| m.contains(why)),
+            "{}\nwanted: {why}",
+            e.join("\n")
+        ),
     };
-    refused(&base("queue q: Fix by nope\nworkflow w() -> Text { return \"x\" }"), "has no such field");
-    refused(&base("queue q: Fix by n\nqueue q: Fix by n\nworkflow w() -> Text { return \"x\" }"), "declared twice");
-    refused(&base("queue q: Text by n\nworkflow w() -> Text { return \"x\" }"), "is a record");
-    refused(&base("workflow w() -> Text { note x = 1\n return \"x\" }"), "keeps no such note");
-    refused(&base("workflow w() -> Text { notes { x: Int = 0 }\n note x = \"s\"\n return \"x\" }"), "what is written to note `x`");
-    refused(&base("workflow w() -> Text { notes { x: Text = \"\" }\n note x += \"s\"\n return \"x\" }"), "only a number or a list");
+    refused(
+        &base("queue q: Fix by nope\nworkflow w() -> Text { return \"x\" }"),
+        "has no such field",
+    );
+    refused(
+        &base("queue q: Fix by n\nqueue q: Fix by n\nworkflow w() -> Text { return \"x\" }"),
+        "declared twice",
+    );
+    refused(
+        &base("queue q: Text by n\nworkflow w() -> Text { return \"x\" }"),
+        "is a record",
+    );
+    refused(
+        &base("workflow w() -> Text { note x = 1\n return \"x\" }"),
+        "keeps no such note",
+    );
+    refused(
+        &base("workflow w() -> Text { notes { x: Int = 0 }\n note x = \"s\"\n return \"x\" }"),
+        "what is written to note `x`",
+    );
+    refused(
+        &base("workflow w() -> Text { notes { x: Text = \"\" }\n note x += \"s\"\n return \"x\" }"),
+        "only a number or a list",
+    );
     refused(&base("queue q: Fix by store\nworkflow w() -> Text { close q Fix { store: \"a\", n: 1 } blocked\n return \"x\" }"), "says why");
     refused(&base("queue q: Fix by store\nworkflow w() -> Text { defer q Fix { store: \"a\", n: 1 } until 2027-01-04 for 1d\n return \"x\" }"), "");
     refused(&base("queue q: Fix by store\nworkflow w() -> Text { defer q Fix { store: \"a\", n: 1 } until nothing(1)\n return \"x\" }"), "");
     refused(&base("workflow w() -> Text { notes { x: Int = 0 }\n return \"x\" }\nworkflow v() -> Text { run w() -> r\n return r }"), "keeps notes");
     refused(&base("queue q: Fix by store\nworkflow w(a: Int) -> Text { on ready q as owner\n return \"x\" }"), "needs a default");
-    refused(&base("workflow w() -> Text { notes { today: Int = 0 }\n return \"x\" }"), "language's own names");
+    refused(
+        &base("workflow w() -> Text { notes { today: Int = 0 }\n return \"x\" }"),
+        "language's own names",
+    );
 }
 
 #[test]
@@ -713,10 +915,22 @@ fn untrusted_text_does_not_become_the_programs_by_waiting_a_day() {
     };
     let refused = |src: String, why: &str| match Program::parse(&src) {
         Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
-        Err(e) => assert!(e.iter().any(|m| m.contains(why)), "{}\nwanted: {why}", e.join("\n")),
+        Err(e) => assert!(
+            e.iter().any(|m| m.contains(why)),
+            "{}\nwanted: {why}",
+            e.join("\n")
+        ),
     };
-    refused(tail("seen: Text = \"\"", "note seen = mail"), "is written untrusted text");
-    Program::parse(&tail("seen: Text untrusted = \"\"", "note seen = mail")).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    refused(tail("", "add q Fix { store: mail, body: \"x\" }"), "carries untrusted text into `q`");
-    Program::parse(&tail("", "add q Fix { store: \"s\", body: mail }")).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    refused(
+        tail("seen: Text = \"\"", "note seen = mail"),
+        "is written untrusted text",
+    );
+    Program::parse(&tail("seen: Text untrusted = \"\"", "note seen = mail"))
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    refused(
+        tail("", "add q Fix { store: mail, body: \"x\" }"),
+        "carries untrusted text into `q`",
+    );
+    Program::parse(&tail("", "add q Fix { store: \"s\", body: mail }"))
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
 }

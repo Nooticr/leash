@@ -335,7 +335,14 @@ impl Decided {
 }
 
 /// How one rule decides a call, with what is kept of it on the board.
-pub fn decide(file: &File, rule: &AutoRule, full: &str, args: &Value, stored: &Value, at: At) -> Decided {
+pub fn decide(
+    file: &File,
+    rule: &AutoRule,
+    full: &str,
+    args: &Value,
+    stored: &Value,
+    at: At,
+) -> Decided {
     let (code, arm, unread, arm_at) = code_level(file, rule, full, args);
     let mut d = Decided {
         rule: rule.name.clone(),
@@ -378,7 +385,10 @@ pub fn decide(file: &File, rule: &AutoRule, full: &str, args: &Value, stored: &V
         let Some(level) = entry["level"].as_str().and_then(Level::parse) else {
             continue;
         };
-        if best.as_ref().is_none_or(|(_, s, _)| scope.rank() >= s.rank()) {
+        if best
+            .as_ref()
+            .is_none_or(|(_, s, _)| scope.rank() >= s.rank())
+        {
             best = Some((entry, scope, level));
         }
     }
@@ -430,7 +440,13 @@ pub fn decide_all_for(
 
 /// As `decide_all`, for a call made where `at` says: the agent's own rules
 /// count too, and the settings said of that agent or workflow.
-pub fn decide_all_at(file: &File, full: &str, args: &Value, stored: &Value, at: At) -> Option<Decided> {
+pub fn decide_all_at(
+    file: &File,
+    full: &str,
+    args: &Value,
+    stored: &Value,
+    at: At,
+) -> Option<Decided> {
     let mut best: Option<Decided> = None;
     for r in rules_for_agent(file, full, at.agent) {
         let d = decide(file, r, full, args, &stored[&r.name], at);
@@ -576,7 +592,10 @@ fn bounds_said(rule: &AutoRule, role: Option<&str>) -> String {
         .filter(|b| role.is_none_or(|r| r == b.role))
         .map(|b| {
             let rest = b.said();
-            let rest = rest.split_once(&b.up_to.word()).map(|(_, r)| r).unwrap_or("");
+            let rest = rest
+                .split_once(&b.up_to.word())
+                .map(|(_, r)| r)
+                .unwrap_or("");
             format!("{} up to `{}`{rest}", b.role, b.up_to.word())
         })
         .collect();
@@ -608,8 +627,12 @@ fn inputs_for(file: &File, rule: &AutoRule, tool: Option<&str>) -> Option<(Strin
     if tool.ends_with('*') {
         return None;
     }
-    file.contract(tool)
-        .map(|c| (tool.to_string(), c.inputs.iter().map(|(n, _)| n.clone()).collect()))
+    file.contract(tool).map(|c| {
+        (
+            tool.to_string(),
+            c.inputs.iter().map(|(n, _)| n.clone()).collect(),
+        )
+    })
 }
 
 /// A condition a person writes, read and held to the names the tool takes.
@@ -700,12 +723,19 @@ pub fn scope_ok(file: &File, rule: &AutoRule, scope: &Scope) -> Result<(), Strin
             return Err(format!(
                 "rule `{}` does not speak of `{t}`{hint}: it speaks of {}",
                 rule.name,
-                if tools.is_empty() { "no declared tool".to_string() } else { tools.join(", ") }
+                if tools.is_empty() {
+                    "no declared tool".to_string()
+                } else {
+                    tools.join(", ")
+                }
             ));
         }
     }
     if let Some(s) = &scope.set {
-        if !tools.iter().any(|t| t.rsplit_once('.').is_some_and(|(x, _)| x == s)) {
+        if !tools
+            .iter()
+            .any(|t| t.rsplit_once('.').is_some_and(|(x, _)| x == s))
+        {
             return Err(format!(
                 "rule `{}` speaks of no tool of set `{s}`",
                 rule.name
@@ -756,7 +786,10 @@ pub fn parse_scope(file: &File, rule: &AutoRule, words: &[String]) -> Result<Sco
         let (kind, name) = match w {
             "tool" | "set" | "agent" | "workflow" if i + 1 < words.len() => {
                 i += 1;
-                (Some(w.to_string()), words[i].trim_end_matches(',').to_string())
+                (
+                    Some(w.to_string()),
+                    words[i].trim_end_matches(',').to_string(),
+                )
             }
             _ => (None, w.to_string()),
         };
@@ -765,10 +798,16 @@ pub fn parse_scope(file: &File, rule: &AutoRule, words: &[String]) -> Result<Sco
             Some(k) => k,
             None => {
                 let mut found = vec![];
-                if tools.iter().any(|t| *t == name || t.rsplit('.').next() == Some(name.as_str())) {
+                if tools
+                    .iter()
+                    .any(|t| *t == name || t.rsplit('.').next() == Some(name.as_str()))
+                {
                     found.push("tool");
                 }
-                if tools.iter().any(|t| t.rsplit_once('.').is_some_and(|(s, _)| s == name)) {
+                if tools
+                    .iter()
+                    .any(|t| t.rsplit_once('.').is_some_and(|(s, _)| s == name))
+                {
                     found.push("set");
                 }
                 if file.agent(&name).is_some() {
@@ -811,7 +850,10 @@ pub fn parse_scope(file: &File, rule: &AutoRule, words: &[String]) -> Result<Sco
                         many => {
                             return Err(format!(
                                 "`{name}` names {}: write the set too",
-                                many.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(" and ")
+                                many.iter()
+                                    .map(|t| format!("`{t}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(" and ")
                             ))
                         }
                     }
@@ -890,7 +932,8 @@ pub fn may_set_for(
                 .is_none_or(|s| t.rsplit_once('.').is_some_and(|(x, _)| x == s))
         })
         .collect();
-    let speaks = |applies: &dyn Fn(&str) -> bool| tools.is_empty() || tools.iter().any(|t| applies(t));
+    let speaks =
+        |applies: &dyn Fn(&str) -> bool| tools.is_empty() || tools.iter().any(|t| applies(t));
     // The arms that can decide a call of the scope.
     let reached = |a: &crate::ast::RuleArm| {
         tools.is_empty()
@@ -918,7 +961,11 @@ pub fn may_set_for(
         return Err(format!(
             "rule `{}`: the code keeps {} as it is (`always` or `never`): it can only be tightened",
             rule.name,
-            if scope.is_empty() { "every call".to_string() } else { format!("the calls of {}", scope.said()) }
+            if scope.is_empty() {
+                "every call".to_string()
+            } else {
+                format!("the calls of {}", scope.said())
+            }
         ));
     }
     let reach = rule
@@ -972,7 +1019,17 @@ pub fn set(
     reason: &str,
     via: &str,
 ) -> Result<Value, String> {
-    set_for(file, board, name, level, when, &Scope::default(), role, reason, via)
+    set_for(
+        file,
+        board,
+        name,
+        level,
+        when,
+        &Scope::default(),
+        role,
+        reason,
+        via,
+    )
 }
 
 /// As `set`, for the calls of one scope.
@@ -1080,7 +1137,16 @@ pub fn always(
     };
     let when = when.map(str::trim).filter(|w| !w.is_empty());
     if let Some(w) = when {
-        let e = condition(file, r, scope.tool.as_deref().or(Some(tool)).filter(|t| !t.is_empty()), w)?;
+        let e = condition(
+            file,
+            r,
+            scope
+                .tool
+                .as_deref()
+                .or(Some(tool))
+                .filter(|t| !t.is_empty()),
+            w,
+        )?;
         if holds(file, &e, args) != Ok(true) {
             return Err(format!(
                 "`when {w}` does not hold for the call you are answering ({tool} {}): it would not speak of calls like it",
@@ -1217,7 +1283,8 @@ fn scope_view(file: &File, r: &AutoRule, scope: &Scope, entries: &[Value]) -> Va
             .collect(),
         _ => vec![],
     };
-    let speaks = |applies: &dyn Fn(&str) -> bool| tools.is_empty() || tools.iter().any(|t| applies(t));
+    let speaks =
+        |applies: &dyn Fn(&str) -> bool| tools.is_empty() || tools.iter().any(|t| applies(t));
     let code: Vec<Value> = r
         .arms
         .iter()
@@ -1672,12 +1739,11 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 r.target
             )));
         }
-        for (pats, line, what) in r
-            .arms
-            .iter()
-            .map(|a| (&a.tools, a.line, "an arm"))
-            .chain(r.bounds.iter().map(|b| (&b.tools, b.line, "a `may change` line")))
-        {
+        for (pats, line, what) in r.arms.iter().map(|a| (&a.tools, a.line, "an arm")).chain(
+            r.bounds
+                .iter()
+                .map(|b| (&b.tools, b.line, "a `may change` line")),
+        ) {
             for p in pats {
                 if !covered.iter().any(|t| tool_matches(p, t)) {
                     out.push((
@@ -1781,9 +1847,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 !a.always
                     && (b.tools.is_empty()
                         || a.tools.is_empty()
-                        || covered
-                            .iter()
-                            .any(|t| b.applies(t) && a.applies(t)))
+                        || covered.iter().any(|t| b.applies(t) && a.applies(t)))
             };
             let loosest_arm = r
                 .arms

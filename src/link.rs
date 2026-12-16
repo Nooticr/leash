@@ -338,8 +338,7 @@ fn sole_agent(file: &mut File) {
         .workflows
         .iter()
         .filter(|w| {
-            w.from_task
-                && matches!(w.body.steps.first(), Some(Step::Task(t)) if t.by.is_none())
+            w.from_task && matches!(w.body.steps.first(), Some(Step::Task(t)) if t.by.is_none())
         })
         .map(|w| w.name.clone())
         .collect();

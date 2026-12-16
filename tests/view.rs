@@ -1,9 +1,9 @@
 //! What `leash run` shows in a terminal: the whole plan as a tree, from the
 //! first instant, kept up to date from the run's events.
 
-use serde_json::{json, Value};
 use leash::view::{render, show, Key, View};
 use leash::Program;
+use serde_json::{json, Value};
 
 const SRC: &str = r#"
 use roles { owner }

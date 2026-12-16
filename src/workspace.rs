@@ -14,7 +14,9 @@
 //! signal a member listens to is said by someone, that a signal is declared
 //! once, and that the signals between members do not make a ring.
 
-use crate::ast::{self, Borrowed, File, RubricDecl, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl};
+use crate::ast::{
+    self, Borrowed, File, RubricDecl, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl,
+};
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -74,13 +76,14 @@ impl Layout {
 /// Reads the workspace file. A file that cannot be read at all is an error;
 /// what is wrong with the members it lists is in `problems`.
 pub fn read_layout(file: &Path) -> Result<Layout, Vec<String>> {
-    let text =
-        crate::read_source(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    let text = crate::read_source(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
     let decl = crate::parser::parse_workspace(&text).map_err(|e| {
-        vec![match e.strip_prefix("line ").and_then(|r| r.split_once(':')) {
-            Some((n, rest)) => format!("{}:{n}:{rest}", file.display()),
-            None => format!("{}: {e}", file.display()),
-        }]
+        vec![
+            match e.strip_prefix("line ").and_then(|r| r.split_once(':')) {
+                Some((n, rest)) => format!("{}:{n}:{rest}", file.display()),
+                None => format!("{}: {e}", file.display()),
+            },
+        ]
     })?;
     let dir = file
         .parent()
@@ -559,8 +562,8 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
         let dir = at.dirs[&m]
             .canonicalize()
             .map_err(|e| format!("{}: {e}", at.dirs[&m].display()))?;
-        let merged = crate::merge_with(&dir.to_string_lossy(), false, false)
-            .map_err(|e| e.join("; "))?;
+        let merged =
+            crate::merge_with(&dir.to_string_lossy(), false, false).map_err(|e| e.join("; "))?;
         for rel in crate::versions::files_of(&dir, &merged.files)? {
             let bytes = std::fs::read(dir.join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
             out.push((format!("{VENDOR}/{m}/{rel}"), bytes));
@@ -651,7 +654,11 @@ pub fn facts(file: &File) -> Facts {
                     label: a.label.clone().unwrap_or_default(),
                     line: a.line,
                 }),
-                Step::Run(r) => f.runs.entry(wf.to_string()).or_default().push(r.target.clone()),
+                Step::Run(r) => f
+                    .runs
+                    .entry(wf.to_string())
+                    .or_default()
+                    .push(r.target.clone()),
                 Step::Task(t) => {
                     if let Some(by) = &t.by {
                         let v = f.agents.entry(wf.to_string()).or_default();
@@ -1005,7 +1012,11 @@ impl Workspace {
                     continue;
                 }
                 let mut refs = vec![];
-                for (_, ty) in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
+                for (_, ty) in t
+                    .fields
+                    .iter()
+                    .chain(t.variants.iter().flat_map(|v| v.fields.iter()))
+                {
                     collect_names(ty, &mut refs);
                 }
                 for n in refs {
@@ -1119,7 +1130,10 @@ impl Workspace {
                 let (to, how, line) = &edges[*n][*k];
                 let next = &nodes[*to];
                 if how.is_empty() {
-                    parts.push(format!("`{}.{wf}` runs `{}.{}`", m.name, self.members[next.0].name, next.1));
+                    parts.push(format!(
+                        "`{}.{wf}` runs `{}.{}`",
+                        m.name, self.members[next.0].name, next.1
+                    ));
                 } else {
                     parts.push(format!(
                         "`{}.{wf}` says `{how}` ({}), which begins `{}.{}`",

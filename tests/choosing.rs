@@ -2,8 +2,8 @@
 //! bars point to, what an agent says it holds and cannot do, and how fast
 //! the models were. Stand-in servers answer; no model is asked.
 
-use serde_json::{json, Value};
 use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 

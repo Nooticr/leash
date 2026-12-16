@@ -2,9 +2,9 @@
 //! their settings, several of them in one workflow, a failure policy on the
 //! agent itself, and an address kept in a variable of the machine.
 
-use serde_json::json;
 use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 use std::collections::HashMap;
 
 fn refused(src: &str, why: &str) {

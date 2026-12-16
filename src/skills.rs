@@ -160,7 +160,9 @@ pub fn front(text: &str) -> Result<Front, String> {
     let say = |what: &str| -> Result<String, String> {
         match keys.iter().find(|(k, _)| k == what) {
             None => Err(format!("its front matter has no `{what}`")),
-            Some((_, Scalar::Nested)) => Err(format!("`{what}` in its front matter is text, not a list or a map")),
+            Some((_, Scalar::Nested)) => Err(format!(
+                "`{what}` in its front matter is text, not a list or a map"
+            )),
             Some((_, Scalar::Text(t))) => Ok(t.split_whitespace().collect::<Vec<_>>().join(" ")),
         }
     };
@@ -182,7 +184,10 @@ fn uncommented(s: &str) -> &str {
 /// `|` and `>` blocks, with a chomping mark (`-`, `+`) or an indentation digit.
 fn block(head: &str, more: &[&str]) -> Result<String, String> {
     let marks = &head[1..];
-    if !marks.chars().all(|c| matches!(c, '-' | '+') || c.is_ascii_digit()) {
+    if !marks
+        .chars()
+        .all(|c| matches!(c, '-' | '+') || c.is_ascii_digit())
+    {
         return Err(format!("`{head}` is not a block (`|`, `>`, `|-`, `>-`)"));
     }
     let literal = head.starts_with('|');
@@ -208,7 +213,11 @@ fn block(head: &str, more: &[&str]) -> Result<String, String> {
                 continue;
             }
             if !out.is_empty() {
-                out.push_str(&if gap > 0 { "\n".repeat(gap) } else { " ".to_string() });
+                out.push_str(&if gap > 0 {
+                    "\n".repeat(gap)
+                } else {
+                    " ".to_string()
+                });
             }
             gap = 0;
             out.push_str(l.trim_end());
@@ -306,7 +315,10 @@ pub fn refuse(name: &str, description: &str) -> Option<String> {
         return Some("its `name` holds an XML tag".into());
     }
     if description.is_empty() {
-        return Some("its `description` is empty: it is what the agent reads to decide to load the skill".into());
+        return Some(
+            "its `description` is empty: it is what the agent reads to decide to load the skill"
+                .into(),
+        );
     }
     if description.chars().count() > DESCRIPTION_LIMIT {
         return Some(format!(
@@ -321,7 +333,11 @@ pub fn refuse(name: &str, description: &str) -> Option<String> {
 }
 
 /// Every file under a folder, by its path inside it (with `/`), sorted.
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) -> Result<(), String> {
+fn walk(
+    dir: &Path,
+    prefix: &str,
+    out: &mut Vec<(String, std::path::PathBuf)>,
+) -> Result<(), String> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .flatten()
@@ -351,7 +367,9 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) -
 pub fn load(name: &str, dir: &str, from: &Path, root: &Path, at: &str) -> Result<Skill, String> {
     let wrong = |m: String| format!("{at}: skill `{name}`: {m}");
     if dir.trim().is_empty() {
-        return Err(wrong("its folder is empty: `skill name from \"skills/name\"`".into()));
+        return Err(wrong(
+            "its folder is empty: `skill name from \"skills/name\"`".into(),
+        ));
     }
     if Path::new(dir).is_absolute() {
         return Err(wrong(format!(
@@ -374,7 +392,9 @@ pub fn load(name: &str, dir: &str, from: &Path, root: &Path, at: &str) -> Result
         )));
     }
     if !canon.is_dir() {
-        return Err(wrong(format!("\"{dir}\" is a file: a skill is a folder holding a SKILL.md")));
+        return Err(wrong(format!(
+            "\"{dir}\" is a file: a skill is a folder holding a SKILL.md"
+        )));
     }
     if canon == root {
         return Err(wrong(
@@ -423,7 +443,12 @@ pub fn load(name: &str, dir: &str, from: &Path, root: &Path, at: &str) -> Result
         let hint = files
             .iter()
             .find(|f| f.path.eq_ignore_ascii_case("skill.md") && f.path != "SKILL.md")
-            .map(|f| format!(" (there is `{}`: the file is named exactly `SKILL.md`)", f.path))
+            .map(|f| {
+                format!(
+                    " (there is `{}`: the file is named exactly `SKILL.md`)",
+                    f.path
+                )
+            })
             .unwrap_or_default();
         return Err(wrong(format!("\"{dir}\" has no SKILL.md{hint}")));
     };
@@ -530,7 +555,9 @@ pub fn clean(path: &str) -> Result<String, String> {
     for seg in path.split('/') {
         match seg {
             "" | "." => {}
-            ".." => return Err("`..` is not allowed: a skill's files are all inside its folder".into()),
+            ".." => {
+                return Err("`..` is not allowed: a skill's files are all inside its folder".into())
+            }
             s => parts.push(s),
         }
     }
@@ -554,20 +581,34 @@ pub fn answer(skills: &[&Skill], tool: &str, args: &Value) -> Result<Read, Strin
     let Some(obj) = args.as_object() else {
         return Err(format!("`{tool}` takes an object of arguments"));
     };
-    let takes: &[&str] = if tool == LOAD { &["name"] } else { &["name", "path"] };
+    let takes: &[&str] = if tool == LOAD {
+        &["name"]
+    } else {
+        &["name", "path"]
+    };
     if let Some(extra) = obj.keys().find(|k| !takes.contains(&k.as_str())) {
         return Err(format!(
             "`{tool}` does not take `{extra}`: it takes {}",
-            takes.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(" and ")
+            takes
+                .iter()
+                .map(|t| format!("`{t}`"))
+                .collect::<Vec<_>>()
+                .join(" and ")
         ));
     }
     let Some(name) = obj.get("name").and_then(Value::as_str) else {
-        return Err(format!("`{tool}` needs `name`: the name of a skill, as listed"));
+        return Err(format!(
+            "`{tool}` needs `name`: the name of a skill, as listed"
+        ));
     };
     let Some(skill) = skills.iter().find(|s| s.title == name.trim()) else {
         return Err(format!(
             "There is no skill `{name}`. Your skills: {}.",
-            skills.iter().map(|s| s.title.as_str()).collect::<Vec<_>>().join(", ")
+            skills
+                .iter()
+                .map(|s| s.title.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     };
     if tool == LOAD {
@@ -650,7 +691,12 @@ pub fn listing(file: &crate::ast::File) -> Vec<String> {
             }
         ));
         for f in &s.files {
-            out.push(format!("    {}  {}  {}", &f.sha[..12], size(f.size), f.path));
+            out.push(format!(
+                "    {}  {}  {}",
+                &f.sha[..12],
+                size(f.size),
+                f.path
+            ));
         }
     }
     out
@@ -665,11 +711,9 @@ pub fn audit(file: &crate::ast::File, events: &[Value]) -> Vec<String> {
         if ev["kind"] != "tool.returned" || d["by"] != "skill" || d["ok"] != true {
             continue;
         }
-        let (Some(skill), Some(path), Some(sha)) = (
-            d["skill"].as_str(),
-            d["file"].as_str(),
-            d["sha"].as_str(),
-        ) else {
+        let (Some(skill), Some(path), Some(sha)) =
+            (d["skill"].as_str(), d["file"].as_str(), d["sha"].as_str())
+        else {
             continue;
         };
         let at = ev["addr"].as_str().unwrap_or("");
@@ -769,7 +813,9 @@ mod tests {
 
     #[test]
     fn a_front_matter_is_read() {
-        let f = front("---\nname: refunds\ndescription: Decides refunds.\n---\n# Steps\n\nDo it.\n").unwrap();
+        let f =
+            front("---\nname: refunds\ndescription: Decides refunds.\n---\n# Steps\n\nDo it.\n")
+                .unwrap();
         assert_eq!(f.name, "refunds");
         assert_eq!(f.description, "Decides refunds.");
         assert_eq!(f.body, "# Steps\n\nDo it.");
@@ -787,9 +833,15 @@ mod tests {
     #[test]
     fn a_front_matter_is_refused_for_what_is_missing() {
         assert!(front("# no front matter").is_err());
-        assert!(front("---\nname: a\n").unwrap_err().contains("never closed"));
-        assert!(front("---\nname: a\n---\n").unwrap_err().contains("no `description`"));
-        assert!(front("---\nname: a\nname: b\ndescription: d\n---\n").unwrap_err().contains("twice"));
+        assert!(front("---\nname: a\n")
+            .unwrap_err()
+            .contains("never closed"));
+        assert!(front("---\nname: a\n---\n")
+            .unwrap_err()
+            .contains("no `description`"));
+        assert!(front("---\nname: a\nname: b\ndescription: d\n---\n")
+            .unwrap_err()
+            .contains("twice"));
         assert!(front("---\nname:\n  - a\ndescription: d\n---\n").is_err());
     }
 

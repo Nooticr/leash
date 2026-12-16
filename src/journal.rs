@@ -65,7 +65,9 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        OURS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
+        OURS.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| *p != self.0);
         let _ = std::fs::remove_file(&self.0);
     }
 }
@@ -197,7 +199,9 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
         return fresh.then_some(who);
     }
     if pid == std::process::id() {
-        return OURS.lock().unwrap_or_else(|e| e.into_inner())
+        return OURS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .any(|p| p == path)
             .then_some(who);
@@ -336,8 +340,14 @@ impl Journal {
                     if j.seq == 1 {
                         if let Some(s) = ev["data"]["signing"].as_object() {
                             j.declared = Some((
-                                s.get("key_env").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                                s.get("public").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                s.get("key_env")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                s.get("public")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
                             ));
                         }
                     }
@@ -405,7 +415,9 @@ impl Journal {
                 .open(&mark)
             {
                 Ok(mut f) => {
-                    OURS.lock().unwrap_or_else(|e| e.into_inner()).push(mark.clone());
+                    OURS.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(mark.clone());
                     let _ = f.write_all(mine.as_bytes());
                     break Held(mark);
                 }
@@ -505,9 +517,8 @@ impl Journal {
         if self.signer.is_none() {
             if let Some((var, public)) = &self.declared {
                 crate::redact::register([var.clone()]);
-                let s = crate::chain::Signer::from_env(var).map_err(|e| {
-                    format!("this run's journal is signed: {e}")
-                })?;
+                let s = crate::chain::Signer::from_env(var)
+                    .map_err(|e| format!("this run's journal is signed: {e}"))?;
                 if &s.public != public {
                     return Err(format!(
                         "this run's journal is signed with another key than the one in {var} (it says {public}, the variable holds {})",
@@ -562,8 +573,13 @@ impl Journal {
     /// What a line carries of the workflow started as a tool it is part of:
     /// the innermost one whose place holds it, or the one it is about.
     fn call_of(&self, addr: &str, kind: &str, data: &Value) -> Option<Value> {
-        if matches!(kind, "workflow.called" | "workflow.returned" | "workflow.waiting") {
-            return Some(json!({"workflow": data["workflow"], "key": data["key"], "at": data["child"]}));
+        if matches!(
+            kind,
+            "workflow.called" | "workflow.returned" | "workflow.waiting"
+        ) {
+            return Some(
+                json!({"workflow": data["workflow"], "key": data["key"], "at": data["child"]}),
+            );
         }
         self.offered_calls
             .iter()
@@ -848,15 +864,25 @@ impl Journal {
     /// follows the question. A process that died in the middle of an
     /// attempt leaves something else last.
     pub fn paused(&self, addr: &str) -> bool {
-        let mine = || self.events.iter().enumerate().filter(|(_, e)| e["addr"] == addr);
-        let Some(began) = mine().filter(|(_, e)| e["kind"] == "task.started").map(|(i, _)| i).last()
+        let mine = || {
+            self.events
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e["addr"] == addr)
+        };
+        let Some(began) = mine()
+            .filter(|(_, e)| e["kind"] == "task.started")
+            .map(|(i, _)| i)
+            .last()
         else {
             return false;
         };
         // A workflow it started as a tool that waits on a person waits for
         // it: what that workflow writes is under its own place.
         let asked = mine()
-            .filter(|(i, e)| *i > began && (e["kind"] == "ask.waiting" || e["kind"] == "workflow.waiting"))
+            .filter(|(i, e)| {
+                *i > began && (e["kind"] == "ask.waiting" || e["kind"] == "workflow.waiting")
+            })
             .map(|(i, _)| i)
             .last();
         let worked = mine()
@@ -884,8 +910,12 @@ impl Journal {
             let Some(k) = e["k"].as_str().filter(|k| k.starts_with(&head)) else {
                 continue;
             };
-            let Some((base, ord)) = k.rsplit_once('|') else { continue };
-            let Ok(ord) = ord.parse::<u32>() else { continue };
+            let Some((base, ord)) = k.rsplit_once('|') else {
+                continue;
+            };
+            let Ok(ord) = ord.parse::<u32>() else {
+                continue;
+            };
             if !base.ends_with(&tail) || base[head.len()..].matches('|').count() != 1 {
                 continue;
             }
@@ -1026,9 +1056,7 @@ impl Journal {
                 // Nobody answered in time: the engine said no in their place.
                 timed_out: answered.is_some_and(|a| a["by"] == "timeout"),
                 at: d["at"].as_u64().unwrap_or(0),
-                limit: d["context"]
-                    .get("timeout_ms")
-                    .map(|t| t.as_u64()),
+                limit: d["context"].get("timeout_ms").map(|t| t.as_u64()),
             });
         }
         out
@@ -1093,7 +1121,9 @@ impl Journal {
         let ids: Vec<&str> = self
             .events
             .iter()
-            .filter(|e| e["kind"] == "ask.waiting" && e["data"]["context"]["duty"]["group"] == group)
+            .filter(|e| {
+                e["kind"] == "ask.waiting" && e["data"]["context"]["duty"]["group"] == group
+            })
             .filter_map(|e| e["data"]["id"].as_str())
             .collect();
         self.events
@@ -1438,7 +1468,11 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["memory"]),
             s(&d["key"]),
             d["version"],
-            if d["cached"] == true { " (as this run had it)" } else { "" }
+            if d["cached"] == true {
+                " (as this run had it)"
+            } else {
+                ""
+            }
         ),
         "memory.written" => format!(
             "{} {}: now version {}",
@@ -1457,7 +1491,11 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["queue"]),
             s(&d["id"]),
             s(&d["state"]),
-            if d["created"] == true { "" } else { " (found again)" }
+            if d["created"] == true {
+                ""
+            } else {
+                " (found again)"
+            }
         ),
         "queue.taken" => format!(
             "{}: took {}, {} waiting",
@@ -1465,15 +1503,29 @@ pub fn fmt_event(ev: &Value) -> String {
             d["items"].as_array().map(|i| i.len()).unwrap_or(0),
             d["waiting"]
         ),
-        "queue.marked" => format!("{} {}: marked {}", s(&d["queue"]), s(&d["id"]), short(&d["work"], 80)),
+        "queue.marked" => format!(
+            "{} {}: marked {}",
+            s(&d["queue"]),
+            s(&d["id"]),
+            short(&d["work"], 80)
+        ),
         "queue.handed" => format!(
             "{} {}: handed to {}{}",
             s(&d["from"]),
             s(&d["id"]),
             s(&d["queue"]),
-            if d["handed"] == true { "" } else { " (it had it already)" }
+            if d["handed"] == true {
+                ""
+            } else {
+                " (it had it already)"
+            }
         ),
-        "queue.refused" => format!("{} {}: refused ({})", s(&d["queue"]), s(&d["id"]), short(&d["reason"], 60)),
+        "queue.refused" => format!(
+            "{} {}: refused ({})",
+            s(&d["queue"]),
+            s(&d["id"]),
+            short(&d["reason"], 60)
+        ),
         "queue.counted" => format!("{}: {}", s(&d["queue"]), short(&d["figures"], 100)),
         "queue.looked" => format!(
             "{} {}: {}{}",
@@ -1503,8 +1555,15 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["child"], 60)
         ),
         "agent.turn" if d["pick"].is_u64() => {
-            let by = d["agent"].as_str().map(|a| format!(" by {a}")).unwrap_or_default();
-            format!("pick{by}: candidate {}  ({})", d["pick"], short(&d["why"], 40))
+            let by = d["agent"]
+                .as_str()
+                .map(|a| format!(" by {a}"))
+                .unwrap_or_default();
+            format!(
+                "pick{by}: candidate {}  ({})",
+                d["pick"],
+                short(&d["why"], 40)
+            )
         }
         "judge.sampled" => format!("{}: {}", s(&d["decision"]), short(&d["why"], 70)),
         "candidate.dropped" => format!("candidate {}: {}", d["candidate"], short(&d["reason"], 70)),
@@ -1516,21 +1575,32 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "task.candidate" => format!("candidate {} of {}", d["candidate"], d["of"]),
         "agent.turn" if d["judge"] == true => {
-            let by = d["agent"].as_str().map(|a| format!(" by {a}")).unwrap_or_default();
+            let by = d["agent"]
+                .as_str()
+                .map(|a| format!(" by {a}"))
+                .unwrap_or_default();
             format!("judge{by}: {}  ({})", short(&d["text"], 40), d["verdict"])
         }
         "judge.voted" if d["cascade"] == true => format!(
             "cascade of {}, decided by {}: {}",
             d["judges"],
             s(&d["decided_by"]),
-            if d["passed"] == true { "passed" } else { "refused" }
+            if d["passed"] == true {
+                "passed"
+            } else {
+                "refused"
+            }
         ),
         "judge.voted" => format!(
             "{} of {} (quorum {}): {}",
             d["yes"],
             d["judges"],
             d["quorum"],
-            if d["passed"] == true { "passed" } else { "refused" }
+            if d["passed"] == true {
+                "passed"
+            } else {
+                "refused"
+            }
         ),
         "agent.turn" => {
             let calls = list(&d["calls"]);
@@ -1540,11 +1610,9 @@ pub fn fmt_event(ev: &Value) -> String {
                 format!("turn {} -> {calls}", d["turn"])
             }
         }
-        "tool.returned" if d["kind"].is_string() => format!(
-            "error ({})  {}",
-            s(&d["kind"]),
-            short(&d["result"], 50)
-        ),
+        "tool.returned" if d["kind"].is_string() => {
+            format!("error ({})  {}", s(&d["kind"]), short(&d["result"], 50))
+        }
         "tool.returned" => format!(
             "{}  {}",
             if d["ok"] == true { "ok" } else { "error" },
@@ -1556,7 +1624,11 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.failed" if d["kind"].is_string() => {
             format!("{}: {}", s(&d["kind"]), s(&d["reason"]))
         }
-        "tool.broken" => format!("{} is not called again in this run: {}", s(&d["tool"]), s(&d["reason"])),
+        "tool.broken" => format!(
+            "{} is not called again in this run: {}",
+            s(&d["tool"]),
+            s(&d["reason"])
+        ),
         "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
         "task.attempt_interrupted" => {
             format!("attempt {} was cut short: it is run again", d["attempt"])
@@ -1585,8 +1657,16 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "ask.timeout" => format!("no answer after {}", s(&d["after"])),
-        "ask.escalated" => format!("no answer after {}: asked of {} as well", s(&d["after"]), s(&d["to"])),
-        "approval.skipped" => format!("{} not called: nobody approved it in time ({})", s(&d["tool"]), s(&d["why"])),
+        "ask.escalated" => format!(
+            "no answer after {}: asked of {} as well",
+            s(&d["after"]),
+            s(&d["to"])
+        ),
+        "approval.skipped" => format!(
+            "{} not called: nobody approved it in time ({})",
+            s(&d["tool"]),
+            s(&d["why"])
+        ),
         "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
         "tool.denied" if d["broken"] == true => {
             format!("{} is not connected in this run", s(&d["tool"]))
@@ -1634,8 +1714,15 @@ pub fn fmt_event(ev: &Value) -> String {
             "{} {}{}: {}",
             s(&d["rule"]),
             s(&d["level"]),
-            d["when"].as_str().map(|w| format!(" when {w}")).unwrap_or_default(),
-            if d["accepted"] == true { "set" } else { "not set" }
+            d["when"]
+                .as_str()
+                .map(|w| format!(" when {w}"))
+                .unwrap_or_default(),
+            if d["accepted"] == true {
+                "set"
+            } else {
+                "not set"
+            }
         ),
         "policy.applied" => format!(
             "{} {}: {} ({})",

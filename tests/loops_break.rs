@@ -352,7 +352,21 @@ workflow note(x: Int) -> Int {
 fn a_run_that_waits_after_a_continue_resumes_to_the_same_result_and_audits_clean() {
     let d = scratch("resume");
     std::fs::write(d.join("main.leash"), ASKS).unwrap();
-    let run = |d: &Path| leash_in(d, &["run", ".", "--journal", "r.jsonl", "--view", "lines", "--as", "owner"]);
+    let run = |d: &Path| {
+        leash_in(
+            d,
+            &[
+                "run",
+                ".",
+                "--journal",
+                "r.jsonl",
+                "--view",
+                "lines",
+                "--as",
+                "owner",
+            ],
+        )
+    };
     let (code, said) = run(&d);
     assert_eq!(code, 2, "waits for the owner on the second item: {said}");
     assert!(said.contains("item.skipped"), "{said}");
@@ -369,7 +383,12 @@ fn a_run_that_waits_after_a_continue_resumes_to_the_same_result_and_audits_clean
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("\"[1,2,20,3,30,4]\""), "{said}");
     let evs = events(&d.join("r.jsonl"));
-    let of = |k: &str| evs.iter().filter(|e| e["kind"] == k).cloned().collect::<Vec<_>>();
+    let of = |k: &str| {
+        evs.iter()
+            .filter(|e| e["kind"] == k)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     // Once each, however many times the run was played again.
     let skipped = of("item.skipped");
     assert_eq!(skipped.len(), 1, "{skipped:?}");
@@ -379,7 +398,11 @@ fn a_run_that_waits_after_a_continue_resumes_to_the_same_result_and_audits_clean
     assert_eq!(broke[0]["data"]["item"], 3);
     assert_eq!(broke[0]["data"]["of"], 5);
     // Nothing after the break was begun.
-    assert!(!evs.iter().any(|e| e["addr"].as_str().unwrap_or("").contains("[4]")), "{evs:?}");
+    assert!(
+        !evs.iter()
+            .any(|e| e["addr"].as_str().unwrap_or("").contains("[4]")),
+        "{evs:?}"
+    );
     // The audit owes neither the steps after `continue` nor the items after
     // `break`: the run played its whole plan.
     let (code, said) = leash_in(&d, &["audit", ".", "r.jsonl"]);

@@ -27,8 +27,9 @@ pub const TAKEN: [&str; 79] = [
     "ask", "say", "wait", "fail", "ensure", "return", "yield", "if", "else", "match", "for", "in",
     "parallel", "repeat", "until", "start", "await", "spawn", "emit", "post", "expose", "access",
     "on", "notify", "retry", "abort", "escalate", "goal", "by", "check", "judge", "none", "true",
-    "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List", "Approval", "trait", "impl",
-    "self", "Self", "result", "main", "not", "and", "quorum", "rubric", "break", "continue",
+    "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D",
+    "File", "List", "Approval", "trait", "impl", "self", "Self", "result", "main", "not", "and",
+    "quorum", "rubric", "break", "continue",
 ];
 
 /// The words of the language that the compiler refuses as the name of

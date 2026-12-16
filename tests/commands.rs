@@ -24,7 +24,11 @@ fn leash_in(dir: &Path, args: &[&str]) -> (i32, String) {
         .unwrap();
     (
         out.status.code().unwrap_or(-1),
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
     )
 }
 
@@ -52,7 +56,9 @@ fn two_runs_begun_in_the_same_second_get_journals_of_their_own() {
     let begin = |d: PathBuf| {
         move || {
             Command::new(env!("CARGO_BIN_EXE_leash"))
-                .args(["run", "--tenant", "acme", "--runs", "runs", "--view", "lines"])
+                .args([
+                    "run", "--tenant", "acme", "--runs", "runs", "--view", "lines",
+                ])
                 .current_dir(&d)
                 .output()
                 .unwrap()
@@ -63,7 +69,11 @@ fn two_runs_begun_in_the_same_second_get_journals_of_their_own() {
     let b = begin(d.clone())();
     let a = a.join().unwrap();
     for o in [&a, &b] {
-        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
         assert_eq!(o.status.code(), Some(2), "both wait for the owner: {said}");
     }
     let dir = d.join("runs").join("tenants").join("acme");
@@ -75,7 +85,10 @@ fn two_runs_begun_in_the_same_second_get_journals_of_their_own() {
         .collect();
     assert_eq!(journals.len(), 2, "{journals:?}");
     for j in &journals {
-        let started = events(j).iter().filter(|e| e["kind"] == "run.started").count();
+        let started = events(j)
+            .iter()
+            .filter(|e| e["kind"] == "run.started")
+            .count();
         assert_eq!(started, 1, "{}", j.display());
     }
 }
@@ -103,13 +116,28 @@ fn help_lists_learn_and_judges_and_check_and_test_take_this_directory() {
 fn audit_exits_1_on_a_broken_chain_and_2_on_a_run_not_ended() {
     let d = scratch("audit");
     std::fs::write(d.join("main.leash"), ASKS).unwrap();
-    let (code, said) = leash_in(&d, &["run", ".", "--journal", "r.jsonl", "--view", "lines", "--as", "owner"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "run",
+            ".",
+            "--journal",
+            "r.jsonl",
+            "--view",
+            "lines",
+            "--as",
+            "owner",
+        ],
+    );
     assert_eq!(code, 2, "{said}");
     // Waiting: nothing is wrong, the rest is not reached yet.
     let (code, said) = leash_in(&d, &["audit", ".", "r.jsonl"]);
     assert_eq!(code, 2, "{said}");
     assert!(said.contains("not played yet"), "{said}");
-    leash_in(&d, &["answer", "r.jsonl", "1.1", "approve", "--as", "owner"]);
+    leash_in(
+        &d,
+        &["answer", "r.jsonl", "1.1", "approve", "--as", "owner"],
+    );
     let (code, said) = leash_in(&d, &["run", ".", "--journal", "r.jsonl", "--view", "lines"]);
     assert_eq!(code, 0, "{said}");
     let (code, said) = leash_in(&d, &["audit", ".", "r.jsonl"]);
@@ -117,7 +145,11 @@ fn audit_exits_1_on_a_broken_chain_and_2_on_a_run_not_ended() {
     // An edited line: the chain breaks, without --verify too.
     let text = std::fs::read_to_string(d.join("r.jsonl")).unwrap();
     assert!(text.contains("\"done\""));
-    std::fs::write(d.join("edited.jsonl"), text.replacen("\"output\":\"done\"", "\"output\":\"DONE\"", 1)).unwrap();
+    std::fs::write(
+        d.join("edited.jsonl"),
+        text.replacen("\"output\":\"done\"", "\"output\":\"DONE\"", 1),
+    )
+    .unwrap();
     let (code, said) = leash_in(&d, &["audit", ".", "edited.jsonl"]);
     assert!(said.contains("chain: BROKEN"), "{said}");
     assert_eq!(code, 1, "{said}");
@@ -177,10 +209,18 @@ test "a page elsewhere" {
         said.contains("when it fails, its workflow's `on fail`: 2 attempts in all, then `owner` is told, then the run fails; an auth failure: `owner` is told, then the run fails (agent `writer`'s `on fail`)"),
         "{said}"
     );
-    assert!(said.contains("when it fails, the `on fail` of workflow `main` around it: 2 attempts in all"), "{said}");
+    assert!(
+        said.contains(
+            "when it fails, the `on fail` of workflow `main` around it: 2 attempts in all"
+        ),
+        "{said}"
+    );
     assert!(!said.contains("no plain `on fail`"), "{said}");
     // The call the engine refused, and why.
-    assert!(said.contains("the engine refused `web.read_page`: egress:"), "{said}");
+    assert!(
+        said.contains("the engine refused `web.read_page`: egress:"),
+        "{said}"
+    );
     assert!(said.contains("is not in `egress allow"), "{said}");
 }
 
@@ -188,18 +228,33 @@ test "a page elsewhere" {
 fn tenants_show_is_text_unless_json_is_asked_and_history_says_no_empty_value() {
     let d = scratch("tenants");
     std::fs::write(d.join("main.leash"), ASKS).unwrap();
-    let (code, said) = leash_in(&d, &["run", ".", "--tenant", "bolt", "--runs", "runs", "--view", "lines"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "run", ".", "--tenant", "bolt", "--runs", "runs", "--view", "lines",
+        ],
+    );
     assert_eq!(code, 2, "{said}");
     let (code, said) = leash_in(&d, &["tenants", ".", "show", "bolt", "--runs", "runs"]);
     assert_eq!(code, 0, "{said}");
     assert!(said.starts_with("tenant bolt\n"), "{said}");
     assert!(said.contains("  runs     1: 1 waiting"), "{said}");
-    let (_, said) = leash_in(&d, &["tenants", ".", "show", "bolt", "--runs", "runs", "--format", "json"]);
+    let (_, said) = leash_in(
+        &d,
+        &[
+            "tenants", ".", "show", "bolt", "--runs", "runs", "--format", "json",
+        ],
+    );
     let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
     assert_eq!(v["id"], "bolt");
 
     leash_in(&d, &["run", ".", "--journal", "h.jsonl", "--view", "lines"]);
-    leash_in(&d, &["answer", "h.jsonl", "1.1", "approve", "--as", "owner", "--who", "ana"]);
+    leash_in(
+        &d,
+        &[
+            "answer", "h.jsonl", "1.1", "approve", "--as", "owner", "--who", "ana",
+        ],
+    );
     let (_, said) = leash_in(&d, &["history", "h.jsonl"]);
     assert!(said.contains("approve by owner (ana)\n"), "{said}");
     assert!(!said.contains(": none"), "{said}");
@@ -209,7 +264,11 @@ fn tenants_show_is_text_unless_json_is_asked_and_history_says_no_empty_value() {
 fn knowledge_takes_lock_before_or_after_the_program() {
     let d = scratch("knowledge");
     std::fs::create_dir_all(d.join("kb")).unwrap();
-    std::fs::write(d.join("kb/returns.md"), "# Returns\n\nWithin thirty days.\n").unwrap();
+    std::fs::write(
+        d.join("kb/returns.md"),
+        "# Returns\n\nWithin thirty days.\n",
+    )
+    .unwrap();
     std::fs::write(
         d.join("main.leash"),
         "knowledge policies { from: \"kb/*.md\"  lock }\nmain -> Int {\n  return 1\n}\n",
@@ -217,7 +276,10 @@ fn knowledge_takes_lock_before_or_after_the_program() {
     .unwrap();
     let (code, said) = leash_in(&d, &["check", "."]);
     assert_eq!(code, 1);
-    assert!(said.contains("`leash knowledge <program> lock` writes it"), "{said}");
+    assert!(
+        said.contains("`leash knowledge <program> lock` writes it"),
+        "{said}"
+    );
     let (code, said) = leash_in(&d, &["knowledge", "lock", "."]);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("policies: 1 file(s) locked"), "{said}");
@@ -237,24 +299,81 @@ fn status_says_the_kind_of_each_failure_and_what_a_batch_gathered() {
         .to_string()
     };
     let lines = [
-        ev(0, "1", "main", "run.started", json!({"workflow": "main", "by": "owner",
+        ev(
+            0,
+            "1",
+            "main",
+            "run.started",
+            json!({"workflow": "main", "by": "owner",
             "origin": {"signal": "order", "from": "gather", "gathered": 3,
-                       "first": 1_800_000_000_000u64, "last": 1_800_000_060_000u64}})),
+                       "first": 1_800_000_000_000u64, "last": 1_800_000_060_000u64}}),
+        ),
         ev(1, "1", "main", "workflow.started", json!({})),
-        ev(2, "1.1", "main/draft", "task.started", json!({"attempt": 1})),
-        ev(3, "1.1", "main/draft", "task.attempt_failed", json!({"attempt": 1, "kind": "auth", "reason": "agent `clerk`: HTTP 401: invalid api key"})),
-        ev(4, "1.1", "main/draft", "task.started", json!({"attempt": 2})),
-        ev(5, "1.1", "main/draft", "task.attempt_failed", json!({"attempt": 2, "kind": "auth", "reason": "agent `clerk`: HTTP 401: invalid api key"})),
-        ev(6, "1.1", "main/draft", "task.started", json!({"attempt": 3})),
-        ev(7, "1.1", "main/draft", "task.attempt_failed", json!({"attempt": 3, "kind": "output", "reason": "ensure failed: x"})),
-        ev(8, "1.1", "main/draft", "task.failed", json!({"kind": "output", "reason": "ensure failed: x"})),
+        ev(
+            2,
+            "1.1",
+            "main/draft",
+            "task.started",
+            json!({"attempt": 1}),
+        ),
+        ev(
+            3,
+            "1.1",
+            "main/draft",
+            "task.attempt_failed",
+            json!({"attempt": 1, "kind": "auth", "reason": "agent `clerk`: HTTP 401: invalid api key"}),
+        ),
+        ev(
+            4,
+            "1.1",
+            "main/draft",
+            "task.started",
+            json!({"attempt": 2}),
+        ),
+        ev(
+            5,
+            "1.1",
+            "main/draft",
+            "task.attempt_failed",
+            json!({"attempt": 2, "kind": "auth", "reason": "agent `clerk`: HTTP 401: invalid api key"}),
+        ),
+        ev(
+            6,
+            "1.1",
+            "main/draft",
+            "task.started",
+            json!({"attempt": 3}),
+        ),
+        ev(
+            7,
+            "1.1",
+            "main/draft",
+            "task.attempt_failed",
+            json!({"attempt": 3, "kind": "output", "reason": "ensure failed: x"}),
+        ),
+        ev(
+            8,
+            "1.1",
+            "main/draft",
+            "task.failed",
+            json!({"kind": "output", "reason": "ensure failed: x"}),
+        ),
     ];
     std::fs::write(&j, lines.join("\n") + "\n").unwrap();
     let (_, said) = leash_in(&d, &["status", "r.jsonl", "--view", "lines"]);
-    assert!(said.contains("begun by: signal order, gathered: 3 signal(s), from "), "{said}");
+    assert!(
+        said.contains("begun by: signal order, gathered: 3 signal(s), from "),
+        "{said}"
+    );
     assert!(!said.contains("from run  at step"), "{said}");
-    assert!(said.contains("3 attempt(s) refused (2 auth, 1 output)"), "{said}");
-    assert!(said.contains("draft  failed  [output] ensure failed: x"), "{said}");
+    assert!(
+        said.contains("3 attempt(s) refused (2 auth, 1 output)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("draft  failed  [output] ensure failed: x"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -299,10 +418,22 @@ workflow celebrate(what: Text) -> Text {
 "#,
     )
     .unwrap();
-    let (code, said) = leash_in(&d, &["emit", ".", "ping", "--as", "owner", "--value", "\"x\"", "--id", "p-1", "--runs", "runs"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "emit", ".", "ping", "--as", "owner", "--value", "\"x\"", "--id", "p-1", "--runs",
+            "runs",
+        ],
+    );
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("began celebrate as owner"), "{said}");
-    let (code, said) = leash_in(&d, &["emit", ".", "ping", "--as", "owner", "--value", "\"x\"", "--id", "p-1", "--runs", "runs"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "emit", ".", "ping", "--as", "owner", "--value", "\"x\"", "--id", "p-1", "--runs",
+            "runs",
+        ],
+    );
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("already received"), "{said}");
     assert!(said.contains("celebrate began with it already"), "{said}");
@@ -312,7 +443,17 @@ workflow celebrate(what: Text) -> Text {
 #[test]
 fn answering_a_run_that_is_not_there_says_so() {
     let d = scratch("answer");
-    let (code, said) = leash_in(&d, &["answer", "runs/nope.jsonl", "1.1", "approve", "--as", "owner"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "answer",
+            "runs/nope.jsonl",
+            "1.1",
+            "approve",
+            "--as",
+            "owner",
+        ],
+    );
     assert_eq!(code, 1);
     assert_eq!(said.trim(), "runs/nope.jsonl: no such run");
 }
@@ -344,7 +485,22 @@ main(order: Text = "A-1", cents: Int = 100) -> Text {
     )
     .unwrap();
     // A board in this directory, as a run kept here writes it.
-    let (code, said) = leash_in(&d, &["rules", ".", "set", "refunds", "auto", "when", "cents <= 5000", "--as", "owner", "--board", "board.json"]);
+    let (code, said) = leash_in(
+        &d,
+        &[
+            "rules",
+            ".",
+            "set",
+            "refunds",
+            "auto",
+            "when",
+            "cents <= 5000",
+            "--as",
+            "owner",
+            "--board",
+            "board.json",
+        ],
+    );
     assert_eq!(code, 0, "{said}");
     assert!(d.join("board.json").exists());
     let (code, said) = leash_in(&d, &["rules", "."]);
@@ -382,9 +538,16 @@ test "the day, and the program's own files" {
     let (code, said) = leash_in(&d, &["test", "."]);
     assert_eq!(code, 0, "{said}");
     // A wrong line in a test names every line a test takes.
-    std::fs::write(d.join("main.leash"), "main -> Int {\n  return 1\n}\ntest \"x\" {\n  agent w\n}\n").unwrap();
+    std::fs::write(
+        d.join("main.leash"),
+        "main -> Int {\n  return 1\n}\ntest \"x\" {\n  agent w\n}\n",
+    )
+    .unwrap();
     let (_, said) = leash_in(&d, &["check", "."]);
-    assert!(said.contains("`later`, `clock`, `tenant`, `signal`"), "{said}");
+    assert!(
+        said.contains("`later`, `clock`, `tenant`, `signal`"),
+        "{said}"
+    );
 }
 
 /// A stand-in for a model server that speaks OpenAI's protocol: every model
@@ -408,7 +571,11 @@ fn stand_in() -> u16 {
                     if let Some(i) = text.find("\r\n\r\n") {
                         let len = text[..i]
                             .lines()
-                            .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                            .find_map(|l| {
+                                l.to_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
                             .unwrap_or(0);
                         if buf.len() >= i + 4 + len {
                             break String::from_utf8_lossy(&buf[i + 4..i + 4 + len]).to_string();
@@ -500,14 +667,51 @@ eval "side by side" {{
     let (_, said) = leash_in(&d, &["eval", ".", "--eval", "sorted", "--parallel", "1"]);
     assert!(said.contains("cost: 0.001350 USD in all"), "{said}");
     // On `small-one`: at `small`'s price, the agent already on it.
-    let (_, said) = leash_in(&d, &["eval", ".", "--eval", "sorted", "--parallel", "1", "--model", "small-one"]);
+    let (_, said) = leash_in(
+        &d,
+        &[
+            "eval",
+            ".",
+            "--eval",
+            "sorted",
+            "--parallel",
+            "1",
+            "--model",
+            "small-one",
+        ],
+    );
     assert!(said.contains("cost: 0.000135 USD in all"), "{said}");
     // On a model no agent is on with a price: not counted, and said so.
-    let (_, said) = leash_in(&d, &["eval", ".", "--eval", "sorted", "--parallel", "1", "--model", "other-one"]);
-    assert!(said.contains("--model other-one: no agent of the program is on it with a `price`"), "{said}");
+    let (_, said) = leash_in(
+        &d,
+        &[
+            "eval",
+            ".",
+            "--eval",
+            "sorted",
+            "--parallel",
+            "1",
+            "--model",
+            "other-one",
+        ],
+    );
+    assert!(
+        said.contains("--model other-one: no agent of the program is on it with a `price`"),
+        "{said}"
+    );
     assert!(!said.contains("0.001350 USD"), "{said}");
     // Side by side: each agent's nine misses, none cut.
-    let (_, said) = leash_in(&d, &["eval", ".", "--eval", "side by side", "--parallel", "1"]);
-    let small = said.split("missed by `small`:").nth(1).unwrap_or_else(|| panic!("{said}"));
-    assert_eq!(small.lines().filter(|l| l.starts_with("  case ")).count(), 9, "{said}");
+    let (_, said) = leash_in(
+        &d,
+        &["eval", ".", "--eval", "side by side", "--parallel", "1"],
+    );
+    let small = said
+        .split("missed by `small`:")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{said}"));
+    assert_eq!(
+        small.lines().filter(|l| l.starts_with("  case ")).count(),
+        9,
+        "{said}"
+    );
 }

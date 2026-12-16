@@ -36,7 +36,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { scan: Scan::default(), max_false_yes: 10.0, min: 5 }
+        Options {
+            scan: Scan::default(),
+            max_false_yes: 10.0,
+            min: 5,
+        }
     }
 }
 
@@ -56,7 +60,13 @@ impl Tally {
         self.ruled() - self.false_yes - self.false_no
     }
     fn json(&self, o: &Options) -> Value {
-        let pct = |n: usize, of: usize| if of == 0 { 0.0 } else { ((1000.0 * n as f64 / of as f64).round()) / 10.0 };
+        let pct = |n: usize, of: usize| {
+            if of == 0 {
+                0.0
+            } else {
+                ((1000.0 * n as f64 / of as f64).round()) / 10.0
+            }
+        };
         let fy = pct(self.false_yes, self.yes);
         json!({
             "ruled": self.ruled(), "agreed": self.agreed(),
@@ -81,7 +91,9 @@ pub fn report(program: &Program, o: &Options) -> Value {
             let owner_yes = ruling.decision == Decision::Approved;
             for t in [
                 judges.entry(v.judge.clone()).or_default(),
-                criteria.entry((v.judge.clone(), v.criterion.clone())).or_default(),
+                criteria
+                    .entry((v.judge.clone(), v.criterion.clone()))
+                    .or_default(),
             ] {
                 if v.verdict {
                     t.yes += 1;
@@ -114,7 +126,11 @@ pub fn report(program: &Program, o: &Options) -> Value {
             r
         })
         .collect();
-    let flagged: Vec<&str> = judge_rows.iter().filter(|r| r["flagged"] == true).filter_map(|r| r["judge"].as_str()).collect();
+    let flagged: Vec<&str> = judge_rows
+        .iter()
+        .filter(|r| r["flagged"] == true)
+        .filter_map(|r| r["judge"].as_str())
+        .collect();
     json!({
         "program": program.plan,
         "runs": runs.len(),
@@ -163,7 +179,13 @@ pub fn text(r: &Value) -> String {
         // One criterion alone is the judge's whole question: said once.
         if cs.len() > 1 {
             for c in &cs {
-                s.push_str(&row(&format!("  {}", crate::steps::cut(c["criterion"].as_str().unwrap_or(""), 40)), c));
+                s.push_str(&row(
+                    &format!(
+                        "  {}",
+                        crate::steps::cut(c["criterion"].as_str().unwrap_or(""), 40)
+                    ),
+                    c,
+                ));
             }
         }
     }
@@ -178,7 +200,10 @@ pub fn text(r: &Value) -> String {
         ));
     }
     if r["skipped_runs"].as_u64().unwrap_or(0) > 0 {
-        s.push_str(&format!("{} run(s) of other versions were left out (--all-versions yes)\n", r["skipped_runs"]));
+        s.push_str(&format!(
+            "{} run(s) of other versions were left out (--all-versions yes)\n",
+            r["skipped_runs"]
+        ));
     }
     s
 }

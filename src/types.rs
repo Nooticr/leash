@@ -260,9 +260,16 @@ fn key_of(t: &Type) -> Option<String> {
     match t {
         Type::Named(n) if n.is_empty() => None,
         Type::Named(n) => Some(origin(n).map(|(base, _)| base).unwrap_or_else(|| n.clone())),
-        Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
-            Some(type_name(t))
-        }
+        Type::Text
+        | Type::Int
+        | Type::Bool
+        | Type::Url
+        | Type::Audio
+        | Type::Image
+        | Type::Video
+        | Type::Document
+        | Type::Model3D
+        | Type::File => Some(type_name(t)),
         _ => None,
     }
 }
@@ -409,9 +416,15 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let conds = r
             .arms
             .iter()
-            .filter_map(|a| a.when.as_ref().map(|w| (&w.0, &w.1, a.line, typed_for(&a.tools))))
+            .filter_map(|a| {
+                a.when
+                    .as_ref()
+                    .map(|w| (&w.0, &w.1, a.line, typed_for(&a.tools)))
+            })
             .chain(r.bounds.iter().filter_map(|b| {
-                b.when.as_ref().map(|w| (&w.0, &w.1, b.line, typed_for(&b.tools)))
+                b.when
+                    .as_ref()
+                    .map(|w| (&w.0, &w.1, b.line, typed_for(&b.tools)))
             }));
         for (e, src, line, typed) in conds {
             let scope = match &typed {
@@ -510,7 +523,15 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         for n in &set.notes {
             t.member(&n.default, &Some(n.ty.clone()), n.line);
             let got = t.expr(&n.default, &scopes, &mut vec![], n.line);
-            t.fits(&got, &n.ty, n.line, &format!("what note `{}.{}` is before it is written", set.name, n.name));
+            t.fits(
+                &got,
+                &n.ty,
+                n.line,
+                &format!(
+                    "what note `{}.{}` is before it is written",
+                    set.name, n.name
+                ),
+            );
         }
     }
     for w in &f.workflows {
@@ -537,14 +558,21 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         if !w.body.listens.is_empty() {
             globals.insert(
                 "received".into(),
-                Some(Type::List(Box::new(Type::Named(crate::ast::RECEIVED.into())))),
+                Some(Type::List(Box::new(Type::Named(
+                    crate::ast::RECEIVED.into(),
+                )))),
             );
         }
         let mut scopes: Scopes = vec![globals, HashMap::new()];
         for n in &w.body.notes {
             t.member(&n.default, &Some(n.ty.clone()), n.line);
             let got = t.expr(&n.default, &scopes, &mut vec![], n.line);
-            t.fits(&got, &n.ty, n.line, &format!("what note `{}` is before it is written", n.name));
+            t.fits(
+                &got,
+                &n.ty,
+                n.line,
+                &format!("what note `{}` is before it is written", n.name),
+            );
         }
         // What a schedule gives the run it begins is of the inputs' types.
         for s in &w.body.schedules {
@@ -703,9 +731,18 @@ fn compatible(a: &Type, b: &Type) -> bool {
         // A file is known by its path, which is a text: a text may turn
         // out to be one. A recording is never a picture; any of them is a
         // `File`.
-        (Type::Text, Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) | (Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File, Type::Text) => true,
+        (
+            Type::Text,
+            Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File,
+        )
+        | (
+            Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File,
+            Type::Text,
+        ) => true,
         (Type::File, Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D)
-        | (Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D, Type::File) => true,
+        | (Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D, Type::File) => {
+            true
+        }
         (Type::List(x), Type::List(y)) | (Type::Map(x), Type::Map(y)) => compatible(x, y),
         // `none` stands for any optional, and a value where it may be none.
         (Type::Optional(x), Type::Optional(y)) => {
@@ -1211,7 +1248,14 @@ impl<'a> Typer<'a> {
 
     /// An item given to a step of a queue: of its type, or taken from a
     /// queue of the same type.
-    fn item_fits(&mut self, q: &crate::ast::QueueDecl, item: &Expr, scopes: &Scopes, line: usize, label: &str) {
+    fn item_fits(
+        &mut self,
+        q: &crate::ast::QueueDecl,
+        item: &Expr,
+        scopes: &Scopes,
+        line: usize,
+        label: &str,
+    ) {
         self.member(item, &Some(q.ty.clone()), line);
         let got = self.expr(item, scopes, &mut vec![], line);
         let same = match &got {
@@ -1228,18 +1272,39 @@ impl<'a> Typer<'a> {
 
     /// What an item is said to be as work: a `Priority`, a date or a
     /// moment, texts, and evidence of the queue's kind.
-    fn work_types(&mut self, w: &crate::ast::Work, q: &crate::ast::QueueDecl, scopes: &Scopes, line: usize) {
+    fn work_types(
+        &mut self,
+        w: &crate::ast::Work,
+        q: &crate::ast::QueueDecl,
+        scopes: &Scopes,
+        line: usize,
+    ) {
         if let Some(p) = &w.priority {
             let want = Type::Named(crate::ast::PRIORITY.into());
             self.member(p, &Some(want.clone()), line);
             let got = self.expr(p, scopes, &mut vec![], line);
-            self.fits(&got, &want, line, "`priority`, one of urgent, high, normal, low,");
+            self.fits(
+                &got,
+                &want,
+                line,
+                "`priority`, one of urgent, high, normal, low,",
+            );
         }
         if let Some(crate::ast::Due::At(e)) = &w.due {
             let got = self.expr(e, scopes, &mut vec![], line);
-            self.fits(&got, &Type::Text, line, "`due`, a date or a moment written as a text,");
+            self.fits(
+                &got,
+                &Type::Text,
+                line,
+                "`due`, a date or a moment written as a text,",
+            );
         }
-        for (what, e) in [("assign", &w.assign), ("stage", &w.stage), ("next", &w.next), ("comment", &w.comment)] {
+        for (what, e) in [
+            ("assign", &w.assign),
+            ("stage", &w.stage),
+            ("next", &w.next),
+            ("comment", &w.comment),
+        ] {
             if let Some(e) = e {
                 let got = self.expr(e, scopes, &mut vec![], line);
                 self.fits(&got, &Type::Text, line, &format!("`{what}`"));
@@ -1249,7 +1314,12 @@ impl<'a> Typer<'a> {
             let want = q.evidence.clone().unwrap_or(Type::Text);
             self.member(e, &Some(want.clone()), line);
             let got = self.expr(e, scopes, &mut vec![], line);
-            self.fits(&got, &want, line, &format!("the evidence of an item of `{}`", q.name));
+            self.fits(
+                &got,
+                &want,
+                line,
+                &format!("the evidence of an item of `{}`", q.name),
+            );
         }
     }
 
@@ -1760,7 +1830,13 @@ impl<'a> Typer<'a> {
                 }
             },
             Some(other) => {
-                self.err(line, format!("`.to_map` is asked of a list, and this is {}", article(other)));
+                self.err(
+                    line,
+                    format!(
+                        "`.to_map` is asked of a list, and this is {}",
+                        article(other)
+                    ),
+                );
                 None
             }
             None => None,
@@ -1842,10 +1918,7 @@ impl<'a> Typer<'a> {
         } else {
             format!(": the value under a key is read with `.get(\"{name}\")`")
         };
-        self.err(
-            line,
-            format!("a map has no field `.{name}`{how}"),
-        );
+        self.err(line, format!("a map has no field `.{name}`{how}"));
         Some(None)
     }
 
@@ -1897,7 +1970,12 @@ impl<'a> Typer<'a> {
                 if !takes(1, "a key: `.get(\"nord\")`", self) {
                     return Some(None);
                 }
-                self.fits(&given[0], &Type::Text, line, &format!("the key given to `.{method}`"));
+                self.fits(
+                    &given[0],
+                    &Type::Text,
+                    line,
+                    &format!("the key given to `.{method}`"),
+                );
                 match method {
                     "get" => match value {
                         Type::Optional(_) => value.clone(),
@@ -1932,7 +2010,10 @@ impl<'a> Typer<'a> {
                         map(value.clone())
                     }
                     Some(other) if !loose(other) => {
-                        self.err(line, format!("`.merge` takes another map, and this is {}", article(other)));
+                        self.err(
+                            line,
+                            format!("`.merge` takes another map, and this is {}", article(other)),
+                        );
                         map(value.clone())
                     }
                     _ => map(value.clone()),
@@ -2064,7 +2145,9 @@ impl<'a> Typer<'a> {
         }
         if let Type::Named(n) = t {
             if loose(t) {
-                let fields = LOOSE.with(|l| l.borrow().get(n).cloned()).unwrap_or_default();
+                let fields = LOOSE
+                    .with(|l| l.borrow().get(n).cloned())
+                    .unwrap_or_default();
                 if let Some((_, ty)) = fields.iter().find(|(f, _)| f == name) {
                     return (!ty.is_hole()).then(|| ty.clone());
                 }
@@ -2096,17 +2179,52 @@ impl<'a> Typer<'a> {
         }
         match (name, plain(t)) {
             ("exists", _) => Some(Type::Bool),
-            ("len", Type::List(_) | Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
-                Some(Type::Int)
-            }
-            ("words", Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => Some(Type::Int),
+            (
+                "len",
+                Type::List(_)
+                | Type::Text
+                | Type::Url
+                | Type::Audio
+                | Type::Image
+                | Type::Video
+                | Type::Document
+                | Type::Model3D
+                | Type::File,
+            ) => Some(Type::Int),
+            (
+                "words",
+                Type::Text
+                | Type::Url
+                | Type::Audio
+                | Type::Image
+                | Type::Video
+                | Type::Document
+                | Type::Model3D
+                | Type::File,
+            ) => Some(Type::Int),
             ("numbers", Type::Text) => Some(Type::List(Box::new(Type::Text))),
-            ("lower" | "upper" | "trim", Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
-                Some(Type::Text)
-            }
-            ("lines", Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => {
-                Some(Type::List(Box::new(Type::Text)))
-            }
+            (
+                "lower" | "upper" | "trim",
+                Type::Text
+                | Type::Url
+                | Type::Audio
+                | Type::Image
+                | Type::Video
+                | Type::Document
+                | Type::Model3D
+                | Type::File,
+            ) => Some(Type::Text),
+            (
+                "lines",
+                Type::Text
+                | Type::Url
+                | Type::Audio
+                | Type::Image
+                | Type::Video
+                | Type::Document
+                | Type::Model3D
+                | Type::File,
+            ) => Some(Type::List(Box::new(Type::Text))),
             ("paragraphs" | "headings", Type::Text) => Some(Type::List(Box::new(Type::Text))),
             // The number a text spells, or none.
             ("int", Type::Text) => Some(Type::Optional(Box::new(Type::Int))),
@@ -2331,10 +2449,24 @@ impl<'a> Typer<'a> {
                 }
                 // A list holds one kind of value: `[1, "a"]` is refused.
                 {
-                    let known: Vec<&Type> = types.iter().flatten().filter(|t| !t.is_nothing() && !t.is_hole()).collect();
+                    let known: Vec<&Type> = types
+                        .iter()
+                        .flatten()
+                        .filter(|t| !t.is_nothing() && !t.is_hole())
+                        .collect();
                     if let Some(first) = known.first() {
                         let texty = |t: &Type| {
-                            matches!(plain(t), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
+                            matches!(
+                                plain(t),
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            )
                         };
                         if let Some(other) = known.iter().find(|t| {
                             !compatible(t, first)
@@ -2563,7 +2695,9 @@ impl<'a> Typer<'a> {
                     match it {
                         StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
                             Some(Type::Named(n)) if loose(&Type::Named(n.clone())) => {
-                                let fields = LOOSE.with(|l| l.borrow().get(&n).cloned()).unwrap_or_default();
+                                let fields = LOOSE
+                                    .with(|l| l.borrow().get(&n).cloned())
+                                    .unwrap_or_default();
                                 for (f, t) in fields {
                                     typed.retain(|(g, _)| *g != f);
                                     given.push(f.clone());
@@ -2856,16 +2990,73 @@ impl<'a> Typer<'a> {
                         // Texts joined; a number or anything else is written
                         // into a text, not added to one.
                         (
-                            Some(Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) | None,
-                            Some(Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) | None,
+                            Some(
+                                Type::Text
+                                | Type::Url
+                                | Type::Audio
+                                | Type::Image
+                                | Type::Video
+                                | Type::Document
+                                | Type::Model3D
+                                | Type::File,
+                            )
+                            | None,
+                            Some(
+                                Type::Text
+                                | Type::Url
+                                | Type::Audio
+                                | Type::Image
+                                | Type::Video
+                                | Type::Document
+                                | Type::Model3D
+                                | Type::File,
+                            )
+                            | None,
                         ) if a.is_some() || b.is_some() => Some(Type::Text),
                         (Some(x), Some(y))
-                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
-                                || matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) =>
+                            if matches!(
+                                plain(x),
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            ) || matches!(
+                                plain(y),
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            ) =>
                         {
-                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
-                                && matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
-                            {
+                            if matches!(
+                                plain(x),
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            ) && matches!(
+                                plain(y),
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            ) {
                                 return Some(Type::Text);
                             }
                             self.err(
@@ -2897,8 +3088,12 @@ impl<'a> Typer<'a> {
             Expr::Call(o, method, args) => {
                 // `Map { "a": 1 }`, read as `[("a", 1)].to_map`: said of
                 // as the map it is written as.
-                if let (Expr::List(pairs), "to_map", []) = (&**o, method.as_str(), args.as_slice()) {
-                    if pairs.iter().all(|p| matches!(p, Expr::Tuple(x) if x.len() == 2)) {
+                if let (Expr::List(pairs), "to_map", []) = (&**o, method.as_str(), args.as_slice())
+                {
+                    if pairs
+                        .iter()
+                        .all(|p| matches!(p, Expr::Tuple(x) if x.len() == 2))
+                    {
                         return self.map_literal(pairs, scopes, locals, line);
                     }
                 }
@@ -2962,7 +3157,13 @@ impl<'a> Typer<'a> {
                         let item = match &of {
                             Some(Type::List(inner)) => Some((**inner).clone()),
                             Some(other) => {
-                                self.err(line, format!("`.to_map` goes through a list, and this is {}", article(other)));
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.to_map` goes through a list, and this is {}",
+                                        article(other)
+                                    ),
+                                );
                                 None
                             }
                             None => None,
@@ -2996,13 +3197,24 @@ impl<'a> Typer<'a> {
                     ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
                         let needle = self.expr(x, scopes, locals, line);
                         match (&of, method.as_str()) {
-                            (Some(Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File), _) => self
-                                .fits(
-                                    &needle,
-                                    &Type::Text,
-                                    line,
-                                    &format!("what `.{method}` looks for"),
+                            (
+                                Some(
+                                    Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File,
                                 ),
+                                _,
+                            ) => self.fits(
+                                &needle,
+                                &Type::Text,
+                                line,
+                                &format!("what `.{method}` looks for"),
+                            ),
                             (Some(Type::List(inner)), "contains") => {
                                 let inner = (**inner).clone();
                                 self.fits(&needle, &inner, line, "what `.contains` looks for");
@@ -3204,7 +3416,17 @@ impl<'a> Typer<'a> {
                         let sep = self.expr(x, scopes, locals, line);
                         self.fits(&sep, &Type::Text, line, "what `.split` cuts at");
                         if let Some(other) = of.as_ref().filter(|t| {
-                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
+                            !matches!(
+                                t,
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            )
                         }) {
                             self.err(
                                 line,
@@ -3222,7 +3444,17 @@ impl<'a> Typer<'a> {
                             self.fits(&got, &Type::Text, line, what);
                         }
                         if let Some(other) = of.as_ref().filter(|t| {
-                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File)
+                            !matches!(
+                                t,
+                                Type::Text
+                                    | Type::Url
+                                    | Type::Audio
+                                    | Type::Image
+                                    | Type::Video
+                                    | Type::Document
+                                    | Type::Model3D
+                                    | Type::File
+                            )
                         }) {
                             self.err(
                                 line,
@@ -3557,7 +3789,14 @@ impl<'a> Typer<'a> {
                             }
                         } else if !matches!(
                             plain(solid),
-                            Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File
+                            Type::Text
+                                | Type::Url
+                                | Type::Audio
+                                | Type::Image
+                                | Type::Video
+                                | Type::Document
+                                | Type::Model3D
+                                | Type::File
                         ) {
                             self.err(
                                 line,
@@ -3813,7 +4052,9 @@ impl<'a> Typer<'a> {
                         .map(|(k, _)| k)
                         .collect();
                     if nones.len() == 1
-                        && parts.iter().all(|(k, sub)| k == nones[0] || sub.takes_all())
+                        && parts
+                            .iter()
+                            .all(|(k, sub)| k == nones[0] || sub.takes_all())
                     {
                         none_taken.push(nones[0].clone());
                     }
@@ -3898,7 +4139,11 @@ impl<'a> Typer<'a> {
                 };
                 // Said where the `match` is written, not where the `fn`
                 // or the step that holds it begins.
-                let at = arms.first().map(|a| a.head).filter(|h| *h > 0).unwrap_or(line);
+                let at = arms
+                    .first()
+                    .map(|a| a.head)
+                    .filter(|h| *h > 0)
+                    .unwrap_or(line);
                 self.err(
                     at,
                     format!(
@@ -4223,9 +4468,12 @@ impl<'a> Typer<'a> {
     fn files_read(&mut self, t: &Task, scopes: &Scopes) {
         fn file_kind(t: &Type) -> Option<Type> {
             match t {
-                Type::Image | Type::Audio | Type::Video | Type::Document | Type::Model3D | Type::File => {
-                    Some(t.clone())
-                }
+                Type::Image
+                | Type::Audio
+                | Type::Video
+                | Type::Document
+                | Type::Model3D
+                | Type::File => Some(t.clone()),
                 Type::List(inner) | Type::Optional(inner) => file_kind(inner),
                 _ => None,
             }
@@ -4843,7 +5091,14 @@ impl<'a> Typer<'a> {
                                 let via_text = to_few
                                     && matches!(
                                         plain(ig),
-                                        Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File
+                                        Type::Text
+                                            | Type::Url
+                                            | Type::Audio
+                                            | Type::Image
+                                            | Type::Video
+                                            | Type::Document
+                                            | Type::Model3D
+                                            | Type::File
                                     );
                                 if !via_text && !compatible(g, t) {
                                     self.err(
@@ -4950,7 +5205,11 @@ impl<'a> Typer<'a> {
                     let text = Some(Type::Text);
                     match &k.op {
                         KeepOp::Note {
-                            set, name, value, add, ..
+                            set,
+                            name,
+                            value,
+                            add,
+                            ..
                         } => {
                             let decl = self.f.note_decl(wf, set.as_deref(), name);
                             if let Some(d) = decl {
@@ -5021,21 +5280,35 @@ impl<'a> Typer<'a> {
                                 let got = self.expr(r, scopes, &mut vec![], k.line);
                                 self.fits(&got, &Type::Text, k.line, "a reason");
                             }
-                            if let KeepOp::Hand { notify: Some((_, m)), .. } = &k.op {
+                            if let KeepOp::Hand {
+                                notify: Some((_, m)),
+                                ..
+                            } = &k.op
+                            {
                                 let got = self.expr(m, scopes, &mut vec![], k.line);
                                 self.fits(&got, &Type::Text, k.line, "what `else notify` says");
                             }
                             match until_of(&k.op) {
                                 Some(Until::At(e)) => {
                                     let got = self.expr(e, scopes, &mut vec![], k.line);
-                                    self.fits(&got, &Type::Text, k.line, "`until`, a date or a moment written as a text,");
+                                    self.fits(
+                                        &got,
+                                        &Type::Text,
+                                        k.line,
+                                        "`until`, a date or a moment written as a text,",
+                                    );
                                 }
                                 Some(Until::Rule(rule, args)) => {
                                     if let Some(r) = self.f.rule(rule) {
                                         for (p, a) in r.params.iter().zip(args) {
                                             self.member(a, &Some(p.ty.clone()), k.line);
                                             let got = self.expr(a, scopes, &mut vec![], k.line);
-                                            self.fits(&got, &p.ty, k.line, &format!("`{}` of rule `{rule}`", p.name));
+                                            self.fits(
+                                                &got,
+                                                &p.ty,
+                                                k.line,
+                                                &format!("`{}` of rule `{rule}`", p.name),
+                                            );
                                         }
                                     }
                                 }
@@ -5049,7 +5322,11 @@ impl<'a> Typer<'a> {
                                 self.work_types(work, q, scopes, k.line);
                             }
                         }
-                        KeepOp::Refuse { queue, item, reason } => {
+                        KeepOp::Refuse {
+                            queue,
+                            item,
+                            reason,
+                        } => {
                             if let Some(q) = self.f.queue(queue) {
                                 self.item_fits(q, item, scopes, k.line, &k.label());
                             }
@@ -5057,13 +5334,22 @@ impl<'a> Typer<'a> {
                             self.fits(&got, &Type::Text, k.line, "a reason");
                         }
                         KeepOp::Count { bind: name, .. } => {
-                            bind(scopes, name, Some(Type::Named(crate::ast::FIGURES.into())), None);
+                            bind(
+                                scopes,
+                                name,
+                                Some(Type::Named(crate::ast::FIGURES.into())),
+                                None,
+                            );
                         }
                         KeepOp::Propose { because, .. } => {
                             let got = self.expr(because, scopes, &mut vec![], k.line);
                             self.fits(&got, &Type::Text, k.line, "what a proposal says");
                         }
-                        KeepOp::Look { queue, key, bind: name } => {
+                        KeepOp::Look {
+                            queue,
+                            key,
+                            bind: name,
+                        } => {
                             if let Some(q) = self.f.queue(queue) {
                                 let by = match &q.ty {
                                     Type::Named(base) => self
@@ -5075,12 +5361,27 @@ impl<'a> Typer<'a> {
                                 };
                                 let got = self.expr(key, scopes, &mut vec![], k.line);
                                 if let Some(want) = by {
-                                    self.fits(&got, &want, k.line, &format!("the key `{}.status` is given (its `{}`)", queue, q.by));
+                                    self.fits(
+                                        &got,
+                                        &want,
+                                        k.line,
+                                        &format!(
+                                            "the key `{}.status` is given (its `{}`)",
+                                            queue, q.by
+                                        ),
+                                    );
                                 }
                             }
-                            bind(scopes, name, Some(Type::Named(crate::ast::ITEM_STATUS.into())), None);
+                            bind(
+                                scopes,
+                                name,
+                                Some(Type::Named(crate::ast::ITEM_STATUS.into())),
+                                None,
+                            );
                         }
-                        KeepOp::Take { queue, bind: name, .. } => {
+                        KeepOp::Take {
+                            queue, bind: name, ..
+                        } => {
                             if let Some(q) = self.f.queue(queue) {
                                 bind(
                                     scopes,

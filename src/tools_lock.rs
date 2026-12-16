@@ -122,11 +122,9 @@ pub struct Seen {
 /// was looked at here.
 pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
     let mut seen = vec![];
-    for e in file
-        .tools
-        .iter()
-        .filter(|e| e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub)
-    {
+    for e in file.tools.iter().filter(|e| {
+        e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
+    }) {
         if e.names.is_empty() {
             continue;
         }

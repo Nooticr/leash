@@ -500,7 +500,15 @@ fn bind_inputs(
     for a in args {
         values.push(eval(a, env, locals, host)?);
     }
-    bind_values(&|| what.to_string(), params, values, names, fields, env, host)
+    bind_values(
+        &|| what.to_string(),
+        params,
+        values,
+        names,
+        fields,
+        env,
+        host,
+    )
 }
 
 /// `Sent(to: "ana", at: 3)`: a value of an `enum`, of that shape.
@@ -802,14 +810,19 @@ pub(crate) fn eval_native(
                     Value::Object(m) => crate::maps::call(bare, m, &[])
                         .unwrap_or_else(|| Err(format!("a map has no `.{bare}`"))),
                     Value::Null => Err(format!("`.{bare}` is asked of none")),
-                    other => Err(format!("`.{bare}` is asked of a map, and this is {}", short(other, 40))),
+                    other => Err(format!(
+                        "`.{bare}` is asked of a map, and this is {}",
+                        short(other, 40)
+                    )),
                 };
             }
             match (method.as_str(), args.as_slice()) {
                 // A map with a value turned into another, or with only the
                 // keys a condition keeps (given each key with its value).
                 ("map_values" | "filter", [Arg::Lambda(p, body)]) if recv.is_object() => {
-                    let Value::Object(m) = recv else { unreachable!("an object") };
+                    let Value::Object(m) = recv else {
+                        unreachable!("an object")
+                    };
                     let mut out = Map::new();
                     for (k, v) in m {
                         let given = if method == "filter" {
@@ -834,7 +847,12 @@ pub(crate) fn eval_native(
                 // key it gives.
                 ("to_map", []) => match &recv {
                     Value::Array(items) => crate::maps::from_pairs(items)?,
-                    other => return Err(format!("`.to_map` is asked of a list, and this is {}", short(other, 40))),
+                    other => {
+                        return Err(format!(
+                            "`.to_map` is asked of a list, and this is {}",
+                            short(other, 40)
+                        ))
+                    }
                 },
                 ("to_map", [Arg::Lambda(p, body)]) => {
                     let Value::Array(items) = recv else {
@@ -1178,13 +1196,17 @@ pub(crate) fn eval_native(
                     // `m.get("a")`: a record has no method of the language
                     // that is given a value, so an object asked one is a map.
                     let map_call = match &recv {
-                        Value::Object(m) if !given.is_empty() => crate::maps::call(method, m, &given),
+                        Value::Object(m) if !given.is_empty() => {
+                            crate::maps::call(method, m, &given)
+                        }
                         _ => None,
                     };
                     match map_call.or_else(|| crate::members::call(method, &recv, &given)) {
                         Some(r) => r?,
                         // `x.len()` is `x.len`.
-                        None if given.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {
+                        None if given.is_empty()
+                            && crate::members::FIELDS.contains(&method.as_str()) =>
+                        {
                             field(&recv, method)?
                         }
                         None => return Err(format!("unknown method `.{method}`")),
@@ -1626,7 +1648,17 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
     let chosen =
         matches!(ty, Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
     let value = match (ty, answer) {
-        (Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File, v) => Value::String(text(v)),
+        (
+            Type::Text
+            | Type::Url
+            | Type::Audio
+            | Type::Image
+            | Type::Video
+            | Type::Document
+            | Type::Model3D
+            | Type::File,
+            v,
+        ) => Value::String(text(v)),
         (_, v) if chosen => Value::String(text(v)),
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
@@ -1789,7 +1821,9 @@ pub fn agents_in(v: &Value, t: &Type, f: &File, out: &mut Vec<String>) {
         (Type::List(inner), Value::Array(items)) => {
             items.iter().for_each(|x| agents_in(x, inner, f, out))
         }
-        (Type::Map(inner), Value::Object(m)) => m.values().for_each(|x| agents_in(x, inner, f, out)),
+        (Type::Map(inner), Value::Object(m)) => {
+            m.values().for_each(|x| agents_in(x, inner, f, out))
+        }
         (Type::Optional(inner), v) if !v.is_null() => agents_in(v, inner, f, out),
         (Type::Named(n), Value::Object(m)) => {
             let Some(decl) = f.type_decl(n) else {
@@ -1996,13 +2030,14 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Optional(inner) => {
             json!({"anyOf": [schema_in(inner, f, full, inside), {"type": "null"}]})
         }
-        Type::Named(name) => match f.type_decl(name) {
-            Some(decl) if !decl.choices.is_empty() => {
-                json!({"type": "string", "enum": decl.choices})
-            }
-            // One object per shape, told apart by what its `is` says.
-            Some(decl) if !decl.variants.is_empty() => {
-                let shapes: Vec<Value> = decl
+        Type::Named(name) => {
+            match f.type_decl(name) {
+                Some(decl) if !decl.choices.is_empty() => {
+                    json!({"type": "string", "enum": decl.choices})
+                }
+                // One object per shape, told apart by what its `is` says.
+                Some(decl) if !decl.variants.is_empty() => {
+                    let shapes: Vec<Value> = decl
                     .variants
                     .iter()
                     .map(|x| {
@@ -2027,31 +2062,32 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         shape
                     })
                     .collect();
-                json!({"anyOf": shapes})
+                    json!({"anyOf": shapes})
+                }
+                Some(decl) => {
+                    let props: Map<String, Value> = decl
+                        .fields
+                        .iter()
+                        .map(|(n, ty)| {
+                            let mut s = schema_in(ty, f, full, inside);
+                            let said = decl.docs.iter().find(|(d, _)| d == n);
+                            if let (Some((_, d)), Some(o)) = (said, s.as_object_mut()) {
+                                o.insert("description".into(), json!(d));
+                            }
+                            (n.clone(), s)
+                        })
+                        .collect();
+                    let required: Vec<&String> = decl
+                        .fields
+                        .iter()
+                        .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
+                        .map(|(n, _)| n)
+                        .collect();
+                    json!({"type": "object", "properties": props, "required": required})
+                }
+                None => json!({"type": "object"}),
             }
-            Some(decl) => {
-                let props: Map<String, Value> = decl
-                    .fields
-                    .iter()
-                    .map(|(n, ty)| {
-                        let mut s = schema_in(ty, f, full, inside);
-                        let said = decl.docs.iter().find(|(d, _)| d == n);
-                        if let (Some((_, d)), Some(o)) = (said, s.as_object_mut()) {
-                            o.insert("description".into(), json!(d));
-                        }
-                        (n.clone(), s)
-                    })
-                    .collect();
-                let required: Vec<&String> = decl
-                    .fields
-                    .iter()
-                    .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
-                    .map(|(n, _)| n)
-                    .collect();
-                json!({"type": "object", "properties": props, "required": required})
-            }
-            None => json!({"type": "object"}),
-        },
+        }
     }
 }
 

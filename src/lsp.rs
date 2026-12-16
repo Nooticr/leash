@@ -184,14 +184,27 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
                 };
                 let kind = if w.from_task { "task" } else { "workflow" };
                 // What it is for, and the tool it is to an agent offered it.
-                let doc = w.doc.as_ref().map(|d| format!("/// {d}\n")).unwrap_or_default();
+                let doc = w
+                    .doc
+                    .as_ref()
+                    .map(|d| format!("/// {d}\n"))
+                    .unwrap_or_default();
                 let tool = crate::offered::offered(f)
                     .iter()
                     .find(|(_, full)| *full == w.name)
-                    .map(|(n, _)| format!("\n// offered to agents as the tool `{}.{n}`", crate::offered::SET))
+                    .map(|(n, _)| {
+                        format!(
+                            "\n// offered to agents as the tool `{}.{n}`",
+                            crate::offered::SET
+                        )
+                    })
                     .unwrap_or_default();
                 return Some((
-                    format!("{doc}{kind} {}({}) -> {out}{tool}", w.name, inputs(&w.params)),
+                    format!(
+                        "{doc}{kind} {}({}) -> {out}{tool}",
+                        w.name,
+                        inputs(&w.params)
+                    ),
                     w.line,
                 ));
             }

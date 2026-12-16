@@ -167,7 +167,9 @@ fn a_run_whose_played_steps_are_unchanged_moves_by_itself_and_is_audited_on_the_
     assert_eq!(m["data"]["to"], json!(p2.plan));
     assert_eq!(m["data"]["deployment"], json!(p2.plan));
     assert!(m["data"]["proof"]["played"].as_u64().unwrap() >= 1);
-    assert!(m["data"]["proof"]["compared"].to_string().contains("played"));
+    assert!(m["data"]["proof"]["compared"]
+        .to_string()
+        .contains("played"));
     assert!(m["data"]["proof"]["waiting"].to_string().contains("1.2"));
 
     // The new version is kept, so the run can be read on it later.
@@ -221,7 +223,10 @@ fn a_run_whose_played_step_changed_stays_and_the_reason_is_said() {
     let said = out.announce.unwrap().value;
     assert_eq!(said["moved"], 0);
     assert_eq!(said["stayed"], 1);
-    assert!(said["reasons"][0].as_str().unwrap().contains("r1"), "{said}");
+    assert!(
+        said["reasons"][0].as_str().unwrap().contains("r1"),
+        "{said}"
+    );
     // It finishes where it was, on version one.
     leash::answer(&j, "1.2", "approve", None, "owner").unwrap();
     assert!(matches!(play(&p1, &j), Outcome::Done(v) if v == "ONE"));
@@ -255,7 +260,10 @@ fn a_move_cut_short_by_a_crash_leaves_the_run_whole_on_one_version() {
     let out = deploy::pass(&p2, &at.runs, &auto_opts());
     assert_eq!(out.moved.len(), 1, "{out:?}");
     assert_eq!(plan_of(&j), p2.plan);
-    let n = events(&j).iter().filter(|e| e["kind"] == "run.migrated").count();
+    let n = events(&j)
+        .iter()
+        .filter(|e| e["kind"] == "run.migrated")
+        .count();
     assert_eq!(n, 1);
     // And a third look finds nothing to do.
     let out = deploy::pass(&p2, &at.runs, &auto_opts());
@@ -309,7 +317,15 @@ fn a_dry_run_changes_nothing() {
     // The same through the command line, and `plan` writes nothing either.
     let prog = at.prog.to_string_lossy().to_string();
     let runs = at.runs.to_string_lossy().to_string();
-    let (code, said) = leash_cmd(&["versions", "migrate", &prog, "--runs", &runs, "--dry-run", "yes"]);
+    let (code, said) = leash_cmd(&[
+        "versions",
+        "migrate",
+        &prog,
+        "--runs",
+        &runs,
+        "--dry-run",
+        "yes",
+    ]);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("would move r1"), "{said}");
     assert_eq!(std::fs::read(&j).unwrap(), before);
@@ -378,7 +394,15 @@ fn the_policy_never_and_ask_leave_the_decision_to_the_owner() {
         assert_eq!(code, 0, "{said}");
         assert!(said.contains("waits for the owner"), "{said}");
         assert_eq!(plan_of(&j2), p1.plan);
-        let (code, said) = leash_cmd(&["versions", "migrate", &prog, "--runs", &runs, "--approve", "yes"]);
+        let (code, said) = leash_cmd(&[
+            "versions",
+            "migrate",
+            &prog,
+            "--runs",
+            &runs,
+            "--approve",
+            "yes",
+        ]);
         assert_eq!(code, 0, "{said}");
         assert_eq!(plan_of(&j2), p2.plan);
         // The version nobody is on any more is gone.
@@ -406,8 +430,17 @@ fn a_line_naming_workflows_beats_the_general_one() {
     assert_eq!(deploy::mode_for(&p.file, "other"), Mode::Never);
     assert_eq!(deploy::general(&p.file), Mode::Never);
     // A workflow that is not there is an error, said with its line.
-    at.write(&src("policy { migrate waiting runs auto for nope }", "a?", "b?", "x", ""));
-    let e = Program::load(&at.prog.to_string_lossy()).err().unwrap().join("\n");
+    at.write(&src(
+        "policy { migrate waiting runs auto for nope }",
+        "a?",
+        "b?",
+        "x",
+        "",
+    ));
+    let e = Program::load(&at.prog.to_string_lossy())
+        .err()
+        .unwrap()
+        .join("\n");
     assert!(e.contains("no workflow of that name"), "{e}");
 }
 
@@ -502,7 +535,8 @@ fn call(method: &str, url: &str, body: Option<Value>) -> (u16, Value) {
 
 fn serve(src: &str, at: &Place) -> String {
     std::fs::write(at.prog.join("main.leash"), src).unwrap();
-    let program = Program::load(&at.prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let program =
+        Program::load(&at.prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -572,7 +606,10 @@ fn the_server_moves_waiting_runs_at_start_and_says_version_deployed_once() {
     assert!(listening(&at).is_empty());
 
     // The program is edited and the server started again.
-    let two = serve(&src(AUTO, "first?", "second, reworded?", "TWO", LISTEN), &at);
+    let two = serve(
+        &src(AUTO, "first?", "second, reworded?", "TWO", LISTEN),
+        &at,
+    );
     let s = state_of(&two, &id);
     assert_eq!(s["newest"], true, "the waiting run moved: {s}");
     assert_ne!(s["plan"], json!(plan1));
@@ -592,14 +629,21 @@ fn the_server_moves_waiting_runs_at_start_and_says_version_deployed_once() {
     // Started twice more on the same version: nothing more is said. (The
     // log says it was handed over before they begin.)
     for _ in 0..200 {
-        let log = std::fs::read_to_string(at.runs.join(".versions/deployments.jsonl")).unwrap_or_default();
+        let log = std::fs::read_to_string(at.runs.join(".versions/deployments.jsonl"))
+            .unwrap_or_default();
         if log.contains("\"delivered\"") {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    let _three = serve(&src(AUTO, "first?", "second, reworded?", "TWO", LISTEN), &at);
-    let _four = serve(&src(AUTO, "first?", "second, reworded?", "TWO", LISTEN), &at);
+    let _three = serve(
+        &src(AUTO, "first?", "second, reworded?", "TWO", LISTEN),
+        &at,
+    );
+    let _four = serve(
+        &src(AUTO, "first?", "second, reworded?", "TWO", LISTEN),
+        &at,
+    );
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(listening(&at).len(), 1);
 
@@ -667,11 +711,13 @@ workflow learn(d: VersionDeployed) -> Text {
     let dynlog = |l: &Arc<MemoryTransport>| -> Arc<dyn Transport> { l.clone() };
     let _b = member(&d, "b", &rb, &dynlog(&log), "pair");
     let a1 = member(&d, "a", &ra, &dynlog(&log), "pair");
-    let (code, started) = support::call("POST", &format!("{a1}/runs"), Some(json!({"as": "owner"})));
+    let (code, started) =
+        support::call("POST", &format!("{a1}/runs"), Some(json!({"as": "owner"})));
     assert_eq!(code, 201, "{started}");
     let id = started["id"].as_str().unwrap().to_string();
     until("parked", || {
-        (support::call("GET", &format!("{a1}/runs/{id}"), None).1["state"] == "waiting").then_some(())
+        (support::call("GET", &format!("{a1}/runs/{id}"), None).1["state"] == "waiting")
+            .then_some(())
     });
     support::call(
         "POST",
@@ -725,12 +771,18 @@ fn the_plan_for_ci_fails_on_runs_the_policy_never_leaves_behind() {
         at.write(&src(&policy, "first?", "second?", "TWO", ""));
         let prog = at.prog.to_string_lossy().to_string();
         let runs = at.runs.to_string_lossy().to_string();
-        let (code, said) = leash_cmd(&["versions", "plan", &prog, "--runs", &runs, "--check", "yes"]);
+        let (code, said) =
+            leash_cmd(&["versions", "plan", &prog, "--runs", &runs, "--check", "yes"]);
         assert_eq!(code, code_wanted, "{word}: {said}");
         if word == "never" {
-            assert!(said.contains("1 run(s) would finish on an earlier version"), "{said}");
+            assert!(
+                said.contains("1 run(s) would finish on an earlier version"),
+                "{said}"
+            );
         }
-        let (code, said) = leash_cmd(&["versions", "plan", &prog, "--runs", &runs, "--check", "yes", "--json", "yes"]);
+        let (code, said) = leash_cmd(&[
+            "versions", "plan", &prog, "--runs", &runs, "--check", "yes", "--json", "yes",
+        ]);
         assert_eq!(code, code_wanted, "{word}: {said}");
         let v: Value = serde_json::from_str(said.trim()).unwrap();
         assert_eq!(v["left_behind"], if word == "never" { 1 } else { 0 });

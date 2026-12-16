@@ -4,9 +4,9 @@
 //! a person may carry a parked run to the newest when what it waits for is in
 //! it; a version nobody needs is pruned.
 
-use serde_json::json;
 use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 

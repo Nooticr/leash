@@ -144,7 +144,9 @@ impl<'s> Parser<'s> {
             if self.eat_kw("keep") {
                 self.eat_kw("for");
                 match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
+                    Tok::Dur(d)
+                        if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) =>
+                    {
                         keep = Some(d)
                     }
                     _ => {
@@ -282,7 +284,9 @@ impl<'s> Parser<'s> {
             None
         };
         if kept.learns.is_some() {
-            return Err(format!("line {line}: a task learns from one `lessons` store"));
+            return Err(format!(
+                "line {line}: a task learns from one `lessons` store"
+            ));
         }
         let key = Expr::Str(vec![Part::Lit(task.to_string())]);
         kept.reads.push(KeptRef {
@@ -425,7 +429,10 @@ impl<'s> Parser<'s> {
             name: name.clone(),
             params: vec![],
             origin: None,
-            fields: fields.iter().map(|p| (p.name.clone(), p.ty.clone())).collect(),
+            fields: fields
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
             docs: vec![],
             choices: vec![],
             untrusted: vec![],

@@ -639,7 +639,9 @@ pub fn declared_elsewhere(
 
 /// The queues (`queue name:`) and rules (`rule name(`) a file declares.
 pub fn queues_and_rules(src: &str) -> (Vec<String>, Vec<String>) {
-    let Ok(toks) = lex(src) else { return (vec![], vec![]) };
+    let Ok(toks) = lex(src) else {
+        return (vec![], vec![]);
+    };
     let mut q = vec![];
     let mut r = vec![];
     for w in toks.windows(3) {
@@ -811,7 +813,13 @@ fn decimal_micros(text: &str) -> Option<i64> {
 fn leash_name(remote: &str) -> String {
     let mut n: String = remote
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
         .collect();
     if n.is_empty() || n.starts_with(|c: char| c.is_ascii_digit()) {
         n.insert(0, '_');
@@ -949,7 +957,8 @@ impl<'s> Parser<'s> {
             // secret, and is not.
             let named = !s.is_empty()
                 && s.len() <= 64
-                && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+                && s.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
             let shown = if named { s } else { "MY_API_KEY".to_string() };
             return Err(format!(
                 "line {}: `key:` names the environment variable that holds the key, written without quotes (`key: {shown}`); the key itself is never written in a program",
@@ -1180,7 +1189,9 @@ impl<'s> Parser<'s> {
             Tok::Ident(w) if w == "ask" => {
                 self.bump();
                 match self.peek() {
-                    Tok::Ident(r) if r != "when" && r != "otherwise" && r != "for" => Ok(Level::Ask(self.ident()?)),
+                    Tok::Ident(r) if r != "when" && r != "otherwise" && r != "for" => {
+                        Ok(Level::Ask(self.ident()?))
+                    }
                     _ => Err(format!("line {line}: `ask` says whom: `ask owner`")),
                 }
             }
@@ -1225,7 +1236,13 @@ impl<'s> Parser<'s> {
                 let sets = self.tool_list()?;
                 let tools: Vec<String> = sets
                     .iter()
-                    .map(|s| if s.contains('.') { s.clone() } else { format!("{s}.*") })
+                    .map(|s| {
+                        if s.contains('.') {
+                            s.clone()
+                        } else {
+                            format!("{s}.*")
+                        }
+                    })
                     .collect();
                 let said = if sets.len() == 1 {
                     sets[0].clone()
@@ -1269,7 +1286,11 @@ impl<'s> Parser<'s> {
                 self.expect_kw("up")?;
                 self.expect_kw("to")?;
                 let up_to = self.level()?;
-                let tools = if self.eat_kw("for") { self.tool_list()? } else { vec![] };
+                let tools = if self.eat_kw("for") {
+                    self.tool_list()?
+                } else {
+                    vec![]
+                };
                 let when = if self.eat_kw("when") {
                     Some(self.expr_src()?)
                 } else {
@@ -1296,7 +1317,11 @@ impl<'s> Parser<'s> {
             } else {
                 let always = self.eat_kw("always");
                 let level = self.level()?;
-                let tools = if self.eat_kw("for") { self.tool_list()? } else { vec![] };
+                let tools = if self.eat_kw("for") {
+                    self.tool_list()?
+                } else {
+                    vec![]
+                };
                 let when = if self.eat_kw("when") {
                     Some(self.expr_src()?)
                 } else if self.eat_kw("otherwise") || !tools.is_empty() {
@@ -1372,7 +1397,9 @@ impl<'s> Parser<'s> {
                         break;
                     }
                 }
-                if (arm.backup.is_some() || arm.timeout.is_some()) && !matches!(arm.level, Level::Ask(_)) {
+                if (arm.backup.is_some() || arm.timeout.is_some())
+                    && !matches!(arm.level, Level::Ask(_))
+                {
                     return Err(format!(
                         "line {l}: rule `{}`: `else ... after` and `timeout` are for the question an `ask` arm puts, and this arm is `{}`",
                         r.name,
@@ -1499,7 +1526,12 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let name = self.ident()?;
-                if name.contains("::") || !name.chars().next().is_some_and(|c| c.is_lowercase() || c == '_') {
+                if name.contains("::")
+                    || !name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_lowercase() || c == '_')
+                {
                     return Err(format!(
                         "line {line}: `package {name}`: a package is named by one plain word in small letters (`package support from ...`)"
                     ));
@@ -1527,7 +1559,9 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.rubrics.push(self.rubric()?);
-            } else if (self.is_kw("moderation") || self.is_kw("injection_scan") || self.is_kw("web_search"))
+            } else if (self.is_kw("moderation")
+                || self.is_kw("injection_scan")
+                || self.is_kw("web_search"))
                 && matches!(self.peek_n(1), Tok::Sym("{"))
             {
                 f.screens.push(self.screen()?);
@@ -1742,7 +1776,8 @@ impl<'s> Parser<'s> {
                 }
                 self.expect_sym("}")?;
                 f.team = Some(team);
-            } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for") {
+            } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for")
+            {
                 self.agent_policy(&mut f)?;
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.bump();
@@ -1852,7 +1887,11 @@ impl<'s> Parser<'s> {
                             && matches!(self.peek_n(1), Tok::Ident(w) if w == "tokens")
                         {
                             // `at most 200000 input tokens`
-                            let side = if self.is_kw("input") { TokenSide::Input } else { TokenSide::Output };
+                            let side = if self.is_kw("input") {
+                                TokenSide::Input
+                            } else {
+                                TokenSide::Output
+                            };
                             self.bump();
                             self.bump();
                             let n = whole.ok_or(format!(
@@ -1967,8 +2006,13 @@ impl<'s> Parser<'s> {
                             ));
                         }
                         let var = self.ident()?;
-                        if f.policy.iter().any(|p| matches!(p, Policy::SignJournals(..))) {
-                            return Err(format!("line {line}: a policy signs journals with one key"));
+                        if f.policy
+                            .iter()
+                            .any(|p| matches!(p, Policy::SignJournals(..)))
+                        {
+                            return Err(format!(
+                                "line {line}: a policy signs journals with one key"
+                            ));
                         }
                         f.policy.push(Policy::SignJournals(var, line));
                     } else if self.is_kw("redact") {
@@ -2150,7 +2194,7 @@ impl<'s> Parser<'s> {
                 ty,
                 default,
                 untrusted,
-                    labels,
+                labels,
             });
             self.eat_sym(",");
         }
@@ -2660,11 +2704,9 @@ impl<'s> Parser<'s> {
                             "line {l}: persona `{field}` is a text: `{field}: \"…\"`"
                         ))
                     }
-                    _ => {
-                        return Err(format!(
-                            "line {l}: a persona holds `role`, `voice` and `language`, not `{field}`"
-                        ))
-                    }
+                    _ => return Err(format!(
+                        "line {l}: a persona holds `role`, `voice` and `language`, not `{field}`"
+                    )),
                 };
                 h.persona.push(PersonaItem {
                     field,
@@ -2681,13 +2723,18 @@ impl<'s> Parser<'s> {
         if self.is_kw("ensure") {
             let mut en = self.ensure()?;
             if matches!(&en, Ensure::Judge(_, _, Some(by), _) if !by.agents.is_empty()) {
-                return self.err("a house rule is judged by the agent it is written for: leave out `by`");
+                return self
+                    .err("a house rule is judged by the agent it is written for: leave out `by`");
             }
             match &mut en {
                 Ensure::Expr(_, src, _) => *src = format!("{origin}: {src}"),
                 Ensure::Judge(_, text, ..) => *text = format!("{origin}: {text}"),
             }
-            h.checks.push(HouseCheck { ensure: en, origin: origin.to_string(), line });
+            h.checks.push(HouseCheck {
+                ensure: en,
+                origin: origin.to_string(),
+                line,
+            });
             return Ok(true);
         }
         if self.is_kw("forbid") && !matches!(self.peek_n(1), Tok::Sym(":")) {
@@ -2700,13 +2747,26 @@ impl<'s> Parser<'s> {
             } else {
                 None
             };
-            let en = Ensure::Expr(Expr::Not(Box::new(e)), format!("{origin}: forbid {src}"), says);
-            h.checks.push(HouseCheck { ensure: en, origin: origin.to_string(), line });
+            let en = Ensure::Expr(
+                Expr::Not(Box::new(e)),
+                format!("{origin}: forbid {src}"),
+                says,
+            );
+            h.checks.push(HouseCheck {
+                ensure: en,
+                origin: origin.to_string(),
+                line,
+            });
             return Ok(true);
         }
         if self.setting("fix")? {
             let (expr, src) = self.expr_src()?;
-            h.fixes.push(HouseFix { expr, src, origin: origin.to_string(), line });
+            h.fixes.push(HouseFix {
+                expr,
+                src,
+                origin: origin.to_string(),
+                line,
+            });
             return Ok(true);
         }
         if self.setting("disclose")? {
@@ -2714,7 +2774,11 @@ impl<'s> Parser<'s> {
             if text.trim().is_empty() {
                 return Err(format!("line {line}: `disclose` is the words to be present: `disclose: \"I am an AI assistant.\"`"));
             }
-            h.disclose.push(Disclosure { text, origin: origin.to_string(), line });
+            h.disclose.push(Disclosure {
+                text,
+                origin: origin.to_string(),
+                line,
+            });
             return Ok(true);
         }
         Ok(false)
@@ -2747,7 +2811,9 @@ impl<'s> Parser<'s> {
                 return Err(format!("line {l}: a criterion of rubric `{name}` is empty"));
             }
             if criteria.iter().any(|c| c.text == text) {
-                return Err(format!("line {l}: rubric `{name}` has this criterion twice: \"{text}\""));
+                return Err(format!(
+                    "line {l}: rubric `{name}` has this criterion twice: \"{text}\""
+                ));
             }
             criteria.push(Criterion { text, must });
             self.eat_sym(",");
@@ -2761,7 +2827,11 @@ impl<'s> Parser<'s> {
                 "line {line}: rubric `{name}` has only `should` criteria: a rubric holds at least one `must`, or it could not refuse anything"
             ));
         }
-        Ok(RubricDecl { name, criteria, line })
+        Ok(RubricDecl {
+            name,
+            criteria,
+            line,
+        })
     }
 
     fn rule_set(&mut self) -> PResult<crate::house::RuleSet> {
@@ -2770,7 +2840,11 @@ impl<'s> Parser<'s> {
         let name = self.ident()?;
         self.expect_sym("{")?;
         let origin = format!("rules {name}");
-        let mut set = crate::house::RuleSet { name, line, ..Default::default() };
+        let mut set = crate::house::RuleSet {
+            name,
+            line,
+            ..Default::default()
+        };
         while !self.is_sym("}") {
             if !self.house_line(&origin, &mut set.rules)? {
                 return Err(format!(
@@ -2788,7 +2862,11 @@ impl<'s> Parser<'s> {
     fn screen(&mut self) -> PResult<crate::house::Screen> {
         let line = self.line();
         let which = self.ident()?;
-        let mut s = crate::house::Screen { which: which.clone(), line, ..Default::default() };
+        let mut s = crate::house::Screen {
+            which: which.clone(),
+            line,
+            ..Default::default()
+        };
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             if self.setting("url")? {
@@ -3126,7 +3204,11 @@ impl<'s> Parser<'s> {
         if !quoted && !(matches!(self.peek(), Tok::Ident(_)) && self.is_kw_at(1, "as")) {
             return Ok(None);
         }
-        let remote = if quoted { self.string()? } else { self.ident()? };
+        let remote = if quoted {
+            self.string()?
+        } else {
+            self.ident()?
+        };
         if !self.eat_kw("as") {
             return Err(format!(
                 "line {line}: tools `{set}`: \"{remote}\" is the name its server knows the tool by; give it a name of the program after `as`: \"{remote}\" as {}",
@@ -3399,7 +3481,11 @@ impl<'s> Parser<'s> {
                 ));
             }
         }
-        for (key, list) in [("reads", &reads), ("untrusted", &e.untrusted), ("once", &once)] {
+        for (key, list) in [
+            ("reads", &reads),
+            ("untrusted", &e.untrusted),
+            ("once", &once),
+        ] {
             let mut seen = std::collections::HashSet::new();
             for n in list {
                 if !e.names.contains(n) {
@@ -3510,11 +3596,18 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Tool(n, self.expr()?, when));
             } else if self.eat_kw("judge") {
                 let n = self.ident()?;
-                let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
+                let by = if self.eat_kw("by") {
+                    Some(self.ident()?)
+                } else {
+                    None
+                };
                 if self.eat_kw("picks") {
                     let nth = match self.bump() {
                         Tok::Int(k) if k >= 1 => k as usize,
-                        _ => return self.err("`picks` is followed by the number of the candidate, from 1"),
+                        _ => {
+                            return self
+                                .err("`picks` is followed by the number of the candidate, from 1")
+                        }
                     };
                     let why = if matches!(self.peek(), Tok::Str(_)) {
                         Some(plain(&self.raw_string()?))
@@ -3540,14 +3633,17 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Judge(n, by, v, why, !unsure));
             } else if self.eat_kw("trusted") {
                 let n = self.ident()?;
-                let since = if self.eat_kw("since") {
-                    match self.bump() {
-                        Tok::Int(k) if k >= 0 => k,
-                        _ => return self.err("`since` is followed by how many runs have gone by without a judge"),
-                    }
-                } else {
-                    0
-                };
+                let since =
+                    if self.eat_kw("since") {
+                        match self.bump() {
+                            Tok::Int(k) if k >= 0 => k,
+                            _ => return self.err(
+                                "`since` is followed by how many runs have gone by without a judge",
+                            ),
+                        }
+                    } else {
+                        0
+                    };
                 t.steps.push(TestStep::Trusted(n, since));
             } else if self.eat_kw("task") {
                 let n = self.ident()?;
@@ -5742,7 +5838,9 @@ impl<'s> Parser<'s> {
             if self.is_kw("every") && every.is_none() {
                 self.bump();
                 let Tok::Dur(d) = self.bump() else {
-                    return Err(format!("line {line}: `every` takes a duration: `every 10m`"));
+                    return Err(format!(
+                        "line {line}: `every` takes a duration: `every 10m`"
+                    ));
                 };
                 every = Some(d);
             } else if self.is_kw("as") && role.is_none() {
@@ -5781,7 +5879,9 @@ impl<'s> Parser<'s> {
             ));
         };
         if !crate::expr::duration_ms(&every).is_some_and(|ms| (60_000..=86_400_000).contains(&ms)) {
-            return Err(format!("line {line}: `every` takes from 1m to 1d (`every 10m`)"));
+            return Err(format!(
+                "line {line}: `every` takes from 1m to 1d (`every 10m`)"
+            ));
         }
         let mut name = format!("watch_{signal}");
         let mut k = 1;
@@ -6427,9 +6527,7 @@ impl<'s> Parser<'s> {
             // the one limit every run adds to.
             let plain = tail.3.is_none() && scope.is_none();
             match (&tail.0, plain) {
-                (None, true) => {
-                    return Ok(Policy::LimitMoney(micros, currency, text, false, line))
-                }
+                (None, true) => return Ok(Policy::LimitMoney(micros, currency, text, false, line)),
                 (Some(Window::Day), true) => {
                     return Ok(Policy::LimitMoney(micros, currency, text, true, line))
                 }
@@ -6499,11 +6597,9 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("timeout") {
                 limit = Some(match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
-                        ))
-                    }
+                    _ => return Err(format!(
+                        "line {line}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
+                    )),
                 });
                 // `skip "why"`: past the timeout the call is let go, not refused.
                 if self.eat_kw("skip") {
@@ -6759,7 +6855,9 @@ impl<'s> Parser<'s> {
                     }
                 }
                 if patterns.is_empty() {
-                    return Err(format!("line {l}: name the tools: `allow tools [crm.find, mail.draft]`"));
+                    return Err(format!(
+                        "line {l}: name the tools: `allow tools [crm.find, mail.draft]`"
+                    ));
                 }
                 if allow {
                     ap.allow.push((patterns, l));
@@ -6835,7 +6933,9 @@ impl<'s> Parser<'s> {
 
     /// What follows `on fail`: nothing (the plain block), or the kinds it is
     /// for, `auth` or `quota, transient`. Then the block.
-    fn fail_block(&mut self) -> PResult<(Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>)> {
+    fn fail_block(
+        &mut self,
+    ) -> PResult<(Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>)> {
         let line = self.line();
         let mut kinds = vec![];
         while matches!(self.peek(), Tok::Ident(_)) {
@@ -7249,7 +7349,11 @@ impl<'s> Parser<'s> {
             let timeout = if self.eat_kw("timeout") {
                 match self.bump() {
                     Tok::Dur(d) => d,
-                    _ => return Err(format!("line {line}: `timeout` takes a duration: `timeout 3d`")),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `timeout` takes a duration: `timeout 3d`"
+                        ))
+                    }
                 }
             } else {
                 return Err(format!(
@@ -7302,7 +7406,9 @@ impl<'s> Parser<'s> {
                 if self.is_kw("every") && every.is_none() {
                     self.bump();
                     let Tok::Dur(d) = self.bump() else {
-                        return Err(format!("line {line}: `every` takes a duration: `every 30m`"));
+                        return Err(format!(
+                            "line {line}: `every` takes a duration: `every 30m`"
+                        ));
                     };
                     every = Some(d);
                 } else if self.is_kw("for") && within.is_none() {
@@ -7430,9 +7536,7 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 def: self.fingerprint(start),
             }))
-        } else if self.is_kw("propose")
-            && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule")
-        {
+        } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
             // `propose rule refunds auto when cents <= 5000 because "..."`
             let start = self.pos;
             self.bump();
@@ -8119,20 +8223,22 @@ impl<'s> Parser<'s> {
 
     /// Whether `name` is declared a queue anywhere in the file being read.
     fn is_queue(&self, name: &str) -> bool {
-        ELSEWHERE.with(|e| e.borrow().0.contains(name)) || self.toks.windows(3).any(|w| {
-            matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
-                && matches!(&w[1].tok, Tok::Ident(q) if q == name)
-                && w[2].tok == Tok::Sym(":")
-        })
+        ELSEWHERE.with(|e| e.borrow().0.contains(name))
+            || self.toks.windows(3).any(|w| {
+                matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
+                    && matches!(&w[1].tok, Tok::Ident(q) if q == name)
+                    && w[2].tok == Tok::Sym(":")
+            })
     }
 
     /// Whether `name` is declared a rule anywhere in the file being read.
     fn is_rule(&self, name: &str) -> bool {
-        ELSEWHERE.with(|e| e.borrow().1.contains(name)) || self.toks.windows(3).any(|w| {
-            matches!(&w[0].tok, Tok::Ident(k) if k == "rule")
-                && matches!(&w[1].tok, Tok::Ident(q) if q == name)
-                && w[2].tok == Tok::Sym("(")
-        })
+        ELSEWHERE.with(|e| e.borrow().1.contains(name))
+            || self.toks.windows(3).any(|w| {
+                matches!(&w[0].tok, Tok::Ident(k) if k == "rule")
+                    && matches!(&w[1].tok, Tok::Ident(q) if q == name)
+                    && w[2].tok == Tok::Sym("(")
+            })
     }
 
     /// A reason written after a step that keeps something: a text.
@@ -8169,7 +8275,11 @@ impl<'s> Parser<'s> {
                         self.bump();
                         if self.eat_kw("in") {
                             w.due = Some(match self.bump() {
-                                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => Due::In(d),
+                                Tok::Dur(d)
+                                    if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) =>
+                                {
+                                    Due::In(d)
+                                }
                                 _ => {
                                     return Err(format!(
                                         "line {line}: `due in` takes a duration: `due in 2d`"
@@ -8186,7 +8296,10 @@ impl<'s> Parser<'s> {
                         self.bump();
                         // `assign ops`: an agent's (or a person's) name, as
                         // a word; a text says it otherwise (`assign "{who}"`).
-                        let word = !matches!(self.peek_n(1), Tok::Sym("." | "(" | "[" | "?." | "??" | "+"));
+                        let word = !matches!(
+                            self.peek_n(1),
+                            Tok::Sym("." | "(" | "[" | "?." | "??" | "+")
+                        );
                         w.assign = Some(match self.peek().clone() {
                             Tok::Ident(n) if word => {
                                 self.bump();
@@ -8747,7 +8860,10 @@ impl<'s> Parser<'s> {
                 self.expect_kw("after")?;
                 let d = match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
-                    _ => return self.err("`after` takes a duration of a minute or more: 30m, 4h, 1d"),
+                    _ => {
+                        return self
+                            .err("`after` takes a duration of a minute or more: 30m, 4h, 1d")
+                    }
                 };
                 a.backup = Some((role, d));
             } else {
@@ -8771,7 +8887,9 @@ impl<'s> Parser<'s> {
         } else {
             let pct = match self.bump() {
                 Tok::Int(n) if (1..=99).contains(&n) => n as u32,
-                _ => return self.err("`sample` is followed by a share from 1% to 99% (`sample 10%`), or `every 10`"),
+                _ => return self.err(
+                    "`sample` is followed by a share from 1% to 99% (`sample 10%`), or `every 10`",
+                ),
             };
             if !self.eat_sym("%") {
                 return self.err("a share is written with `%`: `sample 10%`");
@@ -8794,7 +8912,11 @@ impl<'s> Parser<'s> {
                 break;
             }
         }
-        Ok(Sample { share, after, window })
+        Ok(Sample {
+            share,
+            after,
+            window,
+        })
     }
 
     fn ensure(&mut self) -> PResult<Ensure> {
@@ -8827,7 +8949,16 @@ impl<'s> Parser<'s> {
                     None
                 };
                 let cascade = self.eat_kw("cascade");
-                Some(JudgeBy { agents, quorum, listed, rubric: None, line: jline, cascade, with: None, sample: None })
+                Some(JudgeBy {
+                    agents,
+                    quorum,
+                    listed,
+                    rubric: None,
+                    line: jline,
+                    cascade,
+                    with: None,
+                    sample: None,
+                })
             } else {
                 None
             };

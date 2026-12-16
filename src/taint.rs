@@ -45,14 +45,21 @@ struct T {
 /// detectors find, and secrets.
 fn bit(word: &str) -> u8 {
     match crate::redact::Kind::named(word) {
-        Some(k) => 1 << crate::redact::KINDS.iter().position(|x| *x == k).unwrap_or(0),
+        Some(k) => {
+            1 << crate::redact::KINDS
+                .iter()
+                .position(|x| *x == k)
+                .unwrap_or(0)
+        }
         None if word == "secrets" || word == "secret" => 1 << 5,
         None => 0,
     }
 }
 
 fn bits_of(l: &Labels) -> u8 {
-    l.pii.iter().fold(if l.secret { 1 << 5 } else { 0 }, |a, k| a | bit(k))
+    l.pii
+        .iter()
+        .fold(if l.secret { 1 << 5 } else { 0 }, |a, k| a | bit(k))
 }
 
 /// The words of the kinds in a set of bits.
@@ -83,7 +90,9 @@ impl T {
     }
     /// The kinds of private data anywhere in the value.
     fn all_kinds(&self) -> u8 {
-        self.fields.values().fold(self.kinds, |a, f| a | f.all_kinds())
+        self.fields
+            .values()
+            .fold(self.kinds, |a, f| a | f.all_kinds())
     }
     /// The first place untrusted text came in, in this value.
     fn origin(&self) -> Option<String> {
@@ -385,7 +394,11 @@ pub fn rule_way(f: &File, full: &str) -> RuleWay {
         match bad {
             None => return RuleWay::Person(r.name.clone()),
             Some(b) if out == RuleWay::Nothing => {
-                out = RuleWay::Bound(b.line, r.name.clone(), format!("{} may change it {}", b.role, b.said()))
+                out = RuleWay::Bound(
+                    b.line,
+                    r.name.clone(),
+                    format!("{} may change it {}", b.role, b.said()),
+                )
             }
             Some(_) => {}
         }
@@ -1511,10 +1524,15 @@ impl<'f> Taint<'f> {
             }
         }
         for k in &t.kept.knows {
-            let Some(decl) = self.f.knowledge_of(&k.source) else { continue };
+            let Some(decl) = self.f.knowledge_of(&k.source) else {
+                continue;
+            };
             let seen = match &decl.tool {
                 Some(tool) => {
-                    let t = T::of(format!("knowledge `{}`, which comes from the tool `{tool}`", k.source));
+                    let t = T::of(format!(
+                        "knowledge `{}`, which comes from the tool `{tool}`",
+                        k.source
+                    ));
                     self.ambient.push(t.clone());
                     t
                 }
@@ -1542,13 +1560,21 @@ impl<'f> Taint<'f> {
     /// a field marked `untrusted`.
     fn remembers(&mut self, t: &Task) {
         for r in &t.kept.remembers {
-            let Some(m) = self.f.memory(&r.name) else { continue };
+            let Some(m) = self.f.memory(&r.name) else {
+                continue;
+            };
             let Type::Named(base) = &m.ty else { continue };
-            let Some(decl) = self.f.type_decl(base) else { continue };
+            let Some(decl) = self.f.type_decl(base) else {
+                continue;
+            };
             for (field, e, _) in &r.fields {
                 let v = self.ev(e, &mut vec![]);
-                let Some(o) = self.whole(&v).origin() else { continue };
-                let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else { continue };
+                let Some(o) = self.whole(&v).origin() else {
+                    continue;
+                };
+                let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else {
+                    continue;
+                };
                 if !decl.untrusted.contains(field) && !self.closed(ty, 0) {
                     self.err(
                         r.line,
@@ -1697,7 +1723,9 @@ impl<'f> Taint<'f> {
         let seen = if quarantined && !self.private && seen.is_none() {
             Some(format!(
                 "agent `{}` is quarantined: what it writes is untrusted whatever it read",
-                self.performer(t).map(|a| a.name.clone()).unwrap_or_default()
+                self.performer(t)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default()
             ))
         } else {
             seen
@@ -1796,7 +1824,9 @@ impl<'f> Taint<'f> {
             return;
         }
         match &k.op {
-            KeepOp::Note { set, name, value, .. } => {
+            KeepOp::Note {
+                set, name, value, ..
+            } => {
                 let v = self.ev(value, &mut vec![]);
                 let decl = self.f.note_decl(&self.wf, set.as_deref(), name);
                 let short = name;
@@ -1827,9 +1857,16 @@ impl<'f> Taint<'f> {
                     .find(|t| &t.name == base)
                     .map(|t| t.untrusted.clone())
                     .unwrap_or_default();
-                let bad = match (&v.t.whole, v.t.fields.iter().find(|(f, t)| !untrusted.contains(f) && !t.is_clean())) {
+                let bad = match (
+                    &v.t.whole,
+                    v.t.fields
+                        .iter()
+                        .find(|(f, t)| !untrusted.contains(f) && !t.is_clean()),
+                ) {
                     (Some(w), _) if untrusted.is_empty() => Some(w.to_string()),
-                    (_, Some((f, t))) => Some(format!("field `{f}`: {}", t.origin().unwrap_or_default())),
+                    (_, Some((f, t))) => {
+                        Some(format!("field `{f}`: {}", t.origin().unwrap_or_default()))
+                    }
                     _ => None,
                 };
                 if let Some(o) = bad {
@@ -1861,7 +1898,10 @@ impl<'f> Taint<'f> {
                     _ => T::default(),
                 };
                 let ty = Type::List(Box::new(Type::Named(
-                    self.f.queue(queue).map(|q| q.item_type()).unwrap_or_default(),
+                    self.f
+                        .queue(queue)
+                        .map(|q| q.item_type())
+                        .unwrap_or_default(),
                 )));
                 self.bind(bind, V { t, ty: Some(ty) });
             }

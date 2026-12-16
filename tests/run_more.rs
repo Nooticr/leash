@@ -44,7 +44,10 @@ fn load(dir: &str) -> Program {
 
 fn done(o: &Outcome) -> String {
     match o {
-        Outcome::Done(v) => v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()),
+        Outcome::Done(v) => v
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| v.to_string()),
         other => panic!("{other:?}"),
     }
 }
@@ -113,7 +116,10 @@ workflow main() -> Text {
   return out
 }"#,
     );
-    assert!(!contract(&p, "run_shell").acts, "in a folder of its own, it only reads");
+    assert!(
+        !contract(&p, "run_shell").acts,
+        "in a folder of its own, it only reads"
+    );
     let out = play(&p, "shell.jsonl");
     assert!(done(&out) == "a b ", "{out:?}");
 
@@ -132,7 +138,10 @@ workflow main() -> Text {
     // A failure says how it ended, what it wrote and how far it got.
     let err = leash::code::run_shell("echo step one\nls no-such-file", &json!({})).unwrap_err();
     assert!(err.contains("the script ended with 2"), "{err}");
-    assert!(err.contains("no-such-file") && err.contains("step one"), "{err}");
+    assert!(
+        err.contains("no-such-file") && err.contains("step one"),
+        "{err}"
+    );
     assert!(leash::code::run_shell("  ", &json!({}))
         .unwrap_err()
         .contains("nothing was given"));
@@ -149,7 +158,10 @@ fn the_sandbox_has_no_network_and_keeps_to_its_folder() {
         &json!({}),
     )
     .unwrap();
-    assert!(out.contains("no-network") && out.contains("no-local"), "{out}");
+    assert!(
+        out.contains("no-network") && out.contains("no-local"),
+        "{out}"
+    );
     if !landlock_here() {
         return;
     }
@@ -201,11 +213,18 @@ workflow main() -> Text {
     );
     // What it left behind, in its group or out of it, is stopped with it.
     let began = Instant::now();
-    let out = leash::code::run_shell("setsid sleep 33.75 >/dev/null 2>&1 &\nsleep 34.25 &\necho left", &json!({})).unwrap();
+    let out = leash::code::run_shell(
+        "setsid sleep 33.75 >/dev/null 2>&1 &\nsleep 34.25 &\necho left",
+        &json!({}),
+    )
+    .unwrap();
     assert!(out.contains("left"));
     assert!(began.elapsed() < Duration::from_secs(10));
     std::thread::sleep(Duration::from_millis(200));
-    assert!(!alive("sleep 33.75") && !alive("sleep 34.25"), "a program outlived its call");
+    assert!(
+        !alive("sleep 33.75") && !alive("sleep 34.25"),
+        "a program outlived its call"
+    );
 }
 
 #[test]
@@ -224,14 +243,20 @@ workflow main() -> Text {
     );
     let out = play(&p, "js.jsonl");
     if leash::code::which("node").is_none() {
-        assert!(matches!(&out, Outcome::Failed(m) if m.contains("node is not on this machine")), "{out:?}");
+        assert!(
+            matches!(&out, Outcome::Failed(m) if m.contains("node is not on this machine")),
+            "{out:?}"
+        );
         return;
     }
     assert!(done(&out).trim() == "1,2,3", "{out:?}");
     let out = leash::code::run_js("console.log(inputs.n * 2)", &json!({"n": 21})).unwrap();
     assert_eq!(out.trim(), "42");
     let err = leash::code::run_js("let x = 1;\nnope();", &json!({})).unwrap_err();
-    assert!(err.contains("code.js:2") && err.contains("nope is not defined"), "{err}");
+    assert!(
+        err.contains("code.js:2") && err.contains("nope is not defined"),
+        "{err}"
+    );
     let out = leash::code::run_js(
         "require('net').connect(80, '1.1.1.1').on('error', () => console.log('no network')).on('connect', () => console.log('reached'))",
         &json!({}),
@@ -253,7 +278,10 @@ workflow main() -> Text {
 
 #[test]
 fn code_works_on_the_folder_the_program_gives_it_and_on_nothing_else() {
-    let dir = project("files", &[("main.leash", ON_FILES), ("work/data.txt", "a\nb\nc\n")]);
+    let dir = project(
+        "files",
+        &[("main.leash", ON_FILES), ("work/data.txt", "a\nb\nc\n")],
+    );
     let p = load(&dir);
     // Working on the program's files, the code acts.
     assert!(contract(&p, "run_shell").acts && contract(&p, "run_python").acts);
@@ -262,18 +290,31 @@ fn code_works_on_the_folder_the_program_gives_it_and_on_nothing_else() {
         return;
     }
     if !landlock_here() {
-        assert!(matches!(&out, Outcome::Failed(m) if m.contains("no Landlock")), "{out:?}");
+        assert!(
+            matches!(&out, Outcome::Failed(m) if m.contains("no Landlock")),
+            "{out:?}"
+        );
         return;
     }
-    assert!(matches!(&out, Outcome::Done(_)) && done(&out).contains('3') && done(&out).contains("program-kept"), "{out:?}");
+    assert!(
+        matches!(&out, Outcome::Done(_))
+            && done(&out).contains('3')
+            && done(&out).contains("program-kept"),
+        "{out:?}"
+    );
     assert_eq!(
-        std::fs::read_to_string(Path::new(&dir).join("work/count.txt")).unwrap().trim(),
+        std::fs::read_to_string(Path::new(&dir).join("work/count.txt"))
+            .unwrap()
+            .trim(),
         "3"
     );
     // A folder that holds what no code reaches is refused.
     std::fs::write(Path::new(&dir).join("work/.env"), "KEY=x").unwrap();
     let out = play(&p, "files-kept.jsonl");
-    assert!(matches!(&out, Outcome::Failed(m) if m.contains("holds `.env`")), "{out:?}");
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("holds `.env`")),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -287,7 +328,10 @@ fn a_sandbox_names_a_folder_inside_the_program() {
     assert!(refused(&with(r#"sandbox { root: ".git" }"#)).contains("not a folder code may work on"));
     assert!(refused(&with(r#"sandbox { timeout: 20m }"#)).contains("from 1s to 10m"));
     assert!(refused(&with(r#"sandbox { network: none }"#)).contains("takes `root` and `timeout`"));
-    assert!(refused(&with("sandbox { timeout: 5s }\nsandbox { timeout: 6s }")).contains("one `sandbox`"));
+    assert!(
+        refused(&with("sandbox { timeout: 5s }\nsandbox { timeout: 6s }"))
+            .contains("one `sandbox`")
+    );
     accepted(&with(r#"sandbox { root: "work/area" timeout: 90s }"#));
 }
 
@@ -320,12 +364,17 @@ test "said" {
     // On the program's files a test says what the code answers.
     let files = ON_FILES.to_string()
         + "test \"t\" {\n  run main() as owner\n  expect done\n}\ntest \"s\" {\n  run main() as owner\n  tool run_shell returns \"3\"\n  expect result == \"3\"\n}\n";
-    let dir = project("files-test", &[("main.leash", &files), ("work/data.txt", "a\n")]);
+    let dir = project(
+        "files-test",
+        &[("main.leash", &files), ("work/data.txt", "a\n")],
+    );
     let reports = load(&dir).test();
     let t = reports.iter().find(|r| r.name == "t").unwrap();
     let s = reports.iter().find(|r| r.name == "s").unwrap();
     assert!(
-        t.failures.iter().any(|f| f.contains("a test runs no code on the program's files")),
+        t.failures
+            .iter()
+            .any(|f| f.contains("a test runs no code on the program's files")),
         "{:?}",
         t.failures
     );
@@ -356,20 +405,36 @@ fn a_process_keeps_running_while_the_run_works_and_is_stopped_when_it_ends() {
     let p = load(&dir);
     assert!(contract(&p, "start_process").acts);
     assert!(!contract(&p, "process_output").acts);
-    assert_eq!(contract(&p, "process_output").optional, vec!["since".to_string()]);
+    assert_eq!(
+        contract(&p, "process_output").optional,
+        vec!["since".to_string()]
+    );
     let out = play(&p, "procs.jsonl");
     let v = done(&out);
     assert!(v.starts_with("p1 | "), "{v}");
-    assert!(v.contains("is running, for") && v.contains("not waited for longer"), "{v}");
-    assert!(v.contains("ready\n[`sh -c echo ready; sleep 41.5` (p1) is running"), "{v}");
+    assert!(
+        v.contains("is running, for") && v.contains("not waited for longer"),
+        "{v}"
+    );
+    assert!(
+        v.contains("ready\n[`sh -c echo ready; sleep 41.5` (p1) is running"),
+        "{v}"
+    );
     assert!(v.contains("next time give since: 6]"), "{v}");
     assert!(v.contains("`sleep 42.5` (p2) was stopped"), "{v}");
     // The run is over: nothing it started is left.
     std::thread::sleep(Duration::from_millis(200));
-    assert!(!alive("sleep 41.5") && !alive("sleep 42.5"), "a process outlived its run");
+    assert!(
+        !alive("sleep 41.5") && !alive("sleep 42.5"),
+        "a process outlived its run"
+    );
     // The journal has every call.
     let text = std::fs::read_to_string(scratch_path("procs.jsonl")).unwrap_or_default();
-    assert_eq!(text.matches("leash.start_process").count() >= 2, true, "{text}");
+    assert_eq!(
+        text.matches("leash.start_process").count() >= 2,
+        true,
+        "{text}"
+    );
 }
 
 fn scratch_path(name: &str) -> String {
@@ -402,7 +467,10 @@ workflow main(program: Text = "sh") -> Text {
     let v = done(&out);
     assert!(v.contains("(p1) ended with code 3"), "{v}");
     assert!(v.contains("one") && v.contains("two"), "{v}");
-    assert!(v.contains("| two\n[") && v.contains("ended with code 3; 8 bytes so far"), "{v}");
+    assert!(
+        v.contains("| two\n[") && v.contains("ended with code 3; 8 bytes so far"),
+        "{v}"
+    );
     // A program the program does not list, or a path, is not started.
     let r = Engine::live(&p)
         .journal(&scratch("procs-unlisted.jsonl"))
@@ -417,7 +485,10 @@ workflow main(program: Text = "sh") -> Text {
     let src2 = src.replace("[\"-c\", \"echo one; echo two; exit 3\"]", "[\"/etc/x\"]");
     let dir = project("procs-args", &[("main.leash", &src2)]);
     let out = play(&load(&dir), "procs-args.jsonl");
-    assert!(matches!(&out, Outcome::Failed(m) if m.contains("reaches outside")), "{out:?}");
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("reaches outside")),
+        "{out:?}"
+    );
 }
 
 // The programs it starts (`sh`, `sleep`) are those of a Unix machine.
@@ -465,7 +536,10 @@ fn a_rule_on_a_program_holds_its_process_too() {
     );
     let dir = project("procs-policy", &[("main.leash", &src)]);
     let err = Program::load(&dir).err().unwrap().join("\n");
-    assert!(err.contains("the policy holds `cli.sh`") && err.contains("leash.start_process"), "{err}");
+    assert!(
+        err.contains("the policy holds `cli.sh`") && err.contains("leash.start_process"),
+        "{err}"
+    );
     let src = src.replace(
         "owner approves cli.sh within 24h",
         "owner approves cli.sh within 24h\n  owner approves leash.start_process within 24h",
@@ -492,8 +566,14 @@ workflow main() -> Text {
     let out = play(&p, "machine.jsonl");
     let v = done(&out);
     assert!(v.contains("`sh` is at /"), "{v}");
-    assert!(v.contains("`no-such-program-here` is not on this machine"), "{v}");
-    assert!(v.contains("processors: ") && v.contains("architecture: "), "{v}");
+    assert!(
+        v.contains("`no-such-program-here` is not on this machine"),
+        "{v}"
+    );
+    assert!(
+        v.contains("processors: ") && v.contains("architecture: "),
+        "{v}"
+    );
     assert!(v.contains("code in the sandbox: "), "{v}");
     let r = leash::builtin::call("leash.which", &json!({"program": "/bin/sh"})).unwrap();
     assert!(r.unwrap_err().contains("not a path"));

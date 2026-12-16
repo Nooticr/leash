@@ -139,7 +139,9 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
             ));
         }
     } else if !lower.starts_with("https://") {
-        return Some(format!("{shown}: only https:// (and http://) addresses are fetched"));
+        return Some(format!(
+            "{shown}: only https:// (and http://) addresses are fetched"
+        ));
     }
     if let Some(why) = rules.refuses_url(url) {
         return Some(why);
@@ -213,7 +215,13 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
         let left = limit
             .checked_sub(began.elapsed())
             .filter(|d| !d.is_zero())
-            .ok_or_else(|| format!("{}: no answer within {}s", crate::net::hide(url), limit.as_secs()))?;
+            .ok_or_else(|| {
+                format!(
+                    "{}: no answer within {}s",
+                    crate::net::hide(url),
+                    limit.as_secs()
+                )
+            })?;
         let here = at.as_str().to_string();
         let shown = crate::net::hide(&here);
         let agent = agent_for(rules, &here, left)?;
@@ -236,9 +244,9 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
             let Some(to) = resp.header("location") else {
                 return Err(format!("{shown} answered {status} and said nowhere to go"));
             };
-            let next = at
-                .join(to)
-                .map_err(|e| format!("{shown} sent the request on to an address that is none: {e}"))?;
+            let next = at.join(to).map_err(|e| {
+                format!("{shown} sent the request on to an address that is none: {e}")
+            })?;
             // https to http is a step down: what was private is in the clear.
             if at.scheme() == "https" && next.scheme() != "https" {
                 return Err(format!(
@@ -249,21 +257,35 @@ fn get(rules: &Rules, url: &str, most: u64, limit: Duration) -> Result<Got, Stri
             at = next;
             continue;
         }
-        if let Some(n) = resp.header("content-length").and_then(|v| v.trim().parse::<u64>().ok()) {
+        if let Some(n) = resp
+            .header("content-length")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
             if n > most {
-                return Err(format!("{shown} is {n} bytes: more than the {most} a web tool takes"));
+                return Err(format!(
+                    "{shown} is {n} bytes: more than the {most} a web tool takes"
+                ));
             }
         }
-        let ctype = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+        let ctype = resp
+            .header("content-type")
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let mut bytes = vec![];
         resp.into_reader()
             .take(most + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("{shown}: {e}"))?;
         if bytes.len() as u64 > most {
-            return Err(format!("{shown} is more than the {most} bytes a web tool takes"));
+            return Err(format!(
+                "{shown} is more than the {most} bytes a web tool takes"
+            ));
         }
-        return Ok(Got { url: here, ctype, bytes });
+        return Ok(Got {
+            url: here,
+            ctype,
+            bytes,
+        });
     }
     Err(format!(
         "{} sent the request on more than {MOST_HOPS} times: not followed further",
@@ -583,9 +605,17 @@ pub fn search_request(f: &File, query: &str) -> Result<(Endpoint, ApiTool, Value
         })?;
     let protocol = cfg.protocol.clone().unwrap_or_default();
     let (method, header, body) = match protocol.as_str() {
-        "brave" => ("get", Some("x-subscription-token"), json!({"q": query, "count": RESULTS})),
+        "brave" => (
+            "get",
+            Some("x-subscription-token"),
+            json!({"q": query, "count": RESULTS}),
+        ),
         "searxng" => ("get", None, json!({"q": query, "format": "json"})),
-        "tavily" => ("post", None, json!({"query": query, "max_results": RESULTS})),
+        "tavily" => (
+            "post",
+            None,
+            json!({"query": query, "max_results": RESULTS}),
+        ),
         other => {
             return Err(format!(
                 "`web_search`: `protocol` is one of {} (it is `{other}`)",
@@ -617,10 +647,14 @@ pub fn search_request(f: &File, query: &str) -> Result<(Endpoint, ApiTool, Value
 pub fn search_place(f: &File, url: &str, live: bool) -> Result<Option<crate::egress::Pin>, String> {
     let rules = rules_for(f, "leash.web_search");
     if let Some(why) = rules.refuses_url(url) {
-        return Err(format!("egress: `web_search` is at {}: {why}", crate::net::hide(url)));
+        return Err(format!(
+            "egress: `web_search` is at {}: {why}",
+            crate::net::hide(url)
+        ));
     }
     if live && rules.deny_private && !crate::net::is_local(url) {
-        let addrs = crate::egress::resolve_public(url).map_err(|why| format!("egress: `web_search`: {why}"))?;
+        let addrs = crate::egress::resolve_public(url)
+            .map_err(|why| format!("egress: `web_search`: {why}"))?;
         return Ok(Some(crate::egress::pin(url, addrs)));
     }
     Ok(None)
@@ -657,7 +691,11 @@ pub fn search_results(protocol: &str, query: &str, answer: &Value) -> Result<Str
                 .or_else(|| r["snippet"].as_str())
                 .unwrap_or(""),
         );
-        let mut one = format!("{}. {}\n   {url}", out.len() + 1, if title.is_empty() { url } else { &title });
+        let mut one = format!(
+            "{}. {}\n   {url}",
+            out.len() + 1,
+            if title.is_empty() { url } else { &title }
+        );
         if !said.is_empty() {
             one.push_str(&format!("\n   {said}"));
         }
@@ -722,11 +760,17 @@ mod tests {
 </body></html>"##;
         let t = html_text(html, "https://example.org/a/page.html");
         assert!(t.contains("# Leash"), "{t}");
-        assert!(t.contains("the intro (https://example.org/docs/intro)"), "{t}");
+        assert!(
+            t.contains("the intro (https://example.org/docs/intro)"),
+            "{t}"
+        );
         assert!(!t.contains("#top"), "{t}");
         assert!(t.contains("- one") && t.contains("2. second"), "{t}");
         assert!(t.contains("`leash test`"), "{t}");
-        assert!(t.contains("```\nfn main() {\n    println!(\"hi\");\n}\n```"), "{t}");
+        assert!(
+            t.contains("```\nfn main() {\n    println!(\"hi\");\n}\n```"),
+            "{t}"
+        );
         assert!(t.contains("[image: a dog]"), "{t}");
         assert!(!t.contains("alert") && !t.contains("color:red"), "{t}");
     }
@@ -749,7 +793,9 @@ mod tests {
         assert!(refusal(&none, "file:///etc/passwd").is_some());
         assert!(refusal(&none, "ftp://example.org/").is_some());
         // Plain http only to a host the policy names.
-        assert!(refusal(&none, "http://example.org/").unwrap().contains("plain http"));
+        assert!(refusal(&none, "http://example.org/")
+            .unwrap()
+            .contains("plain http"));
     }
 
     #[test]
@@ -763,7 +809,10 @@ mod tests {
         let t = search_results("searxng", "x", &searx).unwrap();
         assert!(t.contains("2. B\n   https://b.example"), "{t}");
         let empty = json!({"results": []});
-        assert_eq!(search_results("tavily", "zz", &empty).unwrap(), "no results for \"zz\"");
+        assert_eq!(
+            search_results("tavily", "zz", &empty).unwrap(),
+            "no results for \"zz\""
+        );
         assert!(search_results("tavily", "zz", &json!({"error": "bad key"})).is_err());
     }
 

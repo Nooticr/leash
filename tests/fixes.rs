@@ -46,12 +46,30 @@ fn said(name: &str, src: &str) -> String {
 
 #[test]
 fn a_word_of_the_language_names_nothing() {
-    refused("main {\n  let if = 1\n  say \"{if}\"\n}", "`if` is a reserved word");
-    refused("main {\n  let true = 5\n  say \"{true}\"\n}", "`true` is a reserved word");
-    refused("main {\n  let return = 3\n  say \"x\"\n}", "`return` is a reserved word");
-    refused("fn if(n: Int) -> Int = n\nmain {\n  say \"x\"\n}", "`if` is a reserved word");
-    refused("main(none: Text = \"a\") {\n  say \"x\"\n}", "`none` is a reserved word");
-    refused("main {\n  for say in [1] {\n    say \"x\"\n  }\n}", "`say` is a reserved word");
+    refused(
+        "main {\n  let if = 1\n  say \"{if}\"\n}",
+        "`if` is a reserved word",
+    );
+    refused(
+        "main {\n  let true = 5\n  say \"{true}\"\n}",
+        "`true` is a reserved word",
+    );
+    refused(
+        "main {\n  let return = 3\n  say \"x\"\n}",
+        "`return` is a reserved word",
+    );
+    refused(
+        "fn if(n: Int) -> Int = n\nmain {\n  say \"x\"\n}",
+        "`if` is a reserved word",
+    );
+    refused(
+        "main(none: Text = \"a\") {\n  say \"x\"\n}",
+        "`none` is a reserved word",
+    );
+    refused(
+        "main {\n  for say in [1] {\n    say \"x\"\n  }\n}",
+        "`say` is a reserved word",
+    );
     // A word that says something only where a declaration stands is a name.
     program("main {\n  let rule = \"r\"\n  let policy = \"p\"\n  say \"{rule}{policy}\"\n}");
     // A workflow is named where no step begins.
@@ -61,7 +79,10 @@ fn a_word_of_the_language_names_nothing() {
 #[test]
 fn a_tab_is_an_escape() {
     assert!(said("tab", "main {\n  say \"a\\tb\"\n}").contains("a\tb"));
-    refused("main {\n  say \"a\\qb\"\n}", "unknown escape in string (use \\n, \\t");
+    refused(
+        "main {\n  say \"a\\qb\"\n}",
+        "unknown escape in string (use \\n, \\t",
+    );
 }
 
 #[test]
@@ -76,7 +97,10 @@ fn say_takes_a_value_that_begins_with_a_text() {
         "say",
         "main {\n  let b = \"q\"\n  say \"x\".upper\n  say \"a\" + b\n  say \"plain {b}\"\n}",
     );
-    assert!(out.contains("X\n") && out.contains("aq\n") && out.contains("plain q"), "{out}");
+    assert!(
+        out.contains("X\n") && out.contains("aq\n") && out.contains("plain q"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -161,8 +185,14 @@ fn or_stands_in_for_what_exists_says_is_not_there() {
 
 #[test]
 fn values_of_two_kinds_are_not_added_or_listed_together() {
-    refused("main {\n  say \"{3 + \"a\"}\"\n}", "`+` cannot add an Int and a Text");
-    refused("main {\n  let xs = [1, \"a\"]\n  say \"{xs}\"\n}", "a list holds one kind of value");
+    refused(
+        "main {\n  say \"{3 + \"a\"}\"\n}",
+        "`+` cannot add an Int and a Text",
+    );
+    refused(
+        "main {\n  let xs = [1, \"a\"]\n  say \"{xs}\"\n}",
+        "a list holds one kind of value",
+    );
     // Texts join; a number is written into a text.
     program("main {\n  let n = 3\n  say \"a\" + \"{n}\"\n}");
 }
@@ -185,7 +215,10 @@ fn what_is_said_of_a_shape_is_told_to_the_model() {
     let s = leash::expr::schema(&leash::ast::Type::Named("Outcome".into()), &p.file);
     let shapes = s["anyOf"].as_array().expect("shapes");
     assert_eq!(shapes[0]["description"], "it went out", "{s}");
-    assert_eq!(shapes[0]["properties"]["to"]["description"], "the address", "{s}");
+    assert_eq!(
+        shapes[0]["properties"]["to"]["description"], "the address",
+        "{s}"
+    );
     assert_eq!(shapes[1]["description"], "nobody to send it to", "{s}");
 }
 
@@ -205,7 +238,10 @@ fn a_part_an_arm_above_took_as_none_is_there() {
         "narrow",
         &format!("{VERDICT}fn label(v: Verdict) -> Text = match v {{\n  Refund(a, order: none) => \"refund {{a}}\"\n  Refund(a, order) => \"refund {{a}} of {{order.upper}}\"\n  _ => \"other\"\n}}\nfn pair(p: (Text?, Int)) -> Text = match p {{\n  (none, n) => \"{{n}}\"\n  (t, n) => \"{{t.upper}} {{n}}\"\n}}\nmain {{\n  say label(Refund(3, order: \"x\"))\n  say pair((\"a\", 2))\n}}\n"),
     );
-    assert!(out.contains("refund 3 of X") && out.contains("A 2"), "{out}");
+    assert!(
+        out.contains("refund 3 of X") && out.contains("A 2"),
+        "{out}"
+    );
     // An arm with an `if` may not have taken it.
     refused(
         &format!("{VERDICT}fn label(v: Verdict) -> Text = match v {{\n  Refund(a, order: none) if a > 2 => \"big\"\n  Refund(a, order) => \"{{order.upper}}\"\n  _ => \"other\"\n}}\nmain {{\n  say label(Refund(3, order: \"x\"))\n}}\n"),
@@ -298,7 +334,10 @@ fn what_the_compiler_says_says_what_to_write() {
         ],
     );
     assert_ne!(code, Some(0), "{out}");
-    assert!(out.contains("reads `{mood}`, and is given only `ticket`, `team`"), "{out}");
+    assert!(
+        out.contains("reads `{mood}`, and is given only `ticket`, `team`"),
+        "{out}"
+    );
 }
 
 #[test]

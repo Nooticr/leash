@@ -173,7 +173,12 @@ impl Host for Script {
 fn play(p: &Program, journal: &str, host: &Script) -> Outcome {
     Engine::new(p, host.clone())
         .journal(journal)
-        .run(None, &json!({"message": "May I return my shoes?"}), &json!({}), "owner")
+        .run(
+            None,
+            &json!({"message": "May I return my shoes?"}),
+            &json!({}),
+            "owner",
+        )
         .unwrap_or_else(|e| panic!("{e}"))
         .outcome
 }
@@ -206,7 +211,10 @@ fn read(name: &str, path: &str) -> (&'static str, Value) {
 fn a_program_with_a_skill_compiles() {
     let p = place("ok").load();
     let s = &p.file.skills[0];
-    assert_eq!((s.name.as_str(), s.title.as_str()), ("refunds", "refund-policy"));
+    assert_eq!(
+        (s.name.as_str(), s.title.as_str()),
+        ("refunds", "refund-policy")
+    );
     assert_eq!(s.files.len(), 2);
     assert_eq!(p.file.agents[0].skills, ["refunds"]);
 }
@@ -214,9 +222,15 @@ fn a_program_with_a_skill_compiles() {
 #[test]
 fn a_missing_folder_is_refused() {
     let p = place("nofolder");
-    p.write("main.leash", &MAIN.replace("skills/refunds", "skills/nowhere"));
+    p.write(
+        "main.leash",
+        &MAIN.replace("skills/refunds", "skills/nowhere"),
+    );
     let e = p.refused();
-    assert!(e.contains("skill `refunds`") && e.contains("no folder \"skills/nowhere\""), "{e}");
+    assert!(
+        e.contains("skill `refunds`") && e.contains("no folder \"skills/nowhere\""),
+        "{e}"
+    );
     assert!(e.contains("main.leash:4"), "it says where: {e}");
 }
 
@@ -234,16 +248,31 @@ fn a_bad_front_matter_is_refused() {
         ("---\nname: refund-policy\n", "never closed"),
         ("---\nname: refund-policy\n---\nbody", "no `description`"),
         ("---\ndescription: x\n---\nbody", "no `name`"),
-        ("---\nname: refund-policy\ndescription:\n---\nbody", "`description` is empty"),
-        ("---\nname: Refund Policy\ndescription: x\n---\n", "lowercase letters, digits and hyphens"),
-        ("---\nname: claude-refunds\ndescription: x\n---\n", "reserved word"),
-        ("---\nname: a\ndescription: use <b>this</b>\n---\n", "XML tag"),
+        (
+            "---\nname: refund-policy\ndescription:\n---\nbody",
+            "`description` is empty",
+        ),
+        (
+            "---\nname: Refund Policy\ndescription: x\n---\n",
+            "lowercase letters, digits and hyphens",
+        ),
+        (
+            "---\nname: claude-refunds\ndescription: x\n---\n",
+            "reserved word",
+        ),
+        (
+            "---\nname: a\ndescription: use <b>this</b>\n---\n",
+            "XML tag",
+        ),
     ];
     for (text, why) in cases {
         let p = place("front");
         p.write("skills/refunds/SKILL.md", text);
         let e = p.refused();
-        assert!(e.contains(why), "{text:?} should be refused for `{why}`:\n{e}");
+        assert!(
+            e.contains(why),
+            "{text:?} should be refused for `{why}`:\n{e}"
+        );
     }
     let p = place("long");
     p.write(
@@ -262,7 +291,10 @@ fn a_bad_front_matter_is_refused() {
 #[test]
 fn a_skill_that_is_not_declared_is_refused() {
     let p = place("unknown");
-    p.write("main.leash", &MAIN.replace("skills:   [refunds]", "skills:   [refunds, shipping]"));
+    p.write(
+        "main.leash",
+        &MAIN.replace("skills:   [refunds]", "skills:   [refunds, shipping]"),
+    );
     let e = p.refused();
     assert!(e.contains("agent `care`: no skill `shipping`"), "{e}");
 }
@@ -270,7 +302,10 @@ fn a_skill_that_is_not_declared_is_refused() {
 #[test]
 fn a_skill_listed_twice_or_declared_twice_is_refused() {
     let p = place("twice");
-    p.write("main.leash", &MAIN.replace("[refunds]", "[refunds, refunds]"));
+    p.write(
+        "main.leash",
+        &MAIN.replace("[refunds]", "[refunds, refunds]"),
+    );
     assert!(p.refused().contains("lists the skill `refunds` twice"));
     let p = place("twice2");
     p.write(
@@ -286,7 +321,11 @@ fn a_skill_listed_twice_or_declared_twice_is_refused() {
 #[test]
 fn a_folder_outside_the_program_is_refused() {
     let p = place("outside");
-    let out = p.dir.parent().unwrap().join(format!("leash-skills-{}-elsewhere", std::process::id()));
+    let out = p
+        .dir
+        .parent()
+        .unwrap()
+        .join(format!("leash-skills-{}-elsewhere", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(out.join("SKILL.md"), SKILL).unwrap();
     for dir in [
@@ -308,7 +347,11 @@ fn a_folder_outside_the_program_is_refused() {
 fn a_link_in_a_skill_folder_is_refused() {
     let p = place("link");
     std::fs::write(p.dir.join("secret.txt"), "TOP-SECRET").unwrap();
-    std::os::unix::fs::symlink(p.dir.join("secret.txt"), p.dir.join("skills/refunds/notes.md")).unwrap();
+    std::os::unix::fs::symlink(
+        p.dir.join("secret.txt"),
+        p.dir.join("skills/refunds/notes.md"),
+    )
+    .unwrap();
     let e = p.refused();
     assert!(e.contains("is a link"), "{e}");
 }
@@ -316,7 +359,13 @@ fn a_link_in_a_skill_folder_is_refused() {
 #[test]
 fn an_agent_that_calls_no_tool_cannot_have_skills() {
     let p = place("notools");
-    p.write("main.leash", &MAIN.replace("skills:   [refunds]", "skills:   [refunds]\n  tools:    none\n  provider: openai"));
+    p.write(
+        "main.leash",
+        &MAIN.replace(
+            "skills:   [refunds]",
+            "skills:   [refunds]\n  tools:    none\n  provider: openai",
+        ),
+    );
     let e = p.refused();
     assert!(e.contains("`tools: none` and has skills"), "{e}");
 }
@@ -338,7 +387,10 @@ fn an_agent_that_starts_from_another_has_its_skills_and_may_add_or_leave_them() 
         "skill refunds from \"skills/refunds\"\nskill shipping from \"skills/shipping\"",
     );
     let p = place("inherit");
-    p.write("skills/shipping/SKILL.md", "---\nname: shipping-times\ndescription: When parcels arrive.\n---\nIt takes days.\n");
+    p.write(
+        "skills/shipping/SKILL.md",
+        "---\nname: shipping-times\ndescription: When parcels arrive.\n---\nIt takes days.\n",
+    );
     p.write(
         "main.leash",
         &format!(
@@ -352,8 +404,13 @@ fn an_agent_that_starts_from_another_has_its_skills_and_may_add_or_leave_them() 
     assert!(skills("bare").is_empty());
     assert_eq!(skills("same"), ["refunds"]);
     // Writing again what the base has is refused.
-    p.write("main.leash", &format!("{two}\nagent dup from care {{ skills: [refunds] }}\n"));
-    assert!(p.refused().contains("again: it already has it from its base"));
+    p.write(
+        "main.leash",
+        &format!("{two}\nagent dup from care {{ skills: [refunds] }}\n"),
+    );
+    assert!(p
+        .refused()
+        .contains("again: it already has it from its base"));
 }
 
 // ---- what the agent is told, and when ----
@@ -362,24 +419,41 @@ fn an_agent_that_starts_from_another_has_its_skills_and_may_add_or_leave_them() 
 fn the_prompt_holds_names_and_descriptions_until_a_skill_is_loaded() {
     let p = place("prompt");
     let prog = p.load();
-    let host = script(vec![vec![load("refund-policy")], vec![read("refund-policy", "references/windows.md")]]);
+    let host = script(vec![
+        vec![load("refund-policy")],
+        vec![read("refund-policy", "references/windows.md")],
+    ]);
     let j = p.journal("r1");
     assert!(matches!(play(&prog, &j, &host), Outcome::Done(_)));
     let seen = host.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 3);
     // The first turn: the name and the description, and the two tools.
     let first = &seen[0];
-    assert!(first.system.contains("refund-policy: How to answer a customer who wants money back."));
-    assert!(first.tools.contains(&"load_skill".to_string()) && first.tools.contains(&"read_skill_file".to_string()));
+    assert!(first
+        .system
+        .contains("refund-policy: How to answer a customer who wants money back."));
+    assert!(
+        first.tools.contains(&"load_skill".to_string())
+            && first.tools.contains(&"read_skill_file".to_string())
+    );
     for hidden in ["BODY-MARKER", "WINDOWS-MARKER", "# Refund policy"] {
-        assert!(!first.system.contains(hidden), "the system text holds {hidden}");
+        assert!(
+            !first.system.contains(hidden),
+            "the system text holds {hidden}"
+        );
         assert!(!first.said.contains(hidden), "the message holds {hidden}");
     }
     // After `load_skill`: the instructions, not the other file.
     assert!(seen[1].said.contains("BODY-MARKER"));
-    assert!(seen[1].said.contains("references/windows.md"), "the skill's files are listed");
+    assert!(
+        seen[1].said.contains("references/windows.md"),
+        "the skill's files are listed"
+    );
     assert!(!seen[1].said.contains("WINDOWS-MARKER"));
-    assert!(!seen[1].said.contains("description: How to answer"), "the front matter is not sent");
+    assert!(
+        !seen[1].said.contains("description: How to answer"),
+        "the front matter is not sent"
+    );
     // After `read_skill_file`: that file.
     assert!(seen[2].said.contains("WINDOWS-MARKER"));
     // The system text never grows: it is the same on every turn.
@@ -395,14 +469,21 @@ fn an_agent_without_skills_is_told_nothing_of_them() {
     play(&prog, &p.journal("r1"), &host);
     let seen = host.seen.lock().unwrap().clone();
     assert!(!seen[0].system.contains("skills"));
-    assert!(!seen[0].tools.iter().any(|t| t.ends_with("_skill") || t == "read_skill_file"));
+    assert!(!seen[0]
+        .tools
+        .iter()
+        .any(|t| t.ends_with("_skill") || t == "read_skill_file"));
 }
 
 #[test]
 fn load_skill_and_read_skill_file_give_what_the_folder_holds() {
     let p = place("results");
     let prog = p.load();
-    let host = script(vec![vec![load("refund-policy"), read("refund-policy", "references/windows.md"), read("refund-policy", "SKILL.md")]]);
+    let host = script(vec![vec![
+        load("refund-policy"),
+        read("refund-policy", "references/windows.md"),
+        read("refund-policy", "SKILL.md"),
+    ]]);
     let j = p.journal("r1");
     play(&prog, &j, &host);
     let back = &host.seen.lock().unwrap()[1].said;
@@ -413,7 +494,10 @@ fn load_skill_and_read_skill_file_give_what_the_folder_holds() {
     assert_eq!(rs.len(), 3);
     let sha = |bytes: &[u8]| -> String {
         use sha2::{Digest, Sha256};
-        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     };
     assert_eq!(rs[0]["data"]["skill"], "refunds");
     assert_eq!(rs[0]["data"]["file"], "SKILL.md");
@@ -428,7 +512,10 @@ fn load_skill_and_read_skill_file_give_what_the_folder_holds() {
         .filter(|e| e["kind"] == "tool.called" && e["data"]["by"] == "skill")
         .collect();
     assert_eq!(called.len(), 3);
-    assert_eq!(called[1]["data"]["args"], json!({"name": "refund-policy", "path": "references/windows.md"}));
+    assert_eq!(
+        called[1]["data"]["args"],
+        json!({"name": "refund-policy", "path": "references/windows.md"})
+    );
     let audit = prog.audit(&j).unwrap();
     assert!(audit.problems.is_empty(), "{:?}", audit.problems);
 }
@@ -451,7 +538,10 @@ fn a_path_that_leaves_the_folder_is_refused() {
     let j = p.journal("r1");
     play(&prog, &j, &host);
     let back = host.seen.lock().unwrap()[1].said.clone();
-    assert!(!back.contains("TOP-SECRET"), "a file outside the skill was read:\n{back}");
+    assert!(
+        !back.contains("TOP-SECRET"),
+        "a file outside the skill was read:\n{back}"
+    );
     assert_eq!(back.matches("(error)").count(), 6, "{back}");
     assert!(back.contains("`..` is not allowed"));
     assert!(skill_returns(&j).iter().all(|r| r["data"]["ok"] == false));
@@ -461,7 +551,11 @@ fn a_path_that_leaves_the_folder_is_refused() {
 fn an_unknown_skill_a_missing_file_and_an_unreadable_file_are_refused() {
     let p = place("unreadable");
     p.write("skills/refunds/references/big.md", &"x".repeat(70_000));
-    std::fs::write(p.dir.join("skills/refunds/references/logo.png"), [0x89, b'P', b'N', b'G', 0, 1, 2]).unwrap();
+    std::fs::write(
+        p.dir.join("skills/refunds/references/logo.png"),
+        [0x89, b'P', b'N', b'G', 0, 1, 2],
+    )
+    .unwrap();
     let prog = p.load();
     let host = script(vec![vec![
         load("tax-law"),
@@ -490,7 +584,10 @@ fn nothing_in_a_skill_folder_is_run() {
     );
     let prog = p.load();
     // Even asked by name, a script is text: read, never run.
-    let host = script(vec![vec![load("refund-policy"), read("refund-policy", "run.sh")]]);
+    let host = script(vec![vec![
+        load("refund-policy"),
+        read("refund-policy", "run.sh"),
+    ]]);
     play(&prog, &p.journal("r1"), &host);
     assert!(host.seen.lock().unwrap()[1].said.contains("echo ran"));
     assert!(!proof.exists(), "a file of a skill was run");
@@ -503,16 +600,26 @@ fn the_plan_changes_with_any_file_of_a_skill() {
     let p = place("plan");
     let first = p.load().plan;
     assert_eq!(first, p.load().plan, "the same files, the same plan");
-    p.write("skills/refunds/references/windows.md", &format!("{WINDOWS}more\n"));
+    p.write(
+        "skills/refunds/references/windows.md",
+        &format!("{WINDOWS}more\n"),
+    );
     let second = p.load().plan;
     assert_ne!(first, second, "an extra file of the skill changed");
-    p.write("skills/refunds/SKILL.md", &SKILL.replace("a refund is given", "a refund may be given"));
+    p.write(
+        "skills/refunds/SKILL.md",
+        &SKILL.replace("a refund is given", "a refund may be given"),
+    );
     let third = p.load().plan;
     assert_ne!(second, third, "the instructions changed");
     p.write("skills/refunds/assets/logo.bin", "a new file");
     let fourth = p.load().plan;
     assert_ne!(third, fourth, "a file was added");
-    std::fs::write(p.dir.join("skills/refunds/assets/logo.bin"), [0u8, 159, 146, 150]).unwrap();
+    std::fs::write(
+        p.dir.join("skills/refunds/assets/logo.bin"),
+        [0u8, 159, 146, 150],
+    )
+    .unwrap();
     let fifth = p.load().plan;
     assert_ne!(fourth, fifth, "a binary file changed");
     std::fs::remove_dir_all(p.dir.join("skills/refunds/assets")).unwrap();
@@ -526,14 +633,22 @@ fn a_run_played_again_reads_no_file_and_asks_no_model_for_what_it_had() {
     let p = place("replay");
     let prog = p.load();
     let j = p.journal("r1");
-    let calls = vec![vec![load("refund-policy")], vec![read("refund-policy", "references/windows.md")]];
-    assert!(matches!(play(&prog, &j, &script(calls.clone())), Outcome::Done(_)));
+    let calls = vec![
+        vec![load("refund-policy")],
+        vec![read("refund-policy", "references/windows.md")],
+    ];
+    assert!(matches!(
+        play(&prog, &j, &script(calls.clone())),
+        Outcome::Done(_)
+    ));
     let all = std::fs::read_to_string(&j).unwrap();
     // The run, killed after it read the second file: the journal stops there.
     let lines: Vec<&str> = all.lines().collect();
     let cut = lines
         .iter()
-        .rposition(|l| l.contains("\"kind\":\"tool.returned\"") && l.contains("references/windows.md"))
+        .rposition(|l| {
+            l.contains("\"kind\":\"tool.returned\"") && l.contains("references/windows.md")
+        })
         .unwrap();
     let j2 = p.journal("r2");
     std::fs::write(&j2, format!("{}\n", lines[..=cut].join("\n"))).unwrap();
@@ -546,7 +661,11 @@ fn a_run_played_again_reads_no_file_and_asks_no_model_for_what_it_had() {
     let seen = host.seen.lock().unwrap().clone();
     // Both turns that had been answered are read back from the journal, and
     // only the last one, that handed the result in, was asked of the model.
-    assert_eq!(seen.iter().map(|s| s.turn).collect::<Vec<_>>(), [2], "{seen:?}");
+    assert_eq!(
+        seen.iter().map(|s| s.turn).collect::<Vec<_>>(),
+        [2],
+        "{seen:?}"
+    );
     assert!(seen[0].said.contains("BODY-MARKER") && seen[0].said.contains("WINDOWS-MARKER"));
     // The attempt the dead process left is on record, and played again in
     // full: each load of it twice, the same each time, to the hash.
@@ -566,11 +685,20 @@ fn the_version_a_run_is_kept_on_holds_the_skill_folder() {
     let j = p.journal("r1");
     play(&prog, &j, &script(vec![vec![load("refund-policy")]]));
     let tree = p.dir.join("runs/.versions").join(&prog.plan).join("tree");
-    assert_eq!(std::fs::read_to_string(tree.join("skills/refunds/SKILL.md")).unwrap(), SKILL);
-    assert_eq!(std::fs::read_to_string(tree.join("skills/refunds/references/windows.md")).unwrap(), WINDOWS);
+    assert_eq!(
+        std::fs::read_to_string(tree.join("skills/refunds/SKILL.md")).unwrap(),
+        SKILL
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("skills/refunds/references/windows.md")).unwrap(),
+        WINDOWS
+    );
     // The skill is edited, then the folder is gone: the run's version is read
     // back whole, skill included.
-    p.write("skills/refunds/SKILL.md", &SKILL.replace("a refund is given", "no refund is given"));
+    p.write(
+        "skills/refunds/SKILL.md",
+        &SKILL.replace("a refund is given", "no refund is given"),
+    );
     std::fs::remove_dir_all(p.dir.join("skills/refunds/references")).unwrap();
     let old = leash::versions::load(&p.dir.join("runs/.versions"), &prog.plan, &prog).unwrap();
     assert_eq!(old.plan, prog.plan);
@@ -584,7 +712,10 @@ fn audit_says_when_a_skill_changed_after_the_run_read_it() {
     let prog = p.load();
     let j = p.journal("r1");
     // Not kept beside the run: the audit reads it against the program as it is.
-    let host = script(vec![vec![load("refund-policy"), read("refund-policy", "references/windows.md")]]);
+    let host = script(vec![vec![
+        load("refund-policy"),
+        read("refund-policy", "references/windows.md"),
+    ]]);
     let out = Engine::new(&prog, host)
         .journal(&j)
         .keep_version(false)
@@ -593,17 +724,36 @@ fn audit_says_when_a_skill_changed_after_the_run_read_it() {
         .outcome;
     assert!(matches!(out, Outcome::Done(_)));
     assert!(prog.audit(&j).unwrap().problems.is_empty());
-    p.write("skills/refunds/references/windows.md", &format!("{WINDOWS}and a new line\n"));
+    p.write(
+        "skills/refunds/references/windows.md",
+        &format!("{WINDOWS}and a new line\n"),
+    );
     let changed = p.load();
     let problems = changed.audit(&j).unwrap().problems;
     assert!(
-        problems.iter().any(|m| m.contains("`references/windows.md` of skill `refunds`") && m.contains("the skill changed after the run read it")),
+        problems
+            .iter()
+            .any(|m| m.contains("`references/windows.md` of skill `refunds`")
+                && m.contains("the skill changed after the run read it")),
         "{problems:?}"
     );
     // A skill that is gone from the program is said too.
-    p.write("main.leash", &MAIN.replace("skill refunds from \"skills/refunds\"", "skill other from \"skills/refunds\"").replace("[refunds]", "[other]"));
+    p.write(
+        "main.leash",
+        &MAIN
+            .replace(
+                "skill refunds from \"skills/refunds\"",
+                "skill other from \"skills/refunds\"",
+            )
+            .replace("[refunds]", "[other]"),
+    );
     let renamed = p.load();
-    assert!(renamed.audit(&j).unwrap().problems.iter().any(|m| m.contains("no such skill")));
+    assert!(renamed
+        .audit(&j)
+        .unwrap()
+        .problems
+        .iter()
+        .any(|m| m.contains("no such skill")));
 }
 
 // ---- tests in the language ----
@@ -638,7 +788,10 @@ test "it never loads it" {{
     let reports = p.load().test();
     assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
     assert!(
-        reports[1].failures.iter().any(|f| f.contains("skill `refunds` was never loaded")),
+        reports[1]
+            .failures
+            .iter()
+            .any(|f| f.contains("skill `refunds` was never loaded")),
         "{:?}",
         reports[1].failures
     );
@@ -664,13 +817,20 @@ fn a_test_that_expects_what_does_not_exist_is_refused() {
 fn the_examples_skill_folders_are_part_of_the_program() {
     let prog = Program::load("examples/skills").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert_eq!(prog.file.skills.len(), 2);
-    assert!(prog.file.skills.iter().any(|s| s.files.iter().any(|f| f.path == "references/windows.md")));
+    assert!(prog
+        .file
+        .skills
+        .iter()
+        .any(|s| s.files.iter().any(|f| f.path == "references/windows.md")));
     for r in prog.test() {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }
-
-
 
 // ---- the two styles of tool call ----
 
@@ -680,7 +840,10 @@ fn the_examples_skill_folders_are_part_of_the_program() {
 fn model_server(replies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<Value>>>) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    let url = format!(
+        "http://127.0.0.1:{}/v1",
+        listener.local_addr().unwrap().port()
+    );
     let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
     let kept = asked.clone();
     std::thread::spawn(move || {
@@ -733,19 +896,34 @@ fn a_model_that_answers_in_json_loads_a_skill_too() {
     );
     let journal = p.journal("r1");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
-        .args(["run", p.dir.to_str().unwrap(), "message=May I return my shoes?", "--journal", &journal, "--quiet", "yes"])
+        .args([
+            "run",
+            p.dir.to_str().unwrap(),
+            "message=May I return my shoes?",
+            "--journal",
+            &journal,
+            "--quiet",
+            "yes",
+        ])
         .output()
         .unwrap();
-    let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let said =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{said}");
     let asked = asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 3, "{said}");
     let text = |i: usize| asked[i]["messages"].to_string();
     // What a model that cannot call tools is told: the skills, and the two
     // tools among the ones it may use; none of the instructions.
-    let system = asked[0]["messages"][0]["content"].as_str().unwrap().to_string();
+    let system = asked[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(system.contains("- refund-policy: How to answer a customer who wants money back."));
-    assert!(system.contains("- load_skill:") && system.contains("- read_skill_file:"), "{system}");
+    assert!(
+        system.contains("- load_skill:") && system.contains("- read_skill_file:"),
+        "{system}"
+    );
     assert!(!text(0).contains("BODY-MARKER"));
     assert!(text(1).contains("BODY-MARKER") && !text(1).contains("WINDOWS-MARKER"));
     assert!(text(2).contains("WINDOWS-MARKER"));

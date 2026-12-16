@@ -131,7 +131,10 @@ pub fn ids(runs: &Path) -> Vec<String> {
 /// Where the profile files of a program are: `tenants/` beside it, or the
 /// folder `LEASH_TENANTS` names.
 pub fn profiles_dir(file: &File) -> PathBuf {
-    match std::env::var("LEASH_TENANTS").ok().filter(|v| !v.is_empty()) {
+    match std::env::var("LEASH_TENANTS")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
         Some(d) => PathBuf::from(d),
         None => file
             .root
@@ -252,11 +255,7 @@ pub fn from_file_ok(file: &File, id: &str) -> bool {
 
 /// The profile of a tenant as the program says it is served: by the tool the
 /// declaration names (called with `{"tenant": id}`), or from the file.
-pub fn fetch(
-    file: &File,
-    id: &str,
-    host: &mut dyn crate::host::Host,
-) -> Result<Value, String> {
+pub fn fetch(file: &File, id: &str, host: &mut dyn crate::host::Host) -> Result<Value, String> {
     let Some(decl) = &file.tenant else {
         return Ok(Value::Null);
     };
@@ -291,13 +290,7 @@ fn starts(dir: &Path) -> Vec<u64> {
 /// A run is about to begin in the tenant's folder `dir` at `now`: whether its
 /// quota lets it. If so, the start is counted. `playing` is how many of the
 /// tenant's runs are being played now.
-pub fn admit(
-    file: &File,
-    id: &str,
-    dir: &Path,
-    now: u64,
-    playing: usize,
-) -> Result<(), String> {
+pub fn admit(file: &File, id: &str, dir: &Path, now: u64, playing: usize) -> Result<(), String> {
     let Some(q) = &file.quota else {
         return Ok(());
     };
@@ -528,7 +521,18 @@ mod tests {
             assert!(valid(ok), "{ok}");
         }
         for bad in [
-            "", "A", "-a", "_a", "a/b", "a b", "..", ".", "a.b", "a\\b", "é", "tenants/x",
+            "",
+            "A",
+            "-a",
+            "_a",
+            "a/b",
+            "a b",
+            "..",
+            ".",
+            "a.b",
+            "a\\b",
+            "é",
+            "tenants/x",
             &"a".repeat(64),
         ] {
             assert!(!valid(bad), "{bad}");
@@ -539,7 +543,10 @@ mod tests {
     fn folders_follow_the_id() {
         let runs = Path::new("/r");
         assert_eq!(dir_of(runs, "default").unwrap(), PathBuf::from("/r"));
-        assert_eq!(dir_of(runs, "acme").unwrap(), PathBuf::from("/r/tenants/acme"));
+        assert_eq!(
+            dir_of(runs, "acme").unwrap(),
+            PathBuf::from("/r/tenants/acme")
+        );
         assert!(dir_of(runs, "../x").is_err());
         assert_eq!(of_dir(Path::new("/r/tenants/acme")), "acme");
         assert_eq!(of_dir(Path::new("/r")), "default");

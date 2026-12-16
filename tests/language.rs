@@ -3,9 +3,9 @@
 //! Leash `test` blocks and played on the real runtime; the last part cuts
 //! and tampers with journals, which only Rust can do.
 
-use serde_json::json;
 use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program, Value};
+use serde_json::json;
 use std::collections::HashMap;
 
 const HEAD: &str = r#"
@@ -6402,7 +6402,10 @@ fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
     assert_eq!(signals[0]["by"], "owner");
     assert!(signals[0]["id"].as_str().unwrap().starts_with("incident-"));
     assert!(signals[0]["at"].as_u64().is_some());
-    assert_eq!(origin, json!({"signal": "incident", "from": "outside", "by": "owner"}));
+    assert_eq!(
+        origin,
+        json!({"signal": "incident", "from": "outside", "by": "owner"})
+    );
     assert!(leash::serve::safe_id(&begun[0].id));
     let outside = path(&format!("{}.jsonl", begun[0].id));
     assert!(matches!(
@@ -13409,7 +13412,8 @@ fn a_program_method_does_not_take_the_name_of_the_languages_own() {
         match Program::parse(&src) {
             Ok(_) => panic!("`{m}` accepted as a method's name"),
             Err(e) => assert!(
-                e.iter().any(|x| x.contains(&format!("`.{m}(...)` is the language's own"))),
+                e.iter()
+                    .any(|x| x.contains(&format!("`.{m}(...)` is the language's own"))),
                 "{e:?}"
             ),
         }
@@ -13996,7 +14000,11 @@ fn mcp_named() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
             } else {
                 json!({"jsonrpc": "2.0", "id": req["id"], "result": result}).to_string()
             };
-            let status = if result.is_null() { "202 Accepted" } else { "200 OK" };
+            let status = if result.is_null() {
+                "202 Accepted"
+            } else {
+                "200 OK"
+            };
             let mut out = &stream;
             write!(out, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nmcp-session-id: s\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
         }
@@ -14045,7 +14053,10 @@ test "it fetches" {{
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     // The journal says the program's name.
     let journal = std::fs::read_to_string(&j).unwrap();
-    assert!(journal.contains("\"gitlab.gitlab_create_branch\""), "{journal}");
+    assert!(
+        journal.contains("\"gitlab.gitlab_create_branch\""),
+        "{journal}"
+    );
     assert!(journal.contains("\"notion.notion_fetch\""), "{journal}");
     // Each server was asked for its own name of the tool.
     assert_eq!(*called.lock().unwrap(), ["notion-fetch"]);
@@ -14066,8 +14077,15 @@ test "it fetches" {{
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
     let asks = leash::pending(&j).unwrap();
-    assert_eq!(asks[0]["data"]["context"]["tool"], "gitlab.gitlab_create_branch");
-    assert_eq!(gitlab_called.lock().unwrap().len(), 1, "not called before the yes");
+    assert_eq!(
+        asks[0]["data"]["context"]["tool"],
+        "gitlab.gitlab_create_branch"
+    );
+    assert_eq!(
+        gitlab_called.lock().unwrap().len(),
+        1,
+        "not called before the yes"
+    );
     // The agent was offered the program's names, never the server's.
     let offered = seen.lock().unwrap()[0].to_string();
     assert!(offered.contains("notion_fetch"), "{offered}");
@@ -14082,7 +14100,10 @@ fn a_name_only_a_server_can_write_is_given_one_of_the_programs() {
             "{HEAD}tools notion {{ url: \"https://n.example/mcp\" use: [{uses}] }}\nworkflow main() -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"
         )
     };
-    refused(&set("\"notion-fetch\""), "give it a name of the program after `as`: \"notion-fetch\" as notion_fetch");
+    refused(
+        &set("\"notion-fetch\""),
+        "give it a name of the program after `as`: \"notion-fetch\" as notion_fetch",
+    );
     accepted(&set("\"notion-fetch\" as notion_fetch, notion_search"));
     refused(
         &set("\"notion-fetch\" as fetch, \"notion-fetch\" as fetch_again"),

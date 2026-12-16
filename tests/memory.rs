@@ -154,13 +154,21 @@ impl Desk {
     }
     fn journal(&self) -> String {
         let n = self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        self.dir.join(format!("run{n}.jsonl")).to_string_lossy().to_string()
+        self.dir
+            .join(format!("run{n}.jsonl"))
+            .to_string_lossy()
+            .to_string()
     }
     fn go(&self, host: &Care, journal: &str, workflow: &str, ticket: Value) -> Outcome {
         Engine::new(&self.program, host.clone())
             .journal(journal)
             .board(self.board())
-            .run(Some(workflow), &json!({"ticket": ticket}), &json!({}), "owner")
+            .run(
+                Some(workflow),
+                &json!({"ticket": ticket}),
+                &json!({}),
+                "owner",
+            )
             .unwrap()
             .outcome
     }
@@ -207,7 +215,10 @@ fn ticket(id: &str, text: &str) -> Value {
 
 fn done(o: Outcome) -> String {
     match o {
-        Outcome::Done(v) => v.as_str().map(String::from).unwrap_or_else(|| v.to_string()),
+        Outcome::Done(v) => v
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| v.to_string()),
         other => panic!("{other:?}"),
     }
 }
@@ -240,10 +251,16 @@ fn a_task_reads_what_the_last_run_remembered_and_writes_after_its_checks() {
     let care = Care::new("Ihr Paket kommt morgen.");
     let j1 = d.journal();
     // A subject nobody wrote about reads as the blank of its type.
-    assert_eq!(done(d.go(&care, &j1, "handle", ticket("c-1", "Wo ist es?"))), "Ihr Paket kommt morgen.");
+    assert_eq!(
+        done(d.go(&care, &j1, "handle", ticket("c-1", "Wo ist es?"))),
+        "Ihr Paket kommt morgen."
+    );
     let told = care.prompts.lock().unwrap()[0].clone();
     assert!(told.contains("Seen 0 time(s)"), "{told}");
-    assert!(told.contains("\"visits\": 0"), "what it can read holds the record: {told}");
+    assert!(
+        told.contains("\"visits\": 0"),
+        "what it can read holds the record: {told}"
+    );
     let held = d.held("customer", "c-1");
     assert_eq!(held["version"], 1);
     assert_eq!(held["value"]["visits"], 1);
@@ -256,7 +273,10 @@ fn a_task_reads_what_the_last_run_remembered_and_writes_after_its_checks() {
 
     // On the journal: what was read, with its version, and what was written.
     let read = &events(&j1, "memory.read")[0]["data"];
-    assert_eq!((read["memory"].as_str(), read["key"].as_str()), (Some("customer"), Some("c-1")));
+    assert_eq!(
+        (read["memory"].as_str(), read["key"].as_str()),
+        (Some("customer"), Some("c-1"))
+    );
     assert_eq!(read["version"], 0);
     let written = &events(&j1, "memory.written")[0]["data"];
     assert_eq!(written["version"], 1);
@@ -266,9 +286,15 @@ fn a_task_reads_what_the_last_run_remembered_and_writes_after_its_checks() {
 
     // The next run reads it.
     let j2 = d.journal();
-    assert_eq!(done(d.go(&care, &j2, "handle", ticket("c-1", "Und mein Geld?"))), "Ihr Paket kommt morgen.");
+    assert_eq!(
+        done(d.go(&care, &j2, "handle", ticket("c-1", "Und mein Geld?"))),
+        "Ihr Paket kommt morgen."
+    );
     let told = care.prompts.lock().unwrap()[1].clone();
-    assert!(told.contains("Seen 1 time(s)") && told.contains("language de"), "{told}");
+    assert!(
+        told.contains("Seen 1 time(s)") && told.contains("language de"),
+        "{told}"
+    );
     assert_eq!(events(&j2, "memory.read")[0]["data"]["version"], 1);
     assert_eq!(d.held("customer", "c-1")["version"], 2);
     assert_eq!(d.held("customer", "c-1")["value"]["visits"], 2);
@@ -292,7 +318,10 @@ fn a_run_reads_back_what_it_wrote_and_writes_on_top_of_it() {
     let d = Desk::new("twice");
     let care = Care::new("Ihr Paket kommt morgen.");
     let j = d.journal();
-    assert_eq!(done(d.go(&care, &j, "twice", ticket("c-1", "Wo?"))), "Ihr Paket kommt morgen.");
+    assert_eq!(
+        done(d.go(&care, &j, "twice", ticket("c-1", "Wo?"))),
+        "Ihr Paket kommt morgen."
+    );
     assert_eq!(d.held("customer", "c-1")["version"], 2);
     assert_eq!(d.held("customer", "c-1")["value"]["visits"], 2);
     // The second task read the subject once more, but not from the store:
@@ -318,12 +347,21 @@ fn a_write_is_refused_when_another_run_wrote_meanwhile() {
         n: Default::default(),
     };
     *care.meanwhile.lock().unwrap() = Some(Box::new(move || {
-        other.write("customer", "c-1", json!({"customer_id": "c-1", "language": "en", "visits": 7, "tags": [], "words": ""}));
+        other.write(
+            "customer",
+            "c-1",
+            json!({"customer_id": "c-1", "language": "en", "visits": 7, "tags": [], "words": ""}),
+        );
     }));
     let j = d.journal();
     let out = d.go(&care, &j, "handle", ticket("c-1", "Wo?"));
-    let Outcome::Failed(why) = out else { panic!("{out:?}") };
-    assert!(why.contains("another run or a person wrote `customer` for `c-1`"), "{why}");
+    let Outcome::Failed(why) = out else {
+        panic!("{out:?}")
+    };
+    assert!(
+        why.contains("another run or a person wrote `customer` for `c-1`"),
+        "{why}"
+    );
     assert!(why.contains("read version 0"), "{why}");
     // The other's write stands; this run wrote nothing.
     assert_eq!(d.held("customer", "c-1")["value"]["visits"], 7);
@@ -331,7 +369,10 @@ fn a_write_is_refused_when_another_run_wrote_meanwhile() {
     assert!(events(&j, "memory.written").is_empty());
     // Begun again, it reads what the other wrote.
     let care2 = Care::new("Ihr Paket kommt morgen.");
-    assert_eq!(done(d.go(&care2, &d.journal(), "handle", ticket("c-1", "Wo?"))), "Ihr Paket kommt morgen.");
+    assert_eq!(
+        done(d.go(&care2, &d.journal(), "handle", ticket("c-1", "Wo?"))),
+        "Ihr Paket kommt morgen."
+    );
     assert_eq!(d.held("customer", "c-1")["value"]["visits"], 8);
 }
 
@@ -345,10 +386,20 @@ fn a_run_played_again_calls_no_model_and_reads_no_store() {
     let first = done(d.go(&care, &j, "handle", ticket("c-1", "Wo?")));
     // The store moves on: another run, then an erasure.
     done(d.go(&care, &d.journal(), "handle", ticket("c-1", "Noch einmal")));
-    let file = leash::memory::erase(&d.program.file, &d.board(), None, "customer", "c-1", "a test");
+    let file = leash::memory::erase(
+        &d.program.file,
+        &d.board(),
+        None,
+        "customer",
+        "c-1",
+        "a test",
+    );
     file.unwrap();
     let before = std::fs::read(d.dir.join("board.json")).unwrap();
-    let stamp = std::fs::metadata(d.dir.join("board.json")).unwrap().modified().unwrap();
+    let stamp = std::fs::metadata(d.dir.join("board.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
     let turns = *care.turns.lock().unwrap();
 
     let mut silent = care.clone();
@@ -356,11 +407,25 @@ fn a_run_played_again_calls_no_model_and_reads_no_store() {
     let again = done(d.go(&silent, &j, "handle", ticket("c-1", "Wo?")));
     assert_eq!(again, first);
     assert_eq!(*care.turns.lock().unwrap(), turns);
-    assert_eq!(std::fs::read(d.dir.join("board.json")).unwrap(), before, "the store was not touched");
-    assert_eq!(std::fs::metadata(d.dir.join("board.json")).unwrap().modified().unwrap(), stamp);
+    assert_eq!(
+        std::fs::read(d.dir.join("board.json")).unwrap(),
+        before,
+        "the store was not touched"
+    );
+    assert_eq!(
+        std::fs::metadata(d.dir.join("board.json"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        stamp
+    );
     // The journal proves its whole plan was played.
     let a = d.program.audit(&j).unwrap();
-    assert!(a.problems.is_empty() && a.remaining.is_empty(), "{:?}", a.problems);
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?}",
+        a.problems
+    );
 }
 
 #[test]
@@ -372,7 +437,10 @@ fn a_crash_after_the_task_was_done_writes_what_it_proposed_once() {
     assert_eq!(d.held("customer", "c-1")["version"], 1);
     // The process died after `task.done` and before the write was on the journal.
     let text = std::fs::read_to_string(&j).unwrap();
-    let cut = text.lines().position(|l| l.contains("\"memory.written\"")).unwrap();
+    let cut = text
+        .lines()
+        .position(|l| l.contains("\"memory.written\""))
+        .unwrap();
     let kept: Vec<&str> = text.lines().take(cut).collect();
     std::fs::write(&j, kept.join("\n") + "\n").unwrap();
     // Resumed: no model, and the store (which had the write) is not written twice.
@@ -388,8 +456,15 @@ fn a_crash_after_the_task_was_done_writes_what_it_proposed_once() {
     let j2 = d2.journal();
     done(d2.go(&care, &j2, "handle", ticket("c-9", "Wo?")));
     let text = std::fs::read_to_string(&j2).unwrap();
-    let cut = text.lines().position(|l| l.contains("\"memory.written\"")).unwrap();
-    std::fs::write(&j2, text.lines().take(cut).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    let cut = text
+        .lines()
+        .position(|l| l.contains("\"memory.written\""))
+        .unwrap();
+    std::fs::write(
+        &j2,
+        text.lines().take(cut).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
     std::fs::remove_file(d2.dir.join("board.json")).unwrap();
     done(d2.go(&silent, &j2, "handle", ticket("c-9", "Wo?")));
     assert_eq!(d2.held("customer", "c-9")["value"]["visits"], 1);
@@ -404,18 +479,34 @@ fn a_crash_before_the_task_was_done_reads_the_journal_and_not_the_store() {
     done(d.go(&care, &j, "handle", ticket("c-1", "Wo?")));
     // Cut after the read: the model's work and the write are lost.
     let text = std::fs::read_to_string(&j).unwrap();
-    let cut = text.lines().position(|l| l.contains("\"memory.read\"")).unwrap();
-    std::fs::write(&j, text.lines().take(cut + 1).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    let cut = text
+        .lines()
+        .position(|l| l.contains("\"memory.read\""))
+        .unwrap();
+    std::fs::write(
+        &j,
+        text.lines().take(cut + 1).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
     // The store never had the write, and has meanwhile moved to another
     // version: the task, played again, still has what it read, and its
     // write is then refused (it was held to version 0).
     std::fs::remove_file(d.dir.join("board.json")).unwrap();
-    d.write("customer", "c-1", json!({"customer_id": "c-1", "language": null, "visits": 5, "tags": [], "words": ""}));
+    d.write(
+        "customer",
+        "c-1",
+        json!({"customer_id": "c-1", "language": null, "visits": 5, "tags": [], "words": ""}),
+    );
     let out = d.go(&care, &j, "handle", ticket("c-1", "Wo?"));
-    let Outcome::Failed(why) = out else { panic!("{out:?}") };
+    let Outcome::Failed(why) = out else {
+        panic!("{out:?}")
+    };
     assert!(why.contains("read version"), "{why}");
     let told = care.prompts.lock().unwrap().last().unwrap().clone();
-    assert!(told.contains("Seen 0 time(s)"), "it read the journal, not the store: {told}");
+    assert!(
+        told.contains("Seen 0 time(s)"),
+        "it read the journal, not the store: {told}"
+    );
 }
 
 // ---------------------------------------------------------------- erasing
@@ -427,13 +518,23 @@ fn erasing_leaves_a_tombstone_and_takes_the_subject_out_of_finished_journals() {
     let (j1, j2) = (d.journal(), d.journal());
     done(d.go(&care, &j1, "handle", ticket("c-1", "Mail ana@example.org")));
     done(d.go(&care, &j2, "handle", ticket("c-2", "other")));
-    assert!(std::fs::read_to_string(&j1).unwrap().contains("Mail ana@example.org"));
+    assert!(std::fs::read_to_string(&j1)
+        .unwrap()
+        .contains("Mail ana@example.org"));
 
     // A memory that does not say `erase on request` is not erased by hand.
     let no = leash::memory::erase(&d.program.file, &d.board(), None, "scratch", "c-1", "me");
     assert!(no.unwrap_err().contains("erase on request"));
 
-    let r = leash::memory::erase(&d.program.file, &d.board(), Some(&d.dir), "customer", "c-1", "dpo").unwrap();
+    let r = leash::memory::erase(
+        &d.program.file,
+        &d.board(),
+        Some(&d.dir),
+        "customer",
+        "c-1",
+        "dpo",
+    )
+    .unwrap();
     assert_eq!(r["existed"], true);
     assert_eq!(r["version"], 2);
     let held = d.held("customer", "c-1");
@@ -444,13 +545,25 @@ fn erasing_leaves_a_tombstone_and_takes_the_subject_out_of_finished_journals() {
     let text = std::fs::read_to_string(&j1).unwrap();
     let written = &events(&j1, "memory.written")[0]["data"];
     assert_eq!(written["value"], json!({"erased": true}));
-    assert_eq!(events(&j1, "memory.read")[0]["data"]["value"], json!({"erased": true}));
-    assert!(!text.contains("\"words\":\"Mail ana@example.org\""), "{text}");
+    assert_eq!(
+        events(&j1, "memory.read")[0]["data"]["value"],
+        json!({"erased": true})
+    );
+    assert!(
+        !text.contains("\"words\":\"Mail ana@example.org\""),
+        "{text}"
+    );
     // Another customer's journal is as it was.
-    assert_eq!(events(&j2, "memory.written")[0]["data"]["value"]["visits"], 1);
+    assert_eq!(
+        events(&j2, "memory.written")[0]["data"]["value"]["visits"],
+        1
+    );
     // The erasure is on a journal of its own.
     let log = std::fs::read_to_string(d.dir.join("memory.erasures.journal")).unwrap();
-    assert!(log.contains("\"memory.erased\"") && log.contains("\"dpo\"") && log.contains("c-1"), "{log}");
+    assert!(
+        log.contains("\"memory.erased\"") && log.contains("\"dpo\"") && log.contains("c-1"),
+        "{log}"
+    );
 
     // A later run reads a blank, and writes on top of the tombstone.
     done(d.go(&care, &d.journal(), "handle", ticket("c-1", "Hallo wieder")));
@@ -462,15 +575,27 @@ fn erasing_leaves_a_tombstone_and_takes_the_subject_out_of_finished_journals() {
 #[test]
 fn a_run_that_read_a_subject_is_told_when_it_was_erased_meanwhile() {
     let d = Desk::new("erase-meanwhile");
-    d.write("customer", "c-1", json!({"customer_id": "c-1", "language": "de", "visits": 3, "tags": [], "words": ""}));
+    d.write(
+        "customer",
+        "c-1",
+        json!({"customer_id": "c-1", "language": "de", "visits": 3, "tags": [], "words": ""}),
+    );
     let care = Care::new("Ihr Paket kommt morgen.");
-    let (program, board) = (Program::parse(PROGRAM).unwrap(), FileBoard(d.dir.join("board.json")));
+    let (program, board) = (
+        Program::parse(PROGRAM).unwrap(),
+        FileBoard(d.dir.join("board.json")),
+    );
     *care.meanwhile.lock().unwrap() = Some(Box::new(move || {
         leash::memory::erase(&program.file, &board, None, "customer", "c-1", "dpo").unwrap();
     }));
     let out = d.go(&care, &d.journal(), "handle", ticket("c-1", "Wo?"));
-    let Outcome::Failed(why) = out else { panic!("{out:?}") };
-    assert!(why.contains("erased `customer` for `c-1` while this one was playing"), "{why}");
+    let Outcome::Failed(why) = out else {
+        panic!("{out:?}")
+    };
+    assert!(
+        why.contains("erased `customer` for `c-1` while this one was playing"),
+        "{why}"
+    );
     assert_eq!(d.held("customer", "c-1")["erased"], true);
 }
 
@@ -490,7 +615,10 @@ fn what_is_kept_is_kept_as_long_as_the_memory_says() {
     let r = leash::keep::sweep(&d.board(), &rules, at(day + 1000), false).unwrap();
     assert_eq!(r["scrubbed"], 2, "{r}");
     assert_eq!(r["dropped"], 0);
-    assert_eq!(d.held("customer", "old")["value"]["words"], "write to [email]");
+    assert_eq!(
+        d.held("customer", "old")["value"]["words"],
+        "write to [email]"
+    );
     // A month on: both are dropped.
     let r = leash::keep::sweep(&d.board(), &rules, at(31 * day), false).unwrap();
     assert_eq!(r["dropped"], 2, "{r}");
@@ -554,14 +682,26 @@ fn what_a_task_says_of_a_memory_is_held_to_the_declaration() {
     refused(&wf("task t -> r: Reply { goal: \"x\" reads: [customer(ticket.customer_id)] remembers: customer(ticket.customer_id) { visits: r.text } ensure r.text.words > 1 }"), "which `customer` remembers");
     refused(&wf("task t -> r: Reply { goal: \"x\" reads: [customer(ticket.customer_id)] remembers: customer(ticket.customer_id) { visits: 1 } explore: 3 pick: \"best\" ensure r.text.words > 1 }"), "(`explore`) and `remembers`");
     // The declaration.
-    refused(&format!("{HEAD}\nmemory other: Reply by nothing"), "has no such field");
-    refused(&format!("{HEAD}\nmemory other: Lang by x"), "is not a record type");
+    refused(
+        &format!("{HEAD}\nmemory other: Reply by nothing"),
+        "has no such field",
+    );
+    refused(
+        &format!("{HEAD}\nmemory other: Lang by x"),
+        "is not a record type",
+    );
     refused(
         &format!("{HEAD}\ntype Odd {{ id: Text, kind: Lang }}\nmemory other: Odd by id"),
         "is one of a few texts, which has no value before one is written",
     );
-    refused(&format!("{HEAD}\nmemory customer: Profile by customer_id"), "already taken");
-    refused(&format!("{HEAD}\nmemory other: Profile by customer_id {{ redact moods after 1d }}"), "the kinds are");
+    refused(
+        &format!("{HEAD}\nmemory customer: Profile by customer_id"),
+        "already taken",
+    );
+    refused(
+        &format!("{HEAD}\nmemory other: Profile by customer_id {{ redact moods after 1d }}"),
+        "the kinds are",
+    );
     // Names of a memory are not names of anything else.
     refused(
         &format!("{HEAD}\nworkflow w(customer: Text) -> Text {{ agent: care\n return customer }}"),
@@ -602,7 +742,12 @@ fn chat(d: &Desk, care: &Care, ticket: &str, text: &str) -> (Outcome, String) {
     let out = Engine::new(&d.program, care.clone())
         .journal(&j)
         .board(d.board())
-        .run(Some("say"), &json!({"m": {"ticket": ticket, "text": text}}), &json!({}), "owner")
+        .run(
+            Some("say"),
+            &json!({"m": {"ticket": ticket, "text": text}}),
+            &json!({}),
+            "owner",
+        )
         .unwrap()
         .outcome;
     (out, j)
@@ -625,11 +770,19 @@ fn a_session_gives_a_task_the_turns_so_far_and_keeps_a_bounded_window() {
         assert!(matches!(out, Outcome::Done(_)), "{out:?}");
         let read = &events(&j, "memory.read")[0]["data"];
         assert_eq!(read["kind"], "session");
-        assert_eq!(read["value"]["turns"].as_array().unwrap().len(), i.min(3), "what the run read at turn {i}");
+        assert_eq!(
+            read["value"]["turns"].as_array().unwrap().len(),
+            i.min(3),
+            "what the run read at turn {i}"
+        );
     }
     let told = care.prompts.lock().unwrap().clone();
     assert!(told[0].contains("Continue: []"), "{}", told[0]);
-    assert!(told[2].contains("\"user\": \"one\"") && told[2].contains("\"user\": \"two\""), "{}", told[2]);
+    assert!(
+        told[2].contains("\"user\": \"one\"") && told[2].contains("\"user\": \"two\""),
+        "{}",
+        told[2]
+    );
     // The window holds the last three: the first two were let go.
     let held = d.held("support_chat", "t-1");
     let turns = held["value"]["turns"].as_array().unwrap();
@@ -657,18 +810,43 @@ fn a_session_is_held_to_a_version_and_erased_like_a_memory() {
         other.write("support_chat", "t-1", json!({"turns": []}));
     }));
     let (out, _) = chat(&d, &care, "t-1", "again");
-    let Outcome::Failed(why) = out else { panic!("{out:?}") };
-    assert!(why.contains("another run or a person wrote `support_chat` for `t-1`"), "{why}");
+    let Outcome::Failed(why) = out else {
+        panic!("{out:?}")
+    };
+    assert!(
+        why.contains("another run or a person wrote `support_chat` for `t-1`"),
+        "{why}"
+    );
 
-    let r = leash::memory::erase(&d.program.file, &d.board(), Some(&d.dir), "support_chat", "t-1", "dpo").unwrap();
+    let r = leash::memory::erase(
+        &d.program.file,
+        &d.board(),
+        Some(&d.dir),
+        "support_chat",
+        "t-1",
+        "dpo",
+    )
+    .unwrap();
     assert_eq!(r["existed"], true);
     // What the session held of it is out of the journal (the run's own
     // inputs are the run's, held by `keep journals` and `redact`).
-    assert_eq!(events(&j, "memory.written")[0]["data"]["value"], json!({"erased": true}));
-    assert_eq!(events(&j, "task.done")[0]["data"]["remembers"][0]["value"], json!({"erased": true}));
+    assert_eq!(
+        events(&j, "memory.written")[0]["data"]["value"],
+        json!({"erased": true})
+    );
+    assert_eq!(
+        events(&j, "task.done")[0]["data"]["remembers"][0]["value"],
+        json!({"erased": true})
+    );
     let (out, j2) = chat(&d, &care, "t-1", "fresh start");
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
-    assert_eq!(events(&j2, "memory.read")[0]["data"]["value"]["turns"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        events(&j2, "memory.read")[0]["data"]["value"]["turns"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -684,7 +862,9 @@ fn a_session_is_untrusted_text_and_a_turn_has_two_texts() {
         "a turn of a session is",
     );
     refused(
-        &format!("{head}type ChatTurn {{ a: Text, b: Text }}\nworkflow w() -> Text {{ return \"x\" }}"),
+        &format!(
+            "{head}type ChatTurn {{ a: Text, b: Text }}\nworkflow w() -> Text {{ return \"x\" }}"
+        ),
         "the program already has a type of that name",
     );
     refused(&format!("{head}session chat by x"), "already taken");
@@ -700,7 +880,12 @@ fn the_memory_example_passes_its_own_tests() {
     let reports = program.test();
     assert_eq!(reports.len(), 3, "the example lost tests");
     for r in reports {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }
 

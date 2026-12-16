@@ -61,8 +61,13 @@ fn desk(name: &str) -> std::path::PathBuf {
 
 /// Pins the files, as `leash knowledge <program> lock` does.
 fn lock(dir: &std::path::Path) {
-    let p = Program::load_locking(&dir.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    std::fs::write(dir.join(leash::knowledge::LOCK), leash::knowledge::lock_text(&p.file)).unwrap();
+    let p = Program::load_locking(&dir.to_string_lossy())
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    std::fs::write(
+        dir.join(leash::knowledge::LOCK),
+        leash::knowledge::lock_text(&p.file),
+    )
+    .unwrap();
 }
 
 fn load(dir: &std::path::Path) -> Result<Program, Vec<String>> {
@@ -102,7 +107,11 @@ impl Host for Care {
             self.prompts.lock().unwrap().push(u.clone());
         }
         let mut replies = self.replies.lock().unwrap();
-        let reply = if replies.len() > 1 { replies.remove(0) } else { replies[0].clone() };
+        let reply = if replies.len() > 1 {
+            replies.remove(0)
+        } else {
+            replies[0].clone()
+        };
         Ok(Turn {
             calls: vec![ToolCall {
                 id: "c".into(),
@@ -116,7 +125,10 @@ impl Host for Care {
         open_spec(full)
     }
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
-        self.tools.lock().unwrap().push((full.to_string(), args.clone()));
+        self.tools
+            .lock()
+            .unwrap()
+            .push((full.to_string(), args.clone()));
         Ok(self.answer.lock().unwrap().clone())
     }
     fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
@@ -132,7 +144,9 @@ fn reply(text: &str, sources: &[&str]) -> Value {
 }
 
 fn journal(dir: &std::path::Path, n: usize) -> String {
-    dir.join(format!("run{n}.jsonl")).to_string_lossy().to_string()
+    dir.join(format!("run{n}.jsonl"))
+        .to_string_lossy()
+        .to_string()
 }
 
 fn run(p: &Program, care: &Care, journal: &str, q: &str) -> Outcome {
@@ -169,16 +183,30 @@ fn refused(src: &str, why: &str) {
 fn the_passages_are_found_before_the_model_and_given_to_it() {
     let dir = desk("found");
     let p = locked(&dir);
-    let care = Care::says(vec![reply("Within five business days.", &["returns.md#refunds"])]);
+    let care = Care::says(vec![reply(
+        "Within five business days.",
+        &["returns.md#refunds"],
+    )]);
     let j = journal(&dir, 1);
-    let out = run(&p, &care, &j, "How long does a refund take to reach my card?");
+    let out = run(
+        &p,
+        &care,
+        &j,
+        "How long does a refund take to reach my card?",
+    );
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     let told = care.prompts.lock().unwrap()[0].clone();
-    assert!(told.contains("Reference passages from `policies`"), "{told}");
+    assert!(
+        told.contains("Reference passages from `policies`"),
+        "{told}"
+    );
     assert!(told.contains("[returns.md#refunds]\n## Refunds"), "{told}");
     assert!(told.contains("5 business days"), "{told}");
     // The best first, and no more than two.
-    assert!(told.find("[returns.md#refunds]") < told.find("[shipping.md#shipping]"), "{told}");
+    assert!(
+        told.find("[returns.md#refunds]") < told.find("[shipping.md#shipping]"),
+        "{told}"
+    );
     assert!(!told.contains("[returns.md#returns]"), "{told}");
 
     // On the journal: which passages, their hashes, their scores and text.
@@ -187,12 +215,18 @@ fn the_passages_are_found_before_the_model_and_given_to_it() {
     assert_eq!(got["top"], 2);
     assert_eq!(got["index"], "bm25");
     assert_eq!(got["untrusted"], false);
-    assert_eq!(got["query"], "How long does a refund take to reach my card?");
+    assert_eq!(
+        got["query"],
+        "How long does a refund take to reach my card?"
+    );
     let chunks = got["chunks"].as_array().unwrap();
     assert_eq!(chunks[0]["id"], "returns.md#refunds");
     assert_eq!(chunks[0]["sha"].as_str().unwrap().len(), 64);
     assert!(chunks[0]["score"].as_f64().unwrap() > 0.0);
-    assert!(chunks[0]["text"].as_str().unwrap().contains("5 business days"));
+    assert!(chunks[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("5 business days"));
 }
 
 #[test]
@@ -209,7 +243,13 @@ fn a_source_the_agent_was_not_given_is_refused_by_the_check() {
     // Refused once, with the words the program wrote; accepted the second time.
     let failed = events(&j, "task.attempt_failed");
     assert_eq!(failed.len(), 1);
-    assert!(failed[0]["data"]["reason"].as_str().unwrap().contains("cite only the passages you were given"), "{failed:?}");
+    assert!(
+        failed[0]["data"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("cite only the passages you were given"),
+        "{failed:?}"
+    );
     // The passages were found once for both attempts.
     assert_eq!(events(&j, "knowledge.retrieved").len(), 1);
     assert_eq!(care.prompts.lock().unwrap().len(), 2);
@@ -219,7 +259,10 @@ fn a_source_the_agent_was_not_given_is_refused_by_the_check() {
 fn a_run_played_again_does_not_search_again() {
     let dir = desk("replay");
     let mut p = locked(&dir);
-    let care = Care::says(vec![reply("Within five business days.", &["returns.md#refunds"])]);
+    let care = Care::says(vec![reply(
+        "Within five business days.",
+        &["returns.md#refunds"],
+    )]);
     let j = journal(&dir, 1);
     run(&p, &care, &j, "How long does a refund take?");
 
@@ -229,21 +272,39 @@ fn a_run_played_again_does_not_search_again() {
     let out = run(&p, &silent, &j, "How long does a refund take?");
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     let a = p.audit(&j).unwrap();
-    assert!(a.problems.is_empty() && a.remaining.is_empty(), "{:?}", a.problems);
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?}",
+        a.problems
+    );
 
     // Resumed from the middle, after the passages were found and before the
     // task was done: the passages are the ones on the journal, even if the
     // source in memory says otherwise now.
     let text = std::fs::read_to_string(&j).unwrap();
-    let cut = text.lines().position(|l| l.contains("\"knowledge.retrieved\"")).unwrap();
+    let cut = text
+        .lines()
+        .position(|l| l.contains("\"knowledge.retrieved\""))
+        .unwrap();
     let j2 = journal(&dir, 2);
-    std::fs::write(&j2, text.lines().take(cut + 1).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    std::fs::write(
+        &j2,
+        text.lines().take(cut + 1).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
     p.file.knowledge[0].files[0].text = "# Returns\n\nNothing at all about money.\n".into();
-    p.file.knowledge[0].files[1].text = "# Shipping\n\nrefund refund refund refund card days.\n".into();
-    let care2 = Care::says(vec![reply("Within five business days.", &["returns.md#refunds"])]);
+    p.file.knowledge[0].files[1].text =
+        "# Shipping\n\nrefund refund refund refund card days.\n".into();
+    let care2 = Care::says(vec![reply(
+        "Within five business days.",
+        &["returns.md#refunds"],
+    )]);
     run(&p, &care2, &j2, "How long does a refund take?");
     let told = care2.prompts.lock().unwrap()[0].clone();
-    assert!(told.contains("5 business days"), "it was given what the journal holds: {told}");
+    assert!(
+        told.contains("5 business days"),
+        "it was given what the journal holds: {told}"
+    );
     assert!(!told.contains("Nothing at all"), "{told}");
     assert_eq!(events(&j2, "knowledge.retrieved").len(), 1);
 }
@@ -256,8 +317,12 @@ fn the_same_words_always_find_the_same_passages() {
     let a = leash::knowledge::search(k, "refund card days", 3);
     let b = leash::knowledge::search(k, "refund card days", 3);
     assert_eq!(
-        a.iter().map(|h| (h.chunk.id.clone(), h.score)).collect::<Vec<_>>(),
-        b.iter().map(|h| (h.chunk.id.clone(), h.score)).collect::<Vec<_>>()
+        a.iter()
+            .map(|h| (h.chunk.id.clone(), h.score))
+            .collect::<Vec<_>>(),
+        b.iter()
+            .map(|h| (h.chunk.id.clone(), h.score))
+            .collect::<Vec<_>>()
     );
     assert_eq!(a[0].chunk.id, "returns.md#refunds");
 }
@@ -269,29 +334,59 @@ fn the_files_are_part_of_the_plan_and_are_pinned_by_the_lock() {
     let dir = desk("lock");
     // `lock` with no lock file: refused, with how to write it.
     let errs = load(&dir).err().expect("refused");
-    assert!(errs.iter().any(|e| e.contains("there is no knowledge.lock")), "{errs:?}");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("there is no knowledge.lock")),
+        "{errs:?}"
+    );
     let p = locked(&dir);
     let text = std::fs::read_to_string(dir.join("knowledge.lock")).unwrap();
-    assert!(text.contains("policies\tkb/policies/returns.md\t"), "{text}");
+    assert!(
+        text.contains("policies\tkb/policies/returns.md\t"),
+        "{text}"
+    );
 
     // A file that changed is not the file that was pinned.
-    std::fs::write(dir.join("kb/policies/returns.md"), format!("{RETURNS}\nAnd 60 days at Christmas.\n")).unwrap();
+    std::fs::write(
+        dir.join("kb/policies/returns.md"),
+        format!("{RETURNS}\nAnd 60 days at Christmas.\n"),
+    )
+    .unwrap();
     let errs = load(&dir).err().expect("refused").join("\n");
-    assert!(errs.contains("`kb/policies/returns.md` is not the file knowledge.lock pinned"), "{errs}");
+    assert!(
+        errs.contains("`kb/policies/returns.md` is not the file knowledge.lock pinned"),
+        "{errs}"
+    );
     // A file that came, and one that went.
     std::fs::write(dir.join("kb/policies/returns.md"), RETURNS).unwrap();
-    std::fs::write(dir.join("kb/policies/gifts.md"), "# Gifts\n\nA gift receipt lets you return a gift.\n").unwrap();
+    std::fs::write(
+        dir.join("kb/policies/gifts.md"),
+        "# Gifts\n\nA gift receipt lets you return a gift.\n",
+    )
+    .unwrap();
     let errs = load(&dir).err().expect("refused").join("\n");
-    assert!(errs.contains("`kb/policies/gifts.md` is not in knowledge.lock"), "{errs}");
+    assert!(
+        errs.contains("`kb/policies/gifts.md` is not in knowledge.lock"),
+        "{errs}"
+    );
     // Locked again: it reads, and it is another plan.
     lock(&dir);
     let q = load(&dir).unwrap();
     assert_ne!(p.plan, q.plan, "the files are part of what the plan is");
     // The plan does not depend on where the program lives.
-    let copy = dir.with_file_name(format!("{}-copy", dir.file_name().unwrap().to_string_lossy()));
+    let copy = dir.with_file_name(format!(
+        "{}-copy",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
     let _ = std::fs::remove_dir_all(&copy);
     std::fs::create_dir_all(copy.join("kb/policies")).unwrap();
-    for f in ["main.leash", "knowledge.lock", "kb/policies/returns.md", "kb/policies/shipping.md", "kb/policies/gifts.md"] {
+    for f in [
+        "main.leash",
+        "knowledge.lock",
+        "kb/policies/returns.md",
+        "kb/policies/shipping.md",
+        "kb/policies/gifts.md",
+    ] {
         std::fs::copy(dir.join(f), copy.join(f)).unwrap();
     }
     assert_eq!(load(&copy).unwrap().plan, q.plan);
@@ -302,17 +397,27 @@ fn a_version_kept_for_a_run_holds_the_files() {
     let dir = desk("versions");
     let p = locked(&dir);
     let j = journal(&dir, 1);
-    let care = Care::says(vec![reply("Within five business days.", &["returns.md#refunds"])]);
+    let care = Care::says(vec![reply(
+        "Within five business days.",
+        &["returns.md#refunds"],
+    )]);
     run(&p, &care, &j, "How long does a refund take?");
     // The program changes after the run (the file and its pin).
-    std::fs::write(dir.join("kb/policies/returns.md"), "# Returns\n\nNo returns, ever.\n").unwrap();
+    std::fs::write(
+        dir.join("kb/policies/returns.md"),
+        "# Returns\n\nNo returns, ever.\n",
+    )
+    .unwrap();
     lock(&dir);
     let now = load(&dir).unwrap();
     assert_ne!(now.plan, p.plan);
     // The run is read against the version it began on, files and all.
     let on = leash::versions::on(&now, &j).unwrap().expect("kept");
     assert_eq!(on.plan, p.plan);
-    assert!(on.file.knowledge[0].files.iter().any(|f| f.text.contains("30 days")));
+    assert!(on.file.knowledge[0]
+        .files
+        .iter()
+        .any(|f| f.text.contains("30 days")));
     let a = now.audit(&j).unwrap();
     assert!(a.problems.is_empty(), "{:?}", a.problems);
 }
@@ -320,7 +425,10 @@ fn a_version_kept_for_a_run_holds_the_files() {
 #[test]
 fn what_a_source_says_is_refused_when_it_is_wrong() {
     let head = "agent care { provider: http url: \"http://agent.invalid\" }\nuse roles { owner }\n";
-    refused(&format!("{head}knowledge k {{ from: \"x/*.md\" }}"), "needs files");
+    refused(
+        &format!("{head}knowledge k {{ from: \"x/*.md\" }}"),
+        "needs files",
+    );
     refused(
         &format!("{head}knowledge k {{ index: bm25 }}\nworkflow w() -> Text {{ return \"x\" }}"),
         "says where its text comes from",
@@ -330,7 +438,9 @@ fn what_a_source_says_is_refused_when_it_is_wrong() {
         "not an index this engine has",
     );
     refused(
-        &format!("{head}knowledge k {{ from tool crm.find }}\nworkflow w() -> Text {{ return \"x\" }}"),
+        &format!(
+            "{head}knowledge k {{ from tool crm.find }}\nworkflow w() -> Text {{ return \"x\" }}"
+        ),
         "no such tool",
     );
     let api = "api crm { url: \"https://crm.example\"\n tool find(id: Text) -> Text get \"/f/{id}\" \"Find\"\n tool search(query: Text) -> Text get \"/s\" \"Search\"\n tool wipe(query: Text) -> Text once post \"/w\" \"Wipe\" }\n";
@@ -396,18 +506,31 @@ fn knowledge_from_a_tool_is_asked_on_the_record_and_is_untrusted() {
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     // Asked with the words and the number it wants.
     let asked = care.tools.lock().unwrap().clone();
-    assert_eq!(asked, vec![("crm.search_articles".to_string(), json!({"query": "How long does a refund take?", "limit": 2}))]);
+    assert_eq!(
+        asked,
+        vec![(
+            "crm.search_articles".to_string(),
+            json!({"query": "How long does a refund take?", "limit": 2})
+        )]
+    );
     // On the record as a call, and as what the task was given.
     let called = events(&j, "tool.called");
     assert_eq!(called[0]["data"]["by"], "knowledge");
     let got = &events(&j, "knowledge.retrieved")[0]["data"];
     assert_eq!(got["untrusted"], true);
     assert_eq!(got["tool"], "crm.search_articles");
-    assert_eq!(got["chunks"].as_array().unwrap().len(), 2, "only the top two");
+    assert_eq!(
+        got["chunks"].as_array().unwrap().len(),
+        2,
+        "only the top two"
+    );
     assert_eq!(got["chunks"][0]["id"], "a-1");
     // The model was told it is outside text.
     let told = care.prompts.lock().unwrap()[0].clone();
-    assert!(told.contains("written by someone outside the program"), "{told}");
+    assert!(
+        told.contains("written by someone outside the program"),
+        "{told}"
+    );
 
     // Played again: the tool is not called again.
     let mut silent = care.clone();
@@ -425,7 +548,11 @@ fn a_task_given_outside_knowledge_is_not_offered_a_tool_that_acts() {
     refused(&src, "reads untrusted text");
     refused(&src, "the tool `crm.search_articles`");
     // Narrowed to what the program wrote, the answer is the program's again.
-    Program::parse(&TOOL.replace("a.text.words >= 3", "a.text.words >= 3 && a.text.words < 100")).unwrap();
+    Program::parse(&TOOL.replace(
+        "a.text.words >= 3",
+        "a.text.words >= 3 && a.text.words < 100",
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -435,7 +562,12 @@ fn the_language_tests_play_a_knowledge_source() {
     let reports = p.test();
     assert_eq!(reports.len(), 2);
     for r in reports {
-        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
     }
 }
 
@@ -445,5 +577,8 @@ fn a_tool_a_policy_asks_a_person_about_is_not_a_source() {
         "knowledge articles",
         "policy { approve tool_call crm.search_articles by owner }\nknowledge articles",
     );
-    refused(&src, "an `approve tool_call` of the policy stands in front of");
+    refused(
+        &src,
+        "an `approve tool_call` of the policy stands in front of",
+    );
 }

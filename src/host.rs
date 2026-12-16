@@ -125,7 +125,11 @@ pub struct Said {
 #[derive(Debug, Clone)]
 pub enum Attachment {
     /// A file, with the bytes read when the model was asked, and its type.
-    File { name: String, mime: String, bytes: Vec<u8> },
+    File {
+        name: String,
+        mime: String,
+        bytes: Vec<u8>,
+    },
     /// A picture (or, for Anthropic, a PDF) at an address, fetched by the
     /// provider.
     Url(String),
@@ -310,7 +314,8 @@ pub trait Host: Send {
         prompt: &str,
         output: &Value,
     ) -> Option<(bool, String)> {
-        self.judge(agent, task, prompt, output).map(|b| (b, String::new()))
+        self.judge(agent, task, prompt, output)
+            .map(|b| (b, String::new()))
     }
     /// A judge's turn with what `judge_why` has not: pictures to look at, and
     /// a verdict that says whether the judge is sure (`ensure judge by [a, b]
@@ -328,7 +333,11 @@ pub trait Host: Send {
             return None;
         }
         self.judge_why(agent, task, prompt, output)
-            .map(|(pass, why)| Said { pass, why, sure: None })
+            .map(|(pass, why)| Said {
+                pass,
+                why,
+                sure: None,
+            })
     }
     /// `best of N by expert "...": the picker reads the candidates and says
     /// which is best (counted from 1) and why, in a few words. None: no pick.

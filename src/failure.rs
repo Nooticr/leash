@@ -452,7 +452,11 @@ pub fn retries(sect: &[Action]) -> Retries {
         match a {
             Action::Retry(n) => r.count += n,
             Action::Wait(d) => {
-                r.wait = Some(d.as_deref().and_then(crate::expr::duration_ms).map(|m| m as u64))
+                r.wait = Some(
+                    d.as_deref()
+                        .and_then(crate::expr::duration_ms)
+                        .map(|m| m as u64),
+                )
             }
             Action::Backoff(d) => r.backoff = crate::expr::duration_ms(d).map(|m| m as u64),
             _ => {}

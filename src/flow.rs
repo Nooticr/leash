@@ -616,7 +616,9 @@ pub fn analyze(f: &File) -> Flow {
                     let e = format!(
                         "line {}: {}",
                         site.line,
-                        crate::policy_scope::offered_denied(&site.task, &site.top, &full, agent, &why)
+                        crate::policy_scope::offered_denied(
+                            &site.task, &site.top, &full, agent, &why
+                        )
                     );
                     if !flow.errs.contains(&e) {
                         flow.errs.push(e);
