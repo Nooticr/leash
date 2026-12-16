@@ -28,6 +28,16 @@ created hello/main.leash
 after the first are commands to try next; we will run each of them in this
 section. The last one is for the [next section](ch01-03-hello-agent.md).
 
+The examples of this book are inside `leash` too, so a binary installed alone
+can start from any of them. `leash new --list` names each with a line on what
+it shows, and `--from` writes one to a new (or empty) folder and says what to
+run next:
+
+```bash
+leash new --list
+leash new tour --from welcome
+```
+
 Open `hello/main.leash`:
 
 *Listing 1-1: the program `leash new` writes (hello/main.leash)*

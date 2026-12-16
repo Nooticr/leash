@@ -1,3 +1,6 @@
+// A program that may use only tools whose descriptions are locked, so a tool
+// that changes under it is refused (`policy { only verified tools }`).
+
 agent worker { provider: anthropic model: "claude-haiku-5-5" key: ANTHROPIC_API_KEY }
 
 tools web {

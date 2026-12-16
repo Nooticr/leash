@@ -6,6 +6,7 @@
 use std::process::Command;
 
 fn main() {
+    embed_examples();
     println!("cargo:rerun-if-env-changed=LEASH_GIT_COMMIT");
     println!("cargo:rerun-if-env-changed=LEASH_BUILD_DATE");
     // The files that say which commit this is, wherever git keeps them: in a
@@ -69,4 +70,72 @@ fn main() {
         std::env::var("CARGO_PKG_VERSION").unwrap_or_default(),
         detail
     );
+}
+
+/// The examples, inside the binary: `leash new <dir> --from <example>` has
+/// no checkout to read them from. A table of (example, path inside it, bytes)
+/// is written to OUT_DIR and included by src/templates.rs.
+fn embed_examples() {
+    use std::fmt::Write as _;
+    use std::path::Path;
+
+    // One watch on the folder: cargo looks at the files under it by their
+    // modification times, which is a walk of a few hundred small files.
+    println!("cargo:rerun-if-changed=examples");
+
+    const MAX_BYTES: u64 = 1 << 20;
+    let root = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()))
+        .join("examples");
+    let out = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("templates.rs");
+
+    // Every file under `dir`, as a path relative to it. Dot-directories
+    // (`.leash/`, a run's keeping), `runs/`, `.env` and journals are what a
+    // program makes or keeps secret: none of them is part of an example.
+    fn walk(dir: &Path, rel: &str, files: &mut Vec<String>) {
+        let Ok(read) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(kind) = e.file_type() else { continue };
+            let here = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            if kind.is_dir() {
+                if name.starts_with('.') || name == "runs" {
+                    continue;
+                }
+                walk(&e.path(), &here, files);
+            } else if kind.is_file() {
+                if name == ".env" || name.ends_with(".jsonl") {
+                    continue;
+                }
+                if e.metadata().map(|m| m.len() > MAX_BYTES).unwrap_or(true) {
+                    continue;
+                }
+                files.push(here);
+            }
+        }
+    }
+
+    let mut src = String::from("pub static EXAMPLE_FILES: &[(&str, &str, &[u8])] = &[\n");
+    let mut dirs: Vec<_> = std::fs::read_dir(&root)
+        .map(|r| r.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    dirs.sort_by_key(|e| e.file_name());
+    for d in dirs {
+        let name = d.file_name().to_string_lossy().to_string();
+        if !d.file_type().map(|t| t.is_dir()).unwrap_or(false) || name.starts_with('.') {
+            continue;
+        }
+        let mut files = vec![];
+        walk(&d.path(), "", &mut files);
+        for f in files {
+            let abs = d.path().join(&f);
+            let _ = writeln!(src, "    ({name:?}, {f:?}, include_bytes!({:?})),", abs.to_string_lossy());
+        }
+    }
+    src.push_str("];\n");
+    // Not rewritten when it is the same: the compiler has nothing to redo.
+    if std::fs::read_to_string(&out).map(|old| old != src).unwrap_or(true) {
+        std::fs::write(&out, src).expect("write templates.rs");
+    }
 }
