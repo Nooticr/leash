@@ -139,12 +139,6 @@ struct Played {
 }
 
 impl Played {
-    fn tool_hits(&self) -> usize {
-        self.kinds("tool.called").len()
-    }
-}
-
-impl Played {
     fn kinds(&self, kind: &str) -> Vec<&Value> {
         self.events.iter().filter(|e| e["kind"] == kind).collect()
     }
