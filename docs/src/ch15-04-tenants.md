@@ -438,5 +438,7 @@ same runs behind an HTTP API with a token, and `expose` gives a workflow an
 endpoint of its own. A run that waits keeps the version it started on, until
 the policy moves it to a newer one that a proof says it can take. Tenants
 share one program and one server, each with its own profile, quota and
-folder of runs. [Deploying](ch16-00-deploying.md) puts these servers in
+folder of runs. A Rust backend drives such a server with the `leash-client`
+crate ([Calling Leash from a Rust server](ch15-05-rust-client.md)).
+[Deploying](ch16-00-deploying.md) puts these servers in
 containers, on several machines, next to your own models.

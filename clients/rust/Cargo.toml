@@ -1,0 +1,29 @@
+[package]
+name = "leash-client"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/nooticr/leash"
+description = "An async client for `leash serve`: start Leash runs, follow them live, answer what they ask, send signals"
+readme = "README.md"
+keywords = ["leash", "workflow", "agents", "client"]
+categories = ["api-bindings", "asynchronous"]
+
+# Its own workspace: the client is built and locked apart from the `leash`
+# crate at the root of the repository, which it never changes.
+[workspace]
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+tokio = { version = "1", features = ["time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+bytes = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "net", "time", "signal"] }
+axum = "0.8"
+tokio-stream = "0.1"

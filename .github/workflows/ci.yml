@@ -38,6 +38,14 @@ jobs:
         run: |
           cargo build --release
           LEASH_BIN="$PWD/target/release/leash" PYTHONPATH=python python -m unittest discover -s python/tests -v
+      # `leash-client`, Leash from a Rust backend, played against a `leash
+      # serve` of the binary just built. Its own workspace and lock file.
+      - name: The Rust client
+        if: runner.os == 'Linux'
+        working-directory: clients/rust
+        run: |
+          cargo build --examples
+          LEASH_BIN="$GITHUB_WORKSPACE/target/release/leash" cargo test
 
   # The installers: shellcheck and actionlint on what is shell and YAML, then
   # install.sh end to end against a local server (scripts/test-install.sh):

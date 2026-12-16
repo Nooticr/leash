@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **`leash-client`, Leash from a Rust backend** (`clients/rust/`): an async
+  crate (`tokio`, `reqwest` with rustls, `serde`) for an application that
+  runs Leash beside it as its own process or container. It starts runs
+  (`start_run`, `start` with context, tenant and who started it), reads them
+  (`run`, `runs`), follows a run's live feed as a `Stream` of typed events
+  that is taken up again after a lost connection without giving an event
+  twice, waits until a run ends or waits on someone, answers questions,
+  sends signals (idempotent with their own id), stops runs, and reads
+  `/workflows`, `/tenants`, `/rules`, `/health` and `/ready`. Every answer of
+  the server is a typed value that keeps what it does not name; every
+  refusal an error with the status and the server's words. Read calls are
+  tried again on a refused connection or a 503, a call that changes
+  something never. `examples/axum_backend.rs` relays a run to an `axum`
+  service's own server-sent events. Its tests play against a real `leash
+  serve`, with a stand-in model. The book's new section, [Calling Leash from
+  a Rust server](docs/src/ch15-05-rust-client.md), shows the deployment:
+  Leash beside the backend, the backend's tools given to Leash over MCP, a
+  token each way.
+
 ## 2.5.0 (2026-12-16)
 
 Leash code can now be shared between repositories as packages, pinned to a
