@@ -3597,6 +3597,19 @@ the next judge was asked after it); a judge's `agent.turn` carries `sure`. The
 question put to a judge in a cascade is not the question put to one alone, so
 the two never read each other's verdicts back from the journal.
 
+**A judge behind `http` is shown what the task was given.** Beside the
+question, a judge of the `http` door receives in its turn's `inputs` the
+values the task's own turn had (those its goal and system text name, and its
+`reads:`), masked and held back as the question is under a data policy. That
+is for a classifier that is no model: the criterion "the class fits the reply"
+cannot be judged from a result that holds a quote at most, and a classifier
+cannot be talked into a verdict by what it reads. A model's judge
+(`anthropic`, `openai`, `local`) is shown the result alone, as before: its
+door reads no `inputs`. Shown other inputs, the same judge is asked another
+question. This is how a small classifier goes first in a cascade (`judge by
+[classifier, haiku, sonnet] cascade`): its sure yes ends the asking, and
+anything it doubts goes on to the models.
+
 **Sampled judging.** `judge by expert "…" sample 10%` (or `sample every 10`)
 spares a judge's turns once a step has a record that can be trusted: a share of
 the runs is judged, the others pass on the checks the engine computes. A step

@@ -2466,7 +2466,7 @@ impl Host for LiveHost {
                 wants: &crate::ast::Type::Bool,
                 messages: &[Msg::User(question)],
                 tools: &tools,
-                inputs: &Value::Null,
+                inputs: &kit.inputs,
                 scope: &Value::Null,
                 stuck: 0,
                 given: &Value::Null,

@@ -109,6 +109,12 @@ pub struct JudgeKit {
     pub media: Vec<Attachment>,
     /// The judge is also asked whether it is sure of its verdict.
     pub sure: bool,
+    /// The values the task was given (those its goal names, and its
+    /// `reads:`), masked as the question is. Sent only to a judge behind the
+    /// `http` door, in the turn's `inputs`: a classifier that reads the
+    /// customer's own words needs them, and is told nothing it could take
+    /// for an instruction. A model's judge is not shown them.
+    pub inputs: Value,
 }
 
 /// What a judge said: yes or no, why when it is a no, and whether it was

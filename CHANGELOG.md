@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A judge behind `http` is shown the task's inputs.** In the turn's
+  `inputs`, masked as the question is: a classifier that is no model can go
+  first in a cascade and judge "the class fits the reply" from the reply
+  itself. A model's judge is shown the result alone, as before.
+
 - **A key per tenant: `key: NOOTICR_TOKEN per tenant`.** A set of tools that
   answers for whoever its key is is called, for each tenant, with that
   tenant's own key: given by `PUT /tenants/{id}` (`{"keys": {...}}`, kept in
