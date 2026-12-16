@@ -1,8 +1,8 @@
 {
   "name": "leashlang",
   "displayName": "Leashlang",
-  "description": "Leash, the workflow language for agents: colours, snippets, the analyzer as you type (errors, hover, go to definition, rename, completion, formatting), and a program's workflows and runs drawn as a flow.",
-  "version": "1.1.0",
+  "description": "Leash, the workflow language for agents: colours, snippets, the analyzer as you type (errors, hover, go to definition, rename, completion, formatting), a step debugger for runs and tests, and a program's workflows and runs drawn as a flow.",
+  "version": "1.2.0",
   "publisher": "nooticr",
   "license": "(MIT OR Apache-2.0)",
   "homepage": "https://nooticr.github.io/leash/",
@@ -25,7 +25,8 @@
     "workflow",
     "llm",
     "language server",
-    "visualization"
+    "visualization",
+    "debugger"
   ],
   "engines": {
     "vscode": "^1.82.0"
@@ -35,11 +36,13 @@
     "Snippets",
     "Linters",
     "Formatters",
+    "Debuggers",
     "Visualization"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "workspaceContains:**/*.leash"
+    "workspaceContains:**/*.leash",
+    "onDebugResolve:leash"
   ],
   "contributes": {
     "languages": [
@@ -70,6 +73,100 @@
       {
         "language": "leash",
         "path": "./snippets/leash.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "leash"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "leash",
+        "label": "Leash",
+        "languages": [
+          "leash"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The program: its folder, or its main.leash.",
+                "default": "${fileDirname}"
+              },
+              "test": {
+                "type": "string",
+                "description": "A test of the program to play with its script: no model, no key. Leave it out to run a workflow for real."
+              },
+              "workflow": {
+                "type": "string",
+                "description": "The workflow to run (without `test`). The program's default when left out."
+              },
+              "inputs": {
+                "type": "object",
+                "description": "The workflow's inputs, by name (without `test`).",
+                "default": {}
+              },
+              "as": {
+                "type": "string",
+                "description": "The role that starts the run (without `test`). The first role allowed to, when left out."
+              },
+              "journal": {
+                "type": "string",
+                "description": "Where the run is written (without `test`). A new file under the program's runs/ when left out; an existing journal goes on where it stood."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at the first step.",
+                "default": false
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The folder a relative `program` is read from.",
+                "default": "${workspaceFolder}"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "leash",
+            "request": "launch",
+            "name": "Leash: Debug a test",
+            "program": "${fileDirname}",
+            "test": "the name of a test"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Leash: Debug a test",
+            "description": "Play a test of the program step by step, with its script and no model.",
+            "body": {
+              "type": "leash",
+              "request": "launch",
+              "name": "Leash: Debug a test",
+              "program": "^\"\\${fileDirname}\"",
+              "test": "${1:the name of a test}"
+            }
+          },
+          {
+            "label": "Leash: Debug a run",
+            "description": "Run a workflow for real, step by step; answer its questions in the debug console.",
+            "body": {
+              "type": "leash",
+              "request": "launch",
+              "name": "Leash: Debug a run",
+              "program": "^\"\\${fileDirname}\"",
+              "workflow": "${1:main}",
+              "inputs": {},
+              "as": "${2:owner}"
+            }
+          }
+        ]
       }
     ],
     "commands": [
@@ -109,6 +206,12 @@
         "title": "Show Run",
         "category": "Leash",
         "icon": "$(debug-alt)"
+      },
+      {
+        "command": "leash.debugTest",
+        "title": "Debug a test",
+        "category": "Leash",
+        "icon": "$(debug-alt-small)"
       }
     ],
     "menus": {
@@ -126,6 +229,10 @@
         },
         {
           "command": "leash.showRun"
+        },
+        {
+          "command": "leash.debugTest",
+          "when": "editorLangId == leash"
         }
       ],
       "editor/title": [

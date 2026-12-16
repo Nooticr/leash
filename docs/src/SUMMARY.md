@@ -69,6 +69,7 @@
 - [Tests and evals](ch14-00-testing.md)
   - [Tests](ch14-01-tests.md)
   - [Evals](ch14-02-evals.md)
+  - [Debugging](ch14-03-debugging.md)
 - [Running](ch15-00-running.md)
   - [Runs and journals](ch15-01-runs.md)
   - [Serving](ch15-02-serving.md)

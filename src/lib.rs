@@ -18,6 +18,7 @@ pub mod code;
 pub mod container;
 pub mod costs;
 pub mod coverage;
+pub mod dap;
 pub mod data_policy;
 pub mod dates;
 pub mod deploy;
@@ -2013,6 +2014,7 @@ pub struct Engine<'a> {
     /// read it (the server does, before it accepts a run).
     tenant: Option<String>,
     profile: Option<Value>,
+    debug: Option<std::sync::Arc<dyn runtime::Debugger + 'a>>,
 }
 
 impl<'a> Engine<'a> {
@@ -2038,7 +2040,15 @@ impl<'a> Engine<'a> {
             frozen: None,
             tenant: None,
             profile: None,
+            debug: None,
         }
+    }
+
+    /// A debugger told of each step and event of the run, which may hold
+    /// it where it stands (`leash dap`).
+    pub fn debugger(mut self, d: std::sync::Arc<dyn runtime::Debugger + 'a>) -> Self {
+        self.debug = Some(d);
+        self
     }
 
     /// The client business the run is for. A tenant other than `default`
@@ -2411,6 +2421,9 @@ impl<'a> Engine<'a> {
         rt.no_sleep = self.no_sleep;
         rt.skew_ms = self.skew_ms;
         rt.refused = refused.clone();
+        if let Some(d) = self.debug.take() {
+            rt.debugger(d);
+        }
         // Told to stop by whoever embeds the engine, or by a word left
         // beside the journal (`cancel`), from this process or another.
         let word = self.journal.clone();

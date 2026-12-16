@@ -556,5 +556,6 @@ would let through. An eval plays the same workflows on real models, scores
 every run against cases whose answers you know, and reports how often, at
 what cost and how fast; `at least` turns that into a gate, `against` into a
 choice between models, and templates keep one eval for many models and many
-sets of cases. With both in hand, the next chapter,
-[Running](ch15-00-running.md), puts the program to work.
+sets of cases. [Debugging](ch14-03-debugging.md) plays a test, or a run, a
+step at a time; then the next chapter, [Running](ch15-00-running.md), puts
+the program to work.

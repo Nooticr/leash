@@ -2557,6 +2557,72 @@ impl Step {
             _ => vec![],
         }
     }
+
+    /// The line the step is written at (its file times `FILE_SPAN`); for
+    /// steps in order with no line of their own, the first one's.
+    pub fn line(&self) -> usize {
+        match self {
+            Step::Task(t) => t.line,
+            Step::Workflow(w) => w.line,
+            Step::Run(r) => r.line,
+            Step::Ask(a) => a.line,
+            Step::For(f) => f.line,
+            Step::If(i) => i.line,
+            Step::Repeat(r) => r.line,
+            Step::Parallel(_, l)
+            | Step::Ensure(_, l, _, _)
+            | Step::Return(_, l)
+            | Step::Yield(_, l)
+            | Step::Break(l)
+            | Step::Continue(l)
+            | Step::Let(_, _, l, _)
+            | Step::Fail(_, l) => *l,
+            Step::Call(c) => c.line,
+            Step::Say(s) => s.line,
+            Step::Wait(w) => w.line,
+            Step::Emit(e) => e.line,
+            Step::WaitSignal(w) => w.line,
+            Step::Follow(f) => f.line,
+            Step::Watch(w) => w.line,
+            Step::Post(p) => p.line,
+            Step::Keep(k) => k.line,
+            Step::Seq(steps) => steps.first().map(Step::line).unwrap_or(0),
+        }
+    }
+
+    /// The step in a few words, as a debugger names it: `task draft`,
+    /// `ask owner -> ok`, `for lead`.
+    pub fn label(&self) -> String {
+        match self {
+            Step::Task(t) => format!("task {}", t.name),
+            Step::Workflow(w) => format!("workflow {}", w.name),
+            Step::Run(r) if r.background => format!("spawn {}", r.target),
+            Step::Run(r) => format!("run {}", r.target),
+            Step::Ask(a) => format!("ask {} -> {}", a.role, a.out_name),
+            Step::For(f) => format!("for {}", f.var),
+            Step::If(i) if i.arm => format!("match arm {}", i.src),
+            Step::If(i) => format!("if {}", i.src),
+            Step::Repeat(r) => format!("repeat until {}", r.src),
+            Step::Parallel(..) => "parallel".into(),
+            Step::Ensure(e, ..) => format!("ensure {}", e.src()),
+            Step::Return(..) => "return".into(),
+            Step::Yield(..) => "yield".into(),
+            Step::Break(_) => "break".into(),
+            Step::Continue(_) => "continue".into(),
+            Step::Let(name, ..) => format!("let {name}"),
+            Step::Fail(..) => "fail".into(),
+            Step::Call(c) => format!("call {} -> {}", c.tool, c.out_name),
+            Step::Say(_) => "say".into(),
+            Step::Wait(w) => format!("wait {}", w.time),
+            Step::Emit(e) => format!("emit {}", e.signal),
+            Step::WaitSignal(w) => format!("wait for signal {}", w.signal),
+            Step::Follow(_) => "follow".into(),
+            Step::Watch(w) => format!("watch {}", w.signal),
+            Step::Post(p) => format!("post {}", p.metric),
+            Step::Keep(k) => k.label(),
+            Step::Seq(_) => "steps".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

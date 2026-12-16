@@ -9,6 +9,10 @@
 // "Leash: Show Workflow" draws a program's workflows as a flow of steps
 // (`leash plan --format json`); "Leash: Show Run" draws a run on it
 // (`leash status --format json`) and follows the journal as it grows.
+//
+// The debugger `leash` runs `leash dap`: a test played step by step with
+// its script and no model, or a workflow run for real. "Debug this test"
+// stands above each `test "..." {` line.
 const vscode = require("vscode");
 const fs = require("fs");
 const os = require("os");
@@ -375,6 +379,100 @@ async function showRun(context, uri, programDir) {
   return v;
 }
 
+// ---- the debugger ----
+
+// The tests of a file: each `test "name" {` line, with its name.
+const TEST_LINE = /^\s*test\s+"((?:[^"\\]|\\.)*)"\s*\{/;
+
+function testsIn(doc) {
+  const out = [];
+  for (let i = 0; i < doc.lineCount; i++) {
+    const m = TEST_LINE.exec(doc.lineAt(i).text);
+    if (m) out.push({ line: i, name: m[1].replace(/\\(.)/g, "$1") });
+  }
+  return out;
+}
+
+// A test played in the debugger: the program around the file, that test.
+function debugTest(uri, name) {
+  const editor = vscode.window.activeTextEditor;
+  const file = (uri && uri.fsPath) || (editor && editor.document.uri.fsPath);
+  if (!file || !file.endsWith(".leash")) {
+    vscode.window.showInformationMessage("Leash: open a .leash file first.");
+    return;
+  }
+  if (!name && editor) {
+    // The test the cursor is in: the nearest `test` line above it.
+    const here = editor.selection.active.line;
+    const above = testsIn(editor.document).filter((t) => t.line <= here);
+    name = above.length ? above[above.length - 1].name : undefined;
+  }
+  if (!name) {
+    vscode.window.showInformationMessage("Leash: put the cursor in a test to debug it.");
+    return;
+  }
+  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+  return vscode.debug.startDebugging(folder, {
+    type: "leash",
+    request: "launch",
+    name: `Debug test "${name}"`,
+    program: programOf(file),
+    test: name,
+  });
+}
+
+const debugLenses = {
+  provideCodeLenses(doc) {
+    return testsIn(doc).map(
+      (t) =>
+        new vscode.CodeLens(new vscode.Range(t.line, 0, t.line, 0), {
+          title: "$(debug-alt-small) Debug this test",
+          command: "leash.debugTest",
+          arguments: [doc.uri, t.name],
+        })
+    );
+  },
+};
+
+// A launch with no configuration debugs the test the cursor is in, or runs
+// the program; a relative program is read from the workspace folder.
+const debugConfigurations = {
+  resolveDebugConfiguration(folder, config) {
+    if (!config.type && !config.request && !config.name) {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== "leash") return config;
+      const file = editor.document.uri.fsPath;
+      const above = testsIn(editor.document).filter((t) => t.line <= editor.selection.active.line);
+      config.type = "leash";
+      config.request = "launch";
+      config.program = programOf(file);
+      if (above.length) {
+        config.test = above[above.length - 1].name;
+        config.name = `Debug test "${config.test}"`;
+      } else {
+        config.name = "Debug a run";
+      }
+    }
+    if (!config.program) {
+      return vscode.window.showInformationMessage("Leash: say which program to debug (`program`).").then(() => undefined);
+    }
+    if (!config.cwd && folder) config.cwd = folder.uri.fsPath;
+    return config;
+  },
+};
+
+// The adapter is `leash dap`, the command the extension found.
+const debugAdapters = {
+  createDebugAdapterDescriptor() {
+    const command = findLeash();
+    if (!command) {
+      vscode.commands.executeCommand("leash.install");
+      throw new Error("the `leash` command was not found (see the setting leash.path)");
+    }
+    return new vscode.DebugAdapterExecutable(command, ["dap"]);
+  },
+};
+
 async function activate(context) {
   output = vscode.window.createOutputChannel("Leash");
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
@@ -390,6 +488,10 @@ async function activate(context) {
     vscode.commands.registerCommand("leash.test", () => runOnProgram("test")),
     vscode.commands.registerCommand("leash.showWorkflow", (uri) => showWorkflow(context, uri)),
     vscode.commands.registerCommand("leash.showRun", (uri, program) => showRun(context, uri, program)),
+    vscode.commands.registerCommand("leash.debugTest", (uri, name) => debugTest(uri, name)),
+    vscode.languages.registerCodeLensProvider({ language: "leash", scheme: "file" }, debugLenses),
+    vscode.debug.registerDebugAdapterDescriptorFactory("leash", debugAdapters),
+    vscode.debug.registerDebugConfigurationProvider("leash", debugConfigurations),
     // Saved: the plan, and a run drawn on it, are read again.
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (!doc.fileName.endsWith(".leash")) return;

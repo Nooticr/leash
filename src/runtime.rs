@@ -603,6 +603,73 @@ struct SigWait<'x> {
 
 pub type Observer<'a> = Box<dyn FnMut(&Value) + Send + 'a>;
 
+/// One level of what a run is inside, as a debugger shows it: a workflow,
+/// or a block of steps (an `if`'s branch, an item of a `for`, a round of a
+/// `repeat`, a branch of a `parallel`), with the step it is at.
+#[derive(Debug, Clone)]
+pub struct Frame {
+    /// `workflow welcome`, `for lead [2]`.
+    pub name: String,
+    /// The step it is at, in a few words (`task draft`), and its line (its
+    /// file times `FILE_SPAN`). None until it has begun one.
+    pub step: Option<String>,
+    pub line: usize,
+    /// The workflow's address in the plan (`1`, `1.3`).
+    pub addr: String,
+}
+
+/// Where a run stands when a debugger is told: the levels it is inside,
+/// the innermost last (its `step` is the step at hand), and what can be
+/// read there.
+pub struct Here<'x> {
+    pub file: &'x File,
+    pub frames: &'x [Frame],
+    /// The step's own address and path, with the index of the loops around.
+    pub addr: &'x str,
+    pub path: &'x str,
+    pub idx: &'x str,
+    pub globals: &'x HashMap<String, Value>,
+    pub scopes: &'x [HashMap<String, Value>],
+    pub agents: &'x [(String, Value)],
+}
+
+impl Here<'_> {
+    /// The line of the step at hand (its file times `FILE_SPAN`).
+    pub fn line(&self) -> usize {
+        self.frames.last().map(|f| f.line).unwrap_or(0)
+    }
+    /// One name for this step of this run: the same step of the same item
+    /// is the same place, whichever walk of the plan reaches it.
+    pub fn place(&self) -> String {
+        format!("{}|{}|{}", self.addr, self.idx, self.line())
+    }
+    /// An expression worked out where the run stands, reaching nothing
+    /// outside: no tool, no model.
+    pub fn eval(&self, e: &Expr) -> Result<Value, String> {
+        let env = Env {
+            file: self.file,
+            globals: self.globals,
+            scopes: self.scopes,
+            agents: self.agents,
+        };
+        expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost)
+    }
+}
+
+/// What a debugger is told of a run, as it is played: before each step
+/// and after it, and each new event of the journal. It may hold the run
+/// where it stands (return only when the run is to go on); the run's
+/// thread waits for it. Steps side by side call it from their own threads.
+/// A run with no debugger pays for none of this.
+pub trait Debugger: Send + Sync {
+    /// Before a step is played (or read back from the journal).
+    fn before_step(&self, here: &Here<'_>);
+    /// Once the step is played to its end without failing or waiting.
+    fn after_step(&self, _here: &Here<'_>) {}
+    /// A new event is in the journal: a failed attempt, a failed `ensure`.
+    fn event(&self, _here: &Here<'_>, _event: &Value) {}
+}
+
 /// A run to begin on its own, asked for by a `spawn` step.
 #[derive(Debug, Clone)]
 pub struct Spawn {
@@ -884,6 +951,10 @@ pub struct Runtime<'a, 'h> {
     /// Where the compiler let untrusted text reach a tool that acts on the
     /// word of a rule: the task or step, and the tool.
     relied: Arc<std::sync::OnceLock<std::collections::HashSet<(usize, String)>>>,
+    /// The debugger told of each step, if one is attached, and the levels
+    /// the run is inside, as it shows them (kept only for it).
+    debug: Option<Arc<dyn Debugger + 'a>>,
+    frames: Vec<Frame>,
 }
 
 /// What plays when the attempts are spent: the actions, their inputs and where they come from.
@@ -972,6 +1043,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             winding: false,
             spots: Default::default(),
             relied: Default::default(),
+            debug: None,
+            frames: vec![],
         }
     }
 
@@ -1123,6 +1196,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.beyond = Some(f);
     }
 
+    /// A debugger, told of each step and event of the run.
+    pub fn debugger(&mut self, d: Arc<dyn Debugger + 'a>) {
+        self.debug = Some(d);
+    }
+
+    /// Where the run stands, for the debugger.
+    fn here<'x>(&'x self, addr: &'x str, path: &'x str, idx: &'x str) -> Here<'x> {
+        Here {
+            file: self.file,
+            frames: &self.frames,
+            addr,
+            path,
+            idx,
+            globals: &self.globals,
+            scopes: &self.scopes,
+            agents: &self.bound_values,
+        }
+    }
+
     /// What the `watch` workflows have seen, kept between their runs.
     pub fn seen(&mut self, s: Arc<dyn crate::events::Seen + 'a>) {
         self.seen = Some(s);
@@ -1196,6 +1288,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             winding: self.winding,
             spots: self.spots.clone(),
             relied: self.relied.clone(),
+            debug: self.debug.clone(),
+            frames: self.frames.clone(),
         }
     }
 
@@ -2751,6 +2845,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ev
         });
         let new = event.is_some();
+        if let (Some(d), Some(ev)) = (self.debug.clone(), &event) {
+            d.event(&self.here(addr, path, ""), ev);
+        }
         if new && !self.in_hook {
             let key = event.as_ref().and_then(|e| e["k"].as_str()).unwrap_or("");
             let was = std::mem::replace(&mut self.trigger, key_of(&[key]));
@@ -3057,6 +3154,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             json!({"label": b.label, "frame": wf.frame}),
         );
         self.around(true, Target::Workflow, addr, path);
+        let depth = self.frames.len();
+        if self.debug.is_some() {
+            self.frames.push(Frame {
+                name: format!("workflow {}", wf.name),
+                step: None,
+                line: wf.line,
+                addr: addr.to_string(),
+            });
+        }
         let result = self.steps(&b.steps, addr, path, "").and_then(|flow| {
             let v = match flow {
                 Flow::Return(v) => v,
@@ -3075,6 +3181,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map_err(|m| Stop::Failed(format!("`{}` returned the wrong type: {m}", wf.name)))?;
             Ok(v)
         });
+        self.frames.truncate(depth);
         match &result {
             Ok(_) => {
                 self.around(false, Target::Workflow, addr, path);
@@ -3156,6 +3263,64 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
+        match self.debug.clone() {
+            None => self.steps_played(steps, addr, path, idx),
+            Some(d) => self.steps_debugged(&*d, steps, addr, path, idx),
+        }
+    }
+
+    /// The same, one step at a time, with the debugger told before and
+    /// after each. A block entered from a step is a level of its own.
+    fn steps_debugged(
+        &mut self,
+        d: &dyn Debugger,
+        steps: &'a [Step],
+        addr: &str,
+        path: &str,
+        idx: &str,
+    ) -> R<Flow> {
+        let depth = self.frames.len();
+        if let Some(Frame {
+            step: Some(step), ..
+        }) = self.frames.last()
+        {
+            let name = if idx.is_empty() {
+                step.clone()
+            } else {
+                format!("{step} {idx}")
+            };
+            self.frames.push(Frame {
+                name,
+                step: None,
+                line: 0,
+                addr: addr.to_string(),
+            });
+        }
+        let mut out = Ok(Flow::Next);
+        for s in steps {
+            // Steps in order inside a `parallel` are not a step themselves.
+            if matches!(s, Step::Seq(_)) {
+                out = self.steps_played(std::slice::from_ref(s), addr, path, idx);
+            } else {
+                if let Some(f) = self.frames.last_mut() {
+                    f.step = Some(s.label());
+                    f.line = s.line();
+                }
+                d.before_step(&self.here(addr, path, idx));
+                out = self.steps_played(std::slice::from_ref(s), addr, path, idx);
+                if out.is_ok() {
+                    d.after_step(&self.here(addr, path, idx));
+                }
+            }
+            if !matches!(out, Ok(Flow::Next)) {
+                break;
+            }
+        }
+        self.frames.truncate(depth);
+        out
+    }
+
+    fn steps_played(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
         for s in steps {
             // What ran beside this branch may have posted since.
             self.refresh_figures();

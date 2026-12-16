@@ -879,6 +879,16 @@ pub(crate) fn step_name(path: &str) -> &str {
 }
 
 pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
+    run_test_debugged(file, plan, test, None)
+}
+
+/// A test played with a debugger told of each step and event: `leash dap`.
+pub fn run_test_debugged<'f>(
+    file: &'f File,
+    plan: &str,
+    test: &'f TestDecl,
+    debug: Option<Arc<dyn crate::runtime::Debugger + 'f>>,
+) -> TestReport {
     let mut report = TestReport {
         name: test.name.clone(),
         failures: vec![],
@@ -1108,6 +1118,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             asked: Arc::default(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
+        if let Some(d) = &debug {
+            rt.debugger(d.clone());
+        }
         // In a test a spawned run is put on record and not played: it is a
         // run of its own, with tests of its own.
         let seen = begun.clone();

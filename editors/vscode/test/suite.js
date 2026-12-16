@@ -310,6 +310,70 @@ check("Show Run colours the plan by state, and follows the run as it goes", asyn
   ext.exports.views().workflow && ext.exports.views().workflow.panel.dispose();
 });
 
+check("a test is debugged: a breakpoint, its line, then to the end", async () => {
+  const examples = path.resolve(__dirname, "../../../examples");
+  const program = path.join(folder(), "welcome");
+  require("fs").cpSync(path.join(examples, "welcome"), program, { recursive: true });
+  const file = path.join(program, "main.leash");
+  const wdoc = await vscode.workspace.openTextDocument(file);
+  await vscode.window.showTextDocument(wdoc);
+  // "Debug this test" stands above the test.
+  const lenses = await until("the code lens", async () => {
+    const l = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", wdoc.uri);
+    return l && l.find((x) => x.command && x.command.command === "leash.debugTest") ? l : undefined;
+  });
+  const lens = lenses.find((x) => x.command && x.command.command === "leash.debugTest");
+  assert.strictEqual(lens.range.start.line + 1, wdoc.getText().split("\n").findIndex((l) => l.startsWith("test ")) + 1);
+  const name = lens.command.arguments[1];
+  assert.strictEqual(name, "a note that is too long is refused, then accepted");
+  // The task's line, as the editor's margin sets it.
+  const taskLine = wdoc.getText().split("\n").findIndex((l) => l.includes("= task draft"));
+  const bp = new vscode.SourceBreakpoint(new vscode.Location(wdoc.uri, new vscode.Position(taskLine, 0)));
+  vscode.debug.addBreakpoints([bp]);
+  // What goes between VS Code and `leash dap`, as a tracker sees it.
+  const seen = [];
+  const tracker = vscode.debug.registerDebugAdapterTrackerFactory("leash", {
+    createDebugAdapterTracker: () => ({ onDidSendMessage: (m) => seen.push(m) }),
+  });
+  let ended = false;
+  const done = vscode.debug.onDidTerminateDebugSession((s) => {
+    if (s.type === "leash") ended = true;
+  });
+  try {
+    const started = await vscode.commands.executeCommand("leash.debugTest", wdoc.uri, name);
+    assert.ok(started, "the debug session started");
+    const stopped = await until("the stop at the breakpoint", () =>
+      seen.find((m) => m.type === "event" && m.event === "stopped")
+    );
+    assert.strictEqual(stopped.body.reason, "breakpoint");
+    const session = vscode.debug.activeDebugSession;
+    assert.strictEqual(session.type, "leash");
+    const trace = await session.customRequest("stackTrace", { threadId: stopped.body.threadId });
+    const top = trace.stackFrames[0];
+    console.log("    stopped at", top.name, "line", top.line);
+    assert.strictEqual(top.name, "task draft");
+    assert.strictEqual(top.line, taskLine + 1);
+    assert.strictEqual(path.basename(top.source.path), "main.leash");
+    const vars = await session.customRequest("variables", { variablesReference: 1 });
+    assert.ok(vars.variables.some((v) => v.name === "name" && v.value === '"Ana"'), JSON.stringify(vars));
+    const said = await session.customRequest("evaluate", { expression: "company.len", context: "repl" });
+    assert.strictEqual(said.result, "12");
+    await session.customRequest("continue", { threadId: stopped.body.threadId });
+    const exited = await until("the run's end", () => seen.find((m) => m.type === "event" && m.event === "exited"));
+    assert.strictEqual(exited.body.exitCode, 0);
+    const out = seen
+      .filter((m) => m.type === "event" && m.event === "output")
+      .map((m) => m.body.output)
+      .join("");
+    assert.ok(/passed/.test(out), out);
+    await until("the session's end", () => ended, 15000);
+  } finally {
+    vscode.debug.removeBreakpoints([bp]);
+    tracker.dispose();
+    done.dispose();
+  }
+});
+
 check("the server restarts", async () => {
   const ext = vscode.extensions.getExtension("nooticr.leashlang");
   await vscode.commands.executeCommand("leash.restartServer");

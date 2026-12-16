@@ -7185,6 +7185,7 @@ no program, `leash run` uses the current directory.
 | `leash fmt <file-or-dir> [--check yes]` | one layout for every program |
 | `leash doc [program] [--out DIR] [--format md\|html] [--all yes] [--check]` | a page for each module and an index: each declaration's signature, `///` text, place and whether it is `public`; `--check` exits 1 on a `public` declaration with no `///` |
 | `leash lsp` | a language server, for an editor |
+| `leash dap` | a step debugger, for an editor: a test or a run, step by step ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: an expression's value and type; `let`, `fn`, `type`, `enum` kept; the program's declarations there; no model, tool or person reached |
 | `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |
 | `leash test <program-or-workspace> [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text, and how many were left out; `--coverage`: what of the plan the tests played, each workflow's steps never played and branches never taken (`if`, `else`, `match` arm, loop, `break`, `continue`, `on fail`, `on error`, an approval never answered no) at file:line, and a total percentage; `json` alone on stdout, `--coverage-out` to a file; `--coverage-min N` exits 1 under N percent |

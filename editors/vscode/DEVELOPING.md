@@ -15,7 +15,13 @@ On a machine with a screen, `npm test` runs without `xvfb-run`.
 takes the picture in `images/editor.png`. With `LEASH_SHOT_SCRIPT=shot-flow.js`
 it takes the workflow view instead (`LEASH_SHOT_VIEW=plan`, `images/workflow.png`),
 or a run (`LEASH_SHOT_VIEW=run` and `LEASH_SHOT_JOURNAL`, a journal of
-`examples/welcome`, `images/run.png`).
+`examples/welcome`, `images/run.png`). With `LEASH_SHOT_SCRIPT=shot-debug.js`
+it plays a test of `examples/welcome` in the debugger, stopped at its
+question (`images/debug.png`).
+
+The debugger is `leash dap`; `test/suite.js` starts it with
+`vscode.debug.startDebugging`, stops at a breakpoint and goes on to the end.
+`tests/dap.rs`, at the root, drives it with the protocol's messages.
 
 The views are `graph.js`: `page` writes the webview's HTML, `draw` the flow
 from the JSON. Both run without VS Code, and `test/suite.js` checks them on a

@@ -41,3 +41,6 @@ customer.
 - [Evals](ch14-02-evals.md) plays the same desk on real models: cases,
   scores, `at least`, eval templates, several models side by side, and how
   to read the report.
+- [Debugging](ch14-03-debugging.md) plays a test, or a run, step by step in
+  the editor: breakpoints, stepping into a workflow, the values where the
+  run stands, and the questions of a run answered from the debug console.

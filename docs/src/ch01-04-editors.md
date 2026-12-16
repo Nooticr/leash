@@ -56,6 +56,16 @@ output of each task under it. It follows the journal: a run under way is seen
 as it goes. Both read what `leash plan --format json` and `leash status
 --format json` give ([The plan and a run as data](ch04-02-the-plan.md#the-plan-and-a-run-as-data)).
 
+And it debugs one. *Debug this test*, written above each `test "..." {`
+line, plays the test in VS Code's debugger with its script and no model:
+breakpoints in the margin, *Step Over*, *Step Into* a block or a workflow a
+step runs, *Step Out*, the values in reach under *Variables*, the workflows
+and blocks the step is in under *Call Stack*, expressions read in the
+*Debug Console* with the run's events printed there. A `launch.json`
+configuration (*Leash: Debug a test*, *Leash: Debug a run*) does the same
+for a run on its real models, which stops where it asks a person and is
+answered from the console ([Debugging](ch14-03-debugging.md)).
+
 ## Vim and Neovim
 
 The plugin is the folder

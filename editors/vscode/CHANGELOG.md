@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0
+
+- **A step debugger** (`leash dap`: needs a Leash after 2.7.0). *Debug this
+  test*, a code lens above each `test "..." {` line, plays the test with its
+  script and no model. Breakpoints on any step (with a condition), *Step
+  Over*, *Step Into* a block or a workflow a step runs, *Step Out*, *Pause*;
+  the inputs, `let`s and task outputs under *Variables*; the workflows and
+  blocks the step is in under *Call Stack*; expressions in the *Debug
+  Console*, with the run's events printed there. The exception filters
+  *ensure failed* and *task failed* stop where a check refuses an attempt.
+- `launch.json`: the debugger `leash`, with *Leash: Debug a test* and
+  *Leash: Debug a run*. A run reaches its models; where it asks a person it
+  stops, and `answer approve` (or `reject`, or a value) in the Debug Console
+  answers.
+
 ## 1.1.0
 
 - **Leash: Show Workflow** draws the program's workflows beside the code as

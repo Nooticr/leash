@@ -29,6 +29,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
   leash lsp                              a language server on stdin and stdout, for an editor
+  leash dap                              a step debugger on stdin and stdout (Debug Adapter Protocol), for an editor
   leash repl   [program]                 Leash a line at a time: an expression is printed with its
                                          type, `let` names a value, `fn`, `type` and `enum` are kept;
                                          the program's own declarations are there. Nothing reaches a
@@ -821,6 +822,7 @@ fn real_main() -> i32 {
         }
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
         Some("lsp") if pos.len() == 1 => leash::lsp::serve().map(|_| 0),
+        Some("dap") if pos.len() == 1 => leash::dap::serve().map(|_| 0),
         Some("repl") if pos.len() <= 2 => {
             // With no program, the one in this directory, if there is one.
             let here = std::path::Path::new("main.leash").is_file();

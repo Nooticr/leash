@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **A step debugger: `leash dap`.** It speaks the Debug Adapter Protocol on
+  standard input and output, so an editor steps through a Leash run as
+  through a program of another language. A test is played with its script
+  and no model; a run (`workflow`, `inputs`, `as`, `journal`) on its real
+  models. Breakpoints on steps (a line with no step stops at the next one,
+  a line no workflow holds is refused and says why), with conditions;
+  next, step in (a block, the workflow a `run` plays), step out, pause; the
+  stack of workflows and blocks with their lines; the values in reach
+  (inputs, `let`s, task outputs, notes), records and lists opened; any
+  expression read where the run stands; the run's events printed as they
+  are written; stops where an `ensure` fails or an attempt of a task fails
+  (exception filters `ensure` and `task`). A run that asks a person stops
+  there, "waiting for owner: Send this note?", and `answer approve`,
+  `answer reject` or `answer <value>` from the debug console answers it.
+  The engine tells a debugger of each step and event through
+  `runtime::Debugger` (`Engine::debugger`, `testing::run_test_debugged`);
+  a run with none pays nothing for it.
+- **VS Code 1.2.0** debugs: *Debug this test* above each test, the
+  debugger `leash` in `launch.json` with *Leash: Debug a test* and *Leash:
+  Debug a run*, breakpoints in `.leash` files.
+
 ## 2.7.0 (2026-12-16)
 
 A model sees every kind of file now, in what a task reads and in what its

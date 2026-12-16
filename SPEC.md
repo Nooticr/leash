@@ -9112,6 +9112,7 @@ that holds the certificate.
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
+| `leash dap` | a step debugger for an editor (the Debug Adapter Protocol, on standard input and output): a test played with its script, or a run on its models, stopped at breakpoints and stepped through, its values read where it stands (below, *Debugging*) |
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
 | `leash test [--snapshots check\|accept]` | `expect snapshot`: compares each with its file of `snapshots/`; a new or changed one fails, and is written beside as `.snap.new`; `accept` writes them for every test that passes otherwise, and removes the files no test keeps (§9, *Snapshots*) |
@@ -9387,6 +9388,62 @@ README has the three lines that do the same in Neovim and in Helix. It also
 draws a program's workflows as a flow of steps (*Leash: Show Workflow*) and
 a run on them, followed as its journal grows (*Leash: Show Run*), from what
 the two commands below give.
+
+### Debugging
+
+`leash dap` is a step debugger: it speaks the Debug Adapter Protocol on its
+standard input and output, so an editor that speaks it (VS Code, with the
+extension of `editors/vscode`) shows a run step by step, as it shows a
+program in another language. What is debugged is played by the engine
+itself, the same plan and the same journal: a debugger is told of each step
+before it is played and after it, and of each event as it is written, and
+holds the run's thread where it must stop. A run with no debugger pays
+nothing for it.
+
+The editor launches it with:
+
+| Field | What it is |
+|---|---|
+| `program` | the program: its folder, or its `main.leash` |
+| `test` | a test of the program, played with its script: no model, no key (§9) |
+| `workflow`, `inputs`, `as` | without `test`: the workflow run for real on its models, as `leash run` runs it (its default workflow when none is named), its inputs as an object, the role that starts it |
+| `journal` | without `test`: where the run is written, a new file under the program's `runs/` when none is named; a journal already begun goes on where it stood |
+| `stopOnEntry` | stop at the first step |
+
+- **Breakpoints** are put on steps. One on a line with no step stops at the
+  next step after it in the same workflow; one where no workflow is, or
+  after the last step of its workflow, is not set, and says why. A
+  condition (`note.words > 40`) is read where the step stands; the
+  breakpoint stops only where it holds.
+- **Stepping.** *Next* stops at the next step at the same depth or above
+  it; *step in* at the next step whatever its depth: into the block of an
+  `if`, a `match`, a `for`, a `repeat` or a `parallel`, or into the
+  workflow a `run` plays; *step out* at the next step above. *Pause* stops
+  at the next step.
+- **Where it stands.** The stack is the workflow, then each block and each
+  workflow it is inside (`for lead [2]` for the item, `if ...` for the
+  branch), then the step, each at its file and line. Its values are the
+  run's names in reach: inputs, `let`s, what the tasks gave so far
+  (*Locals*), and what the run reads beside them, its notes, figures,
+  `today` (*Run*); records and lists open. Any expression of the language
+  is read there, as `leash repl` reads one: nothing outside is reached.
+- **Failures.** With the filter *ensure failed*, the run stops where an
+  `ensure` does not hold; with *task failed*, where an attempt of a task
+  fails. It stops as on an exception, with what the check said.
+- **The run's events** are printed as they are written, one line each, as
+  `leash run` prints them.
+- **A question.** A run (not a test) that asks a person stops there,
+  "waiting for owner: Send this note?". `answer approve`, `answer reject`,
+  `answer <value>` (a value given, for an `ask ... -> T` or `provide`)
+  typed where expressions are read is recorded in the journal as `leash
+  answer` records it, by the role that started the run when it may answer;
+  the run goes on when it is let go, played again from its journal: the
+  steps it already played are walked past without stopping.
+
+The run is one thread: steps played side by side (`parallel`, `for ...
+parallel`) are shown in it, and one that comes to a stop while another is
+stopped waits its turn. Stopping the debugger ends the process: a run on a
+journal stays where it stood, and `leash run --journal` goes on with it.
 
 ### The plan and a run as data
 

@@ -11,6 +11,7 @@ leash: a workflow language for agents
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
   leash lsp                              a language server on stdin and stdout, for an editor
+  leash dap                              a step debugger on stdin and stdout (Debug Adapter Protocol), for an editor
   leash repl   [program]                 Leash a line at a time: an expression is printed with its
                                          type, `let` names a value, `fn`, `type` and `enum` are kept;
                                          the program's own declarations are there. Nothing reaches a
@@ -347,6 +348,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash doc [program] --check` | writes nothing; exits 1 listing each `public` declaration of the program with no `///`, for CI |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |
+| `leash dap` | a step debugger for an editor (Debug Adapter Protocol): a test played with its script, or a run on its models, stopped at breakpoints, stepped through, its values read where it stands ([Debugging](ch14-03-debugging.md)) |
 | `leash repl [program]` | Leash a line at a time: each expression printed with its value and its type, `let` and declarations (`fn`, `type`, `enum`) kept for the lines after; the program's declarations are there; `:type`, `:list`, `:load`, `:reset`, `:quit`. Nothing reaches a model, a tool or a person |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
 | `leash models` | the models a program can name: `hub::text::qwen_0_5b`, … |
@@ -408,5 +410,13 @@ The VS Code extension, *Leashlang* by `nooticr` on the Marketplace and on Open
 VSX ([`editors/vscode`](https://github.com/nooticr/leash/tree/main/editors/vscode/)),
 colours `.leash` files, gives them their icon and starts the server; its
 README says how to do the same in Neovim and Helix.
+
+**In the debugger.** `leash dap` is a step debugger, speaking the Debug
+Adapter Protocol: VS Code's extension starts it for *Debug this test* and
+for the `leash` configurations of `launch.json`. Breakpoints on steps, next,
+step in (a block, a workflow a `run` plays), step out, the values in reach,
+expressions read where the run stands, a stop where an `ensure` or an
+attempt fails, and, in a run, `answer approve` to the question it waits on
+([Debugging](ch14-03-debugging.md)).
 
 The full text is [§13 of the specification](https://github.com/nooticr/leash/blob/main/SPEC.md#13-the-tools-around-the-language).

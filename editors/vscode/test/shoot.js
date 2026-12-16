@@ -11,7 +11,7 @@ const { runTests } = require("@vscode/test-electron");
     "window.newWindowDimensions": "fullscreen", "workbench.colorTheme": "Default Dark Modern",
     "editor.fontSize": 15, "editor.minimap.enabled": false, "workbench.startupEditor": "none",
     "window.commandCenter": false, "workbench.layoutControl.enabled": false, "chat.commandCenter.enabled": false,
-    "workbench.secondarySideBar.defaultVisibility": "hidden", "chat.disableAIFeatures": true,
+    "workbench.secondarySideBar.defaultVisibility": "hidden", "chat.disableAIFeatures": true, "editor.stickyScroll.enabled": false,
   }));
   await runTests({
     extensionDevelopmentPath: root, extensionTestsPath: path.join(__dirname, process.env.LEASH_SHOT_SCRIPT || "shot.js"),
