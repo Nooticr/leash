@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A local model server whose port was taken is started on another.** The
+  engine picks a free port and gives it to `serve`; another program could bind
+  it first, and the run failed with "Address already in use". Such a server is
+  now started again on a fresh port, up to five times; any other early stop is
+  said at once, as before.
+- Items running side by side that meet the same lapsed credential at once put
+  one question to the owner, not one each: looking for the question and
+  putting it are one gesture.
+
 - **A judge behind `http` is shown the task's inputs.** In the turn's
   `inputs`, masked as the question is: a classifier that is no model can go
   first in a cascade and judge "the class fits the reply" from the reply

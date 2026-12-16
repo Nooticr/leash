@@ -657,3 +657,80 @@ eval "two on this machine" {{
     assert!(first_ask < second_start, "{said:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The first start finds its port taken, as when another program binds the
+/// free port the engine chose before the server does.
+const TAKEN_ONCE: &str = r#"
+import os, sys, runpy
+mark = os.path.join(os.path.dirname(sys.argv[0]), "taken")
+if not os.path.exists(mark):
+    open(mark, "w").close()
+    sys.stderr.write("OSError: [Errno 98] Address already in use\n")
+    sys.exit(1)
+sys.argv = [os.path.join(os.path.dirname(sys.argv[0]), "llama.py")] + sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#;
+
+/// A model server whose port was taken between the engine choosing it and the
+/// server binding it is started again on another one: the run does not fail
+/// for a race it did not lose on its own. Any other early stop is still said.
+#[test]
+fn a_model_server_whose_port_was_taken_is_started_on_another() {
+    let dir = scratch_path("taken");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("llama.py"), LLAMA).unwrap();
+    std::fs::write(dir.join("taken.py"), TAKEN_ONCE).unwrap();
+    std::fs::write(dir.join("m.gguf"), "not a model").unwrap();
+    let log = dir.join("log.txt");
+    let src = format!(
+        r#"
+agent first {{ provider: local model: "m.gguf" serve: "python3 {} {{port}} {} first" }}
+use roles {{ owner }}
+workflow classify(text: Text, brain: Agent = first) -> Text {{
+  agent: brain
+  on fail {{ notify owner "x" abort }}
+  task sort -> label: Text {{ goal: "Positive or negative? {{text}}" ensure label == "positive" || label == "negative" }}
+  return label
+}}
+eval "taken once" {{
+  cases [ {{ text: "I love it" }} ]
+  run classify(text: case.text) as owner
+  times 1
+  score "positive": result == "positive" at least 100%
+}}
+"#,
+        dir.join("taken.py").display(),
+        log.display()
+    );
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
+    let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let opts = options(&dir.join("journals"));
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = serde_json::to_value(&r).unwrap();
+    assert_eq!(r["done"], 1, "{r}");
+    assert!(
+        dir.join("taken").exists(),
+        "the first start was refused its port"
+    );
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        said.lines().filter(|l| *l == "start first").count(),
+        1,
+        "{said}"
+    );
+
+    // A server that stops for any other reason is not started again.
+    std::fs::write(
+        dir.join("broken.py"),
+        "import sys; sys.exit('no model here')",
+    )
+    .unwrap();
+    let src = src.replace("taken.py", "broken.py");
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
+    let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = serde_json::to_value(&r).unwrap();
+    assert_eq!(r["done"], 0, "{r}");
+    assert!(r.to_string().contains("no model here"), "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

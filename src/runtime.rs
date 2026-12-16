@@ -845,6 +845,10 @@ pub struct Runtime<'a, 'h> {
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
+    /// Held from looking for a question already put to putting it, across
+    /// items running side by side: else two items that meet the same lapsed
+    /// credential at once each ask it.
+    asking: Arc<Mutex<()>>,
     /// Model turns begun and not yet on record, across everything running
     /// side by side: with them the policy's count of turns is exact.
     flying: Arc<AtomicI64>,
@@ -1000,6 +1004,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             last_vote: None,
             picking: Picking::default(),
             till: Arc::new(Mutex::new(())),
+            asking: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
             default_turns: !file
                 .policy
@@ -1244,6 +1249,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             flows: self.flows.clone(),
             budgets: self.budgets.clone(),
             till: self.till.clone(),
+            asking: self.asking.clone(),
             flying: self.flying.clone(),
             default_turns: self.default_turns,
             board: self.board.clone(),
@@ -3064,6 +3070,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.stop_here()?;
         // The same question already put to a person, by another step: one
         // answer is every step's (a lapsed credential is asked after once).
+        let asking = self.asking.clone();
+        let _asking = asking.lock().unwrap_or_else(|e| e.into_inner());
         let put = self.journal.with(|j| {
             j.events.iter().any(|e| {
                 e["kind"] == "ask.waiting" && e["data"]["id"] == id && e["data"]["n"] == idx
