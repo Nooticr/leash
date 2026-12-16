@@ -4900,7 +4900,45 @@ workflow digest(topic: Text = "the week") -> Text {
   `overlap allow` to begin it anyway. A call whose approval is `queued`
   does not hold the run (§8, *A question that does not hold the run*): the
   run ends, and the next moment begins.
-- `leash schedule <program>` and `GET /schedules` give the next moments.
+- `leash schedule <program>` and `GET /schedules` give the next moments
+  (for a tenant, `GET /tenants/{id}/schedules`: its own, with `offset_ms` and
+  `when`).
+
+**For many tenants: `spread` and `when`.** A program that serves thousands of
+tenants (§*One program, many client businesses*) has thousands of runs due at
+each moment written, and for most of them nothing to do. Two words, after the
+rest of the schedule, keep that from costing anything:
+
+```
+schedule every 1h as owner spread 50m when tenant.hired.contains("support") && last != today
+```
+
+- `spread <duration>` puts each tenant's moments off by a share of the
+  duration that is its own and the same at every moment: a hash of the
+  tenant (FNV-1a, fixed for good), to the second. It is the tenant's share,
+  not the schedule's: every schedule with the same spread is put off by the
+  same amount for one tenant, so its day moves as one, and a schedule written
+  to follow another (a brief at 7:00, its follow-up at 7:40) still follows it. A hundred thousand tenants of an hourly schedule with `spread 50m`
+  begin over fifty minutes, not in one second. The run's id is still made from
+  the moment written, so a server started again begins it once. A spread is a
+  second at least and shorter than the time between two moments of the
+  schedule (`spread 1h` on `every 1h` is refused: a run would begin after the
+  next moment's).
+- `when <condition>` is read at the moment, before the run is made: when it
+  does not hold, nothing is made for that tenant (no journal, no profile asked
+  for a run, no token spent), and the moment is counted in
+  `leash_schedule_passed_over_total`, not said. It may read `tenant` (the
+  profile, read once a tick for the tenants due), `today` (in the tenant's
+  zone), the workflow's own notes and the shared sets of notes (their values on
+  the tenant's board, or their start), and call functions; nothing else exists
+  before a run (no input, no `check`, no agent, no rule), and the compiler says
+  so, naming what it may read. A `when` that cannot be read (the profile tool
+  fails) passes the moment over and says why, once until the reason changes.
+  It is written last: it runs to the end of the line.
+- One clock, one sweeper and one look at carried work serve all the tenants
+  of a server, each remembering what it needs of a tenant by its id: a tenant
+  costs no thread. Whether a schedule's last run has ended is read from the
+  journal of the run it began, not from every journal it ever made.
 
 ### Whose day it is: `zone`
 
@@ -7258,6 +7296,18 @@ workflow main(order: Text, cents: Int) -> Text {
   tenant in capitals, `-` as `_`): a tenant with no such variable has no door
   that the shared key opens, since a caller of one tenant must not be able to
   name another's. `LEASH_TOKEN`, the owner's, opens all.
+- *Provisioning.* `PUT /tenants/{id}` makes a tenant served from now on: its
+  folder, then its schedules and sweeps, before it has begun anything (as a
+  call that begins something would). A program whose profiles a tool serves
+  has no list of tenants to start from, so whoever hires says so; asked again,
+  it changes nothing. It answers as `GET /tenants/{id}`.
+- *Shards.* `leash serve --shard i/n` serves only the tenants of shard `i` of
+  `n`: FNV-1a over the id and a zero byte, modulo `n` (`leash shard <id> <n>`
+  says which; the `default` tenant is shard 0's). The processes may share the
+  runs folder, since each tenant's folder is one shard's. A call for a tenant of
+  another shard is a `421 Misdirected Request` naming the right one, and makes
+  nothing; a folder of another shard's tenant is not started. A proxy in front
+  sends each call by the same number.
 - *Between members, and over NATS.* A signal one member's run emits is handed
   to the tenant of the same name in the members that hear it. Over a
   transport its subject is `leash.<workspace>.signal.<signal>.<tenant>` (the

@@ -1502,6 +1502,9 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+                if let Some(cond) = &s.cond {
+                    self.schedule_when(w, s, cond);
+                }
                 if !self.f.context.is_empty() {
                     self.err(
                         s.line,
@@ -1511,6 +1514,104 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+            }
+        }
+    }
+
+    /// A schedule's `when` is asked before any run exists, for every tenant,
+    /// at every moment: it reads only what is there without a run (the
+    /// tenant's profile, `today`, the notes on the board) and calls nothing,
+    /// so that saying no costs a read and not a run.
+    fn schedule_when(&mut self, w: &Workflow, s: &Schedule, cond: &Expr) {
+        let mut allowed: Vec<String> = vec!["today".into()];
+        if self.f.tenant.is_some() {
+            allowed.push("tenant".into());
+        }
+        allowed.extend(w.body.notes.iter().map(|n| n.name.clone()));
+        allowed.extend(self.f.shared_notes.iter().map(|n| n.name.clone()));
+        let mut read = vec![];
+        crate::expr::reads(cond, &mut vec![], &mut read);
+        for n in read.iter().filter(|n| !allowed.contains(n)) {
+            self.err(
+                s.line,
+                format!(
+                    "schedule: `when` reads `{n}`, which does not exist before a run: it may read {}",
+                    allowed
+                        .iter()
+                        .map(|a| format!("`{a}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        fn calls(e: &Expr, f: &File, out: &mut Vec<String>) {
+            match e {
+                Expr::Rule(name, args) => {
+                    if !out.contains(name) {
+                        out.push(name.clone());
+                        // An `fn` calls no tool and no agent: the
+                        // language keeps them pure. A rule's body is read.
+                        if let Some(r) = f.rule(name) {
+                            calls(&r.body, f, out);
+                        }
+                    }
+                    args.iter().for_each(|x| calls(x, f, out));
+                }
+                Expr::Agent(r) => {
+                    out.push(format!("agent {}", r.name));
+                }
+                Expr::Check(t, _) => out.push(format!("check {t}")),
+                Expr::Lit(_) | Expr::Var(_) => {}
+                Expr::Str(parts) => {
+                    for p in parts {
+                        if let Part::Expr(x) = p {
+                            calls(x, f, out);
+                        }
+                    }
+                }
+                Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => calls(o, f, out),
+                Expr::Binary(l, _, r) => {
+                    calls(l, f, out);
+                    calls(r, f, out);
+                }
+                Expr::List(items) | Expr::Tuple(items) => {
+                    items.iter().for_each(|x| calls(x, f, out))
+                }
+                Expr::Struct(_, items) => {
+                    for i in items {
+                        match i {
+                            StructItem::Spread(x) | StructItem::Field(_, x) => calls(x, f, out),
+                        }
+                    }
+                }
+                Expr::Call(o, _, args) => {
+                    calls(o, f, out);
+                    for a in args {
+                        match a {
+                            Arg::Expr(x) | Arg::Lambda(_, x) => calls(x, f, out),
+                        }
+                    }
+                }
+                Expr::If(..) | Expr::Match(..) => {
+                    for (x, _) in e.inner() {
+                        calls(x, f, out);
+                    }
+                }
+            }
+        }
+        let mut called = vec![];
+        calls(cond, self.f, &mut called);
+        for c in &called {
+            if c.starts_with("check ") || c.starts_with("agent ") {
+                self.err(
+                    s.line,
+                    format!("schedule: `when` asks for `{c}`: it is asked for every tenant at every moment, before any run, and may call no tool and no agent"),
+                );
+            } else if self.f.rule(c).is_some() && self.f.func(c).is_none() {
+                self.err(
+                    s.line,
+                    format!("schedule: `when` uses the rule `{c}`: a rule may read the application through a tool; write the condition with an `fn`, or in the `when` itself"),
+                );
             }
         }
     }

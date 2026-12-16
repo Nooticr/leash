@@ -400,6 +400,15 @@ fn tenant_server(
     if id == "default" {
         return Ok(root);
     }
+    // Shared out among processes: a tenant of another shard is not served
+    // here, and nothing of it is made (421: the proxy sent it to the wrong
+    // one).
+    if let Err((theirs, n)) = shard_for(id) {
+        return Err((
+            421,
+            format!("tenant `{id}` is served by shard {theirs} of {n}, not this one"),
+        ));
+    }
     let mut map = lock(&server.tenants.map);
     if let Some(s) = map.get(id) {
         return Ok(s.clone());
@@ -448,7 +457,10 @@ fn start_tenants(server: &Arc<Server>) {
     }
     ids.sort();
     ids.dedup();
-    for id in ids.into_iter().filter(|i| i != "default") {
+    for id in ids
+        .into_iter()
+        .filter(|i| i != "default" && shard_for(i).is_ok())
+    {
         if let Err((_, m)) = tenant_server(server, &id, true) {
             eprintln!("leash: tenant `{id}` is not served: {m}");
         }
@@ -958,319 +970,556 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             );
         }
     }
-    // Time passes for the runs that wait: each is looked at again now and
-    // then, so a question's `timeout` does what it says without a visitor.
-    let sweeper = server.clone();
-    let mut sweeps = 0u32;
-    let mut scorer: Option<crate::live::LiveHost> = None;
-    let mut scoring_said: Option<String> = None;
-    let (every, full_every) = sweep_times();
-    let hourly = (3600 / every.as_secs().max(1)).max(1) as u32;
-    let mut last_full: Option<std::time::Instant> = None;
-    let mut reported = 0usize;
-    std::thread::spawn(move || loop {
-        std::thread::sleep(every);
-        // A server that stops begins nothing more: the next one looks.
-        if crate::serve_ops::draining() {
-            continue;
+    // The sweep of waiting runs, the clock of the schedules and the look at
+    // carried work: one loop each for this program and all its tenants,
+    // started by the default tenant's server; then the tenants whose
+    // folders, or profiles, are there.
+    if is_default {
+        start_loops(server, &tag);
+        start_tenants(server);
+    }
+}
+
+/// What the sweeper remembers of one tenant between its looks.
+#[derive(Default)]
+struct SweepState {
+    sweeps: u32,
+    scorer: Option<crate::live::LiveHost>,
+    scoring_said: Option<String>,
+    last_full: Option<std::time::Instant>,
+    reported: usize,
+}
+
+/// One look of the sweeper at one tenant's runs: time passes for the runs
+/// that wait, each is looked at again now and then, so a question's
+/// `timeout` does what it says without a visitor.
+fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, hourly: u32) {
+    // What the policy says of how long journals live (`keep journals`,
+    // `redact`): carried out at the start and then every hour.
+    if st.sweeps.is_multiple_of(hourly) {
+        let rules = crate::retention::Rules::of(&sweeper.program.file);
+        let done = crate::retention::sweep(std::path::Path::new(&sweeper.runs), &rules, false);
+        for p in &done.deleted {
+            eprintln!("leash: kept long enough: deleted {}", p.display());
         }
-        // What the policy says of how long journals live (`keep journals`,
-        // `redact`): carried out at the start and then every hour.
-        if sweeps.is_multiple_of(hourly) {
-            let rules = crate::retention::Rules::of(&sweeper.program.file);
-            let done = crate::retention::sweep(std::path::Path::new(&sweeper.runs), &rules, false);
-            for p in &done.deleted {
-                eprintln!("leash: kept long enough: deleted {}", p.display());
-            }
-            for p in &done.redacted {
-                eprintln!("leash: personal data taken out of {}", p.display());
-            }
-            // Runs that reached a place they can be moved from since the
-            // server began are moved too, where the policy says `auto`.
-            if sweeper
-                .program
-                .file
-                .policy
-                .iter()
-                .any(|p| matches!(p, crate::ast::Policy::Migrate(..)))
-            {
-                let opts = crate::deploy::Options {
-                    auto: true,
-                    by: "auto".into(),
-                    deployment: Some(sweeper.program.plan.clone()),
-                    ..Default::default()
-                };
-                let done = crate::deploy::pass(
-                    &sweeper.program,
-                    std::path::Path::new(&sweeper.runs),
-                    &opts,
-                );
-                for (run, p) in &done.moved {
-                    eprintln!(
-                        "leash: run {run} moved to version {}: {}",
-                        &sweeper.program.plan[..12],
-                        p.summary()
-                    );
-                }
-            }
-            // The versions no journal is on any more go with the journals.
-            let gone = crate::versions::prune(
-                std::path::Path::new(&sweeper.runs),
-                Some(&sweeper.program.plan),
-                false,
-                false,
-            );
-            for plan in &gone.removed {
-                eprintln!(
-                    "leash: no run is on version {} any more: removed",
-                    &plan[..12.min(plan.len())]
-                );
-            }
-            let board =
-                crate::board::FileBoard(std::path::Path::new(&sweeper.runs).join("board.json"));
-            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-            if let Ok(r) = crate::keep::sweep(&board, &rules, now, false) {
-                if r["dropped"].as_u64().unwrap_or(0) + r["scrubbed"].as_u64().unwrap_or(0) > 0 {
-                    eprintln!("leash: kept notes and carried work swept: {r}");
-                }
-            }
+        for p in &done.redacted {
+            eprintln!("leash: personal data taken out of {}", p.display());
         }
-        sweeps = sweeps.wrapping_add(1);
-        // `eval live`: a judge reads the share of finished runs the program
-        // names. A judge that cannot be reached is said once, not every tick.
-        if !sweeper.program.file.live_evals.is_empty() {
-            let judge =
-                scorer.get_or_insert_with(|| crate::live::LiveHost::new(&sweeper.program.file));
-            match crate::scoring::sweep(
-                &sweeper.program,
-                std::path::Path::new(&sweeper.runs),
-                judge,
-                None,
-            ) {
-                Ok(done) => {
-                    scoring_said = None;
-                    for (eval, run, passed, of) in &done.scored {
-                        eprintln!("leash: eval live \"{eval}\": {run}: {passed} of {of} held");
-                    }
-                }
-                Err(m) if scoring_said.as_deref() != Some(m.as_str()) => {
-                    eprintln!("leash: eval live: {m}");
-                    scoring_said = Some(m);
-                }
-                Err(_) => {}
-            }
-        }
-        // Signals no run took are not kept for ever either.
-        crate::inbox::FileInbox(std::path::Path::new(&sweeper.runs).join("signals")).forget_old();
-        // The runs looked at: those not known to have ended (see `watch`),
-        // and, at the start and every ten minutes, every journal of the
-        // folder, for what this process did not see begin (another replica's
-        // runs, a journal put there by hand).
-        let full = last_full.is_none_or(|t| t.elapsed() >= full_every);
-        let ids: Vec<String> = if full {
-            let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
-                continue;
-            };
-            last_full = Some(std::time::Instant::now());
-            // The runs watched are looked at too: one whose journal has gone
-            // (kept long enough, a tenant removed) leaves the list.
-            let mut ids: Vec<String> = lock(&sweeper.watch).iter().cloned().collect();
-            ids.extend(dir.flatten().filter_map(|entry| {
-                let path = entry.path();
-                // Journals only: the directory also holds the team's
-                // board, the marks of the runs being played and their
-                // output.
-                if path.extension().is_none_or(|x| x != "jsonl") {
-                    return None;
-                }
-                path.file_stem().and_then(|s| s.to_str()).map(String::from)
-            }));
-            ids.sort();
-            ids.dedup();
-            ids
-        } else {
-            lock(&sweeper.watch).iter().cloned().collect()
-        };
-        for id in ids {
-            let path = std::path::Path::new(&sweeper.runs).join(format!("{id}.jsonl"));
-            let journal = path.to_string_lossy().to_string();
-            if !path.exists() {
-                lock(&sweeper.watch).remove(&id);
-                continue;
-            }
-            // A run held back by a changed tool is looked at again too: it
-            // goes on by itself once a person has locked the tools again.
-            // One parked on a `wait` is looked at when its moment comes.
-            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-            let status = crate::status(&journal);
-            let ended = status.as_ref().is_ok_and(|s| {
-                matches!(s["state"].as_str(), Some("done" | "failed" | "cancelled"))
-            });
-            if ended {
-                lock(&sweeper.watch).remove(&id);
-            } else {
-                lock(&sweeper.watch).insert(id.clone());
-            }
-            let waiting = status.is_ok_and(|s| {
-                if let Some(state) = s["state"].as_str() {
-                    crate::serve_ops::run_state(&journal, state);
-                }
-                let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
-                // A signal that came while the run was not being played (the
-                // server was down, the delivery was cut short) is taken now.
-                let signalled = s["waits_for"].as_array().is_some_and(|w| !w.is_empty())
-                    && crate::signal_ready(&journal);
-                (s["state"] == "waiting"
-                    && (open || signalled || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
-                    || s["state"] == "held"
-            });
-            if waiting {
-                spawn_run(&sweeper, id, None);
-            }
-        }
-        let watched = lock(&sweeper.watch).len();
-        crate::serve_ops::swept(reported, watched, full);
-        reported = watched;
-    });
-    // The clock: every scheduled workflow begins at its moments, from the
-    // moment the server started. What was due while it was down is not made
-    // up for; a moment it has already begun (same id) is not begun twice.
-    // Not for a tenant the program cannot serve: with a profile to be found
-    // in a file and none there, nothing could begin; it is said once.
-    let unserved = server
-        .program
-        .file
-        .tenant
-        .as_ref()
-        .filter(|d| d.tool.is_none())
-        .and_then(|_| crate::tenant::from_file(&server.program.file, &server.tenant).err());
-    if let Some(why) = &unserved {
-        if server
+        // Runs that reached a place they can be moved from since the
+        // server began are moved too, where the policy says `auto`.
+        if sweeper
             .program
             .file
-            .workflows
+            .policy
             .iter()
-            .any(|w| !w.body.schedules.is_empty())
+            .any(|p| matches!(p, crate::ast::Policy::Migrate(..)))
         {
-            eprintln!("leash: {tag}its schedules do not run: {why}");
+            let opts = crate::deploy::Options {
+                auto: true,
+                by: "auto".into(),
+                deployment: Some(sweeper.program.plan.clone()),
+                ..Default::default()
+            };
+            let done =
+                crate::deploy::pass(&sweeper.program, std::path::Path::new(&sweeper.runs), &opts);
+            for (run, p) in &done.moved {
+                eprintln!(
+                    "leash: run {run} moved to version {}: {}",
+                    &sweeper.program.plan[..12],
+                    p.summary()
+                );
+            }
+        }
+        // The versions no journal is on any more go with the journals.
+        let gone = crate::versions::prune(
+            std::path::Path::new(&sweeper.runs),
+            Some(&sweeper.program.plan),
+            false,
+            false,
+        );
+        for plan in &gone.removed {
+            eprintln!(
+                "leash: no run is on version {} any more: removed",
+                &plan[..12.min(plan.len())]
+            );
+        }
+        let board = crate::board::FileBoard(std::path::Path::new(&sweeper.runs).join("board.json"));
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        if let Ok(r) = crate::keep::sweep(&board, &rules, now, false) {
+            if r["dropped"].as_u64().unwrap_or(0) + r["scrubbed"].as_u64().unwrap_or(0) > 0 {
+                eprintln!("leash: kept notes and carried work swept: {r}");
+            }
         }
     }
-    let clock = server.clone();
-    std::thread::spawn(move || {
-        if unserved.is_some() {
-            return;
+    st.sweeps = st.sweeps.wrapping_add(1);
+    // `eval live`: a judge reads the share of finished runs the program
+    // names. A judge that cannot be reached is said once, not every tick.
+    if !sweeper.program.file.live_evals.is_empty() {
+        let judge = st
+            .scorer
+            .get_or_insert_with(|| crate::live::LiveHost::new(&sweeper.program.file));
+        match crate::scoring::sweep(
+            &sweeper.program,
+            std::path::Path::new(&sweeper.runs),
+            judge,
+            None,
+        ) {
+            Ok(done) => {
+                st.scoring_said = None;
+                for (eval, run, passed, of) in &done.scored {
+                    eprintln!("leash: eval live \"{eval}\": {run}: {passed} of {of} held");
+                }
+            }
+            Err(m) if st.scoring_said.as_deref() != Some(m.as_str()) => {
+                eprintln!("leash: eval live: {m}");
+                st.scoring_said = Some(m);
+            }
+            Err(_) => {}
         }
-        let now = || chrono::Utc::now().timestamp_millis();
-        let mut last: std::collections::HashMap<(String, usize), i64> = Default::default();
-        let mut previous: std::collections::HashMap<(String, usize), String> = Default::default();
-        let began = now();
+    }
+    // Signals no run took are not kept for ever either.
+    crate::inbox::FileInbox(std::path::Path::new(&sweeper.runs).join("signals")).forget_old();
+    // The runs looked at: those not known to have ended (see `watch`),
+    // and, at the start and every ten minutes, every journal of the
+    // folder, for what this process did not see begin (another replica's
+    // runs, a journal put there by hand).
+    let full = st.last_full.is_none_or(|t| t.elapsed() >= full_every);
+    let ids: Vec<String> = if full {
+        let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
+            return;
+        };
+        st.last_full = Some(std::time::Instant::now());
+        // The runs watched are looked at too: one whose journal has gone
+        // (kept long enough, a tenant removed) leaves the list.
+        let mut ids: Vec<String> = lock(&sweeper.watch).iter().cloned().collect();
+        ids.extend(dir.flatten().filter_map(|entry| {
+            let path = entry.path();
+            // Journals only: the directory also holds the team's
+            // board, the marks of the runs being played and their
+            // output.
+            if path.extension().is_none_or(|x| x != "jsonl") {
+                return None;
+            }
+            path.file_stem().and_then(|s| s.to_str()).map(String::from)
+        }));
+        ids.sort();
+        ids.dedup();
+        ids
+    } else {
+        lock(&sweeper.watch).iter().cloned().collect()
+    };
+    for id in ids {
+        let path = std::path::Path::new(&sweeper.runs).join(format!("{id}.jsonl"));
+        let journal = path.to_string_lossy().to_string();
+        if !path.exists() {
+            lock(&sweeper.watch).remove(&id);
+            continue;
+        }
+        // A run held back by a changed tool is looked at again too: it
+        // goes on by itself once a person has locked the tools again.
+        // One parked on a `wait` is looked at when its moment comes.
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        let status = crate::status(&journal);
+        let ended = status
+            .as_ref()
+            .is_ok_and(|s| matches!(s["state"].as_str(), Some("done" | "failed" | "cancelled")));
+        if ended {
+            lock(&sweeper.watch).remove(&id);
+        } else {
+            lock(&sweeper.watch).insert(id.clone());
+        }
+        let waiting = status.is_ok_and(|s| {
+            if let Some(state) = s["state"].as_str() {
+                crate::serve_ops::run_state(&journal, state);
+            }
+            let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
+            // A signal that came while the run was not being played (the
+            // server was down, the delivery was cut short) is taken now.
+            let signalled = s["waits_for"].as_array().is_some_and(|w| !w.is_empty())
+                && crate::signal_ready(&journal);
+            (s["state"] == "waiting"
+                && (open || signalled || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
+                || s["state"] == "held"
+        });
+        if waiting {
+            spawn_run(sweeper, id, None);
+        }
+    }
+    let watched = lock(&sweeper.watch).len();
+    crate::serve_ops::swept(st.reported, watched, full);
+    st.reported = watched;
+}
+
+/// What the clock remembers of one tenant between its ticks.
+struct ClockState {
+    /// When the clock first looked at this tenant: what was due before is
+    /// not made up for.
+    began: i64,
+    /// The last moment looked at, as written (before the tenant's spread),
+    /// by workflow and schedule.
+    last: std::collections::HashMap<(String, usize), i64>,
+    /// The run each schedule last began: whether it has ended is read from
+    /// that one journal, not from every journal the schedule ever made.
+    previous: std::collections::HashMap<(String, usize), String>,
+    /// Why the tenant's schedules cannot run (no profile where the program
+    /// asks for one in a file): said once, and the tenant is passed over.
+    unserved: Option<String>,
+    /// The schedules whose `when` could not be read, by the reason: said
+    /// once until the reason changes.
+    when_said: std::collections::HashMap<(String, usize), String>,
+}
+
+impl ClockState {
+    fn new(server: &Arc<Server>, tag: &str, now: i64) -> ClockState {
+        let unserved = server
+            .program
+            .file
+            .tenant
+            .as_ref()
+            .filter(|d| d.tool.is_none())
+            .and_then(|_| crate::tenant::from_file(&server.program.file, &server.tenant).err());
+        if let Some(why) = &unserved {
+            if server
+                .program
+                .file
+                .workflows
+                .iter()
+                .any(|w| !w.body.schedules.is_empty())
+            {
+                eprintln!("leash: {tag}its schedules do not run: {why}");
+            }
+        }
+        ClockState {
+            began: now,
+            last: Default::default(),
+            previous: Default::default(),
+            unserved,
+            when_said: Default::default(),
+        }
+    }
+}
+
+/// How many moments the clocks passed over because their `when` did not
+/// hold, since the server began: counted, not said one by one, since with
+/// many tenants most moments of most schedules are passed over.
+static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
+
+/// How many scheduled moments were passed over by `when` (for `/metrics`).
+pub fn passed_over() -> u64 {
+    PASSED_OVER.load(Ordering::Relaxed)
+}
+
+/// One tick of one tenant's clock: every scheduled workflow begins at its
+/// moments, from the moment the clock first looked. What was due while the
+/// server was down is not made up for; a moment it has already begun (same
+/// id) is not begun twice. A schedule with a `spread` begins at the moment
+/// written plus this tenant's own share of it; one with a `when` begins
+/// only if it holds, read before anything else is made.
+fn clock_tick(
+    clock: &Arc<Server>,
+    st: &mut ClockState,
+    host: &mut Option<crate::live::LiveHost>,
+    now: i64,
+) {
+    if st.unserved.is_some() {
+        return;
+    }
+    // Signals that are gathered: the runs whose window is over begin.
+    if !crate::events::gatherers(&clock.program.file).is_empty() {
+        let again = clock.clone();
+        let tick = crate::events::tick(
+            &clock.program,
+            std::path::Path::new(&clock.runs),
+            now.max(0) as u64,
+            &move |req| {
+                begin(
+                    &again,
+                    &req.id,
+                    &req.workflow,
+                    req.inputs.clone(),
+                    json!({}),
+                    &req.role,
+                    req.origin.clone(),
+                )
+            },
+        );
+        if let Err(m) = tick {
+            eprintln!("leash: gathering signals: {m}");
+        }
+    }
+    // The tenant's profile, read once in a tick and only if a schedule due
+    // now asks for it.
+    let mut profile: Option<Result<Value, String>> = None;
+    for w in &clock.program.file.workflows {
+        for (i, s) in w.body.schedules.iter().enumerate() {
+            let key = (w.name.clone(), i);
+            let off = crate::schedule::offset_ms(s, &clock.tenant);
+            let from = *st.last.get(&key).unwrap_or(&(st.began - off));
+            let Some(at) = crate::schedule::next_after(s, from) else {
+                continue;
+            };
+            if at + off > now {
+                continue;
+            }
+            st.last.insert(key.clone(), at);
+            // A moment long past (the machine slept, the process was
+            // stopped) is not made up for, one tick after another.
+            if now - (at + off) > 90_000 {
+                st.last.insert(key.clone(), now - off);
+                eprintln!(
+                    "leash: schedule of `{}`: the moment of {} is past, it is not made up for",
+                    w.name,
+                    crate::schedule::show(s, at)
+                );
+                continue;
+            }
+            // `when`: read before the run is made, so that a moment it
+            // passes over leaves nothing behind (no journal, no profile
+            // fetched for a run, no tokens).
+            if s.cond.is_some() {
+                let p = profile.get_or_insert_with(|| {
+                    let file = &clock.program.file;
+                    match file.tenant.as_ref().map(|d| d.tool.is_some()) {
+                        Some(true) => {
+                            let h = host.get_or_insert_with(|| crate::live::LiveHost::new(file));
+                            crate::tenant::fetch(file, &clock.tenant, h)
+                        }
+                        Some(false) => crate::tenant::from_file(file, &clock.tenant),
+                        None => Ok(Value::Null),
+                    }
+                });
+                let board =
+                    crate::board::FileBoard(std::path::Path::new(&clock.runs).join("board.json"));
+                let held = p.clone().and_then(|p| {
+                    crate::schedule::holds(&clock.program.file, w, s, &p, Some(&board), now)
+                });
+                match held {
+                    Ok(true) => {
+                        st.when_said.remove(&key);
+                    }
+                    Ok(false) => {
+                        st.when_said.remove(&key);
+                        PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    Err(m) => {
+                        if st.when_said.get(&key) != Some(&m) {
+                            eprintln!(
+                                "leash: schedule of `{}`: its `when` cannot be read, the moment of {} is passed over: {m}",
+                                w.name,
+                                crate::schedule::show(s, at)
+                            );
+                            st.when_said.insert(key.clone(), m);
+                        }
+                        continue;
+                    }
+                }
+            }
+            let id = crate::schedule::run_id(&w.name, i, at);
+            // Whether the last run has ended is read from its journal, not
+            // from memory; a clock that has not begun one yet (the server
+            // started again) looks for it among the schedule's journals once.
+            if !s.overlap {
+                let runs = std::path::Path::new(&clock.runs);
+                let going = match st.previous.get(&key) {
+                    Some(prev) => crate::schedule::going(runs, prev).then(|| prev.clone()),
+                    None => crate::schedule::busy_run(runs, &w.name, i),
+                };
+                if let Some(prev) = going {
+                    st.previous.insert(key.clone(), prev);
+                    eprintln!(
+                        "leash: schedule of `{}` skipped at {}: its last run has not ended",
+                        w.name,
+                        crate::schedule::show(s, at)
+                    );
+                    continue;
+                }
+            }
+            let origin = json!({"schedule": s.src(), "at": crate::schedule::show(s, at)});
+            // What the schedule gives the run, since nobody is there to.
+            let inputs = match crate::runtime::plain_inputs(&clock.program.file, w, &s.inputs) {
+                Ok(inputs) => inputs,
+                Err(m) => {
+                    eprintln!("leash: schedule of `{}`: {m}", w.name);
+                    continue;
+                }
+            };
+            // A profile a tool served for the `when` is the run's own: it is
+            // not asked for a second time as the run begins.
+            if let (Some(Ok(p)), Some(true)) = (
+                &profile,
+                clock.program.file.tenant.as_ref().map(|d| d.tool.is_some()),
+            ) {
+                lock(&clock.profiles).insert(id.clone(), p.clone());
+            }
+            match begin(clock, &id, &w.name, inputs, json!({}), &s.role, origin) {
+                Ok(()) => {
+                    eprintln!("leash: schedule began `{}` as run {id}", w.name);
+                    st.previous.insert(key, id);
+                }
+                Err(m) => {
+                    lock(&clock.profiles).remove(&id);
+                    eprintln!("leash: schedule of `{}`: {m}", w.name)
+                }
+            }
+        }
+    }
+}
+
+/// What the look at carried work remembers of one tenant.
+#[derive(Default)]
+struct ReadyState {
+    /// When the team's board was last seen changed, and when it was last
+    /// looked at.
+    board_changed: Option<std::time::SystemTime>,
+    looked: Option<std::time::Instant>,
+    /// The run each `on ready` workflow last began, by workflow.
+    previous: std::collections::HashMap<String, String>,
+}
+
+/// How often the queues of a tenant whose board has not changed are looked
+/// at all the same (for a handoff whose time has passed, a run that ended):
+/// a minute (`LEASH_READY_SECS` changes it).
+fn ready_every() -> Duration {
+    Duration::from_secs(
+        std::env::var("LEASH_READY_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|n| *n >= 1)
+            .unwrap_or(60),
+    )
+}
+
+/// One look at one tenant's carried work, if there can be something new:
+/// its board changed, a run it began has ended, or it was last looked at a
+/// while ago. With many tenants most boards have not moved since the last
+/// look, and reading them all every ten seconds is most of the work.
+fn ready_tick(server: &Arc<Server>, st: &mut ReadyState, every: Duration) {
+    if !crate::tenant::from_file_ok(&server.program.file, &server.tenant) {
+        return;
+    }
+    let changed = std::fs::metadata(std::path::Path::new(&server.runs).join("board.json"))
+        .and_then(|m| m.modified())
+        .ok();
+    let runs = std::path::Path::new(&server.runs);
+    let ended = st
+        .previous
+        .values()
+        .any(|id| !crate::schedule::going(runs, id));
+    let due = st.looked.is_none_or(|t| t.elapsed() >= every);
+    if changed == st.board_changed && !ended && !due {
+        return;
+    }
+    st.board_changed = changed;
+    st.looked = Some(std::time::Instant::now());
+    begin_ready(server, &mut st.previous);
+}
+
+/// Shard `i` of `n` (`leash serve --shard i/n`): this process serves the
+/// tenants whose number is `i` (`tenant::shard_of`), and the default tenant
+/// only on shard 0. 0 of 1 by default: every tenant.
+static SHARD: Mutex<(u64, u64)> = Mutex::new((0, 1));
+
+/// Sets the shard of this process, for the servers made after.
+pub fn shard(i: u64, n: u64) {
+    *lock(&SHARD) = (i, n.max(1));
+}
+
+/// Whether this process serves the tenant, and if not, which shard does.
+fn shard_for(id: &str) -> Result<(), (u64, u64)> {
+    let (i, n) = *lock(&SHARD);
+    let theirs = crate::tenant::shard_of(id, n);
+    if theirs == i {
+        Ok(())
+    } else {
+        Err((theirs, n))
+    }
+}
+
+/// The servers whose schedules, sweeps and carried work this process looks
+/// after: the default tenant's (on shard 0) and every tenant made since.
+fn looked_after(root: &Arc<Server>) -> Vec<Arc<Server>> {
+    let mut all: Vec<Arc<Server>> = lock(&root.tenants.map).values().cloned().collect();
+    all.sort_by(|a, b| a.tenant.cmp(&b.tenant));
+    if shard_for("default").is_ok() {
+        all.insert(0, root.clone());
+    }
+    all
+}
+
+/// The three loops of a served program, one each for all its tenants (not
+/// one each per tenant: a hundred thousand tenants are not three hundred
+/// thousand threads). Each keeps what it remembers of a tenant by id, and
+/// drops it when the tenant is no longer served.
+fn start_loops(root: &Arc<Server>, tag: &str) {
+    let file = &root.program.file;
+    let (every, full_every) = sweep_times();
+    let hourly = (3600 / every.as_secs().max(1)).max(1) as u32;
+    let sweeper = root.clone();
+    std::thread::spawn(move || {
+        let mut states: std::collections::HashMap<String, SweepState> = Default::default();
+        loop {
+            std::thread::sleep(every);
+            // A server that stops begins nothing more: the next one looks.
+            if crate::serve_ops::draining() {
+                continue;
+            }
+            let all = looked_after(&sweeper);
+            states.retain(|id, _| all.iter().any(|s| &s.tenant == id));
+            for server in &all {
+                let st = states.entry(server.tenant.clone()).or_default();
+                sweep_once(server, st, full_every, hourly);
+            }
+        }
+    });
+    let clock = root.clone();
+    let tag = tag.to_string();
+    std::thread::spawn(move || {
+        let mut states: std::collections::HashMap<String, ClockState> = Default::default();
+        let mut host: Option<crate::live::LiveHost> = None;
         loop {
             std::thread::sleep(Duration::from_secs(5));
             if crate::serve_ops::draining() {
                 continue;
             }
-            // Signals that are gathered: the runs whose window is over begin.
-            if !crate::events::gatherers(&clock.program.file).is_empty() {
-                let again = clock.clone();
-                let tick = crate::events::tick(
-                    &clock.program,
-                    std::path::Path::new(&clock.runs),
-                    chrono::Utc::now().timestamp_millis().max(0) as u64,
-                    &move |req| {
-                        begin(
-                            &again,
-                            &req.id,
-                            &req.workflow,
-                            req.inputs.clone(),
-                            json!({}),
-                            &req.role,
-                            req.origin.clone(),
-                        )
-                    },
-                );
-                if let Err(m) = tick {
-                    eprintln!("leash: gathering signals: {m}");
-                }
-            }
-            for w in &clock.program.file.workflows {
-                for (i, s) in w.body.schedules.iter().enumerate() {
-                    let key = (w.name.clone(), i);
-                    let from = *last.get(&key).unwrap_or(&began);
-                    let Some(at) = crate::schedule::next_after(s, from) else {
-                        continue;
+            let all = looked_after(&clock);
+            states.retain(|id, _| all.iter().any(|s| &s.tenant == id));
+            for server in &all {
+                let now = chrono::Utc::now().timestamp_millis();
+                let st = states.entry(server.tenant.clone()).or_insert_with(|| {
+                    let tag = if server.tenant == "default" {
+                        tag.clone()
+                    } else {
+                        format!("{tag}[tenant {}] ", server.tenant)
                     };
-                    if at > now() {
-                        continue;
-                    }
-                    last.insert(key.clone(), at);
-                    // A moment long past (the machine slept, the process was
-                    // stopped) is not made up for, one tick after another.
-                    if now() - at > 90_000 {
-                        last.insert(key.clone(), now());
-                        eprintln!(
-                            "leash: schedule of `{}`: the moment of {} is past, it is not made up for",
-                            w.name,
-                            crate::schedule::show(s, at)
-                        );
-                        continue;
-                    }
-                    let id = crate::schedule::run_id(&w.name, i, at);
-                    // Read from the journals, not from memory: a server
-                    // started again still knows its last run has not ended.
-                    let _ = &previous;
-                    let busy = crate::schedule::busy(std::path::Path::new(&clock.runs), &w.name, i);
-                    if busy && !s.overlap {
-                        eprintln!(
-                            "leash: schedule of `{}` skipped at {}: its last run has not ended",
-                            w.name,
-                            crate::schedule::show(s, at)
-                        );
-                        continue;
-                    }
-                    let origin = json!({"schedule": s.src(), "at": crate::schedule::show(s, at)});
-                    // What the schedule gives the run, since nobody is there to.
-                    let inputs =
-                        match crate::runtime::plain_inputs(&clock.program.file, w, &s.inputs) {
-                            Ok(inputs) => inputs,
-                            Err(m) => {
-                                eprintln!("leash: schedule of `{}`: {m}", w.name);
-                                continue;
-                            }
-                        };
-                    match begin(&clock, &id, &w.name, inputs, json!({}), &s.role, origin) {
-                        Ok(()) => {
-                            eprintln!("leash: schedule began `{}` as run {id}", w.name);
-                            previous.insert(key, id);
-                        }
-                        Err(m) => eprintln!("leash: schedule of `{}`: {m}", w.name),
-                    }
-                }
+                    ClockState::new(server, &tag, now)
+                });
+                clock_tick(server, st, &mut host, now);
             }
         }
     });
-    // Work carried to a later run that has become ready begins a run of the
-    // workflow that says `on ready`, unless one of its runs is still going.
-    if server
-        .program
-        .file
+    if file
         .workflows
         .iter()
         .any(|w| !w.body.ready_listens.is_empty())
     {
-        let ready = server.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(10));
-            if crate::serve_ops::draining() {
-                continue;
-            }
-            if crate::tenant::from_file_ok(&ready.program.file, &ready.tenant) {
-                begin_ready(&ready);
+        let ready = root.clone();
+        let every = ready_every();
+        std::thread::spawn(move || {
+            let mut states: std::collections::HashMap<String, ReadyState> = Default::default();
+            loop {
+                std::thread::sleep(Duration::from_secs(10));
+                if crate::serve_ops::draining() {
+                    continue;
+                }
+                let all = looked_after(&ready);
+                states.retain(|id, _| all.iter().any(|s| &s.tenant == id));
+                for server in &all {
+                    let st = states.entry(server.tenant.clone()).or_default();
+                    ready_tick(server, st, every);
+                }
             }
         });
-    }
-    // The tenants whose folders, or profiles, are there.
-    if is_default {
-        start_tenants(server);
     }
 }
 
@@ -1294,7 +1543,7 @@ fn sweep_times() -> (Duration, Duration) {
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
 /// default.
-fn begin_ready(server: &Arc<Server>) {
+fn begin_ready(server: &Arc<Server>, previous: &mut std::collections::HashMap<String, String>) {
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
     // A handoff whose time has passed escalates, once, at the first look.
@@ -1309,25 +1558,30 @@ fn begin_ready(server: &Arc<Server>) {
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
         let prefix = format!("ready-{name}-");
-        let busy = std::fs::read_dir(&server.runs).is_ok_and(|dir| {
-            dir.flatten().any(|e| {
-                let n = e.file_name().to_string_lossy().to_string();
-                n.starts_with(&prefix)
-                    && n.ends_with(".jsonl")
-                    && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
-                        st["state"] != "done"
-                            && st["state"] != "failed"
-                            && st["state"] != "cancelled"
-                    })
-            })
-        });
+        // The run this workflow last began, if this server began one; else
+        // its journals, once (a server started again).
+        let runs = std::path::Path::new(&server.runs);
+        let busy = match previous.get(&wf) {
+            Some(id) => crate::schedule::going(runs, id),
+            None => std::fs::read_dir(&server.runs).is_ok_and(|dir| {
+                dir.flatten().any(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    n.starts_with(&prefix)
+                        && n.ends_with(".jsonl")
+                        && crate::schedule::going(runs, n.trim_end_matches(".jsonl"))
+                })
+            }),
+        };
         if busy {
             continue;
         }
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
         match begin(server, &id, &wf, json!({}), json!({}), &role, origin) {
-            Ok(()) => eprintln!("leash: work ready in `{queue}` began `{wf}` as run {id}"),
+            Ok(()) => {
+                eprintln!("leash: work ready in `{queue}` began `{wf}` as run {id}");
+                previous.insert(wf.clone(), id);
+            }
             Err(m) => eprintln!("leash: work ready in `{queue}`: {m}"),
         }
     }
@@ -1651,6 +1905,7 @@ fn respond_with(
         409 => "Conflict",
         410 => "Gone",
         413 => "Content Too Large",
+        421 => "Misdirected Request",
         422 => "Unprocessable Content",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
@@ -2056,10 +2311,15 @@ fn handle_request(
             let mut list = vec![];
             for w in &server.program.file.workflows {
                 for s in &w.body.schedules {
-                    let next = crate::schedule::next_after(s, now);
+                    // This tenant's moments: the ones written, put off by its
+                    // share of the `spread`.
+                    let off = crate::schedule::offset_ms(s, &server.tenant);
+                    let next = crate::schedule::next_after(s, now - off).map(|t| t + off);
                     list.push(json!({
                         "workflow": w.name, "schedule": s.src(), "as": s.role, "overlap": s.overlap,
                         "next": next.map(|t| crate::schedule::show(s, t)), "next_ms": next,
+                        "offset_ms": off,
+                        "when": (!s.cond_src.is_empty()).then(|| s.cond_src.clone()),
                     }));
                 }
             }
@@ -2116,6 +2376,15 @@ fn handle_request(
             ids.dedup();
             let list: Vec<Value> = ids.iter().map(|i| tenant_json(server, i)).collect();
             respond(&stream, 200, &json!({"tenants": list}))
+        }
+        // A tenant served from now on: its folder is made and its schedules
+        // run, before it has begun anything. A profile a tool serves gives
+        // no list of tenants to start from, so whoever hires says so.
+        ("PUT", ["tenants", id]) if server.tenant == "default" => {
+            match tenant_server(server, id, true) {
+                Ok(_) => respond(&stream, 200, &tenant_json(server, id)),
+                Err((code, m)) => respond(&stream, code, &json!({"error": m})),
+            }
         }
         ("GET", ["tenants", id]) if server.tenant == "default" => match crate::tenant::check(id) {
             Err(m) => respond(&stream, 400, &json!({"error": m})),

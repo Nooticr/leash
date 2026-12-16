@@ -146,7 +146,7 @@ fn moment(text: &str, tz: Tz) -> Result<i64, String> {
 /// What is wrong with a schedule, if anything.
 pub fn validate(s: &Schedule) -> Result<(), String> {
     let tz = zone(s)?;
-    match &s.when {
+    (match &s.when {
         When::Cron(c) => {
             let c = cron(c)?;
             // 31 February never comes.
@@ -158,7 +158,23 @@ pub fn validate(s: &Schedule) -> Result<(), String> {
         }
         When::Every(d) => duration(d).map(|_| ()),
         When::At(t) => moment(t, tz).map(|_| ()),
+    })?;
+    if let Some(d) = &s.spread {
+        let ms = crate::expr::duration_ms(d)
+            .filter(|ms| *ms >= 1000)
+            .ok_or(format!(
+                "`spread {d}`: a duration of a second at least (30s, 10m, 1h)"
+            ))?;
+        if let Some(gap) = shortest_gap(s) {
+            if ms >= gap {
+                return Err(format!(
+                    "`spread {d}` is as long as the time between two of its moments ({} minutes): a run would begin after the next moment's; keep it shorter",
+                    gap / 60_000
+                ));
+            }
+        }
     }
+    Ok(())
 }
 
 /// The first moment the schedule fires strictly after `after`, both in
@@ -230,21 +246,192 @@ pub fn run_id(workflow: &str, index: usize, at: i64) -> String {
 /// begins with its parent's) is a run of its own: its question does not hold
 /// the schedule up.
 pub fn busy(runs: &std::path::Path, workflow: &str, i: usize) -> bool {
+    busy_run(runs, workflow, i).is_some()
+}
+
+/// The run of the schedule that has not ended, if there is one, read from
+/// every journal it made: what a clock that has not begun one yet looks at,
+/// once. After that it reads only the journal of the run it began (`going`):
+/// a schedule's journals grow by one at every moment, and reading them all at
+/// each one, for every tenant, is what made the clock slow.
+pub fn busy_run(runs: &std::path::Path, workflow: &str, i: usize) -> Option<String> {
     let prefix = run_id(workflow, i, 0);
     let prefix = prefix
         .rsplit_once('-')
         .map(|(p, _)| format!("{p}-"))
         .unwrap_or_default();
-    std::fs::read_dir(runs).is_ok_and(|dir| {
-        dir.flatten().any(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.starts_with(&prefix)
-                && name.ends_with(".jsonl")
-                && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
-                    st["state"] != "done"
-                        && st["state"] != "failed"
-                        && !st["origin"]["queued"].is_object()
-                })
+    let dir = std::fs::read_dir(runs).ok()?;
+    let mut names: Vec<String> = dir
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
+        .map(|n| n.trim_end_matches(".jsonl").to_string())
+        .collect();
+    // The newest first: the run going is almost always the last one.
+    names.sort();
+    names.into_iter().rev().find(|id| going(runs, id))
+}
+
+/// Whether the run of this id has not ended: its journal is there and it is
+/// not done, failed or cancelled. A call waiting for a person (`queued`) is
+/// a run of its own that does not hold the schedule back.
+pub fn going(runs: &std::path::Path, id: &str) -> bool {
+    let path = runs.join(format!("{id}.jsonl"));
+    path.exists()
+        && crate::status(&path.to_string_lossy()).is_ok_and(|st| {
+            st["state"] != "done"
+                && st["state"] != "failed"
+                && st["state"] != "cancelled"
+                && !st["origin"]["queued"].is_object()
         })
-    })
+}
+
+/// How long a tenant's moments of this schedule are put off: a share of its
+/// `spread` that is the tenant's own and the same at every moment (a hash of
+/// the tenant), to the second. The share is the tenant's, not the
+/// schedule's: every schedule of the program with the same spread is put off
+/// by the same amount for one tenant, so its day moves as one and a schedule
+/// written to follow another (a brief at 7:00, its follow-up at 7:40) still
+/// follows it. Without a spread, none: the moment is the one written.
+pub fn offset_ms(s: &Schedule, tenant: &str) -> i64 {
+    let Some(spread) = s.spread.as_deref().and_then(crate::expr::duration_ms) else {
+        return 0;
+    };
+    let seconds = (spread / 1000).max(1) as u64;
+    (stable_hash(&[tenant]) % seconds) as i64 * 1000
+}
+
+/// FNV-1a over the parts, each ended by a zero byte: the same number for
+/// the same parts on every machine and in every version, which a spread and
+/// a shard need (a std hasher may change between builds).
+pub fn stable_hash(parts: &[&str]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in parts {
+        for b in p.bytes().chain(std::iter::once(0)) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// The shortest time between two moments of a schedule, from a year of its
+/// moments (ten weeks of them, which holds a month's): what a spread must stay under, or one moment's run would begin
+/// after the next moment's. None for a schedule that happens once.
+pub fn shortest_gap(s: &Schedule) -> Option<i64> {
+    if matches!(s.when, When::At(_)) {
+        return None;
+    }
+    // From a fixed day, so that the answer is the same whoever asks.
+    let mut at = Utc
+        .with_ymd_and_hms(2027, 1, 1, 0, 0, 0)
+        .single()?
+        .timestamp_millis();
+    let end = at + 70 * 86_400_000;
+    let mut gap: Option<i64> = None;
+    let mut prev: Option<i64> = None;
+    for _ in 0..3_000 {
+        let Some(next) = next_after(s, at) else {
+            break;
+        };
+        if let Some(p) = prev {
+            gap = Some(gap.map_or(next - p, |g| g.min(next - p)));
+        }
+        prev = Some(next);
+        at = next;
+        if at > end {
+            break;
+        }
+    }
+    gap
+}
+
+/// Whether a moment of a schedule begins a run, from its `when`: true when
+/// it has none. The condition reads the tenant's profile, `today` in the
+/// tenant's day, and the notes on its board (the workflow's own and the
+/// shared sets), each as a run beginning now would read it. Nothing is
+/// called: a profile served by a tool is fetched by the caller, once.
+pub fn holds(
+    file: &crate::ast::File,
+    workflow: &crate::ast::Workflow,
+    s: &Schedule,
+    profile: &serde_json::Value,
+    board: Option<&dyn crate::board::Board>,
+    now: i64,
+) -> Result<bool, String> {
+    use serde_json::Value;
+    let Some(cond) = &s.cond else {
+        return Ok(true);
+    };
+    let mut read = vec![];
+    crate::expr::reads(cond, &mut vec![], &mut read);
+    let mut globals: std::collections::HashMap<String, Value> = Default::default();
+    if file.tenant.is_some() {
+        globals.insert("tenant".into(), profile.clone());
+    }
+    let zone = crate::zone::of_run(file, profile);
+    if let Some(day) = crate::zone::day_at(now, zone.as_deref()) {
+        globals.insert("today".into(), Value::String(day));
+    }
+    let notes_of = |holder: &str,
+                    decls: &[crate::ast::NoteDecl]|
+     -> Result<serde_json::Map<String, Value>, String> {
+        let held = match board {
+            Some(b) => crate::board::kept(
+                b,
+                "",
+                &crate::keep::Op::Notes {
+                    workflow: holder.to_string(),
+                },
+                now.max(0) as u64,
+            )
+            .map_err(|m| format!("the notes of `{holder}`: {m}"))?,
+            None => Value::Null,
+        };
+        let none = std::collections::HashMap::new();
+        let env = crate::expr::Env {
+            file,
+            globals: &none,
+            scopes: &[],
+            agents: &[],
+        };
+        let mut out = serde_json::Map::new();
+        for n in decls {
+            let v = match held.get(&n.name) {
+                Some(h) if !h["value"].is_null() => h["value"].clone(),
+                _ => crate::expr::eval(&n.default, &env, &mut vec![], &mut crate::host::NoHost)
+                    .map_err(|m| format!("note `{}`: its start: {m}", n.name))?,
+            };
+            out.insert(n.name.clone(), v);
+        }
+        Ok(out)
+    };
+    let own: Vec<_> = workflow
+        .body
+        .notes
+        .iter()
+        .filter(|n| read.contains(&n.name))
+        .cloned()
+        .collect();
+    if !own.is_empty() {
+        globals.extend(notes_of(&workflow.name, &own)?);
+    }
+    for set in file.shared_notes.iter().filter(|x| read.contains(&x.name)) {
+        let v = notes_of(&set.name, &set.notes)?;
+        globals.insert(set.name.clone(), Value::Object(v));
+    }
+    let env = crate::expr::Env {
+        file,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    match crate::expr::eval(cond, &env, &mut vec![], &mut crate::host::NoHost) {
+        Ok(Value::Bool(b)) => Ok(b),
+        Ok(v) => Err(format!(
+            "`when {}` gives {v}, not true or false",
+            s.cond_src
+        )),
+        Err(m) => Err(format!("`when {}`: {m}", s.cond_src)),
+    }
 }

@@ -1936,6 +1936,16 @@ pub struct Schedule {
     /// and those words as written.
     pub inputs: Vec<(String, Expr)>,
     pub inputs_src: String,
+    /// `when tenant.hired.contains("care")`: whether the moment begins a run
+    /// at all, asked before anything is made. A moment it says no to leaves
+    /// no journal: a client who has not hired an employee pays nothing for
+    /// its schedules, however many clients the server has.
+    pub cond: Option<Expr>,
+    pub cond_src: String,
+    /// `spread 20m`: each tenant's moment is put off by a share of this
+    /// that is its own and never changes, so that a hundred thousand
+    /// tenants do not all begin at nine o'clock sharp.
+    pub spread: Option<String>,
     pub line: usize,
 }
 
@@ -1966,7 +1976,17 @@ impl Schedule {
         } else {
             format!(" with {}", self.inputs_src)
         };
-        format!("{when}{zone} as {}{with}", self.role)
+        let spread = self
+            .spread
+            .as_ref()
+            .map(|d| format!(" spread {d}"))
+            .unwrap_or_default();
+        let cond = if self.cond.is_some() {
+            format!(" when {}", self.cond_src)
+        } else {
+            String::new()
+        };
+        format!("{when}{zone} as {}{with}{spread}{cond}", self.role)
     }
 }
 

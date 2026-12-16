@@ -52,6 +52,18 @@ pub fn check(id: &str) -> Result<(), String> {
 
 /// The folder of a tenant under a runs folder: the runs folder itself for
 /// `default`, `<runs>/tenants/<id>` for the others.
+/// The shard that serves a tenant when its tenants are shared out among `n`
+/// processes (`leash serve --shard i/n`): FNV-1a over the id and a zero byte,
+/// modulo `n` (`schedule::stable_hash`), the same on every machine and in
+/// every version, so a proxy in front can send a call to the right one. The
+/// default tenant is shard 0's.
+pub fn shard_of(id: &str, n: u64) -> u64 {
+    if id == "default" || n <= 1 {
+        return 0;
+    }
+    crate::schedule::stable_hash(&[id]) % n
+}
+
 pub fn dir_of(runs: &Path, id: &str) -> Result<PathBuf, String> {
     check(id)?;
     Ok(if id == DEFAULT {

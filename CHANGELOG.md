@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **A program for thousands of tenants.** A schedule may say `spread 50m`:
+  each tenant begins at the moment written plus a share of it that is its own
+  and the same each time, so tenants no longer all begin in the same second.
+  It may say `when <condition>`, read before the run is made, from the
+  tenant's profile, `today`, the workflow's notes and the shared sets: a
+  tenant it does not hold for gets nothing (no journal, no tokens), and the
+  moment is counted in `leash_schedule_passed_over_total`.
+- `leash serve` runs one clock, one sweeper and one look at carried work for
+  all the tenants of a program, in place of three threads per tenant; the
+  clock reads only the journal of the run a schedule last began, and the look
+  at carried work reads a tenant's board when it changed, when a run it began
+  ended, or every minute (`LEASH_READY_SECS`).
+- `leash serve --shard i/n` serves the tenants of one shard (`leash shard
+  <tenant> <n>` says which); a call for another's is `421`. `PUT
+  /tenants/{id}` provisions a tenant before it has begun anything, for
+  programs whose profiles a tool serves.
+
 - **A queued call a person refused is not asked again for 7 days.** The same
   tool with the very same inputs, asked for by a later run, begins nothing:
   the run writes `approval.queued` with `refused_before: true`, and its agent

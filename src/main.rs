@@ -173,12 +173,16 @@ const USAGE: &str = "leash: a workflow language for agents
                                          or the one a `new_task` stood for) as workflows/NAME.leash,
                                          for a person to read and keep in the program; never writes
                                          over a file. --workflow picks one when the run made several
+  leash shard  <tenant> <n>               the shard of n that serves the tenant (`serve --shard i/n`)
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
+               [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
+                                         --shard i/n: this process serves the tenants of shard i of n
+                                         (`leash shard <tenant> n` says which; the default tenant is
+                                         shard 0's); a call for another's is 421
                                          --max-connections: one more is answered 503 + Retry-After;
                                          --keep-alive: seconds a connection waits idle for its next
                                          request (0: one request a connection), at most
@@ -685,6 +689,17 @@ fn real_main() -> i32 {
         Some("learn") if (2..=4).contains(&pos.len()) => cmd_learn(&pos[1..], &flags),
         Some("judges") if pos.len() == 2 => cmd_judges(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
+        Some("shard") if pos.len() == 3 => match pos[2].parse::<u64>() {
+            Ok(n) if n >= 1 => {
+                if let Err(e) = leash::tenant::check(&pos[1]) {
+                    Err(e)
+                } else {
+                    println!("{}", leash::tenant::shard_of(&pos[1], n));
+                    Ok(0)
+                }
+            }
+            _ => Err("leash shard <tenant> <n>: n is how many shards there are, 1 or more".into()),
+        },
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2], &flags),
         Some("versions") if pos.len() == 2 => cmd_versions(&pos[1], &flags),
         Some("versions") if pos.len() == 3 && pos[1] == "prune" => {
@@ -2454,6 +2469,12 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
                     }
                     None => break,
                 }
+            }
+            if let Some(d) = &s.spread {
+                println!("    (each tenant begins up to {d} after these, at its own share of it, the same each time)");
+            }
+            if s.cond.is_some() {
+                println!("    (for a tenant whose `when` holds at that moment; none is begun for the others)");
             }
         }
     }
@@ -5617,6 +5638,20 @@ fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i3
 
 /// `--max-runs N`: how many runs the server plays at once.
 fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
+    // `--shard i/n`: the tenants of this process, when they are shared out.
+    if let Some(v) = flags.get("shard") {
+        let bad =
+            || format!("--shard takes i/n, a shard and how many there are (0/4 .. 3/4), not `{v}`");
+        let (i, n) = v.split_once('/').ok_or_else(bad)?;
+        let (i, n): (u64, u64) = (
+            i.trim().parse().map_err(|_| bad())?,
+            n.trim().parse().map_err(|_| bad())?,
+        );
+        if n == 0 || i >= n {
+            return Err(bad());
+        }
+        leash::serve::shard(i, n);
+    }
     if let Some(n) = flags.get("max-runs") {
         let n: usize = n
             .parse()

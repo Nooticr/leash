@@ -6007,6 +6007,9 @@ impl<'s> Parser<'s> {
                 overlap: false,
                 inputs: vec![],
                 inputs_src: String::new(),
+                cond: None,
+                cond_src: String::new(),
+                spread: None,
                 line,
             }],
             steps: vec![watch, Step::Return(Expr::Var("sent".into()), line)],
@@ -6048,8 +6051,21 @@ impl<'s> Parser<'s> {
         };
         let (mut zone, mut role, mut overlap) = (None, None, false);
         let (mut inputs, mut inputs_src) = (vec![], String::new());
+        let (mut cond, mut cond_src, mut spread) = (None, String::new(), None);
         loop {
-            if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
+            if self.is_kw("spread") && matches!(self.peek_n(1), Tok::Dur(_)) && spread.is_none() {
+                self.bump();
+                if let Tok::Dur(d) = self.bump() {
+                    spread = Some(d);
+                }
+            } else if self.is_kw("when") && cond.is_none() {
+                // `when tenant.hired.contains("care")`: the last thing a
+                // schedule says, since an expression runs to the end.
+                self.bump();
+                let start = self.toks[self.pos].start;
+                cond = Some(self.expr()?);
+                cond_src = self.src[start..self.toks[self.pos - 1].end].to_string();
+            } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 self.bump();
                 zone = Some(self.string()?);
             } else if self.is_kw("as") && role.is_none() {
@@ -6085,6 +6101,9 @@ impl<'s> Parser<'s> {
             overlap,
             inputs,
             inputs_src,
+            cond,
+            cond_src,
+            spread,
             line,
         })
     }
