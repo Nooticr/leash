@@ -2178,11 +2178,27 @@ impl<'a> Checker<'a> {
     /// `web_search { url: … key: NAME protocol: brave }`: a service by its
     /// address, and the protocol it speaks, which the program names.
     fn search_block(&mut self, s: &crate::house::Screen) {
-        if s.url.is_none() && s.url_var.is_none() {
-            self.err(s.line, "`web_search` needs the address of a search service: `url: \"https://…\"` or the NAME of a variable that holds it".to_string());
+        if let Some(t) = &s.tool {
+            if s.url.is_some() || s.url_var.is_some() || s.protocol.is_some() || s.key.is_some() || s.model.is_some() {
+                self.err(s.line, "`web_search` has a `tool`, or a `url` with its `protocol` and `key`: its results come from one".to_string());
+            }
+            match self.f.contract(&self.f.full_tool(t).unwrap_or_else(|| t.clone())) {
+                None => self.err(s.line, format!("`web_search`: tool `{t}` is not declared with a contract (`tool name(query: Text) -> Text …`)")),
+                Some(c) => {
+                    let query = c.inputs.iter().any(|(n, ty)| n == "query" && *ty == Type::Text);
+                    let rest_optional = c.inputs.iter().all(|(n, ty)| n == "query" || matches!(ty, Type::Optional(_)));
+                    if !query || !rest_optional || c.output != Some(Type::Text) {
+                        self.err(s.line, format!("`web_search`: tool `{t}` takes `query: Text` (any other input optional) and answers a `Text`"));
+                    }
+                }
+            }
+            return;
         }
-        if s.tool.is_some() || s.model.is_some() {
-            self.err(s.line, "`web_search` holds `url`, `key`, `protocol` and `timeout`".to_string());
+        if s.url.is_none() && s.url_var.is_none() {
+            self.err(s.line, "`web_search` needs a search service: `url: \"https://…\"` (or the NAME of a variable that holds it) with its `protocol`, or `tool: set.tool`".to_string());
+        }
+        if s.model.is_some() {
+            self.err(s.line, "`web_search` holds `url`, `key`, `protocol` and `timeout`, or a `tool`".to_string());
         }
         if let Some(u) = &s.url {
             if !(u.starts_with("https://") || crate::net::is_local(u)) {

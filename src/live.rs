@@ -460,6 +460,12 @@ impl LiveHost {
         if query.is_empty() {
             return Err("give the words to search for".into());
         }
+        // `web_search { tool: set.tool }`: a search server the program
+        // imported answers, as it would if called by name.
+        if let Some(t) = self.file.screens.iter().find(|s| s.which == "web_search").and_then(|s| s.tool.clone()) {
+            let full = self.file.full_tool(&t).unwrap_or(t);
+            return self.tool(&full, &json!({ "query": query }));
+        }
         let (ep, tool, body, protocol) = crate::web::search_request(&self.file, &query)?;
         let url = ep.url.clone().unwrap_or_default();
         let _pin = crate::web::search_place(&self.file, &url, true)?;

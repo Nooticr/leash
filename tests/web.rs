@@ -408,7 +408,7 @@ workflow main() -> Text { return "x" }
 fn a_web_search_block_names_its_address_and_its_protocol() {
     let base = "use tools { web_search }\nworkflow main() -> Text { return \"x\" }\n";
     let none = format!("{base}web_search {{ protocol: brave }}");
-    assert!(refused(&none).contains("address of a search service"));
+    assert!(refused(&none).contains("a search service"));
     let unsaid = format!("{base}web_search {{ url: \"https://s.example\" }}");
     assert!(refused(&unsaid).contains("protocol: brave | searxng | tavily"));
     let odd = format!("{base}web_search {{ url: \"https://s.example\"  protocol: soap }}");
@@ -420,6 +420,29 @@ fn a_web_search_block_names_its_address_and_its_protocol() {
     let walled = format!("{base}web_search {{ url: \"https://s.example\"  protocol: brave }}\npolicy {{ egress allow [other.example] }}");
     assert!(refused(&walled).contains("web_search is at https://s.example"));
     parse(&format!("{base}web_search {{ url: \"https://s.example\"  key: K  protocol: brave  timeout: 20s }}"));
+}
+
+#[test]
+fn a_search_tool_the_program_declares_can_answer_web_search() {
+    let (base, seen) = server(|_, _| {
+        (200, vec![("content-type", "application/json".into())], json!("1. Leash\n   https://leash.example").to_string().into_bytes())
+    });
+    let p = allowed(&format!(
+        "api finder {{\n  url: \"{base}\"\n  tool find(query: Text, count: Int?) -> Text  reads  post \"/find\"  \"Search the web.\"\n}}\nweb_search {{ tool: find }}"
+    ));
+    assert_eq!(search(&p, "leash").unwrap(), json!("1. Leash\n   https://leash.example"));
+    let asked = &seen.lock().unwrap()[0];
+    assert_eq!(asked.path, "/find");
+    assert_eq!(serde_json::from_str::<Value>(&asked.body).unwrap(), json!({"query": "leash"}));
+}
+
+#[test]
+fn a_search_tool_takes_a_query_and_stands_alone() {
+    let base = "use tools { web_search }\napi finder {\n  url: \"https://f.example\"\n  tool find(query: Text) -> Text  reads  post \"/f\"  \"Find.\"\n  tool odd(words: Text) -> Text  reads  post \"/o\"  \"Odd.\"\n}\nworkflow main() -> Text { return \"x\" }\n";
+    parse(&format!("{base}web_search {{ tool: find }}"));
+    assert!(refused(&format!("{base}web_search {{ tool: odd }}")).contains("takes `query: Text`"));
+    assert!(refused(&format!("{base}web_search {{ tool: find  protocol: brave }}")).contains("its results come from one"));
+    assert!(refused(&format!("{base}web_search {{ tool: nowhere }}")).contains("not declared"));
 }
 
 // ---------------------------------------------------------------- journals

@@ -1766,6 +1766,7 @@ as `moderation { … }` names its own:
 | `protocol: searxng` | a SearXNG instance's JSON (`/search`): a GET with `q` and `format=json`, a key if given as `Authorization: Bearer`, the results read from `results` |
 | `protocol: tavily` | the Tavily API: a POST of `{"query", "max_results"}`, the key as `Authorization: Bearer`, the results read from `results` |
 | `timeout: 20s` | how long it may take (60 seconds unsaid) |
+| `tool: set.tool` | instead of `url` and `protocol`: a tool the program declares answers, called with `{query}`; it takes `query: Text` (any other input optional) and answers a `Text`, for instance a search server imported with `leash tools add` |
 
 The protocol is always written: the compiler refuses a block without one, or
 with another. The request is an `api` call's: no redirect followed, asked

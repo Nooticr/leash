@@ -2697,12 +2697,15 @@ test "a clean ticket is answered" {
 use tools { fetch_page, web_search, download_file }
 
 web_search { url: <address | VARIABLE>  [key: <VARIABLE>]  protocol: brave | searxng | tavily  [timeout: <duration>] }
+web_search { tool: <set.tool> }
 ```
 
 **Meaning.** The engine's `web_search` tool takes `query: Text` and answers
 the first results as text: for each, its title, its address and a few words
-of it. It asks the service this block names, in the protocol it names; no
-service is built into the language. `fetch_page` reads a page as text and
+of it. It asks the service this block names, in the protocol it names, or
+the tool it names (one that takes `query: Text` and answers a `Text`, such as
+a search server imported with `leash tools add`); no service is built into
+the language. `fetch_page` reads a page as text and
 `download_file` keeps what an address holds in a file of the program's
 directory. The addresses they are given obey `egress`, and never reach this
 machine or its network unless an `egress allow` names that host. What

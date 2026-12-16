@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`web_search { tool: set.tool }`**: a search tool the program declares,
+  such as a search MCP server imported with `leash tools add`, can answer
+  `web_search` instead of a service by its address. It takes `query: Text`
+  (any other input optional) and answers a `Text`; its answer stays untrusted.
+
 ## 2.4.0 (2026-12-16)
 
 Leash brings, as its own tools, what an agent needs to use a computer: files
