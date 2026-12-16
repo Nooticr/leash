@@ -4,9 +4,9 @@
 //!
 //! The program is started directly, never through a shell, in the folder
 //! the set names, with an environment of its own: the few variables any
-//! program needs (`PATH`, `HOME`, `LANG`, `TERM`, `TMPDIR`) and the ones the
-//! set names in `env: [...]`. Nothing else of the machine's environment (its
-//! keys above all) reaches it. It is started once, at the first call, and
+//! program needs (`PATH`, `HOME`, `LANG`, `TERM`, `TMPDIR`), the machine's
+//! proxy and certificates, and the ones the set names in `env: [...]`.
+//! Nothing else of the machine's environment (its keys above all) reaches it. It is started once, at the first call, and
 //! kept for every later one; it is stopped when the run is over.
 
 use serde_json::{json, Value};
@@ -20,6 +20,16 @@ use std::time::{Duration, Instant};
 
 /// The variables of the machine every program is given.
 const BASIC: [&str; 5] = ["PATH", "HOME", "LANG", "TERM", "TMPDIR"];
+
+/// How this machine reaches the network: its proxy and the certificates it
+/// trusts. A package runner (`npx`, `uvx`) fetches the server through them,
+/// so they are given too; they say where to go, not who goes. A proxy
+/// address that carries a password is passed as it is: the machine's to set.
+const NETWORK: [&str; 16] = [
+    "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
+    "ALL_PROXY", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT", "UV_NATIVE_TLS", "npm_config_https_proxy",
+];
 
 /// The longest line read from a server: an answer past it is cut off.
 const LONGEST: usize = 8 << 20;
@@ -75,6 +85,7 @@ impl Server {
             .stderr(Stdio::piped());
         for name in BASIC
             .iter()
+            .chain(NETWORK.iter())
             .map(|s| s.to_string())
             .chain(env.iter().cloned())
         {

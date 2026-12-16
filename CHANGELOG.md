@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`leash tools add <program> <package> --from npm|pypi|crates`** reads a package's latest version, pins it,
+  starts the server once to list its tools and writes the `tools` set into `main.leash`. A server started on
+  the machine now also gets the machine's proxy and certificate settings, so `npx` and `uvx` can fetch it.
+
 - **Dates and moments.** On a date: `.add_months`, `.add_years`, `.add_workdays`, `.workdays_until`,
   `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`,
   `.formatted("D MMMM YYYY")`. On a moment (`started`): `.add_minutes`, `.add_hours`, `.minutes_until`,

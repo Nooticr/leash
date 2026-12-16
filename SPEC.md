@@ -2100,11 +2100,18 @@ through a shell, at the first call of a run, in `root` (as for `allow`), and
 speaks MCP to it over its standard input and output, one message a line; the
 same process answers every later call of the run and its branches, and is
 stopped, with what it started, when the run ends. It is given `PATH`,
-`HOME`, `LANG`, `TERM`, `TMPDIR` and the variables named in `env`, and no
-other: a key it needs is one of those (`key:` is for a server reached at an
+`HOME`, `LANG`, `TERM`, `TMPDIR`, how the machine reaches the network (its
+proxy, `HTTPS_PROXY` and `NO_PROXY` in either case, and the certificates it
+trusts: `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and the
+like, so that `npx` or `uvx` can fetch the package) and the variables named
+in `env`, and no other: a key it needs is one of those (`key:` is for a server reached at an
 address). When it fails or stops, the call fails with the last lines it wrote
 to its error output. A set has a `url` or a `command`, not both; `args` and
 `env` go only with `command`.
+
+`leash tools add . @modelcontextprotocol/server-memory` writes such a set
+for a package of npm, PyPI (`--from pypi`) or crates.io (`--from crates`),
+its version pinned and its tools listed (§13).
 
 Its tools are the tools of any MCP server: named in `use`, held to a
 contract, described by `reads`, `untrusted` and `once`, locked in
@@ -8616,6 +8623,7 @@ that holds the certificate.
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents, roles, signals between them, schedules, questions to people, adjustable rules (§8) |
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
 | `leash tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
+| `leash tools add <program> <package> --from npm\|pypi\|crates [--as NAME] [--version V]` | adds a packaged MCP server as a set of tools: reads its latest version from its registry and pins it (`npx -y pkg@1.2.0`, `uvx pkg==1.2.0`, a crate's program by name), starts it once to list its tools, and writes the set at the end of `main.leash` with every tool in `use` (a name the program cannot say renamed with `as`). A person keeps the tools the program needs, then locks them |
 | `leash docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 Keys are never in the program: it only names the variables that hold them. They

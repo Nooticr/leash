@@ -7031,6 +7031,7 @@ no program, `leash run` uses the current directory.
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
+| `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
 | `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |
 | `leash prune <program> [--runs DIR] [--dry-run yes]` | carries out `keep` and `redact` on finished runs |

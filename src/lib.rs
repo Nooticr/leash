@@ -83,6 +83,7 @@ pub mod taint;
 pub mod testing;
 pub mod tools;
 pub mod tools_lock;
+pub mod tools_add;
 pub mod trace;
 pub mod transport;
 pub mod nats;

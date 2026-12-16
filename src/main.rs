@@ -189,6 +189,8 @@ const USAGE: &str = "leash: a workflow language for agents
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
+  leash tools add   <program> <package> --from npm|pypi|crates [--as NAME] [--version V]
+                                         a packaged MCP server as a set of tools, its version pinned, every tool listed
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
@@ -616,6 +618,7 @@ fn real_main() -> i32 {
         Some("deploy") if pos.len() == 2 => cmd_deploy(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
+        Some("tools") if pos.len() == 4 && pos[1] == "add" => cmd_tools_add(&pos[2], &pos[3], &flags),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
@@ -1214,6 +1217,39 @@ fn cmd_tools_lock(program: &str) -> Result<i32, String> {
         seen.len(),
         program.root.join(leash::tools_lock::FILE).display()
     );
+    Ok(0)
+}
+
+/// A packaged MCP server added to a program as a set of tools.
+fn cmd_tools_add(program: &str, package: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let from = flags
+        .get("from")
+        .cloned()
+        .or_else(|| package.starts_with('@').then(|| "npm".to_string()))
+        .ok_or("say where the package is: --from npm, --from pypi or --from crates")?;
+    let registry = leash::tools_add::Registry::named(&from)
+        .ok_or_else(|| format!("--from {from}: npm, pypi or crates"))?;
+    let a = leash::tools_add::add(
+        std::path::Path::new(program),
+        registry,
+        package,
+        flags.get("as").map(String::as_str),
+        flags.get("version").map(String::as_str),
+    )?;
+    print!("{}", a.block);
+    println!(
+        "\nadded `tools {}` to {}/main.leash: {} {} {} ({} tool(s)).",
+        a.set,
+        program.trim_end_matches('/'),
+        a.command,
+        a.args.join(" "),
+        a.version,
+        a.tools.len()
+    );
+    if let Some(i) = &a.install {
+        println!("This machine runs the program the crate installs: `{i}` puts that version in place.");
+    }
+    println!("Keep the tools the program needs in `use`, offer them to a task, then `leash tools lock {program}`.");
     Ok(0)
 }
 
