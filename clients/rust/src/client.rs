@@ -385,12 +385,11 @@ impl Client {
         if let Some(w) = run.who {
             body["who"] = json!(w);
         }
-        let c = self.tenant_call(Method::POST, "/runs".into(), run.tenant.as_deref());
-        self.json(Call {
-            body: Some(body),
-            ..c
-        })
-        .await
+        let mut c = self.tenant_call(Method::POST, "/runs".into(), run.tenant.as_deref());
+        c.body = Some(body);
+        c.retry = run.key.is_some();
+        c.idempotency_key = run.key.as_deref();
+        self.json(c).await
     }
 
     /// `GET /runs/{id}`: where the run stands, its steps, its open

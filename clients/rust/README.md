@@ -82,10 +82,14 @@ signal sent with its own id, which the server recognises.
 place in the run as `id`; with `leash serve --stream yes`, the pieces of the
 models' answers come as `Event::Token`. The stream ends when the run does. A
 connection lost before then is opened again (`EventsOptions`): the client
-sends `Last-Event-ID`, and since the server sends the feed from the start on
-every connection, it skips what it has already given. A feed that says
-nothing for 45 seconds is taken to be lost (the server sends a keep-alive
-about every ten).
+sends `Last-Event-ID`, the server goes on from there, and the client still
+skips anything it has already given. A feed that says nothing for 45 seconds
+is taken to be lost (the server sends a keep-alive every five).
+
+**Starting twice.** `StartRun::new("w").key("order-1234")` sends an
+`Idempotency-Key`: sent again, the server gives back the run it began the
+first time (`Started::new` is `false`), so such a start is retried when the
+server cannot be reached; one without a key never is.
 
 The types follow what `src/serve.rs` writes; each keeps the fields it does
 not name in `extra`, and an unknown state is `RunState::Other`.

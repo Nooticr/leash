@@ -233,6 +233,9 @@ pub struct StartRun {
     pub who: Option<String>,
     /// The tenant it is for; `None`: the client's (or the default tenant).
     pub tenant: Option<String>,
+    /// An idempotency key: sent again under the same key (a retry after a
+    /// lost answer), the start gives back the run it began the first time.
+    pub key: Option<String>,
 }
 
 impl StartRun {
@@ -278,9 +281,16 @@ impl StartRun {
         self.tenant = Some(tenant.into());
         self
     }
+
+    /// Its idempotency key (`Idempotency-Key`): with one, the start is safe
+    /// to send again, and the client does when the server cannot be reached.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
 }
 
-/// What `POST /runs` answers (201).
+/// What `POST /runs` answers (201; 200 when a key already began it).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Started {
     pub id: RunId,
@@ -289,8 +299,15 @@ pub struct Started {
     /// The version of the program the run is on.
     #[serde(default)]
     pub plan: String,
+    /// `false` when an idempotency key had already begun this run.
+    #[serde(default = "yes")]
+    pub new: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 // ---- GET /runs/{id} ----

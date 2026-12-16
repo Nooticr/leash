@@ -117,13 +117,19 @@ async fn a_rejected_approval_fails_the_run_with_its_reason() {
     let st = leash.wait_until_ended(&started.id, WAIT).await.unwrap();
     assert_eq!(st.state, RunState::Failed, "{st:?}");
     assert!(st.reason_text().is_some());
-    // Answering again is refused, with the server's words.
+    // Answering again differently is a conflict, with the server's words.
     let e = leash
         .answer(&started.id, &q.id, "approve", None)
         .await
         .unwrap_err();
-    assert_eq!(e.status(), Some(400), "{e}");
+    assert_eq!(e.status(), Some(409), "{e}");
+    assert!(e.is_conflict());
     assert!(!e.server_message().unwrap_or("").is_empty());
+    // The same answer again is taken as already said.
+    leash
+        .answer(&started.id, &q.id, "reject", None)
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -359,4 +365,21 @@ async fn a_server_that_is_not_there_is_said_so_after_the_retries() {
     let e = leash.health().await.unwrap_err();
     assert!(e.is_transient(), "{e}");
     assert!(began.elapsed() >= Duration::from_millis(30));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_with_a_key_sent_twice_begins_one_run() {
+    let s = Served::start(None);
+    let leash = s.client().as_role("owner");
+    let start = || StartRun::new("waits").key("order-1234");
+    let first = leash.start(start()).await.unwrap();
+    assert!(first.new);
+    let again = leash.start(start()).await.unwrap();
+    assert_eq!(again.id, first.id);
+    assert!(!again.new);
+    let other = leash
+        .start(StartRun::new("waits").key("order-5678"))
+        .await
+        .unwrap();
+    assert_ne!(other.id, first.id);
 }
