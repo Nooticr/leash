@@ -164,10 +164,22 @@ impl Place {
     }
     /// Plays the parent run: what it began is kept.
     fn parent(&self, p: &Program, desk: &Desk, j: &str, begun: &Begun) -> Outcome {
+        self.parent_ahead(p, desk, j, begun, 0)
+    }
+    /// Plays the parent run `ahead` ms later.
+    fn parent_ahead(
+        &self,
+        p: &Program,
+        desk: &Desk,
+        j: &str,
+        begun: &Begun,
+        ahead: u64,
+    ) -> Outcome {
         let b = begun.clone();
         Engine::new(p, desk.clone())
             .journal(j)
             .board(self.board())
+            .clock_ahead(ahead)
             .on_spawn(move |req| {
                 b.lock().unwrap().push(req.clone());
                 Ok(())
@@ -692,4 +704,124 @@ fn pending_is_said_of_a_tool_of_the_set_by_an_input() {
         &set("  pending: [look by thread]"),
         "in `reads:` and in `pending:`",
     );
+}
+
+/// The children of `daily` begun so far: the listeners the signal begins
+/// are not counted.
+fn children(begun: &Begun) -> Vec<Spawn> {
+    begun
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.workflow == "daily")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_very_call_a_person_refused_is_not_asked_again_for_seven_days() {
+    let p = accepted(&program(QUEUED_APPROVE, ""));
+    let at = place("refused-again");
+    let begun: Begun = Arc::default();
+    let first = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    at.parent(&p, &first, &at.path("r1"), &begun);
+    let req = children(&begun)[0].clone();
+    at.child(&p, &first, &req, 0, &begun);
+    answer(&at.path(&req.id), "reject");
+    match at.child(&p, &first, &req, 0, &begun) {
+        Outcome::Done(v) => assert_eq!(v["decision"], "refused"),
+        other => panic!("{other:?}"),
+    }
+
+    // A later run asks for the very same call: nothing is queued, nobody is
+    // asked, and the model is told it was refused.
+    let again = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    let out = at.parent(&p, &again, &at.path("r2"), &begun);
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(children(&begun).len(), 1, "nothing queued again");
+    let q = of_kind(&at.path("r2"), "approval.queued");
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0]["refused_before"], true);
+    assert_eq!(q[0]["refused_when"], "today");
+    assert_eq!(q[0]["child"], json!(req.id));
+    let told = again.told.lock().unwrap().clone();
+    assert!(
+        told.iter().any(|t| t.contains("was refused by owner today")
+            && t.contains("Do not call it again with the same inputs")
+            && t.contains(&req.id)),
+        "{told:?}"
+    );
+    assert!(again.sent.lock().unwrap().is_empty());
+    assert!(leash::pending(&at.path("r2")).unwrap().is_empty());
+
+    // Played again from its journal up to the call, the run is told the
+    // same: the refusal is on its record, not read from the board again.
+    let j = at.path("r2");
+    let lines: Vec<String> = std::fs::read_to_string(&j)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    let cut = lines
+        .iter()
+        .position(|l| l.contains("\"approval.queued\""))
+        .unwrap();
+    std::fs::write(&j, lines[..=cut].join("\n") + "\n").unwrap();
+    let replay = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    let _ = at.parent(&p, &replay, &j, &begun);
+    assert_eq!(children(&begun).len(), 1);
+    let told = replay.told.lock().unwrap().clone();
+    assert!(
+        told.iter()
+            .any(|t| t.contains("was refused by owner today")),
+        "{told:?}"
+    );
+
+    // Another call (other inputs) is asked as any call is.
+    let other = Desk {
+        calls: vec![send("bob@example.com")],
+        ..Default::default()
+    };
+    at.parent(&p, &other, &at.path("r3"), &begun);
+    assert_eq!(children(&begun).len(), 2);
+
+    // Eight days on, the very call is asked again.
+    let later = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    at.parent_ahead(&p, &later, &at.path("r4"), &begun, 8 * 86_400_000);
+    assert_eq!(children(&begun).len(), 3, "asked again after seven days");
+    let q = of_kind(&at.path("r4"), "approval.queued");
+    assert!(q[0]["refused_before"].is_null(), "{q:?}");
+}
+
+#[test]
+fn a_call_nobody_answered_is_asked_again() {
+    let p = accepted(&program(QUEUED_APPROVE, ""));
+    let at = place("skipped-again");
+    let begun: Begun = Arc::default();
+    let desk = Desk {
+        calls: vec![send("ann@example.com")],
+        ..Default::default()
+    };
+    at.parent(&p, &desk, &at.path("r1"), &begun);
+    let req = children(&begun)[0].clone();
+    at.child(&p, &desk, &req, 0, &begun);
+    match at.child(&p, &desk, &req, 2 * 86_400_000, &begun) {
+        Outcome::Done(v) => assert_eq!(v["decision"], "skipped"),
+        other => panic!("{other:?}"),
+    }
+    // Silence is not a no: the next run's call is queued again.
+    at.parent_ahead(&p, &desk, &at.path("r2"), &begun, 2 * 86_400_000);
+    assert_eq!(children(&begun).len(), 2);
 }

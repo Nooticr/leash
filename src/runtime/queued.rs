@@ -13,15 +13,28 @@
 //!   waits is told so, and begins nothing.
 //! - When it is decided, the child writes `approval.decided` and raises the
 //!   signal `approval_decided`, when the program declares one.
+//! - A call a person refused (that tool, those very inputs) is not queued
+//!   again for 7 days: the run that asks for it is told it was refused, and
+//!   begins nothing. A call nobody answered is no refusal, and is asked again.
 
 use super::*;
 
 /// What the board keeps the calls still waiting under.
 const SECTION: &str = "queued_calls";
+/// What the board keeps the calls a person refused under, by tool and inputs.
+const REFUSED: &str = "refused_calls";
+/// How long the very call a person refused is not asked again.
+const REFUSED_FOR_MS: u64 = 7 * 86_400_000;
 
 /// The text an agent is given for a call that was queued.
-pub(super) fn told(name: &str, roles: &str, child: &str, collapsed: bool) -> String {
-    if collapsed {
+pub(super) fn told(name: &str, q: &Queued) -> String {
+    let (roles, child) = (&q.roles, &q.child);
+    if let Some(when) = &q.refused {
+        return format!(
+            "`{name}` with these very inputs was refused by {roles} {when} (id {child}): it is not asked again for 7 days, and was not made. Do not call it again with the same inputs: propose something different, or say in what you hand in why it is still needed."
+        );
+    }
+    if q.collapsed {
         format!(
             "`{name}` already waits for the approval of {roles} (id {child}), queued by an earlier run: it is not queued twice. It will be made if they approve. Do not call it again."
         )
@@ -29,6 +42,15 @@ pub(super) fn told(name: &str, roles: &str, child: &str, collapsed: bool) -> Str
         format!(
             "Queued for the approval of {roles} (id {child}): `{name}` will be made if they approve. Do not call it again."
         )
+    }
+}
+
+/// How long ago a refusal was, in the words an agent is told.
+fn refused_when(now: u64, at: u64) -> String {
+    match now.saturating_sub(at) / 86_400_000 {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        n => format!("{n} days ago"),
     }
 }
 
@@ -108,6 +130,9 @@ pub struct Queued {
     pub child: String,
     pub collapsed: bool,
     pub roles: String,
+    /// When the very call (tool and inputs) was refused, in words, if a
+    /// person refused it in the last 7 days: then nothing was queued.
+    pub refused: Option<String>,
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
@@ -153,11 +178,46 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 child: d["child"].as_str().unwrap_or("").to_string(),
                 collapsed: d["collapsed"] == true,
                 roles,
+                refused: d["refused_when"].as_str().map(String::from),
             });
         }
         let child = format!("{}-q-{call}", self.run_id);
         let bkey = board_key(self.file, full, args);
         let now = self.clock();
+        // The very call a person refused lately (same tool, same inputs):
+        // not asked again. A model told "no" proposes the same thing the
+        // next morning; a person who said no should not be asked it twice.
+        if let Some(board) = self.board.clone() {
+            let refused = board.keep(&mut |doc| {
+                let r = &doc[REFUSED][&call];
+                if r["until"].as_u64().is_some_and(|u| u > now) {
+                    return Ok(r.clone());
+                }
+                Ok(Value::Null)
+            });
+            if let Ok(Value::Object(r)) = refused {
+                let at = r.get("at").and_then(Value::as_u64).unwrap_or(now);
+                let when = refused_when(now, at);
+                let earlier = r
+                    .get("child")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let mut data = json!({"tool": full, "args": args, "key": key, "call": call,
+                    "roles": roles, "task": task, "child": earlier, "collapsed": true,
+                    "refused_before": true, "refused_at": at, "refused_when": when});
+                if let Some(ag) = agent {
+                    data["agent"] = json!(ag);
+                }
+                self.emit_new(a, p, "approval.queued", key_of(&[key, "queued"]), data);
+                return Ok(Queued {
+                    child: earlier,
+                    collapsed: true,
+                    roles,
+                    refused: Some(when),
+                });
+            }
+        }
         let until = needs
             .iter()
             .filter_map(|n| n.timeout.as_deref())
@@ -210,6 +270,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 child: other,
                 collapsed: true,
                 roles,
+                refused: None,
             });
         }
         let spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
@@ -245,6 +306,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             child,
             collapsed: false,
             roles,
+            refused: None,
         })
     }
 
@@ -417,6 +479,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let data = json!({"tool": full, "args": spec["args"], "decision": decision,
             "result": result, "run": spec["parent"], "agent": spec["agent"], "task": spec["task"]});
         self.emit(a, p, "approval.decided", 0, data.clone());
+        if decision == "refused" {
+            if let Some(board) = self.board.clone() {
+                let call = digest(&[full, &canonical(&spec["args"])]);
+                let now = self.clock();
+                let child = spec["child"].clone();
+                let _ = board.keep(&mut |doc| {
+                    if !doc.is_object() {
+                        *doc = json!({});
+                    }
+                    // Old refusals leave as new ones come.
+                    if let Some(m) = doc[REFUSED].as_object_mut() {
+                        m.retain(|_, v| v["until"].as_u64().is_some_and(|u| u > now));
+                    }
+                    doc[REFUSED][&call] =
+                        json!({"child": child, "at": now, "until": now + REFUSED_FOR_MS});
+                    Ok(Value::Null)
+                });
+            }
+        }
         if let (Some(board), Some(bkey)) = (self.board.clone(), spec["board"].as_str()) {
             // The child's name as the board holds it: the one it was begun
             // under, whatever id the run that plays it was given.

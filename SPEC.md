@@ -5767,6 +5767,19 @@ policy {
   waits, and its agent is told the call "already waits for the approval of
   owner". A call that is decided leaves the board; one whose question has no
   timeout is held there 90 days at most.
+- *A call refused is not asked again.* When a person refuses a queued
+  call, the board keeps that call (the tool and its exact inputs) for 7
+  days. A run that asks for the very same call in that time begins
+  nothing and asks nobody: it writes `approval.queued` with
+  `refused_before: true`, `refused_at`, `refused_when` and the child that
+  was refused, and its agent is told, as what the tool answered, that the
+  call "with these very inputs was refused by owner today (id …): it is
+  not asked again for 7 days, and was not made. Do not call it again with
+  the same inputs: propose something different, or say in what you hand in
+  why it is still needed." A run played again is told the same, from its
+  journal. A call with other inputs is a question of its own, and so is
+  the same call after 7 days. A call nobody answered in time (`skipped`) is
+  not a refusal: the next run's call is asked again.
 - *What names a waiting call: `pending`.* `pending: [draft by thread]` in a
   set of tools says that two calls of `draft` with the same `thread` are one
   while the first waits for its approval: two drafts of a reply to one thread

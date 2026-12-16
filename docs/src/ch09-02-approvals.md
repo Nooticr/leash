@@ -408,6 +408,11 @@ test "the run ends at once; the owner says yes later" {
   same call while it waits, name the input in the set:
   `pending: [send_reply by thread]`. Once decided, the next draft for the
   thread is asked about again; `once by thread` would stop it for good.
+- A call the owner refused, with these very inputs, is not asked again for
+  seven days: a later run that asks for it begins nothing, and its agent is
+  told it was refused and to propose something different. Other inputs, or
+  the same call after seven days, are asked about as usual; a call nobody
+  answered is asked again.
 - `signal approval_decided` raised by the run of the call wakes the
   workflows that listen: a reply made closes its item, a post refused is
   drafted again. Its record may name `tool`, `inputs`, `decision`,

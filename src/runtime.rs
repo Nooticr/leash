@@ -7842,12 +7842,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 results.push(ToolResult {
                                     id: call.id.clone(),
                                     name: call.name.clone(),
-                                    content: queued::told(
-                                        &call.name,
-                                        &q.roles,
-                                        &q.child,
-                                        q.collapsed,
-                                    ),
+                                    content: queued::told(&call.name, &q),
                                     is_error: false,
                                     media: vec![],
                                 });
