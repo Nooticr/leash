@@ -8,7 +8,32 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-env-changed=LEASH_GIT_COMMIT");
     println!("cargo:rerun-if-env-changed=LEASH_BUILD_DATE");
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    // The files that say which commit this is, wherever git keeps them: in a
+    // worktree `.git` is a file, and naming a path that does not exist would
+    // run this script (and link again) on every build.
+    println!("cargo:rerun-if-changed=build.rs");
+    let git_path = |p: &str| -> Option<String> {
+        let out = Command::new("git")
+            .args(["rev-parse", "--git-path", p])
+            .output()
+            .ok()?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && std::path::Path::new(&path).exists()).then_some(path)
+    };
+    if let Some(head) = git_path("HEAD") {
+        println!("cargo:rerun-if-changed={head}");
+        let branch = std::fs::read_to_string(&head).unwrap_or_default();
+        if let Some(r) = branch.trim().strip_prefix("ref: ") {
+            match git_path(r) {
+                Some(file) => println!("cargo:rerun-if-changed={file}"),
+                None => {
+                    if let Some(packed) = git_path("packed-refs") {
+                        println!("cargo:rerun-if-changed={packed}");
+                    }
+                }
+            }
+        }
+    }
 
     let commit = std::env::var("LEASH_GIT_COMMIT")
         .ok()

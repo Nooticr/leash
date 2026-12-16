@@ -777,7 +777,7 @@ pub fn validate(plan: &Plan, target: Target) -> Verdict {
         let m = plan.member(&u.name);
         if m.replicas != 1 {
             bad(format!(
-                "member.{}.replicas = {}: one copy of a member for one folder of runs. Two processes on the same runs would play the same run twice, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported",
+                "member.{}.replicas = {}: one copy of a member for one folder of runs. Two processes on the same runs never walk a run at once, but the volume of runs is one pod's, and the engine has no way to give each its own tenants; scale by giving the member more CPU, or `--max-runs`. Only 1 is supported",
                 u.name, m.replicas
             ));
         }

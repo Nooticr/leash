@@ -377,10 +377,13 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
 
 /// Two texts compared without saying, by the time it takes, where they differ.
 pub fn same_token(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut diff = a.len() ^ b.len();
-    for i in 0..a.len().max(b.len()) {
-        diff |= (*a.get(i).unwrap_or(&0) ^ *b.get(i).unwrap_or(&0)) as usize;
+    // Compared as digests, every byte of them: the time it takes says
+    // nothing of where the two differ, nor of how long the token is.
+    use sha2::{Digest, Sha256};
+    let (a, b) = (Sha256::digest(a.as_bytes()), Sha256::digest(b.as_bytes()));
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
     }
     diff == 0
 }
