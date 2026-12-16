@@ -1,0 +1,40 @@
+// A program that reads another program's code under a name: a package.
+//
+//   main.leash                    this program: it declares its packages
+//   lib/greetings/                the package `greetings`, a program of its own
+//     main.leash                  its agent, its `main` and its test: its own
+//     tasks/welcome.leash         greetings::tasks::welcome, public
+//
+// A package from git is written with its address and `at`, and fetched once
+// with `leash fetch`, which writes packages.lock:
+//
+//   package support from "https://github.com/acme/leash-support" at "v1.2.0"
+//
+// A package from a folder, as here, is read as it is: it is for working on it.
+//
+//   leash test examples/packages
+//   leash test examples/packages/lib/greetings
+
+package greetings from "lib/greetings"
+
+use roles { owner }
+
+agent writer {
+  provider: http
+  url:      "http://agent.invalid"
+}
+
+main(name: Text = "Ana") {
+  agent: writer
+  // The package's task runs under this workflow's agent, and this
+  // program's policy.
+  run greetings::tasks::welcome(name) -> note
+  return "{note} {greetings::signature()}"
+}
+
+test "the package's task is scripted like the program's own" {
+  run main(name: "Ana") as owner
+  task greetings::tasks::welcome returns "Welcome aboard, Ana!"
+  expect done
+  expect result.contains("Ana")
+}

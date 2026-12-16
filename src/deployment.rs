@@ -1168,7 +1168,7 @@ CMD ["serve", "/app", "--host", "0.0.0.0", "--port", "{PORT}", "--runs", "/runs"
 
 fn dockerignore(ignored_out: Option<String>) -> String {
     let mut s = String::from(
-        "# Written by `leash deploy`: what stays out of the image.\n# Keys and addresses are given to the container, not built into it.\n.env\n.env.*\n!.env.example\n*.jsonl\n*.jsonl.playing\nruns/\nout/\n.git/\ntarget/\nnode_modules/\n.leash/\n",
+        "# Written by `leash deploy`: what stays out of the image.\n# Keys and addresses are given to the container, not built into it.\n.env\n.env.*\n!.env.example\n*.jsonl\n*.jsonl.playing\nruns/\nout/\n.git/\ntarget/\nnode_modules/\n# The packages `leash fetch` fetched are part of the program; the rest of .leash is not.\n.leash/*\n!.leash/packages/\n",
     );
     if let Some(o) = ignored_out {
         s.push_str(&format!("{o}/\n"));

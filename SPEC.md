@@ -316,6 +316,101 @@ program reaches it through a workflow that runs it. (A run already begun goes on
 journal says; whoever can write a journal can also write the program, so this is no
 wall against them.)
 
+### Packages: code from another repository
+
+A module is a folder of the program; a **package** is another program's
+folder, kept in a repository of its own and read with this one under a
+name. The program says which, in its `main.leash`:
+
+```
+package support from "https://github.com/acme/leash-support" at "v1.2.0"
+package lib from "../shared/lib"                // a folder: for working on it
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  run support::tasks::classify(ticket.body) -> kind
+  ...
+}
+
+test "a refund" {
+  run handle(ticket: Ticket { body: "my money back" }) as owner
+  task support::tasks::classify returns "refund"
+  expect done
+}
+```
+
+- **A package is a program's folder**: a `main.leash` and its modules, as
+  above. One with no workflow is a library. Its files are modules under the
+  package's name: its `tasks/classify.leash` is `support::tasks::classify`,
+  its top is `support`. What it declares `public` (a task, a workflow, an
+  `fn`, a type, an enum, a rule, a rubric, a signal) is reached by that path
+  from anywhere in the program, a test's `task support::tasks::classify
+  returns ...` included; the rest is refused with the name and the word to
+  add, as a module's private name is. A skill a package declares
+  (`skill refunds from "skills/refunds"`) is read from the package's own
+  folder.
+- **From git, `at` a tag, a branch or a full commit.** Any address `git`
+  clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`) is
+  fetched; `at` is required, so that every machine reads the same code. A
+  `from` that is a folder (`"../shared/lib"`, from the folder of the file
+  that declares it) is read as it is, every time, and is not locked: it is
+  for working on a package. Packages are declared in the program's
+  `main.leash`; a `package` line elsewhere is refused.
+- **`leash fetch [program]`** is the only command that goes to the network
+  for packages. It clones each package with the `git` command (its
+  arguments given directly, no shell), turns `at` into a full commit, puts
+  the files of that commit in `.leash/packages/<name>-<commit>/` in the
+  program's folder (the files only: no `.git`, no symbolic link), and writes
+  `packages.lock` beside `main.leash`: for each package its address, its
+  `at`, the commit and a sha256 of its files. A package whose lock line still
+  says what the program declares stays at its commit; `--update yes` looks
+  each tag and branch up again. The lock is committed with the program;
+  `.leash/` is not (`leash fetch` writes it again from the lock).
+- **Every other command reads the lock and the cache, never the network.**
+  `leash check`, `test`, `run`, `serve` and the rest refuse a package that is
+  not fetched, one declared otherwise than the lock says (another address,
+  another `at`), and one whose files are not the ones fetched (a file
+  changed, added or removed since, by its sha256): each time with the file,
+  the line, and `leash fetch` to run. A changed package is not run.
+- **A package's agents, models, roles, policy and tools stay with it.** They
+  are for running and testing it alone, as a program; the program that reads
+  it does not read them, nor its tests, evals, `zone`, `sandbox`, `team` or
+  `tenant`. A package's task runs under the agent of the program's workflow
+  that runs it and under the program's policy; a workflow or task of the
+  package that names one of the package's own agents, models or sets of
+  tools (its `main`, most often) is the package's to run alone, is left out,
+  and naming it from the program is refused with why. **A package brings no
+  tools**: a tool its tasks use (`tools: [...]`, `call`, `check`) that it
+  declares for itself is refused unless the program declares it too (a
+  `tools` or `api` set, `use tools { ... }`), naming the package, the file,
+  the line and the tool; declared by the program, it is the program's, held
+  by its policy and its `tools.lock`. A package does not hold state or
+  knowledge yet (`memory`, `session`, `queue`, shared `notes`, `knowledge`
+  are refused in one), takes nothing from a workspace (`use member`), and
+  its workflows begin only when the program runs them (a `schedule`, an `on
+  signal` or an `expose` in one is refused).
+- **A package reads its own names**, and those of the packages its own
+  `main.leash` declares: a name of the program that reads it is refused
+  ("not declared in the package"), so that a package means the same in
+  every program. The program reaches the packages it declares, not theirs:
+  `text::shout` from the program, where only `support` declares `text`, is
+  refused with the package to declare.
+- **Packages may need packages.** They are fetched and locked with the
+  program's, in its one `packages.lock`. A ring (`a` needs `b`, which needs
+  `a`) is refused, the ring said; so are two versions of one package (two
+  addresses, two commits, two folders under one name), saying who wants
+  which: a program reads one version of each package. A package fetched from
+  git names its own packages by git address, never by a folder. A package
+  is named by one word in small letters, unlike the program's own top
+  folders and top names.
+- **A run goes on with the code it began with.** A package's files are part
+  of the program, and its name, address and commit are part of the plan's
+  fingerprint (§11): another commit is another plan, and a run begun on the
+  old one finishes on the old one. The run's `run.started` line says each
+  package and its commit. A kept version (§11, "A run finishes on its own
+  version") holds a copy of each package and of `packages.lock`, and is read
+  back from them, without the cache and without the network.
+
 ## 2. Agents
 
 An agent is described entirely in the language.
@@ -7523,6 +7618,13 @@ read.
 - an agent, tool, role, type, handler or imported text that is not declared;
 - a skill whose folder is missing, outside the program, a link, or holds no
   valid SKILL.md; an agent with a skill that is not declared (§2);
+- a package not fetched, declared otherwise than `packages.lock` says, or
+  whose files are not the ones fetched; a ring of packages, two versions of
+  one, a package from git that names a folder; a private name of a package,
+  a name of the program read by a package, a package the program does not
+  declare; a tool a package declares for itself and the program does not; a
+  package's workflow that names its own agent, reached from the program (§1,
+  "Packages");
 - a `memory` whose type is not a record, whose `by` field is missing or is not
   a text or a number, or has a field with no blank; a task that `remembers`
   a subject it did not read, a field the record does not have, or
@@ -9052,6 +9154,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
   starts: a changed member is served after a restart, and the runs of the old
   one go on under the version they began on. A member started alone, outside
   its workspace's process, tells nobody else.
+- **Packages** (§1) come from git or from a folder: there is no registry,
+  no range of versions (`at` is one tag, branch or commit, and two versions
+  of one package are refused, not reconciled), and the fetched copies are
+  kept in each program's folder, not in a cache shared by the machine. A
+  package brings no tools, state or knowledge, takes nothing from a
+  workspace, and begins no workflow on its own. `leash fetch` asks `git`
+  for the whole history of each package (a shallow fetch is not tried).
 - **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
   short at its end, nor one rewritten whole and, if it is not signed, chained
   again (§11): write the head down elsewhere, or sign. `leash policy check`

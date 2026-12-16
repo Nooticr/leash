@@ -2693,6 +2693,30 @@ pub struct UseMember {
     pub line: usize,
 }
 
+/// `package support from "https://github.com/acme/leash-support" at "v1.2.0"`,
+/// or `package lib from "../shared/lib"`: another program's folder whose
+/// `public` declarations this one reaches as `support::tasks::classify`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackageDecl {
+    pub name: String,
+    /// A git address, or a folder from the folder of the file that declares it.
+    pub source: String,
+    /// The tag, branch or full commit of a git package.
+    pub at: Option<String>,
+    pub line: usize,
+}
+
+/// A package as the program was read with it: where its files were, and the
+/// commit they are (none for a package read from a folder).
+#[derive(Debug, Clone, Default)]
+pub struct PackageUsed {
+    pub name: String,
+    pub source: String,
+    pub at: Option<String>,
+    pub commit: Option<String>,
+    pub dir: std::path::PathBuf,
+}
+
 /// `workspace shop { goal: "..." members: ["employees/care"] outside: [paid] }`:
 /// the file at the root of an organization of programs.
 #[derive(Debug, Clone, Default)]
@@ -2736,6 +2760,9 @@ pub struct Skill {
     pub dir: String,
     /// The folder from the program's folder, with `/`.
     pub path: String,
+    /// The package it comes with, when it is a package's: its folder is
+    /// then the package's.
+    pub package: Option<String>,
     /// The `name` of its SKILL.md: what an agent calls it by.
     pub title: String,
     /// The `description` of its SKILL.md, on one line.
@@ -3296,6 +3323,10 @@ pub struct File {
     pub uses: Vec<UseMember>,
     /// What those `use`s brought in, once the workspace has been read.
     pub borrowed: Vec<Borrowed>,
+    /// `package support from "..." at "v1.2.0"`: as the file declares them.
+    pub packages: Vec<PackageDecl>,
+    /// Every package the program was read with, its own and theirs.
+    pub packages_used: Vec<PackageUsed>,
     /// `let qwen = await huggingface::download("owner/name", "q4_k_m")`, at
     /// the top of a file: a model, named for the agents that run it.
     pub models: Vec<ModelDecl>,

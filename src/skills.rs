@@ -450,6 +450,7 @@ pub fn load(name: &str, dir: &str, from: &Path, root: &Path, at: &str) -> Result
         body: f.body,
         files,
         line: 0,
+        package: None,
     })
 }
 

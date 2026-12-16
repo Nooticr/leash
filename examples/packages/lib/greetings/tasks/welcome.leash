@@ -1,0 +1,6 @@
+// One friendly sentence to someone who just joined.
+public task welcome(name: Text) -> note: Text {
+  goal: "Write one friendly sentence welcoming {name}, who just joined"
+  ensure note.contains(name)                 else "the sentence names the person"
+  ensure note.words >= 3 && note.words <= 30 else "one sentence, not a word or a page"
+}

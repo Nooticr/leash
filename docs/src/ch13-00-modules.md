@@ -30,7 +30,14 @@ workflow or reads its notes. They hear each other's
 organisation fits together: nobody hears a signal no one says, and no ring of
 signals runs for ever.
 
-This chapter has two sections:
+**Several repositories, packages.** A program reads another program's folder,
+kept in a repository of its own, under a name: `package support from
+"https://github.com/acme/leash-support" at "v1.2.0"`, then
+`support::tasks::classify`. `leash fetch` fetches it once, at a commit
+written in `packages.lock`; every other command reads what was fetched and
+nothing else.
+
+This chapter has three sections:
 
 - [Files and modules](ch13-01-files.md): splitting a program into files,
   `public` and `private`, the single-declaration shortcut, and `import` of
@@ -38,7 +45,10 @@ This chapter has two sections:
 - [Workspaces and the organisation](ch13-02-workspaces.md): `workspace.leash`,
   members, the contracts between them, `leash org`, `leash new --workspace`,
   and serving an organisation.
+- [Packages](ch13-03-packages.md): `package`, `leash fetch`, `packages.lock`,
+  and what a package brings and keeps for itself.
 
 The examples are
-[`examples/modules`](https://github.com/nooticr/leash/tree/main/examples/modules/)
-and [`examples/org`](https://github.com/nooticr/leash/tree/main/examples/org/).
+[`examples/modules`](https://github.com/nooticr/leash/tree/main/examples/modules/),
+[`examples/org`](https://github.com/nooticr/leash/tree/main/examples/org/)
+and [`examples/packages`](https://github.com/nooticr/leash/tree/main/examples/packages/).

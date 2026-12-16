@@ -181,6 +181,10 @@ leash: a workflow language for agents
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
+  leash fetch  [program] [--update yes]  fetch the program's packages from git into .leash/packages and
+                                         write packages.lock (each at its commit, with a sha256 of its
+                                         files); the only command that fetches them. --update yes: look
+                                         each tag and branch up again
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs

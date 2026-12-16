@@ -168,6 +168,7 @@ What to notice:
 | `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `every action` | in a rule of the policy: every tool that acts | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `even untrusted` | after a `may change` line: the role's choice holds for calls that carry untrusted text | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
+| `package` | another program's folder, from git `at` a tag, branch or commit, or from a folder; its public names under its name | [package](#package) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
 | `per` | a window or a key of a limit: `per hour`, `per customer(to)` | [Limits over time and by key](#limits-over-time-and-by-key) |
@@ -427,6 +428,65 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 ```
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### package
+
+```leash,fragment
+package <name> from "<git address>" at "<tag, branch or full commit>"
+package <name> from "<folder>"
+<name>::<module>::<public name>
+```
+
+**Meaning.** Another program's folder, read with this one under a name: its
+files are modules under it (`support::tasks::classify` is its
+`tasks/classify.leash`), and only what it declares `public` is reached. It is
+declared in the program's `main.leash`. A package from git needs `at`;
+`leash fetch` clones it, turns `at` into a full commit, puts its files in
+`.leash/packages/<name>-<commit>/` and writes `packages.lock` (address, `at`,
+commit, sha256 of the files). `leash check`, `test`, `run` and the rest read
+the lock and those files and never the network: a package not fetched,
+declared otherwise than the lock says, or whose files changed is refused,
+with `leash fetch` to run. A package from a folder is read as it is and is
+not locked: it is for working on it.
+
+A package's agents, models, roles, policy, tools and tests stay with it: its
+tasks run under the agent of the program's workflow that runs them and under
+the program's policy, and a workflow of the package that names its own agent
+is left out. A tool a package's task uses that the package declares for
+itself must be declared by the program too. A package reads its own names
+and those of the packages it declares, never the program's. Packages may
+need packages: a ring, or two versions of one, is refused. A package's
+commit is part of the plan: a run goes on with the code it began with.
+
+**Example.** ([`examples/packages`](https://github.com/nooticr/leash/tree/main/examples/packages/):
+the package `greetings` is the folder `lib/greetings`, a program of its own)
+
+```leash,fragment
+package greetings from "lib/greetings"
+// package support from "https://github.com/acme/leash-support" at "v1.2.0"
+
+use roles { owner }
+
+agent writer {
+  provider: http
+  url:      "http://agent.invalid"
+}
+
+main(name: Text = "Ana") {
+  agent: writer
+  run greetings::tasks::welcome(name) -> note
+  return "{note} {greetings::signature()}"
+}
+
+test "the package's task is scripted like the program's own" {
+  run main(name: "Ana") as owner
+  task greetings::tasks::welcome returns "Welcome aboard, Ana!"
+  expect done
+  expect result.contains("Ana")
+}
+```
+
+[SPEC §1, Packages](https://github.com/nooticr/leash/blob/main/SPEC.md#packages-code-from-another-repository)
 
 ## Values and expressions
 
@@ -7102,6 +7162,7 @@ no program, `leash run` uses the current directory.
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
+| `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag and branch looked up again |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
 | `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |

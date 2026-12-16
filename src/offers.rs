@@ -44,10 +44,10 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 29] = [
+const TOP: [&str; 30] = [
     "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
     "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public", "private",
-    "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox",
+    "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox", "package",
 ];
 
 /// The words that begin a line of a workflow.

@@ -22,7 +22,7 @@ syn case match
 
 " Declarations: the word, then the name it declares.
 syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tenant eval nextgroup=leashFuncName skipwhite
-syn keyword leashStructure   agent tools api handlers skill workspace nextgroup=leashTypeName skipwhite
+syn keyword leashStructure   agent tools api handlers skill workspace package nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     impl
 syn keyword leashStructure   team policy

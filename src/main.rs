@@ -189,6 +189,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
+  leash fetch  [program] [--update yes]  fetch the program's packages from git into .leash/packages and
+                                         write packages.lock (each at its commit, with a sha256 of its
+                                         files); the only command that fetches them. --update yes: look
+                                         each tag and branch up again
   leash tools add   <program> <package> --from npm|pypi|crates [--as NAME] [--version V]
                                          a packaged MCP server as a set of tools, its version pinned, every tool listed
   leash tools check <program>            has a locked tool changed on its server?
@@ -388,7 +392,7 @@ fn real_main() -> i32 {
     }
     // `leash check` and `leash test` alone: the program in this directory,
     // as for `leash run`.
-    if pos.len() == 1 && matches!(pos[0].as_str(), "check" | "test") {
+    if pos.len() == 1 && matches!(pos[0].as_str(), "check" | "test" | "fetch") {
         pos.push(".".to_string());
     }
     // `leash check tasks/draft.leash`: a file of a program is read with the
@@ -617,6 +621,7 @@ fn real_main() -> i32 {
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("deploy") if pos.len() == 2 => cmd_deploy(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
+        Some("fetch") if pos.len() == 2 => cmd_fetch(&pos[1], flags.get("update").is_some_and(|v| v == "yes")),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
         Some("tools") if pos.len() == 4 && pos[1] == "add" => cmd_tools_add(&pos[2], &pos[3], &flags),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
@@ -1188,6 +1193,32 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
         }
         _ => Err("usage: leash knowledge <program> lock | check | search SOURCE WORDS".into()),
     }
+}
+
+/// `leash fetch [program]`: the program's packages from git, each at the
+/// commit its tag or branch names, into `.leash/packages`, and
+/// `packages.lock`. Nothing else fetches them.
+fn cmd_fetch(path: &str, update: bool) -> Result<i32, String> {
+    let p = std::path::Path::new(path);
+    let entry = if p.is_dir() { p.join("main.leash") } else { p.to_path_buf() };
+    if !entry.is_file() {
+        return Err(format!(
+            "{path}: no main.leash here: `leash fetch` takes a program, whose main.leash declares its packages"
+        ));
+    }
+    let root = entry
+        .canonicalize()
+        .ok()
+        .and_then(|e| e.parent().map(std::path::Path::to_path_buf))
+        .ok_or_else(|| format!("{path}: cannot be read"))?;
+    let done = leash::packages::fetch(&root, &entry, update)?;
+    for l in &done.lines {
+        println!("{l}");
+    }
+    if root.join(leash::packages::LOCK).exists() {
+        println!("written to {}", root.join(leash::packages::LOCK).display());
+    }
+    Ok(0)
 }
 
 /// Writes `tools.lock`. A person runs this after reading what each tool's

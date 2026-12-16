@@ -1344,6 +1344,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(who) = &self.who {
                     data["who"] = json!(who);
                 }
+                // The packages it is played with, each at its commit (or
+                // read from a folder): the plan holds them too, so a run
+                // goes on with the code it began with.
+                if !self.file.packages_used.is_empty() {
+                    let all: serde_json::Map<String, Value> = self
+                        .file
+                        .packages_used
+                        .iter()
+                        .map(|p| {
+                            let at = match &p.commit {
+                                Some(c) => json!({"source": p.source, "at": p.at, "commit": c}),
+                                None => json!({"source": p.source}),
+                            };
+                            (p.name.clone(), at)
+                        })
+                        .collect();
+                    data["packages"] = Value::Object(all);
+                }
                 data
             },
         );

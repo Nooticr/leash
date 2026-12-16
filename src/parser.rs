@@ -1489,6 +1489,34 @@ impl<'s> Parser<'s> {
                     line,
                     ..Default::default()
                 });
+            } else if self.is_kw("package")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "from")
+            {
+                // `package support from "https://..." at "v1.2.0"`, or
+                // `package lib from "../shared/lib"`: another program's
+                // folder, reached by its name.
+                let line = self.line();
+                self.bump();
+                let name = self.ident()?;
+                if name.contains("::") || !name.chars().next().is_some_and(|c| c.is_lowercase() || c == '_') {
+                    return Err(format!(
+                        "line {line}: `package {name}`: a package is named by one plain word in small letters (`package support from ...`)"
+                    ));
+                }
+                self.bump();
+                let source = plain(&self.raw_string()?);
+                let at = if self.eat_kw("at") {
+                    Some(plain(&self.raw_string()?))
+                } else {
+                    None
+                };
+                f.packages.push(PackageDecl {
+                    name,
+                    source,
+                    at,
+                    line,
+                });
             } else if self.is_kw("rules")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{"))

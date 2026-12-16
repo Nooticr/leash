@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Packages: Leash code from another repository.** `package support from
+  "https://github.com/acme/leash-support" at "v1.2.0"` in `main.leash` reads
+  another program's folder under a name: its `public` tasks, workflows, `fn`s,
+  types, rubrics and signals are `support::tasks::classify` and the like, and a
+  test scripts them as the program's own (`task support::tasks::classify
+  returns ...`). `leash fetch` is the only command that fetches: it clones each
+  package with `git`, turns the tag or branch into a full commit, keeps the
+  files in `.leash/packages/<name>-<commit>/` and writes `packages.lock` with
+  a sha256 of them; every other command reads the lock and those files, never
+  the network, and refuses a package not fetched or changed since. `package lib
+  from "../shared/lib"` reads a folder as it is, for working on a package. A
+  package's agents, policy, roles and tools stay with it: its tasks run under
+  the program's agents and policy, and a tool a package uses must be declared
+  by the program. Packages may need packages; a ring, or two versions of one,
+  is refused. A package's commit is part of the plan, so a run finishes on the
+  code it began with, and a kept version holds a copy of its packages.
+  `package` is a word at the top of a file only: it names anything elsewhere.
+
 - **`web_search { tool: set.tool }`**: a search tool the program declares,
   such as a search MCP server imported with `leash tools add`, can answer
   `web_search` instead of a service by its address. It takes `query: Text`

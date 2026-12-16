@@ -1,0 +1,26 @@
+// The package `greetings`: a program of its own, whose `public` names other
+// programs read as `greetings::...`. Its agent, its `main` and its test are
+// for running and testing it alone: a program that reads it does not read
+// them.
+
+use roles { owner }
+
+agent own {
+  provider: http
+  url:      "http://agent.invalid"
+}
+
+public fn signature() -> Text = "The Atelier Nord team"
+
+main(name: Text = "Ana") {
+  agent: own
+  run tasks::welcome(name) -> note
+  return "{note} {signature()}"
+}
+
+test "a welcome names the person" {
+  run main(name: "Ana") as owner
+  task tasks::welcome returns "Welcome to the team, Ana!"
+  expect done
+  expect result.contains("Ana")
+}

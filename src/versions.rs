@@ -77,9 +77,23 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
         .root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
-    let mut all = files_of(&root, &program.files)?;
+    // A package's files are kept with the package, whole (`build`).
+    let own: Vec<String> = program
+        .files
+        .iter()
+        .filter(|f| {
+            let canon = Path::new(f).canonicalize().unwrap_or_else(|_| PathBuf::from(f));
+            !program
+                .file
+                .packages_used
+                .iter()
+                .any(|p| canon.starts_with(&p.dir))
+        })
+        .cloned()
+        .collect();
+    let mut all = files_of(&root, &own)?;
     // The skills' folders: every file of each is part of the program.
-    for skill in &program.file.skills {
+    for skill in program.file.skills.iter().filter(|s| s.package.is_none()) {
         for f in &skill.files {
             let rel = format!("{}/{}", skill.path, f.path);
             if !all.contains(&rel) {
@@ -223,6 +237,22 @@ fn build(program: &Program, root: &Path, tmp: &Path) -> Result<(), String> {
     // under the interfaces it began with.
     for (rel, bytes) in crate::workspace::vendored(program)? {
         copy(&rel, &bytes)?;
+    }
+    // Its packages, each whole, where the copy reads them, with the lock
+    // that holds them: the copy reads the code the run began on, fetched or
+    // read from a folder, and never the network.
+    if !program.file.packages_used.is_empty() {
+        if let Some(bytes) = lock_bytes(root, crate::packages::LOCK) {
+            copy(crate::packages::LOCK, &bytes)?;
+        }
+        for p in &program.file.packages_used {
+            let home = crate::packages::cached_as(&p.name, p.commit.as_deref());
+            for (rel, path) in crate::packages::files(&p.dir)? {
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                copy(&format!("{home}/{rel}"), &bytes)?;
+            }
+        }
+        copy(&format!("{}/{}", crate::packages::CACHE, crate::packages::KEPT), b"kept by the engine\n")?;
     }
     // The program changed under the copy: what was read is not what was
     // kept. Read back, the copy must be the plan it is kept under.
