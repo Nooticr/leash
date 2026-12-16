@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **`leash doc [program] [--out DIR] [--format md|html] [--all yes]`**: the
+  program's documentation, as rustdoc or godoc write theirs. A page for each
+  module and an index, from the program as `leash check` reads it, modules
+  and packages with it: each workflow, task, `fn`, rule, type (its fields
+  with their `///`), enum (its variants), trait, signal, rubric, agent (its
+  provider and model, never its key), set of tools and `api` (each tool's
+  inputs, output, whether it reads or acts, whether it is `untrusted`),
+  schedule and role, with its signature as written, laid out by `leash fmt`,
+  its `///` text, its file and line, and whether it is `public`. A type named
+  in a signature links to its declaration. A package's own pages are under its
+  name, with its `public` names only (`--all yes`: all of them). Markdown by
+  default; `--format html` writes a static site of one CSS file, no script and
+  nothing fetched, every text escaped. Written to `<program>/.leash/doc`
+  unless `--out` says where, and the same for the same program: sorted, no
+  date. `leash doc --check` writes nothing and exits 1 listing each `public`
+  declaration of the program with no `///`, for CI.
+
 ## 2.5.0 (2026-12-16)
 
 Leash code can now be shared between repositories as packages, pinned to a

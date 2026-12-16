@@ -8741,6 +8741,7 @@ that holds the certificate.
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
 | `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |
+| `leash doc [program] [--out DIR] [--format md\|html] [--all yes] [--check]` | the program's documentation, a page for each module and an index, from its declarations and their `///` lines; `--check` exits 1 on a `public` declaration with no `///` (below, *Documentation*) |
 | `leash doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
 | `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `leash models` | the catalogue: the models a program can name, by what they do |
@@ -9048,6 +9049,41 @@ needs, `leash run`.
 | `:reset` | the session's declarations and values forgotten (the program's stay) |
 | `:help` | the commands |
 | `:quit` | the end of the session, as the end of its input (Ctrl-D) is; it exits 0 |
+
+### Documentation
+
+`leash doc [program]` writes the program's documentation: a page for each
+module and an index, as rustdoc or godoc do for their languages. The program
+is read as `leash check` reads it, its modules and packages with it, and a
+program the compiler refuses has no pages.
+
+```text
+$ leash doc examples/modules
+examples/modules/.leash/doc/index.md
+```
+
+Each declaration is shown with its signature as written, laid out as `leash
+fmt` lays it out (a workflow's, a task's or an `fn`'s up to its body; a
+type, an enum, a trait, a rule or a rubric whole), what the `///` lines just
+above it say, the file and line it is at, and whether it is `public`. A
+type's fields come with their own `///` (above the field, or after it on its
+line) and say which are `untrusted`; an enum's variants with theirs. An
+agent is its name, its provider and its model: never its key, nor anything
+else of its block. A set of tools or an `api` lists its tools, each with its
+inputs, its output, whether it reads or acts, and whether its answer is
+`untrusted`. A workflow's schedules and the signals that begin it are
+listed with it, and the roles the program uses with where they are named. A
+type named in a signature links to where it is declared.
+
+| Flag | What it does |
+|---|---|
+| `--out DIR` | where the pages go; by default `<program>/.leash/doc`, written afresh each time (`.leash/` is the engine's own folder, and kept out of git). A folder `--out` names is only written into |
+| `--format md\|html` | Markdown (the default), for an agent to read or a repository to show; or a small static site, one HTML page for each module and one CSS file: no script, nothing fetched from elsewhere, every text of the program escaped |
+| `--all yes` | a package's names that are not `public` too: by default a package shows what a program may use of it, under the package's name |
+| `--check` | writes nothing: lists each `public` declaration of the program (not of its packages) that has no `///`, and exits 1 if there is one, as rustdoc's `missing_docs` does in CI |
+
+The pages are the same for the same program: everything sorted, places
+given from the program's folder, no date.
 
 ### In a container
 

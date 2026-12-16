@@ -54,6 +54,7 @@ pub mod sampling;
 pub mod members;
 pub mod deploy;
 pub mod deployment;
+pub mod doc;
 pub mod migrate;
 pub mod names;
 pub mod net;
@@ -3379,7 +3380,7 @@ fn leash_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The module a file is: empty at the program's top, else its folders and
 /// its name (`workflows/email.leash` is `workflows::email`).
-fn module_of(root: &Path, file: &Path) -> String {
+pub(crate) fn module_of(root: &Path, file: &Path) -> String {
     let Ok(rel) = file.strip_prefix(root) else {
         return String::new();
     };

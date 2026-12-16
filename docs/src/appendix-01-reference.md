@@ -7124,6 +7124,7 @@ no program, `leash run` uses the current directory.
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents, roles, signals between them, schedules, questions, adjustable rules |
 | `leash analyze <program> [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash fmt <file-or-dir> [--check yes]` | one layout for every program |
+| `leash doc [program] [--out DIR] [--format md\|html] [--all yes] [--check]` | a page for each module and an index: each declaration's signature, `///` text, place and whether it is `public`; `--check` exits 1 on a `public` declaration with no `///` |
 | `leash lsp` | a language server, for an editor |
 | `leash repl [program]` | Leash a line at a time: an expression's value and type; `let`, `fn`, `type`, `enum` kept; the program's declarations there; no model, tool or person reached |
 | `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |

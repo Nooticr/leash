@@ -232,6 +232,14 @@ const USAGE: &str = "leash: a workflow language for agents
   leash rules  <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> [for <scope>] --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
+  leash doc    [program] [--out DIR] [--format md|html] [--all yes] [--check]
+                                         the program's documentation: a page for each module and an
+                                         index, each declaration with its signature as written, its
+                                         `///` lines, its file and line, and whether it is `public`
+                                         (a package's `public` names only; --all yes: all of them).
+                                         Written to <program>/.leash/doc unless --out says where.
+                                         --check: write nothing; exit 1 listing each `public`
+                                         declaration of the program that has no `///`
   leash fmt    <file-or-dir>... [--check yes]   one layout for every program; `leash fmt -`
                                          lays out standard input on standard output
   leash --version                        the version, and the commit and date it was built from
@@ -712,6 +720,24 @@ fn real_main() -> i32 {
                 }
             };
             cmd_fmt(&paths, check)
+        }
+        Some("doc") if pos.len() <= 2 => {
+            // `--check` takes `yes`; a path after it is the program, as in
+            // `leash doc --check examples/welcome`.
+            let mut program = pos.get(1).cloned();
+            let check = match flags.get("check").map(String::as_str) {
+                None | Some("no" | "false") => false,
+                Some("yes" | "true") => true,
+                Some(path) if program.is_none() => {
+                    program = Some(path.to_string());
+                    true
+                }
+                Some(other) => {
+                    eprintln!("leash doc: --check takes no value (`{other}` given)");
+                    return 1;
+                }
+            };
+            cmd_doc(program.as_deref().unwrap_or("."), check, &flags)
         }
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
         Some("lsp") if pos.len() == 1 => leash::lsp::serve().map(|_| 0),
@@ -2575,6 +2601,45 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             .map_err(|e| format!("{tool}: {e}"))?;
         return Ok(status.code().unwrap_or(1));
     }
+    Ok(0)
+}
+
+/// `leash doc`: the program's pages, or with `--check` the public
+/// declarations that have no `///`.
+fn cmd_doc(path: &str, check: bool, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let all = flags.get("all").is_some_and(|v| v == "yes");
+    let docs = leash::doc::collect(&program, all);
+    if check {
+        let missing = docs.undocumented();
+        if missing.is_empty() {
+            println!("every public declaration says what it is for");
+            return Ok(0);
+        }
+        for m in &missing {
+            println!("{m}");
+        }
+        println!(
+            "{} public declaration{} with no `///`: write what each is for on the lines above it",
+            missing.len(),
+            if missing.len() == 1 { "" } else { "s" }
+        );
+        return Ok(1);
+    }
+    let format = leash::doc::Format::parse(flags.get("format").map(String::as_str).unwrap_or("md"))?;
+    // The default folder is the engine's own, and is written afresh; a
+    // folder `--out` names is only written into.
+    let (out, fresh) = match flags.get("out") {
+        Some(o) => (std::path::PathBuf::from(o), false),
+        None => (program.root.join(".leash").join("doc"), true),
+    };
+    let index = leash::doc::write(&docs, format, &out, fresh)?;
+    // From here when it is below here: what a person would type.
+    let here = std::env::current_dir().ok().and_then(|d| d.canonicalize().ok());
+    let shown = here
+        .and_then(|d| index.strip_prefix(&d).ok().map(std::path::Path::to_path_buf))
+        .unwrap_or(index);
+    println!("{}", shown.display());
     Ok(0)
 }
 
