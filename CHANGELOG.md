@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 2.7.0 (2026-12-16)
+
+A model sees every kind of file now, in what a task reads and in what its
+tools hand back: pictures, sound, video, PDFs and office files, 3D models.
+A program's workflow and a run's progress are data (`--format json`) and are
+drawn beside the code in VS Code. Tests keep snapshots of what they check.
+`leash costs` adds up what runs spent, and `leash new --from` starts from any
+example inside the binary. 2.6.0 was never published: its changes, below,
+come with this one.
+
+Breaking: `Video`, `Document`, `Model3D` and `File` are names of the
+language; a program that used one as a name of its own renames it.
+
 - **Snapshots in tests.** `expect snapshot` holds when the run's result is
   the value kept in the program's `snapshots/<test>.snap`; `expect snapshot
   of EXPR` for any value an `expect` reads (`result.summary`, a note, a
