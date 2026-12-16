@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 2.6.0 (2026-12-16)
+
+Leash is ready to run beside a production backend. `leash serve` drains on
+SIGTERM and resumes what it left, bounds its connections, bodies and callers,
+keeps its connections alive, says what it does on `/metrics` and in JSON logs,
+and lets several replicas share one folder of runs, a run walked by one at a
+time. `leash-client` drives it from a Rust application. `leash test` filters
+tests and says which steps and branches of the plan no test played. Versions
+2.4.0 and 2.5.0 were never published: their changes, below, come with this
+one.
+
+Nothing changes for a program; a second, different answer to a question is
+now a 409 (was 400), and the same answer again a 200.
+
 - **`leash test --filter TEXT`**: only the tests whose name holds the text
   (repeated, or `--filter a,b`: any of them), as `cargo test NAME`; the last
   line says how many were left out (`2 test(s), 0 failed, 3 filtered out`).
