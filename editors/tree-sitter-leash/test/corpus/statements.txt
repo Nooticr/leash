@@ -426,3 +426,33 @@ for t in tickets {
         (clause
           (identifier)
           (identifier))))))
+
+============================================================
+A snapshot a test keeps
+============================================================
+
+test "snapshots" {
+  expect snapshot
+  expect snapshot "summary" of result.summary
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (string
+      (string_content))
+    (block
+      (clause
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (field_expression
+          value: (identifier)
+          field: (field_identifier))))))

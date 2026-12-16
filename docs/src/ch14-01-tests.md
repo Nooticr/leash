@@ -482,6 +482,7 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect emitted order_paid` | the run said that signal |
 | `expect loaded refunds` | the run loaded that skill |
 | `expect read refunds "references/windows.md"` | the run read that file of the skill |
+| `expect snapshot`, `expect snapshot "name" of result.summary` | the value is the one kept in `snapshots/` ([below](#snapshots-expect-snapshot)) |
 
 The events are the journal's names: `task.done`, `task.attempt_failed`,
 `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
@@ -748,6 +749,99 @@ total: steps 3/3, branches 1/2, 80.0% of the plan
 (the tests are said on the error output); `--coverage-out FILE` writes it to
 a file. `--coverage-min 90` makes the command exit 1 when the total is under
 90 percent, for a pipeline that wants every way a run can go tested.
+
+## Snapshots: `expect snapshot`
+
+An `expect` that compares with a value written out by hand is right for a
+short one. For a long text, a record of many fields or a list, `expect
+snapshot` keeps the value in a file and compares the next runs with it, as
+Rust's `insta` and Jest's `toMatchSnapshot` do:
+
+```leash,fragment
+test "a small refund goes out by itself" {
+  run main(subject: "Charged twice", body: "Two charges for May", urgent: true) as support
+  task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
+  expect done
+  expect snapshot                                  // the run's result
+  expect snapshot "words" of result.words         // any value an `expect` can read, by a name
+}
+```
+
+`expect snapshot` is the run's `result`; `expect snapshot of EXPR` any value
+an `expect` line reads (a field of the result, a note, a figure, a queue),
+and the compiler reads the expression as it reads theirs. A test's snapshots
+are kept in the program's `snapshots/` folder, beside its `main.leash`
+(`snapshots/<file name>/` for a program that is a single other file): the
+first in `<test name>.snap`, the next ones in `<test name>-2.snap`, a named
+one in `<test name>-<name>.snap`, the names lowercased and their spaces and
+signs made dashes. Two snapshots that would be kept in one file are refused
+at compile time.
+
+The first time, there is nothing to compare with: the test fails, and what
+the run gave is written beside, in a `.snap.new` file, to be read.
+
+```text
+$ leash test examples/triage --holes off
+ok    a question is answered  (10 events)
+FAIL  a small refund goes out by itself
+        examples/triage/main.leash:112: new snapshot, not yet accepted: snapshots/a-small-refund-goes-out-by-itself.snap.new written (`leash test --snapshots accept` keeps it)
+ok    a large refund waits for the owner  (14 events)
+ok    a shape the desk does not have is refused, and the task tried again  (17 events)
+snapshots: 1 checked, 1 new
+4 test(s), 1 failed
+```
+
+`--snapshots accept` keeps it: each snapshot of a test that passes
+otherwise is written, and its `.snap.new` removed. A snapshot is not
+accepted from a test that fails on another line.
+
+```text
+$ leash test examples/triage --snapshots accept --holes off
+ok    a question is answered  (10 events)
+ok    a small refund goes out by itself  (12 events)
+ok    a large refund waits for the owner  (14 events)
+ok    a shape the desk does not have is refused, and the task tried again  (17 events)
+snapshots: 1 checked, 1 accepted
+4 test(s), 0 failed
+```
+
+The file says which test keeps it, of what, and the plan's fingerprint when
+it was accepted; below the `---` line, the value as pretty JSON, the fields
+of each record in alphabetical order. Only what follows `---` is compared.
+It is committed with the program:
+
+```text
+test: a small refund goes out by itself
+of: result
+plan: 33a1526bc699e7410d0e595d3c82e9a83052bdaba2b72e207239d36579a8daad
+---
+"billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)"
+```
+
+A run that gives something else fails, with what changed line by line, and
+writes the new value in the `.snap.new` again:
+
+```text
+$ leash test examples/triage --holes off --filter small
+FAIL  a small refund goes out by itself
+        examples/triage/main.leash:111: expected result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)", it is false
+        examples/triage/main.leash:112: snapshot snapshots/a-small-refund-goes-out-by-itself.snap changed (`leash test --snapshots accept` keeps the new one):
+          --- snapshots/a-small-refund-goes-out-by-itself.snap (accepted)
+          +++ this run
+          @@ -1 +1 @@
+          -"billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)"
+          +"billing, within 2h: refund of 25 EUR sent to the customer (refund of 25 EUR on order A-17)"
+snapshots: 1 checked, 1 changed
+1 test(s), 1 failed, 3 filtered out
+```
+
+If the change is the one meant, `--snapshots accept` keeps the new value;
+if not, the program is what to fix. A `.snap.new` left over is removed once
+the value is the same again. A file of `snapshots/` that no test keeps a
+snapshot in any more (a test renamed, a line removed) is said as a warning,
+`warning: snapshots/old-name.snap is kept by no test`, and `--snapshots
+accept` removes it. The last lines say how many snapshots were checked, and
+how many were new, changed, accepted or unused.
 
 ## Tests in a build
 

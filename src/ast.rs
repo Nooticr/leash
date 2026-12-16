@@ -3165,6 +3165,14 @@ pub enum Expectation {
     /// `expect told describe "refused before"`: what a task's agent was
     /// sent, as its first message, holds this text.
     Told(String, String),
+    /// `expect snapshot`, `expect snapshot "name" of result.summary`: the
+    /// value, as the run left it, is the one a file of `snapshots/` holds.
+    /// The expression is `result` when none is written.
+    Snapshot {
+        name: Option<String>,
+        of: Expr,
+        src: String,
+    },
 }
 
 #[derive(Debug, Clone)]

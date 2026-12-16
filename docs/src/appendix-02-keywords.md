@@ -235,6 +235,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
+| `snapshot`, `of` | after `expect`: the value is the one kept in a file of `snapshots/` | [Tests](ch14-01-tests.md#snapshots-expect-snapshot) |
 | `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
 
 ## Names the engine gives

@@ -178,7 +178,7 @@ pub fn diff_text(args: &Value) -> Result<Value, String> {
 
 /// The unified diff of two texts, three lines of context, or "" when they
 /// are the same. A diff that takes too long is made rougher, never longer.
-fn unified(old: &str, new: &str, a: &str, b: &str) -> String {
+pub(crate) fn unified(old: &str, new: &str, a: &str, b: &str) -> String {
     if old == new {
         return String::new();
     }

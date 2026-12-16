@@ -454,7 +454,8 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                         }
                     }
                 }
-                TestStep::Expect(Expectation::Expr(e, _), _) => go(e, f),
+                TestStep::Expect(Expectation::Expr(e, _), _)
+                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _) => go(e, f),
                 _ => {}
             }
         }

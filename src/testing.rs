@@ -30,6 +30,9 @@ pub struct TestReport {
     pub calls: Vec<crate::offered::Called>,
     /// The run's journal, every event as written: what coverage reads.
     pub journal: Vec<Value>,
+    /// What each `expect snapshot` took of the run, to be compared with
+    /// its file by `leash test`.
+    pub snapshots: Vec<crate::snapshot::Taken>,
 }
 
 /// A call the engine refused, as the journal says it.
@@ -885,6 +888,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         denied: vec![],
         calls: vec![],
         journal: vec![],
+        snapshots: vec![],
     };
     let holes: Arc<Mutex<Vec<crate::runtime::Hole>>> = Arc::default();
     let fail = |report: &mut TestReport, m: String| report.failures.push(m);
@@ -1468,11 +1472,41 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 .push(format!("`answer {name} with {choice}` was never asked for"));
         }
     }
+    // What an expression of an `expect` reads: the run's result, what the
+    // run left, the day and the moment it began.
+    let scope_now = || {
+        let mut scope = scope_after(file, &test.workflow, &result, &*board, clock_now);
+        // The day and the moment the run began, as its steps read
+        // them (a test's `clock` sets them).
+        let began = match frozen {
+            Some(at) => Some(at as i64),
+            None => journal.events.first().and_then(|e| e["ts"].as_i64()),
+        };
+        if let Some(t) = began.and_then(chrono::DateTime::from_timestamp_millis) {
+            let zone = journal.events.first().and_then(crate::zone::recorded);
+            if let Some(day) = crate::zone::day_at(t.timestamp_millis(), zone.as_deref()) {
+                scope["today"] = json!(day);
+            }
+            scope["started"] = json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string());
+        }
+        scope
+    };
+    let mut snapshot_files = crate::snapshot::of_test(test).into_iter();
     for s in &test.steps {
         let TestStep::Expect(e, line) = s else {
             continue;
         };
         let problem = match e {
+            Expectation::Snapshot { of, src, .. } => {
+                let (file_name, _) = snapshot_files.next().unwrap_or_default();
+                report.snapshots.push(crate::snapshot::Taken {
+                    line: *line,
+                    file: file_name,
+                    of: src.clone(),
+                    value: eval_in(file, of, &scope_now()),
+                });
+                None
+            }
             Expectation::Outcome(want) if want == state => None,
             Expectation::Outcome(want) => {
                 let mut m = format!("expected {want}, the run is {state}");
@@ -1509,27 +1543,11 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 None
             }
             Expectation::Emitted(sig) => Some(format!("`{sig}` was never emitted")),
-            Expectation::Expr(x, src) => {
-                let mut scope = scope_after(file, &test.workflow, &result, &*board, clock_now);
-                // The day and the moment the run began, as its steps read
-                // them (a test's `clock` sets them).
-                let began = match frozen {
-                    Some(at) => Some(at as i64),
-                    None => journal.events.first().and_then(|e| e["ts"].as_i64()),
-                };
-                if let Some(t) = began.and_then(chrono::DateTime::from_timestamp_millis) {
-                    let zone = journal.events.first().and_then(crate::zone::recorded);
-                    if let Some(day) = crate::zone::day_at(t.timestamp_millis(), zone.as_deref()) {
-                        scope["today"] = json!(day);
-                    }
-                    scope["started"] = json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string());
-                }
-                match eval_in(file, x, &scope) {
-                    Ok(Value::Bool(true)) => None,
-                    Ok(v) => Some(format!("expected {src}, it is {v}")),
-                    Err(m) => Some(format!("expected {src}: {m}")),
-                }
-            }
+            Expectation::Expr(x, src) => match eval_in(file, x, &scope_now()) {
+                Ok(Value::Bool(true)) => None,
+                Ok(v) => Some(format!("expected {src}, it is {v}")),
+                Err(m) => Some(format!("expected {src}: {m}")),
+            },
             Expectation::Told(task, text) => {
                 let told: Vec<&Exchange> = report.said.iter().filter(|x| &x.task == task).collect();
                 if told.is_empty() {

@@ -642,7 +642,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         }
                     }
                 }
-                TestStep::Expect(Expectation::Expr(e, _), line) => read(e, *line, &mut t),
+                TestStep::Expect(Expectation::Expr(e, _), line)
+                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
+                    read(e, *line, &mut t)
+                }
                 _ => {}
             }
         }

@@ -3043,7 +3043,7 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                             }
-                            Expectation::Expr(x, _) => {
+                            Expectation::Expr(x, _) | Expectation::Snapshot { of: x, .. } => {
                                 // The run's result, and the team's figures
                                 // as the run left them.
                                 // The day and the moment the run began.
@@ -3099,6 +3099,20 @@ impl<'a> Checker<'a> {
             }
             if expects == 0 {
                 self.err(t.line, format!("test \"{}\" expects nothing", t.name));
+            }
+        }
+        // Two snapshots kept in one file would each overwrite the other.
+        let mut seen: HashMap<String, (String, usize)> = HashMap::new();
+        for (file, test, line) in crate::snapshot::files(self.f) {
+            if let Some((other, _)) = seen.get(&file) {
+                self.err(
+                    line,
+                    format!(
+                        "test \"{test}\": this snapshot would be kept in `snapshots/{file}`, as another snapshot of test \"{other}\" is: give it a name of its own (`expect snapshot \"...\" of ...`) or rename the test"
+                    ),
+                );
+            } else {
+                seen.insert(file, (test, line));
             }
         }
     }

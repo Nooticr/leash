@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Snapshots in tests.** `expect snapshot` holds when the run's result is
+  the value kept in the program's `snapshots/<test>.snap`; `expect snapshot
+  of EXPR` for any value an `expect` reads (`result.summary`, a note, a
+  figure), `expect snapshot "name" of EXPR` for a second one of a test, in
+  `<test>-<name>.snap`. A file is a few lines of header (test, expression,
+  plan fingerprint), `---`, the value as pretty JSON with its keys in order.
+  A snapshot with no file fails as `new snapshot, not yet accepted`, a changed
+  one with a line-by-line diff; both write `<file>.snap.new`. `leash test
+  --snapshots accept` writes the snapshots of every test that passes
+  otherwise, and removes the files no test keeps (said as a warning without
+  it); the last lines count them: `snapshots: 3 checked, 1 new, 1 changed`.
+  The compiler reads the expression like any `expect`, and refuses two
+  snapshots that would share a file. `examples/triage` keeps one; the
+  editors' grammars know the word.
+
 - **The plan and a run as data.** `leash plan <program> --format json` gives
   each workflow as a tree of steps: `addr`, `name`, `kind` (task, ask, call,
   run, workflow, spawn, if, match arm, branch, for, repeat, parallel, start,

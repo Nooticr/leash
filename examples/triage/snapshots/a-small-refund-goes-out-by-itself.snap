@@ -1,0 +1,5 @@
+test: a small refund goes out by itself
+of: result
+plan: 33a1526bc699e7410d0e595d3c82e9a83052bdaba2b72e207239d36579a8daad
+---
+"billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)"

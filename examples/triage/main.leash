@@ -109,6 +109,7 @@ test "a small refund goes out by itself" {
   task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
   expect done
   expect result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)"
+  expect snapshot        // the result, as snapshots/a-small-refund-goes-out-by-itself.snap keeps it
 }
 
 test "a large refund waits for the owner" {

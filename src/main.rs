@@ -42,6 +42,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                        `json`: that report alone on the standard output
                [--coverage-out FILE]   the JSON report, written there
                [--coverage-min N]      exit 1 when the total is under N percent (0-100)
+               [--snapshots check|accept]  `expect snapshot`: compare with the files of the
+                                       program's snapshots/ (a new or changed one fails and
+                                       is written beside as .snap.new); `accept`: write them
+                                       for each test that passes, and remove the unused ones
   leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
@@ -991,7 +995,8 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
     for m in &ws.members {
         say!("{}:", m.name);
         all += m.program.file.tests.len();
-        let reports = m.program.test_where(&|name| ask.keeps(name));
+        let mut reports = m.program.test_where(&|name| ask.keeps(name));
+        let snaps = m.program.snapshots(&mut reports, ask.accept);
         if m.program.file.tests.is_empty() {
             say!("  no test in this member");
         }
@@ -1003,10 +1008,11 @@ fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
                 total.1 += 1;
                 say!("  FAIL  {}", r.name);
                 for f in &r.failures {
-                    say!("          {f}");
+                    say_failure("          ", f);
                 }
             }
         }
+        say_snapshots(&snaps, ask.accept, "  ");
         if holes == Some("fail") && reports.iter().any(|r| r.holes.iter().any(|h| !h.judged)) {
             code = 1;
         }
@@ -2723,7 +2729,9 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         // model, and what the new version does to runs that wait.
         let (mut total, mut failed) = (0, 0);
         for (name, _, program) in &plan.programs {
-            for r in program.test() {
+            let mut reports = program.test();
+            program.snapshots(&mut reports, false);
+            for r in reports {
                 total += 1;
                 if !r.failures.is_empty() {
                     failed += 1;
@@ -3080,6 +3088,8 @@ struct TestAsk {
     out: Option<String>,
     /// `--coverage-min N`: a total under N percent fails.
     min: Option<u32>,
+    /// `--snapshots accept`: the snapshots the tests took are kept.
+    accept: bool,
 }
 
 impl TestAsk {
@@ -3128,12 +3138,22 @@ impl TestAsk {
             None if min.is_some() || out.is_some() => Some("text"),
             None => None,
         };
+        let accept = match flags.get("snapshots").map(String::as_str) {
+            None | Some("check") => false,
+            Some("accept") => true,
+            Some(other) => {
+                return Err(format!(
+                    "--snapshots takes `check` (the default) or `accept`, not `{other}`"
+                ))
+            }
+        };
         Ok(TestAsk {
             holes: flags.get("holes").cloned(),
             filter,
             coverage,
             out,
             min,
+            accept,
         })
     }
 
@@ -3177,6 +3197,32 @@ impl TestAsk {
     }
 }
 
+/// A test's failure, a line or several (a snapshot's diff): each at the
+/// indent, the lines after the first a little further in.
+fn say_failure(indent: &str, f: &str) {
+    for (i, l) in f.lines().enumerate() {
+        if i == 0 {
+            say!("{indent}{l}");
+        } else {
+            say!("{indent}  {l}");
+        }
+    }
+}
+
+/// The snapshot files no test keeps, then how many snapshots were checked.
+fn say_snapshots(t: &leash::snapshot::Tally, accept: bool, indent: &str) {
+    for o in &t.orphans {
+        if accept {
+            say!("{indent}removed {o}: no test keeps a snapshot in it");
+        } else {
+            say!("{indent}warning: {o} is kept by no test (`--snapshots accept` removes it)");
+        }
+    }
+    if !t.is_empty() {
+        say!("{indent}{}", t.line());
+    }
+}
+
 /// `N test(s), M failed`, and how many `--filter` left out.
 fn tests_said(ran: usize, failed: usize, all: usize) -> String {
     let left = all - ran;
@@ -3198,7 +3244,8 @@ fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
     );
     let program = load(path)?;
     let all = program.file.tests.len();
-    let reports = program.test_where(&|name| ask.keeps(name));
+    let mut reports = program.test_where(&|name| ask.keeps(name));
+    let snaps = program.snapshots(&mut reports, ask.accept);
     if all == 0 {
         say!("no test in this program");
         if ask.coverage.is_none() && ask.out.is_none() {
@@ -3222,10 +3269,11 @@ fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
             failed += 1;
             say!("FAIL  {}", r.name);
             for f in &r.failures {
-                say!("        {f}");
+                say_failure("        ", f);
             }
         }
     }
+    say_snapshots(&snaps, ask.accept, "");
     if all > 0 {
         say!("{}", tests_said(reports.len(), failed, all));
     }

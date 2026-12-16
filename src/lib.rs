@@ -87,6 +87,7 @@ pub mod serve_local;
 pub mod serve_ops;
 pub mod server_build;
 pub mod skills;
+pub mod snapshot;
 pub mod stackless;
 pub mod steps;
 pub mod taint;
@@ -1944,6 +1945,29 @@ impl Program {
             .collect()
     }
 
+    /// Compares what the tests' `expect snapshot` took with the files of
+    /// the program's `snapshots/`, and writes them under `accept`: what
+    /// differs is put in the reports' failures.
+    pub fn snapshots(&self, reports: &mut [TestReport], accept: bool) -> snapshot::Tally {
+        let dir = snapshot::dir(&self.root, self.files.first().map(String::as_str));
+        let shown = dir
+            .strip_prefix(&self.root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| dir.to_string_lossy().to_string());
+        let known: Vec<String> = snapshot::files(&self.file)
+            .into_iter()
+            .map(|(f, _, _)| f)
+            .collect();
+        let before: Vec<usize> = reports.iter().map(|r| r.failures.len()).collect();
+        let tally = snapshot::settle(&dir, &shown, &self.plan, &known, reports, accept);
+        for (r, n) in reports.iter_mut().zip(before) {
+            for f in &mut r.failures[n..] {
+                *f = locate(f, &self.files);
+            }
+        }
+        tally
+    }
+
     /// What of the plan the tests whose reports are given played.
     pub fn coverage(&self, reports: &[TestReport]) -> coverage::Coverage {
         coverage::of(&self.file, &self.files, reports)
@@ -3292,7 +3316,9 @@ impl Program {
 pub fn build_check(path: &str) {
     println!("cargo:rerun-if-changed={path}");
     let program = Program::load(path).unwrap_or_else(|errs| panic!("\n{}\n", errs.join("\n")));
-    for r in program.test() {
+    let mut reports = program.test();
+    program.snapshots(&mut reports, false);
+    for r in reports {
         if !r.failures.is_empty() {
             panic!("\ntest \"{}\" failed:\n{}\n", r.name, r.failures.join("\n"));
         }

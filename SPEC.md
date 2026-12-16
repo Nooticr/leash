@@ -7198,6 +7198,7 @@ test "a note that is too long goes up to the owner" {
   expect result.len == 1
   expect called archive_run
   expect event tool.denied in research
+  expect snapshot "leads" of result                 // the value a file of snapshots/ keeps (below)
 }
 ```
 
@@ -7296,7 +7297,9 @@ skill, or read that file of it.
 - a refused launch (role, inputs, context) is `refused`, not `failed`;
 - `cancel as` is played like `later`, when the run waits on a person and the
   test has no answer left to give; a run that ended first fails the test,
-  and a role that may not stop the workflow is refused at compile time.
+  and a role that may not stop the workflow is refused at compile time;
+- a snapshot no file keeps yet fails until it is accepted, and two snapshots
+  that would be kept in one file are refused at compile time (below).
 
 ### Which tests, and what of the plan they played
 
@@ -7351,6 +7354,76 @@ this one, or from an agent handed over as a value, is not counted; a
 was entered, so two `break`s of one loop are not told apart; the expressions
 of a step (`let`, the arms of a `match` that gives a value, `fn`) are not
 counted, only the steps and the ways between them.
+
+### Snapshots: `expect snapshot`
+
+`expect snapshot` holds when the run's `result` is the value kept in a file
+beside the program; `expect snapshot of EXPR` when that value is (any
+expression an `expect` reads: a field of the result, a note, a figure, a
+queue, `today`; the compiler reads it as it reads theirs), and `expect
+snapshot "name" of EXPR` names it. It is for a value too long to write out
+in the test: a text of many lines, a record, a list.
+
+```
+test "the week is summed up" {
+  run digest() as owner
+  task sum returns Digest { title: "Week 12", lines: ["3 refunds", "1 bug"] }
+  expect done
+  expect snapshot                                   // snapshots/the-week-is-summed-up.snap
+  expect snapshot "title" of result.title           // snapshots/the-week-is-summed-up-title.snap
+}
+```
+
+The files are in the program's `snapshots/` folder, beside its `main.leash`
+(for a program that is a single other file, `snapshots/<its name>/` beside
+it). A test's first unnamed snapshot is kept in `<test>.snap`, the next in
+`<test>-2.snap`, `<test>-3.snap`; a named one in `<test>-<name>.snap`; the
+names are lowercased, every run of signs and spaces made one `-`. Two
+snapshots that would be kept in one file (two tests whose names differ only
+by their signs, a name given twice) are refused at compile time.
+
+A file holds a few lines saying what it is (`test:`, `of:`, and `plan:`, the
+plan's fingerprint when it was accepted), a line `---`, then the value as
+pretty JSON, the fields of each record in alphabetical order. Only what
+follows `---` is compared:
+
+```
+test: the week is summed up
+of: result.title
+plan: 33a1526bc699e7410d0e595d3c82e9a83052bdaba2b72e207239d36579a8daad
+---
+"Week 12"
+```
+
+`leash test` compares each snapshot with its file:
+
+- the same: it holds, and a `<file>.snap.new` left over is removed;
+- no file yet: the test fails with `new snapshot, not yet accepted`, and the
+  value is written to `<file>.snap.new`, to be read;
+- another value: the test fails with what changed, line by line (a unified
+  diff, the accepted file against this run), and the value is written to
+  `<file>.snap.new`.
+
+`leash test --snapshots accept` writes the snapshots of every test that
+passes otherwise, new or changed, and removes their `.snap.new`; a test that
+fails on another line has none accepted. A `.snap` or `.snap.new` file of
+`snapshots/` that no test keeps a snapshot in any more is said as a warning
+(`warning: snapshots/old.snap is kept by no test`), without failing;
+`--snapshots accept` removes it. The last lines say how many snapshots were
+checked, and how many were new, changed, accepted or unused:
+
+```
+$ leash test examples/triage --holes off
+ok    a question is answered  (10 events)
+FAIL  a small refund goes out by itself
+        examples/triage/main.leash:112: new snapshot, not yet accepted: snapshots/a-small-refund-goes-out-by-itself.snap.new written (`leash test --snapshots accept` keeps it)
+...
+snapshots: 1 checked, 1 new
+4 test(s), 1 failed
+```
+
+`leash::build_check` and `leash deploy --check yes` compare the snapshots as
+`leash test` does, and accept none. `examples/triage` keeps one.
 
 ### Evals: how often the models get it right
 
@@ -9041,6 +9114,7 @@ that holds the certificate.
 | `leash lsp` | the analyzer as a language server, for an editor |
 | `leash repl [program]` | Leash a line at a time: an expression is printed with its value and its type, `let` names a value for the lines after it, `fn`, `type` and `enum` are kept (declared again, replaced); the program's declarations are there. Nothing reaches a model, a tool or a person (below, *At the prompt*) |
 | `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
+| `leash test [--snapshots check\|accept]` | `expect snapshot`: compares each with its file of `snapshots/`; a new or changed one fails, and is written beside as `.snap.new`; `accept` writes them for every test that passes otherwise, and removes the files no test keeps (§9, *Snapshots*) |
 | `leash fmt <file-or-dir>... [--check yes]` | one layout for every program; only moves the start of lines. `leash fmt -` lays out its standard input on its standard output (with `--check yes`, prints nothing and ends with 1 if it would change) |
 | `leash doc [program] [--out DIR] [--format md\|html] [--all yes] [--check]` | the program's documentation, a page for each module and an index, from its declarations and their `///` lines; `--check` exits 1 on a `public` declaration with no `///` (below, *Documentation*) |
 | `leash doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |

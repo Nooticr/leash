@@ -329,7 +329,7 @@ These words are the language's and are never names:
 Other words mean something in one place only (`to`, `note`, `notes`,
 `queue`, `owned`, `add`, `defer`, `close`, `ready`, `status`, `anyway`, `urgent`, `memory`, `remembers`,
 `knowledge`, `knows`, `session`, `limit`, `then`,
-`returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
+`returns`, `label`, `system`, `skill`, `skills`, `loaded`, `snapshot` …) and are plain names anywhere else.
 
 Some names are given by the engine: `today` and `started` (the day and the
 moment the run began), `round` inside a `repeat`, `case` and `result` in an
@@ -6363,6 +6363,7 @@ never asked for.
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 | `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |
+| `expect snapshot ["<name>"] [of <expr>]` | the value (`result` when no `of`) is the one kept in `snapshots/<test>[-<name>].snap`; a new or changed one fails until `leash test --snapshots accept` keeps it ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |
 
 **Example.**
 

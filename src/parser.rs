@@ -3854,6 +3854,23 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let name = self.ident()?;
                     Expectation::Rule(name, self.level()?.word())
+                } else if self.is_kw("snapshot")
+                    && (matches!(self.peek_n(1), Tok::Str(_) | Tok::Sym("}") | Tok::Eof)
+                        || self.is_kw_at(1, "of")
+                        || self.toks[(self.pos + 1).min(self.toks.len() - 1)].line
+                            != self.toks[self.pos].line)
+                {
+                    self.bump();
+                    let name = match self.peek() {
+                        Tok::Str(_) => Some(self.string()?),
+                        _ => None,
+                    };
+                    let (of, src) = if self.eat_kw("of") {
+                        self.expr_src()?
+                    } else {
+                        (Expr::Var("result".into()), "result".to_string())
+                    };
+                    Expectation::Snapshot { name, of, src }
                 } else if self.eat_kw("event") {
                     let kind = self.dotted()?;
                     let step = if self.eat_kw("in") {

@@ -108,7 +108,7 @@
     "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "quorum" "quota"
     "reads" "redact" "reject" "remembers" "require" "retries" "returns" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "should" "show" "sign" "signal"
-    "since" "skill" "skills" "skip" "spawn" "spotlight" "start" "starter" "steps" "system" "target"
+    "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "target"
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
     "total" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch"
     "where" "with" "within" "workflow" "workspace" "zone"
