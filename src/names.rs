@@ -21,13 +21,13 @@ use std::path::{Path, PathBuf};
 /// is one of them. (A word that says something in one place only, such as
 /// `to`, is tried like any other: the program read again says whether it
 /// can be a name where it would be written.)
-pub const TAKEN: [&str; 75] = [
+pub const TAKEN: [&str; 79] = [
     "workflow", "task", "agent", "type", "enum", "fn", "rule", "tools", "api", "handlers",
     "signal", "policy", "team", "test", "use", "import", "public", "private", "let", "run", "call",
     "ask", "say", "wait", "fail", "ensure", "return", "yield", "if", "else", "match", "for", "in",
     "parallel", "repeat", "until", "start", "await", "spawn", "emit", "post", "expose", "access",
     "on", "notify", "retry", "abort", "escalate", "goal", "by", "check", "judge", "none", "true",
-    "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "List", "Approval", "trait", "impl",
+    "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List", "Approval", "trait", "impl",
     "self", "Self", "result", "main", "not", "and", "quorum", "rubric", "break", "continue",
 ];
 

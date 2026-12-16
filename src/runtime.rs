@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod kept;
@@ -4750,6 +4751,116 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .map_err(|m| format!("judge: {m}"))
     }
 
+    /// What an agent's model is shown of some files (`seen.rs`): those its
+    /// task reads, or those a tool handed back (`from_tool`: only files
+    /// under the program's folder or the engine's `out/`, and not files of
+    /// text, which a tool names without showing). A recording it cannot be
+    /// sent is written down by the agent its `hears:` names.
+    fn show_files(
+        &mut self,
+        agent: &AgentDecl,
+        a: &str,
+        values: &[String],
+        from_tool: bool,
+    ) -> Result<crate::seen::Shown, String> {
+        let file: &File = self.file;
+        let ear = agent.hears.as_deref().and_then(|h| file.agent(h)).cloned();
+        let mut showing = crate::seen::Showing::for_agent(file, agent, self.host.live());
+        if from_tool {
+            let root = file.root.clone().unwrap_or_else(|| PathBuf::from("."));
+            let out = crate::seen::out_dir(file.root.as_deref());
+            let _ = std::fs::create_dir_all(&out);
+            showing.within = [root.clone(), out, root.join("out")]
+                .into_iter()
+                .filter_map(|p| p.canonicalize().ok())
+                .collect();
+            showing.skip_text = true;
+        }
+        let mut hear = |path: &Path| -> Result<String, String> {
+            match &ear {
+                Some(ear) => self.hear_file(ear, a, path),
+                None => Err("no agent writes down speech here".into()),
+            }
+        };
+        if ear.is_some() {
+            showing.hear = Some(&mut hear);
+        }
+        // A tool that names a file that is not there has shown nothing.
+        let values: Vec<String> = if from_tool {
+            values
+                .iter()
+                .filter(|v| {
+                    let p = Path::new(v.as_str());
+                    p.is_file() || file.root.as_ref().is_some_and(|r| r.join(p).is_file())
+                })
+                .cloned()
+                .collect()
+        } else {
+            values.to_vec()
+        };
+        showing.show(&values)
+    }
+
+    /// What a recording says, as the agent that hears writes it down; read
+    /// back from the journal when this very recording was heard before.
+    fn hear_file(&mut self, ear: &AgentDecl, a: &str, path: &Path) -> Result<String, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let digest = crate::seen::sha256(&bytes);
+        let n = key_of(&[&digest, &ear.name]);
+        if let Some(ev) = self.journal.recorded(a, "file.heard", n) {
+            if let Some(text) = ev["data"]["text"].as_str() {
+                return Ok(text.to_string());
+            }
+        }
+        let inputs = json!({"recording": path.to_string_lossy()});
+        let reads = vec!["recording".to_string()];
+        let tools = [ToolSpec {
+            name: "submit".into(),
+            description: "Hand in what the recording says.".into(),
+            schema: json!({"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}),
+        }];
+        let key = format!("{}:{a}:heard-{}", self.run_id, &digest[..16]);
+        let turn = self
+            .host
+            .turn(&TurnRequest {
+                agent: ear,
+                path: a,
+                task: "hear",
+                attempt: 1,
+                turn: 0,
+                system: "",
+                goal: "",
+                reads: &reads,
+                wants: &Type::Text,
+                messages: &[Msg::User("Write down what the recording says.".into())],
+                tools: &tools,
+                inputs: &inputs,
+                scope: &Value::Null,
+                stuck: 0,
+                given: &Value::Null,
+                key: &key,
+                halt: &self.halt.clone(),
+                media: &[],
+            })
+            .map_err(|e| format!("`{}` could not write down {}: {e}", ear.name, path.display()))?;
+        let text = turn
+            .calls
+            .first()
+            .and_then(|c| c.args["text"].as_str())
+            .map(String::from)
+            .unwrap_or(turn.text);
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let p = a.to_string();
+        self.emit(
+            a,
+            &p,
+            "file.heard",
+            n,
+            json!({"file": name, "path": path.to_string_lossy(), "sha256": digest, "by": ear.name, "text": text}),
+        );
+        Ok(text)
+    }
+
     /// Whether this run is judged by a step that is judged only now and
     /// then. Decided once for the step and the attempt, from what the board
     /// holds of the step's record, and written on the journal before it is
@@ -5726,37 +5837,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
                 .collect(),
         );
-        // Pictures it reads are shown to it: a value of `reads:` that is an
-        // `Image` (the path of a picture file), or a list of them, goes with
-        // the first message as the picture itself, besides its path among
-        // the values. Only to a model that can be sent pictures; to another,
-        // the path alone, as before.
-        let task_media: Vec<crate::host::Attachment> = {
-            let mut pics: Vec<Value> = vec![];
+        // The files it reads are shown to it (SPEC §3, *Files a model
+        // sees*): a value of `reads:` that is a file (`Image`, `Audio`,
+        // `Video`, `Document`, `Model3D`, `File`, or a list of them) goes
+        // with the first message as the file itself where the model takes
+        // it, else in another form (stills of a video, what a recording
+        // says, the text of a document, the numbers of a 3D model), besides
+        // its path among the values. A text that names a picture is shown
+        // as one, as it always was.
+        let task_files: crate::seen::Shown = {
+            let typed: Vec<String> = self
+                .file
+                .files_read
+                .get(&format!("{}@{}", t.name, t.line))
+                .cloned()
+                .unwrap_or_default();
+            let mut shown: Vec<String> = vec![];
             let picture = |v: &Value| {
                 v.as_str()
                     .is_some_and(|s| crate::media::named_as(s.split(['?', '#']).next().unwrap_or(s), &crate::media::IMAGE))
             };
             for n in &t.reads {
-                match scope.get(n) {
-                    Some(v) if picture(v) => pics.push(v.clone()),
+                let v = scope.get(n);
+                if typed.contains(n) {
+                    match v {
+                        Some(Value::String(s)) => shown.push(s.clone()),
+                        Some(Value::Array(items)) => {
+                            shown.extend(items.iter().filter_map(|i| i.as_str().map(String::from)))
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                match v {
+                    Some(v) if picture(v) => shown.push(v.as_str().unwrap_or("").to_string()),
                     Some(Value::Array(items)) if !items.is_empty() && items.iter().all(picture) => {
-                        pics.extend(items.iter().cloned())
+                        shown.extend(items.iter().filter_map(|i| i.as_str().map(String::from)))
                     }
                     _ => {}
                 }
             }
-            if pics.is_empty() || crate::media::cannot_see(self.file, agent).is_some() {
-                vec![]
+            if shown.is_empty() {
+                crate::seen::Shown::default()
             } else {
-                match crate::media::shown(&pics, self.file.root.as_deref(), self.host.live()) {
-                    Ok((media, _)) => media,
+                match self.show_files(agent, a, &shown, false) {
+                    Ok(s) => s,
                     Err(e) => {
-                        return Err(Fault::Attempt(format!("task `{}` reads a picture it cannot be shown: {e}", t.name), 0));
+                        return Err(Fault::Attempt(format!("task `{}` reads a file it cannot be shown: {e}", t.name), 0));
                     }
                 }
             }
         };
+        let task_media: Vec<crate::host::Attachment> = task_files.media.clone();
         let mut tools: Vec<ToolSpec> = vec![];
         for short in &task_tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
@@ -6165,6 +6297,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "\n\n(A note to you, not part of the answer: {} candidates are written for this task, apart from each other, and the best is kept; this is number {}. Make it as good as you can, in a way of your own rather than the most obvious.)",
                 b.count, self.picking.cand
             ));
+        }
+        // The files it reads that are shown as words: their text, marked as
+        // text from outside where the program marks such text.
+        if !task_files.words.is_empty() {
+            let text = spot.hold(&task_files.text(), None);
+            prompt.push_str(&format!("\n\nThe files you read, as text:\n{text}"));
         }
         let mut messages = vec![Msg::User(prompt)];
         // What the policy does to what a model is sent, and what the engine
@@ -6684,9 +6822,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if self.scoped {
                     taken["agent"] = json!(agent.name);
                 }
-                // The pictures it was shown, by file name, as for a judge.
+                // The pictures it was shown, by file name, as for a judge;
+                // and every file it read, by its path, type, size and digest.
                 if !task_media.is_empty() {
                     taken["media"] = json!(task_media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>());
+                }
+                if turn == 0 && !task_files.files.is_empty() {
+                    taken["files"] = json!(task_files.files);
                 }
                 self.emit(a, p, "agent.turn", attempt, taken);
                 self.flying.fetch_sub(1, Ordering::SeqCst);
@@ -6747,6 +6889,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 made_up.join(", ")
                             ),
                             is_error: true,
+                            media: vec![],
                         });
                         certain = true;
                         continue;
@@ -6834,6 +6977,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 .join(" and ")
                         ),
                         is_error: true,
+                        media: vec![],
                     });
                     continue;
                 }
@@ -6884,6 +7028,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             )
                         },
                         is_error: true,
+                        media: vec![],
                     });
                     certain = true;
                     continue;
@@ -6916,6 +7061,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             name: call.name.clone(),
                             content: format!("`{}` was not called: {why}.", call.name),
                             is_error: true,
+                            media: vec![],
                         });
                         certain = true;
                         continue;
@@ -6936,6 +7082,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 "{told} It was called, and is not called again with the same arguments."
                             ),
                             is_error: true,
+                            media: vec![],
                         });
                         certain = true;
                         continue;
@@ -6967,6 +7114,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             call.name
                         ),
                         is_error: false,
+                        media: vec![],
                     });
                     continue;
                 }
@@ -6988,6 +7136,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             call.name
                         ),
                         is_error: false,
+                        media: vec![],
                     });
                     continue;
                 }
@@ -7018,6 +7167,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 call.name
                             ),
                             is_error: false,
+                            media: vec![],
                         });
                         continue;
                     }
@@ -7041,6 +7191,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 name: call.name.clone(),
                                 content: format!("{told}\nIf the task is done, hand in the result with `submit`."),
                                 is_error: !fit,
+                                media: vec![],
                             });
                             continue;
                         }
@@ -7057,6 +7208,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 name: call.name.clone(),
                                 content: format!("{why}."),
                                 is_error: true,
+                                media: vec![],
                             });
                             certain = true;
                             continue;
@@ -7087,6 +7239,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             call.name
                         ),
                         is_error: true,
+                        media: vec![],
                     });
                     certain = true;
                     continue;
@@ -7175,6 +7328,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             call.name
                         ),
                         is_error: true,
+                        media: vec![],
                     });
                     continue;
                 }
@@ -7238,6 +7392,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             call.name
                         ),
                         is_error: true,
+                        media: vec![],
                     });
                     continue;
                 }
@@ -7268,6 +7423,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 call.name
                             ),
                             is_error: true,
+                            media: vec![],
                         });
                         continue;
                     }
@@ -7310,6 +7466,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 call.name
                             ),
                             is_error: true,
+                            media: vec![],
                         });
                         continue;
                     }
@@ -7331,6 +7488,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     name: call.name.clone(),
                                     content: format!("{told}\nIf the task is done, hand in the result with `submit`."),
                                     is_error: !fit,
+                                    media: vec![],
                                 });
                                 continue;
                             }
@@ -7341,6 +7499,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     name: call.name.clone(),
                                     content: format!("{why}."),
                                     is_error: true,
+                                    media: vec![],
                                 });
                                 certain = true;
                                 continue;
@@ -7404,6 +7563,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     other => other,
                 };
                 let raw_err: Option<String> = answered.as_ref().err().cloned();
+                // What it answered as a file: shown to the model with its
+                // answer, where the model can be shown files.
+                let handed_files: Vec<String> = match &answered {
+                    Ok(v) => crate::seen::paths_in(v),
+                    Err(_) => vec![],
+                };
                 // An answer that is not what the contract says is not shown
                 // to the agent: it is the one thing here nobody wrote down.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
@@ -7482,6 +7647,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .as_ref()
                     .filter(|_| !full.starts_with("leash.") && !full.starts_with("workflow."))
                     .map(|m| Failure::of_tool(&full, m, &rules));
+                let tool_files = if is_error || handed_files.is_empty() {
+                    crate::seen::Shown::default()
+                } else {
+                    match self.show_files(agent, a, &handed_files, true) {
+                        Ok(s) => s,
+                        Err(e) => crate::seen::Shown {
+                            unshown: vec![e],
+                            ..Default::default()
+                        },
+                    }
+                };
                 let mut returned = match &unfit {
                         Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
                             "doubt": in_doubt}),
@@ -7494,6 +7670,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         None if in_doubt => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms, "doubt": true}),
                         None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
                 };
+                if !tool_files.files.is_empty() {
+                    returned["files"] = json!(tool_files.files);
+                }
                 if let Some(f) = &failure {
                     returned["kind"] = f.kind.name().into();
                     if let Some(st) = f.status {
@@ -7603,11 +7782,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         None => sieve.spot.hold(&content, None),
                     }
                 };
+                // What it handed back as files: those shown as words follow
+                // its answer, marked as text from outside; why one is not
+                // shown, said.
+                let mut content = content;
+                if !tool_files.words.is_empty() {
+                    content.push_str(&format!(
+                        "\n\nThe files it handed back, as text:\n{}",
+                        sieve.spot.hold(&tool_files.text(), None)
+                    ));
+                }
+                for why in &tool_files.unshown {
+                    content.push_str(&format!("\n\n(A file it handed back is not shown: {why}.)"));
+                }
                 results.push(ToolResult {
                     id: call.id.clone(),
                     name: call.name.clone(),
                     content,
                     is_error,
+                    media: tool_files.media,
                 });
             }
             if let Some(handed) = submitted {
@@ -8162,6 +8355,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             name: call.name.clone(),
             content,
             is_error,
+            media: vec![],
         }
     }
 
@@ -8896,7 +9090,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !t.allow_empty
             && matches!(
                 t.out_type,
-                Type::Text | Type::Url | Type::Audio | Type::Image
+                Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File
             )
             && v.as_str().is_some_and(|s| s.trim().is_empty())
         {

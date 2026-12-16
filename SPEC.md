@@ -296,7 +296,8 @@ let plan = task """
 `for` `in` `parallel` `repeat` `until` `start` `await` `spawn` `emit`
 `post` `expose` `access` `on` `notify` `retry` `abort` `escalate` `goal`
 `by` `check` `judge` `none` `true` `false` `Text` `Int` `Bool` `Url`
-`Audio` `Image` `List` `Approval` `trait` `impl` `self` `Self` `result`
+`Audio` `Image` `Video` `Document` `Model3D` `File` `List` `Approval`
+`trait` `impl` `self` `Self` `result`
 `main` `not` `and` `quorum` `rubric`. The compiler refuses those a value or a
 step could be read as (§10): `true` `false` `none` `self` `Self` `if` `else`
 `match` `for` `in` `let` `fn` `return` `yield` `not` `and` name nothing a
@@ -2478,6 +2479,12 @@ main(memo: Audio) -> Card {
   file does (`.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`…; `.png`, `.jpg`,
   `.webp`…), and is refused otherwise, where it comes in. A recording is
   not a picture. Like an address, each reads as a text (`spoken.ends_with(".wav")`).
+  So are the other files: **`Video`** (`.mp4`, `.mov`, `.webm`, `.mkv`,
+  `.avi`…), **`Document`** (`.pdf`, `.docx`, `.xlsx`, `.pptx`, `.odt`, `.md`,
+  `.txt`, `.csv`, `.json`, `.html`…), **`Model3D`** (`.gltf`, `.glb`,
+  `.obj`, `.stl`, `.ply`, `.usdz`, `.usda`) and **`File`**, the path of any
+  file, which each of the others is too. What a model is shown of each is
+  in *Files a model sees*, below.
 - **A model that speaks** is given its task's `goal`, with the values written
   in, and nothing else; the task hands in an `Audio`. **A model that draws**
   is given its goal the same way and hands in an `Image`. **A model that
@@ -2516,6 +2523,104 @@ agent voice { provider: local   model: "models/voice.gguf"  does: text_to_speech
   served: `task say returns "out/say.wav"`.
 
 [`examples/studio`](examples/studio/main.leash) is the workflow above, whole.
+
+### Files a model sees
+
+A task's model is shown the files it is given, and the files its tools hand
+back: a picture, a recording, a video, a PDF or an office document, a 3D
+model. Each goes as the file itself where the model's provider takes it, and
+in another form where it does not; what can be shown in no form is refused,
+where the program is read when that can be known, else when the task is played.
+
+```
+agent ear  { provider: openai does: speech_to_text model: "speech-model" }
+agent eyes { provider: anthropic model: "vision-model" hears: ear }
+
+main(plan: Document, site: List<Image>, walk: Video, memo: Audio, part: Model3D) -> Text {
+  agent: eyes
+  task review -> notes: Text {
+    reads: [plan, site, walk, memo, part]
+    goal:  "Say what on the site differs from the plan"
+    tools: [render]                    // a tool that answers a picture
+    ensure notes.words >= 20
+  }
+  return notes
+}
+```
+
+- **What is shown.** A value `reads:` names whose type is a file (`Image`,
+  `Audio`, `Video`, `Document`, `Model3D`, `File`, a list of them, or one that
+  may be none) is shown with the task's first message, besides its path among
+  the values it reads. A text that names a picture is shown as one, as it
+  always was. A file is read from where the engine was started or from the
+  program's folder; one that is not there fails the attempt and says so.
+- **What it is** is said by its first bytes, then by its name: a picture,
+  a recording, a video, a PDF, an office file (Word, Excel, PowerPoint,
+  OpenDocument), a file of text, a 3D model, or other bytes.
+- **How far a model is shown files** is its agent's. `takes: [image, pdf,
+  audio, video]` says what its model is sent as the file itself; unsaid, it is
+  what its provider is known to take:
+
+  | provider | sent as itself, unsaid | `takes` may add |
+  |---|---|---|
+  | `anthropic` | pictures (`image` blocks), PDFs (`document` blocks) | nothing more |
+  | `openai` | pictures (`image_url`); PDFs (`file` parts) on OpenAI's own service | `pdf` on another server of that shape; `audio` (`input_audio`, WAV or MP3) for a model that hears |
+  | `http` (Leash's turn contract) | nothing: words only | `image`, `pdf`, `audio`, `video`, in a `files` list (name, type, size, digest, bytes in base64) |
+  | `local`, `tool_calls: json` | words only | nothing |
+  | `remote`, a model that hears, speaks or draws | nothing: the path alone | nothing |
+
+- **What is not sent as itself takes another form:**
+
+  | file | where it is not sent as itself |
+  |---|---|
+  | picture | the path alone (a picture is not words). One in a format the providers do not take (BMP…) is made a PNG by `ffmpeg` |
+  | PDF | its text |
+  | office file | its text: paragraphs, rows of cells apart by tabs, slides in turn. The old binary formats (`.doc`, `.xls`, `.ppt`) are refused: save them as `.docx`, `.xlsx`, `.pptx` or PDF |
+  | file of text | its text |
+  | recording | what it says, written down by the agent `hears:` names (`does: speech_to_text`). A recording an `openai` model takes that is not WAV or MP3 is made a WAV by `ffmpeg` |
+  | video | stills taken by `ffmpeg`, one a second and eight at most, at most 1024 points wide; and what is said in it, where the agent `hears:`. Without `ffmpeg` on the machine, the attempt fails and says to install it |
+  | 3D model | what the engine works out of it (meshes, vertices, faces, bounds) and its text form where it has one: glTF's JSON (the data written in it left out), OBJ, ASCII STL and PLY, USDA. No renderer is run: the model reads the numbers, not a picture. A USDZ or binary USD is described by its parts only |
+  | other bytes | refused: a model is shown none of these |
+
+  A text is cut at 200,000 characters, and says so.
+- **Refused where the program is read.** A task whose agent is sent files
+  and reads an `Audio` that its provider is not sent and nobody writes down
+  (no `hears:`), or a `Video` with neither pictures nor `hears:`, is refused,
+  with what to add. `hears:` names an agent that writes down speech; `takes`
+  lists no more than the provider takes. An agent sent words only reads a
+  recording's path, as before.
+- **What comes back.** A tool's answer that is a file is kept under
+  `out/files/` beside the program (or under `LEASH_OUT`), named by what it
+  holds: a picture, a recording or an embedded file an MCP server answers
+  (`image`, `audio`, `resource` parts; the answer is then the file's path, its
+  paths, or `{text, files}` beside words), and the body of an `api` call
+  answered as a file (`image/*`, `audio/*`, `video/*`, `model/*`, a PDF, an
+  office file). Inside the agent's loop, a file a tool answered by its path
+  (alone, in a list or a record) is shown to the model with that answer:
+  in Anthropic's `tool_result` itself; for `openai`, whose tool messages hold
+  words only, in a message that follows them; for `http`, in the result's
+  `files`. What a workflow offered as a tool hands in (a picture it drew) is
+  shown the same way: the model sees what it just made. Only files under the
+  program's folder or the engine's `out/` are shown, and files of text are not
+  read out (a tool that names one has not shown it). A file that cannot be
+  shown is said to be, in the answer.
+- **Limits.** One file may weigh 20 MB (`max_file: "5 MB"`), the files shown
+  in one turn 32 MB together (`max_turn_files: "16 MB"`); each provider's own
+  limit holds besides (Anthropic: 5 MB a picture, 32 MB a PDF; OpenAI: 20 MB a
+  picture or a recording, 32 MB a PDF). Past a limit, a file a task reads
+  fails the attempt, and one a tool answered is not shown; both say why. An
+  agent that starts from another (`agent eyes from base`) has its base's limits.
+- **Text from outside.** The text a file is shown as is text from outside:
+  marked as such where the program marks text from outside (`spotlight`).
+  A picture cannot be masked: under a data policy that masks or denies
+  something to the model, files go as words only, which are masked as any.
+- **The journal** names every file shown: on the `agent.turn` that sent it
+  (`files`) or the `tool.returned` that answered it, each with its `name`,
+  `path`, `mime`, `size`, `sha256` and how it was shown (`image`, `document`,
+  `audio`, `frames`, `transcript`, `text`, `description`, `path`), never its
+  bytes; `media` names what went as itself, as for a judge. What a recording
+  said is kept (`file.heard`, by its digest): played again, the run reads it
+  back and asks nobody.
 
 ### The lock: the tool that was read is the tool that runs
 
@@ -2849,7 +2954,8 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Bool`, `Url`, `Audio` and `Image` (§3), `List<T>`, `Approval`, `Agent` (§2),
+Types: `Text`, `Int`, `Bool`, `Url`, the files `Audio`, `Image`, `Video`,
+`Document`, `Model3D` and `File` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
 `?` when the value may not be there (§5).
@@ -3554,7 +3660,8 @@ must be one that can be sent pictures, as for a judge that looks; any other
 reads the path alone. A picture that is not there, or not a picture by its
 first bytes, fails the attempt and says so. A text that is not a picture is
 read as a text, as ever. The task's `agent.turn` names what it was shown
-(`media`, by file name).
+(`media`, by file name). Recordings, videos, documents and 3D models are
+shown too, each as far as the provider takes it (§3, *Files a model sees*).
 
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.

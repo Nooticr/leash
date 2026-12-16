@@ -65,13 +65,17 @@ const TESTS: [&str; 11] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 29] = [
+const AGENT: [&str; 33] = [
     "provider",
     "model",
     "does",
     "voice",
     "size",
     "language",
+    "takes",
+    "hears",
+    "max_file",
+    "max_turn_files",
     "serve",
     "url",
     "key",
@@ -128,8 +132,8 @@ const VALUES: [&str; 9] = [
 ];
 
 /// The types the language has of its own.
-const TYPES: [&str; 9] = [
-    "Text", "Int", "Bool", "Url", "Audio", "Image", "List", "Approval", "Agent",
+const TYPES: [&str; 13] = [
+    "Text", "Int", "Bool", "Url", "Audio", "Image", "Video", "Document", "Model3D", "File", "List", "Approval", "Agent",
 ];
 
 /// A bracket that is open where the editor stands.
@@ -518,7 +522,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
             }
             None => {}
         },
-        Type::Text | Type::Url | Type::Audio | Type::Image => text(out),
+        Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => text(out),
         Type::Int => own(out, &[("int", "Int")], &["or"]),
         Type::List(inner) => {
             let item = type_name(inner);

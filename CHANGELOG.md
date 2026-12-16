@@ -18,6 +18,41 @@
   them; `--from` is refused with `--agent`. The examples `outreach` and
   `verified` now open with a line on what they are.
 
+- **Files a model sees.** New types `Video`, `Document` (PDF, office, text),
+  `Model3D` (glTF, GLB, OBJ, STL, PLY, USDZ, USDA) and `File` (any file),
+  each the path of a file like `Audio` and `Image`. A task that `reads:` a
+  file shows it to its model: as the file itself where the provider takes it
+  (Anthropic: pictures as `image`, PDFs as `document` blocks; OpenAI: pictures
+  as `image_url`, PDFs as `file` parts on OpenAI's own service, recordings as
+  `input_audio` with `takes: [audio]`; `http`: what the agent `takes:`, in a
+  `files` list), and in another form where it does not: a PDF or an office
+  file (`.docx`, `.xlsx`, `.pptx`, OpenDocument) by its text, a recording by
+  what the agent named by the new `hears:` setting writes down, a video by
+  stills taken with `ffmpeg` and what is said in it, a 3D model by its
+  meshes, vertices, faces and bounds, worked out by the engine, and its text
+  form. Other bytes are refused; so is, where the program is read, a recording
+  to an agent sent files that is neither sent recordings nor has `hears:`.
+- **What comes back is seen.** A picture, a recording or a file an MCP tool
+  answers (`image`, `audio`, `resource` parts), and the body of an `api` call
+  that is a file, are kept under `out/files/` and answered by their path
+  (MCP: the path, the paths, or `{text, files}` beside words; they were
+  dropped before). Inside an agent's loop, a file a tool or an offered
+  workflow hands back is shown to the model with that answer: in Anthropic's
+  `tool_result`, in a message after the tool messages for OpenAI, in the
+  result's `files` for `http`. The model sees what it just made.
+- **Limits and the journal.** `max_file:` (20 MB unless said) and
+  `max_turn_files:` (32 MB) on an agent, with each provider's own limits
+  besides; past them, a file a task reads fails the attempt and one a tool
+  answered is not shown, both saying why. `agent.turn` and `tool.returned`
+  name each file shown (`files`: path, type, size, `sha256`, how it was
+  shown), never its bytes; what a recording said is kept (`file.heard`) and
+  read back when the run is played again. The text a file is shown as is
+  marked as text from outside, and under a data policy that masks or denies
+  something to the model, files go as words only, which are masked.
+- `Video`, `Document`, `Model3D` and `File` are names of the language now: a
+  program's own type takes another. A text that named a picture in `reads:`
+  is shown as before.
+
 ## 2.6.0 (2026-12-16)
 
 Leash is ready to run beside a production backend. `leash serve` drains on

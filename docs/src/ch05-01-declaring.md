@@ -198,7 +198,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API

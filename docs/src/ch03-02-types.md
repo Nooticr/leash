@@ -160,10 +160,12 @@ https://shop.example/orders/17
 
 A few more types are given by the engine for its own purposes: `Approval`, a
 person's yes or no from an `ask` ([Chapter 9](ch09-00-people.md)); `Agent`,
-an agent held as a value ([Chapter 5](ch05-03-variants.md)); `Audio` and
-`Image`, the path of a recording or a picture, for models that hear and
-draw. [Approval and other built-in types](std/builtin-types.md) describes
-them.
+an agent held as a value ([Chapter 5](ch05-03-variants.md)); and files, each
+by its path: `Audio` and `Image`, a recording and a picture, `Video`,
+`Document` (a PDF, an office file, a file of text), `Model3D`, and `File`, any
+file. A task that reads a file shows it to its model
+([Files a model sees](ch05-02-providers.md#files-a-model-sees)).
+[Approval and other built-in types](std/builtin-types.md) describes them.
 
 ## Lists
 

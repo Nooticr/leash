@@ -135,7 +135,7 @@
 ; ---------------------------------------------------------------------------
 ; Types
 ((type_identifier) @type.builtin
-  (#any-of? @type.builtin "Text" "Int" "Bool" "List" "Map" "Url" "Audio" "Image" "Approval" "Agent" "Choice"))
+  (#any-of? @type.builtin "Text" "Int" "Bool" "List" "Map" "Url" "Audio" "Image" "Video" "Document" "Model3D" "File" "Approval" "Agent" "Choice"))
 (self_type) @type.builtin
 ; `ANTHROPIC_API_KEY`: the name of a variable of the machine
 ((type_identifier) @constant

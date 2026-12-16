@@ -53,6 +53,7 @@ pub mod mcp_stdio;
 pub mod math;
 pub mod media;
 pub mod sampling;
+pub mod seen;
 pub mod members;
 pub mod deploy;
 pub mod deployment;

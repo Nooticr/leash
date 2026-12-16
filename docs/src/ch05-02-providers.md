@@ -492,6 +492,50 @@ passed to it. These models take no `system`, `thinking`, `tool_calls` or
 `tools`. The details are in
 [Models that hear, speak and draw](appendix-01-reference.md#models-that-hear-speak-and-draw).
 
+## Files a model sees
+
+A task shows its model the files it reads, and the files its tools hand back:
+a site photo, a voice memo, a short video, a PDF plan, a spreadsheet, a 3D
+part. Below, the reviewer reads all of them. A tool that answers a picture
+(an MCP server's `image` part, an `api` that answers a PNG, a workflow offered
+as a tool that draws) has it shown to the model with its answer, so that the
+model sees what it just made.
+
+*A model shown every kind of file*
+
+```leash
+agent ear  { provider: openai  does: speech_to_text  model: "speech-model" }
+agent eyes { provider: anthropic  model: "vision-model"  key: ANTHROPIC_API_KEY  hears: ear }
+
+main(plan: Document = "plan.pdf", site: List<Image> = [], walk: Video = "walk.mp4",
+     memo: Audio = "memo.wav", part: Model3D = "part.glb") -> Text {
+  agent: eyes
+  task review -> notes: Text {
+    reads: [plan, site, walk, memo, part]
+    goal:  "Say what on the site differs from the plan"
+    ensure notes.words >= 20
+  }
+  return notes
+}
+```
+
+What goes as the file itself depends on the provider. Anthropic is sent the
+photos and the PDF as they are. The memo is not something Anthropic is sent:
+`hears: ear` has it written down first, and the words go instead. The video
+becomes stills, taken by `ffmpeg` (one a second, eight at most), and what is
+said in it. The 3D part becomes what the engine works out of it (its meshes,
+vertices, faces and bounds) with its text form. An `openai` agent takes
+pictures, PDFs on OpenAI's own service, and recordings where it says
+`takes: [image, pdf, audio]`; an `http` agent gets each file it `takes:` in a
+`files` list; a model the engine serves gets words only.
+
+Without `hears:`, the program is refused where it is read: a recording would
+reach Anthropic in no form. `max_file:` and `max_turn_files:` set how much
+an agent is shown (20 MB a file and 32 MB a turn unless they say). The journal
+names each file by its path, type, size and digest, and never keeps its bytes.
+The whole table is in
+[Files a model sees](appendix-01-reference.md#files-a-model-sees).
+
 The [next section](ch05-03-variants.md) uses several of these agents at once:
 variants of one agent, a small model that hands a failed task to a large one,
 and agents passed around as values.

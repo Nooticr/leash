@@ -127,6 +127,7 @@ every word below as taken.
 | `Bool` | the type of `true` and `false` | [Bool](std/bool.md) |
 | `List` | `List<T>`, the type of lists | [List](std/list.md) |
 | `Url`, `Audio`, `Image` | an address, a recording, a picture | [Approval and other built-in types](std/builtin-types.md) |
+| `Video`, `Document`, `Model3D`, `File` | a video, a document, a 3D model, any file | [Approval and other built-in types](std/builtin-types.md#video-document-model3d-and-file) |
 | `Approval` | a person's yes, from an `ask` | [Approval and other built-in types](std/builtin-types.md#approval) |
 | `result` | in a test or an eval, what the run handed back | [Tests](ch14-01-tests.md) |
 | `not`, `and` | reserved, and not operators: write `!` and `&&` | [Operators](appendix-03-operators.md) |

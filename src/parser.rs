@@ -2330,6 +2330,10 @@ impl<'s> Parser<'s> {
                         | "voice"
                         | "size"
                         | "language"
+                        | "takes"
+                        | "hears"
+                        | "max_file"
+                        | "max_turn_files"
                         | "serve"
                         | "temperature"
                         | "top_p"
@@ -2339,6 +2343,10 @@ impl<'s> Parser<'s> {
             {
                 self.bump();
                 match key.as_str() {
+                    "takes" => a.takes = None,
+                    "hears" => a.hears = None,
+                    "max_file" => a.max_file = None,
+                    "max_turn_files" => a.max_turn_files = None,
                     "temperature" => a.temperature = None,
                     "top_p" => a.top_p = None,
                     "seed" => a.seed = None,
@@ -2413,6 +2421,36 @@ impl<'s> Parser<'s> {
                 "voice" => a.voice = Some(self.string()?),
                 "size" => a.size = Some(self.string()?),
                 "language" => a.language = Some(self.string()?),
+                // What the model is sent as the file itself, and who
+                // writes down what it cannot hear.
+                "takes" => {
+                    let said = self.ident_list()?;
+                    for w in &said {
+                        if !crate::seen::TAKES.contains(&w.as_str()) {
+                            return Err(format!(
+                                "line {line}: agent `{}`: `takes` lists what its model is sent as the file itself: {}, not `{w}`",
+                                a.name,
+                                crate::seen::TAKES.map(|t| format!("`{t}`")).join(", ")
+                            ));
+                        }
+                    }
+                    a.takes = Some(said);
+                }
+                "hears" => a.hears = Some(self.ident()?),
+                "max_file" | "max_turn_files" => {
+                    let said = self.string()?;
+                    let Some(n) = crate::seen::bytes_said(&said) else {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `{key}` is a size: `{key}: \"20 MB\"` (B, KB, MB or GB)",
+                            a.name
+                        ));
+                    };
+                    if key == "max_file" {
+                        a.max_file = Some(n);
+                    } else {
+                        a.max_turn_files = Some(n);
+                    }
+                }
                 "url" => {
                     let what = format!("agent `{}`", a.name);
                     (a.url, a.url_var) = self.address(&what)?;
@@ -2532,14 +2570,14 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
-                                "price", "voice", "size", "language", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
+                                "price", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
                             ]
                             .into_iter()
                         )
@@ -4247,6 +4285,10 @@ impl<'s> Parser<'s> {
                     | "Url"
                     | "Audio"
                     | "Image"
+                    | "Video"
+                    | "Document"
+                    | "Model3D"
+                    | "File"
                     | "Approval"
                     | "Agent"
                     | "List"
@@ -4453,7 +4495,7 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image => {
+            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 crate::expr::type_name(&target)
             }
             Type::Named(n) => match self.applied.get(n) {
@@ -5254,6 +5296,10 @@ impl<'s> Parser<'s> {
             "Url" => Type::Url,
             "Audio" => Type::Audio,
             "Image" => Type::Image,
+            "Video" => Type::Video,
+            "Document" => Type::Document,
+            "Model3D" => Type::Model3D,
+            "File" => Type::File,
             "Approval" => Type::Approval,
             "Agent" => Type::Agent,
             "List" => {

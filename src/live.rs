@@ -4,7 +4,7 @@
 //! (any agent behind a URL that answers one turn at a time).
 
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, Type};
-use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
+use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -51,6 +51,9 @@ pub struct LiveHost {
 
 /// The longest the engine itself waits between two tries of a busy service.
 const OWN_WAIT_SECS: u64 = 20;
+
+/// The most an `api` tool may answer as one file.
+const MOST_FILE_ANSWER: u64 = 512 * 1024 * 1024;
 
 struct Reply {
     ctype: String,
@@ -351,6 +354,23 @@ impl LiveHost {
                 Ok(r) => {
                     if let Some(why) = crate::net::redirected(&url, &r) {
                         return Err(why);
+                    }
+                    // A file (a picture, a PDF, a recording...) is kept under
+                    // `out/files/`, and its path is the answer.
+                    let ctype = r.content_type().to_string();
+                    if crate::seen::is_file_type(&ctype) {
+                        use std::io::Read;
+                        let mut bytes = vec![];
+                        r.into_reader()
+                            .take(MOST_FILE_ANSWER + 1)
+                            .read_to_end(&mut bytes)
+                            .map_err(|e| format!("{shown}: {e}"))?;
+                        if bytes.len() as u64 > MOST_FILE_ANSWER {
+                            return Err(format!("{shown}: answered a file of more than 512 MB"));
+                        }
+                        let root = self.file.root.clone();
+                        let path = crate::seen::keep(root.as_deref(), &tool.name, &bytes, &ctype)?;
+                        return Ok(Value::String(path));
                     }
                     let text = r.into_string().map_err(|e| format!("{shown}: {e}"))?;
                     // JSON is read as the value it is; anything else is text.
@@ -1009,7 +1029,7 @@ impl LiveHost {
             .enumerate()
             .map(|(i, m)| match m {
                 Msg::User(t) if i == 0 && !req.media.is_empty() => {
-                    let mut blocks: Vec<Value> = req.media.iter().map(anthropic_image).collect();
+                    let mut blocks: Vec<Value> = req.media.iter().map(anthropic_part).collect();
                     blocks.push(json!({"type": "text", "text": t}));
                     json!({"role": "user", "content": blocks})
                 }
@@ -1027,9 +1047,18 @@ impl LiveHost {
                     "{}\n\nAnswer again, in the same shape.",
                     rs.iter().map(|r| r.content.as_str()).collect::<Vec<_>>().join("\n\n")
                 )}),
-                Msg::ToolResults(rs) => json!({"role": "user", "content": rs.iter().map(|r| json!({
-                    "type": "tool_result", "tool_use_id": r.id, "content": r.content, "is_error": r.is_error,
-                })).collect::<Vec<_>>()}),
+                Msg::ToolResults(rs) => json!({"role": "user", "content": rs.iter().map(|r| {
+                    // What the tool handed back as a file is shown with its
+                    // answer: a tool's result holds pictures and documents.
+                    let content = if r.media.is_empty() {
+                        json!(r.content)
+                    } else {
+                        let mut blocks = vec![json!({"type": "text", "text": r.content})];
+                        blocks.extend(r.media.iter().map(anthropic_part));
+                        json!(blocks)
+                    };
+                    json!({"type": "tool_result", "tool_use_id": r.id, "content": content, "is_error": r.is_error})
+                }).collect::<Vec<_>>()}),
             })
             .collect();
         let mut body = json!({
@@ -1157,7 +1186,7 @@ impl LiveHost {
             match m {
                 Msg::User(t) if i == 0 && !req.media.is_empty() => {
                     let mut blocks = vec![json!({"type": "text", "text": t})];
-                    blocks.extend(req.media.iter().map(openai_image));
+                    blocks.extend(req.media.iter().map(openai_part));
                     messages.push(json!({"role": "user", "content": blocks}));
                 }
                 Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
@@ -1167,6 +1196,22 @@ impl LiveHost {
                         messages.push(
                             json!({"role": "tool", "tool_call_id": r.id, "content": r.content}),
                         );
+                    }
+                    // A tool's message holds words only: what the tools
+                    // handed back as files follows, in a message of its own.
+                    let shown: Vec<&ToolResult> = rs.iter().filter(|r| !r.media.is_empty()).collect();
+                    if !shown.is_empty() {
+                        let mut blocks = vec![];
+                        for r in shown {
+                            blocks.push(json!({"type": "text", "text": format!(
+                                "What `{}` handed back (call {}): {}",
+                                r.name,
+                                r.id,
+                                r.media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>().join(", ")
+                            )}));
+                            blocks.extend(r.media.iter().map(openai_part));
+                        }
+                        messages.push(json!({"role": "user", "content": blocks}));
                     }
                 }
             }
@@ -1547,12 +1592,22 @@ impl LiveHost {
         let messages: Vec<Value> = req
             .messages
             .iter()
-            .map(|m| match m {
+            .enumerate()
+            .map(|(i, m)| match m {
+                // The files the agent is shown (`takes:`), each with its
+                // type, size, digest and bytes in base64.
+                Msg::User(t) if i == 0 && !req.media.is_empty() => json!({"role": "user", "text": t,
+                    "files": req.media.iter().map(custom_file).collect::<Vec<_>>()}),
                 Msg::User(t) => json!({"role": "user", "text": t}),
                 Msg::Assistant { text, calls, .. } => json!({"role": "assistant", "text": text,
                     "calls": calls.iter().map(|c| json!({"id": c.id, "name": c.name, "args": c.args})).collect::<Vec<_>>()}),
-                Msg::ToolResults(rs) => json!({"role": "tool_results", "results": rs.iter().map(|r| json!({
-                    "id": r.id, "name": r.name, "content": r.content, "is_error": r.is_error})).collect::<Vec<_>>()}),
+                Msg::ToolResults(rs) => json!({"role": "tool_results", "results": rs.iter().map(|r| {
+                    let mut one = json!({"id": r.id, "name": r.name, "content": r.content, "is_error": r.is_error});
+                    if !r.media.is_empty() {
+                        one["files"] = r.media.iter().map(custom_file).collect();
+                    }
+                    one
+                }).collect::<Vec<_>>()}),
             })
             .collect();
         let mut body = json!({
@@ -2196,7 +2251,18 @@ impl Host for LiveHost {
             }
             other => return Ok(other.clone()),
         }
-        Ok(Value::String(text.join("\n")))
+        // A picture, a recording or a file in the answer is kept under
+        // `out/files/`: the answer names it by its path, and the agent that
+        // called the tool is shown it.
+        let root = self.file.root.clone();
+        let files = crate::seen::mcp_parts(&r["content"], root.as_deref(), name)?;
+        let words = text.join("\n");
+        Ok(match (files.len(), words.trim().is_empty()) {
+            (0, _) => Value::String(words),
+            (1, true) => Value::String(files[0].clone()),
+            (_, true) => json!(files),
+            _ => json!({"text": words, "files": files}),
+        })
     }
 
     fn judge(&mut self, agent: &AgentDecl, task: &str, prompt: &str, output: &Value) -> Option<bool> {
@@ -2844,21 +2910,59 @@ fn keep_conversation(messages: &mut [Value], sent: &[Msg], tools: &[ToolSpec]) {
     }
 }
 
-/// A picture as Anthropic's messages take it: its bytes in base64, or its
-/// address for the provider to fetch.
-fn anthropic_image(m: &crate::host::Attachment) -> Value {
+/// Whether an address is that of a PDF.
+fn a_pdf(u: &str) -> bool {
+    u.split(['?', '#'])
+        .next()
+        .unwrap_or(u)
+        .to_ascii_lowercase()
+        .ends_with(".pdf")
+}
+
+/// A file as Anthropic's messages take it: a picture as an image block, a
+/// PDF as a document block; its bytes in base64, or its address for the
+/// provider to fetch.
+fn anthropic_part(m: &crate::host::Attachment) -> Value {
+    use crate::host::Attachment;
     match m {
-        crate::host::Attachment::File { mime, bytes, .. } => json!({"type": "image", "source": {
+        Attachment::File { name, mime, bytes } if mime == "application/pdf" => json!({
+            "type": "document", "title": name, "source": {
             "type": "base64", "media_type": mime, "data": crate::endpoint::base64(bytes)}}),
-        crate::host::Attachment::Url(u) => json!({"type": "image", "source": {"type": "url", "url": u}}),
+        Attachment::File { mime, bytes, .. } => json!({"type": "image", "source": {
+            "type": "base64", "media_type": mime, "data": crate::endpoint::base64(bytes)}}),
+        Attachment::Url(u) if a_pdf(u) => {
+            json!({"type": "document", "source": {"type": "url", "url": u}})
+        }
+        Attachment::Url(u) => json!({"type": "image", "source": {"type": "url", "url": u}}),
     }
 }
 
-/// A picture as chat completions take it: a data address, or its own.
-fn openai_image(m: &crate::host::Attachment) -> Value {
+/// A file as chat completions take it: a picture as `image_url` (a data
+/// address, or its own), a PDF as a `file` part, a recording as
+/// `input_audio` (WAV or MP3).
+fn openai_part(m: &crate::host::Attachment) -> Value {
+    use crate::host::Attachment;
     match m {
-        crate::host::Attachment::File { mime, bytes, .. } => json!({"type": "image_url", "image_url": {
+        Attachment::File { name, mime, bytes } if !mime.starts_with("image/") && !mime.starts_with("audio/") => {
+            json!({"type": "file", "file": {"filename": name,
+                "file_data": format!("data:{mime};base64,{}", crate::endpoint::base64(bytes))}})
+        }
+        Attachment::File { mime, bytes, .. } if mime.starts_with("audio/") => json!({
+            "type": "input_audio", "input_audio": {"data": crate::endpoint::base64(bytes),
+            "format": if mime == "audio/mpeg" { "mp3" } else { "wav" }}}),
+        Attachment::File { mime, bytes, .. } => json!({"type": "image_url", "image_url": {
             "url": format!("data:{mime};base64,{}", crate::endpoint::base64(bytes))}}),
-        crate::host::Attachment::Url(u) => json!({"type": "image_url", "image_url": {"url": u}}),
+        Attachment::Url(u) => json!({"type": "image_url", "image_url": {"url": u}}),
+    }
+}
+
+/// A file as Leash's own turn contract carries it (`provider: http`).
+fn custom_file(m: &crate::host::Attachment) -> Value {
+    use crate::host::Attachment;
+    match m {
+        Attachment::File { name, mime, bytes } => json!({"name": name, "mime": mime,
+            "size": bytes.len(), "sha256": crate::seen::sha256(bytes),
+            "data": crate::endpoint::base64(bytes)}),
+        Attachment::Url(u) => json!({"name": m.name(), "url": u}),
     }
 }
