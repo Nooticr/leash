@@ -410,7 +410,9 @@ test "the run ends at once; the owner says yes later" {
   thread is asked about again; `once by thread` would stop it for good.
 - `signal approval_decided` raised by the run of the call wakes the
   workflows that listen: a reply made closes its item, a post refused is
-  drafted again.
+  drafted again. Its record may name `tool`, `inputs`, `decision`,
+  `result`, `run`, `id`, and `agent` and `task`: who asked for the call,
+  and in which task, for a tool offered to several agents.
 - `, queued` goes on an `ask` arm of a rule too: `ask owner otherwise, else
   admin after 4h, timeout 3d, queued`. A `call` step, which needs its
   answer now, is refused a tool the policy may queue.
