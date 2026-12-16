@@ -247,6 +247,20 @@ fn queued_is_written_on_an_ask_arm_and_on_an_approve_line() {
         ),
         "the policy queues the approval of `mail.send`",
     );
+    // An earlier arm that speaks of every call to a tool decides it: the
+    // queued `otherwise` after it never does, so a `call` step may use it.
+    accepted(&program(
+        "policy { rule actions for every action {\n    ask owner for mail.send, else admin after 4h\n    ask owner otherwise, else admin after 4h, timeout 3d skip \"later\", queued\n  } }",
+        "workflow tidy() -> Text {\n  access { run: [owner]  decide: [owner] }\n  call send(to: \"a@b.c\", body: \"x\") -> r: Text\n  return r\n}\n",
+    ));
+    // One with a condition does not: the calls it leaves fall through.
+    refused(
+        &program(
+            "policy { rule actions for every action {\n    ask owner for mail.send when to == \"x\", else admin after 4h\n    ask owner otherwise, else admin after 4h, timeout 3d, queued\n  } }",
+            "workflow tidy() -> Text {\n  access { run: [owner]  decide: [owner] }\n  call send(to: \"a@b.c\", body: \"x\") -> r: Text\n  return r\n}\n",
+        ),
+        "the policy queues the approval of `mail.send`",
+    );
 }
 
 #[test]

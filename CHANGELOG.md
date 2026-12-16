@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A rule's arms after one that speaks of every call to a tool (a `for` arm with
+  no `when`) no longer count for that tool: a `call` step may use a tool an
+  earlier arm decides, even when the `otherwise` arm after it is `queued` or
+  may `skip`.
+
 - **A question that does not hold the run: `queued`.** `approve tool_call
   mail.send by owner timeout 24h queued`, or `, queued` on an `ask` arm of a
   rule (`ask owner otherwise, else admin after 4h, timeout 3d, queued`): a

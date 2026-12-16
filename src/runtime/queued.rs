@@ -67,7 +67,7 @@ fn need_of(v: &Value) -> crate::policy_scope::Need {
 pub(super) fn rule_may_queue(file: &File, full: &str, agent: Option<&str>) -> bool {
     crate::autonomy::rules_for_agent(file, full, agent)
         .iter()
-        .any(|r| r.arms.iter().any(|a| a.applies(full) && a.queued))
+        .any(|r| crate::policy_scope::deciding_arms(&r.arms, full).any(|a| a.queued))
 }
 
 /// What names a call among the calls still waiting, across runs: the tool

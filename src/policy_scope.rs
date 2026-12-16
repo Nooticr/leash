@@ -191,7 +191,7 @@ pub fn queues(file: &File, full: &str) -> bool {
             .autonomy_rules
             .iter()
             .filter(|r| r.covers(file, full))
-            .any(|r| r.arms.iter().any(|a| a.applies(full) && a.queued))
+            .any(|r| crate::policy_scope::deciding_arms(&r.arms, full).any(|a| a.queued))
 }
 
 /// Whether an `ask` arm of a rule over `full` lets an unanswered question
@@ -200,7 +200,28 @@ pub fn rule_skips(file: &File, full: &str) -> bool {
     file.autonomy_rules
         .iter()
         .filter(|r| r.covers(file, full))
-        .any(|r| r.arms.iter().any(|a| a.applies(full) && a.skip.is_some()))
+        .any(|r| deciding_arms(&r.arms, full).any(|a| a.skip.is_some()))
+}
+
+/// The arms of a rule that may decide a call to `full`, in order: each arm
+/// that speaks of it, up to the first that speaks of every call to it (one
+/// with no `when`). The arms after that one never decide it, whatever a
+/// client sets: a setting changes the level, and the backups, timeouts and
+/// `queued` stay those of the arm the code decides the call by.
+pub fn deciding_arms<'a>(
+    arms: &'a [crate::ast::RuleArm],
+    full: &'a str,
+) -> impl Iterator<Item = &'a crate::ast::RuleArm> + 'a {
+    let mut done = false;
+    arms.iter().filter(move |a| {
+        if done || !a.applies(full) {
+            return false;
+        }
+        if a.when.is_none() {
+            done = true;
+        }
+        true
+    })
 }
 
 /// Who must say yes to a call to `full` by an agent. The program's `approve`

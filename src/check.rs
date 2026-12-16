@@ -3887,7 +3887,8 @@ impl<'a> Checker<'a> {
                             || self.f.autonomy_rules.iter().any(|r| {
                                 r.agent.is_none()
                                     && r.covers(self.f, &full)
-                                    && r.arms.iter().any(|a| a.applies(&full) && a.queued)
+                                    && crate::policy_scope::deciding_arms(&r.arms, &full)
+                                        .any(|a| a.queued)
                             });
                         if queued {
                             self.err(
