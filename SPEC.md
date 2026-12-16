@@ -5779,8 +5779,11 @@ policy {
   owner`) begin as for any signal. `T` is a record whose fields are among
   `tool`, `inputs`, `decision` (`made`, `refused`, `skipped`, `failed`),
   `result` (what the tool answered, or why not), `run` (the run that queued
-  it) and `id` (the run that asked); each is given as a value of the field's
-  type, or as text (`inputs` as JSON text in a `Text`). A refused post is
+  it), `id` (the run that asked), `agent` (the agent that asked for the
+  call, `""` for none) and `task` (the task it was in); each is given as a
+  value of the field's type, or as text (`inputs` as JSON text in a
+  `Text`). `agent` says whose proposal a person refused when one tool is
+  offered to several agents. A refused post is
   so drafted again, a reply made closes its item.
 - *Untrusted text.* A person still approves each call, so a `queued` arm or
   line is a way out for untrusted text exactly as the one that waits is.

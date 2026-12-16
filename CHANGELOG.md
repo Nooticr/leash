@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The signal `approval_decided` may also carry `agent` and `task`: the agent
+  that asked for the queued call and the task it was in. One tool is often
+  offered to several agents, and a listener that keeps what a person refused
+  needs to know whose proposal it was.
+
 - **`pending: [tool by input]`** on a set of tools names a call that waits for
   a queued approval: a second call with the same value joins the first, and
   nothing is kept once it is decided (unlike `once by`, which stops every

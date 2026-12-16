@@ -415,7 +415,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> R<Value> {
         let full = spec["tool"].as_str().unwrap_or("");
         let data = json!({"tool": full, "args": spec["args"], "decision": decision,
-            "result": result, "run": spec["parent"]});
+            "result": result, "run": spec["parent"], "agent": spec["agent"], "task": spec["task"]});
         self.emit(a, p, "approval.decided", 0, data.clone());
         if let (Some(board), Some(bkey)) = (self.board.clone(), spec["board"].as_str()) {
             // The child's name as the board holds it: the one it was begun
@@ -453,8 +453,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
 /// The value of the signal `approval_decided`, in the shape the program
 /// declares: each field it names among `tool`, `inputs`, `decision`,
-/// `result`, `run` (the run that queued it) and `id` (the run that asked),
-/// as a value of the field's type, or as text.
+/// `result`, `run` (the run that queued it), `id` (the run that asked),
+/// `agent` and `task` (who asked for the call, and in which task), as a
+/// value of the field's type, or as text. `agent` and `task` are there
+/// because one tool is often offered to several agents: a listener that
+/// keeps what a person refused must know whose proposal it was.
 fn decided_value(file: &File, ty: &Type, d: &Value, me: &str) -> Value {
     let fields = match ty {
         Type::Named(n) => file
@@ -477,6 +480,8 @@ fn decided_value(file: &File, ty: &Type, d: &Value, me: &str) -> Value {
             "result" => d["result"].clone(),
             "run" => d["run"].clone(),
             "id" => json!(me),
+            "agent" => d["agent"].clone(),
+            "task" => d["task"].clone(),
             _ => continue,
         };
         let v = if conform(&v, &fty, file).is_ok() {

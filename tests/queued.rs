@@ -18,7 +18,7 @@ use roles {{ owner, admin }}
 agent support {{ provider: http url: "http://agent.invalid" }}
 
 type Mail {{ id: Text, body: Text untrusted }}
-type Decided {{ tool: Text, inputs: Text, decision: Text, result: Text, run: Text }}
+type Decided {{ tool: Text, inputs: Text, decision: Text, result: Text, run: Text, agent: Text, task: Text }}
 
 signal approval_decided: Decided
 
@@ -348,6 +348,9 @@ fn a_yes_makes_the_call_exactly_once_and_raises_the_signal() {
     assert_eq!(follow.inputs["d"]["decision"], "made");
     assert_eq!(follow.inputs["d"]["tool"], "mail.send");
     assert_eq!(follow.inputs["d"]["result"], "sent");
+    // Whose proposal it was: the agent and the task that asked for the call.
+    assert_eq!(follow.inputs["d"]["agent"], "support");
+    assert_eq!(follow.inputs["d"]["task"], "answer");
     assert_eq!(
         follow.inputs["d"]["inputs"],
         r#"{"body":"Hello","to":"ann@example.com"}"#
