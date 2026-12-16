@@ -2,6 +2,24 @@ use serde_json::json;
 use leash::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
+/// `--coverage json`: the standard output is the report alone, and what
+/// the tests say goes to the error output.
+static SAY_ASIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A line of `leash test`, where `--coverage json` lets it be.
+macro_rules! say {
+    () => {
+        if SAY_ASIDE.load(std::sync::atomic::Ordering::Relaxed) { eprintln!() } else { println!() }
+    };
+    ($($arg:tt)*) => {
+        if SAY_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+            eprintln!($($arg)*)
+        } else {
+            println!($($arg)*)
+        }
+    };
+}
+
 const USAGE: &str = "leash: a workflow language for agents
 
   leash check  [program]                 what the compiler refuses
@@ -14,6 +32,14 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the program's own declarations are there. Nothing reaches a
                                          model, a tool or a person. `:help` inside lists the commands
   leash test   [program] [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
+               [--filter TEXT[,TEXT]]  only the tests whose name holds one of these (repeatable)
+               [--coverage yes|json]   then what of the plan they played: for each workflow, the
+                                       steps no test reached and the branches none took (`if`,
+                                       `else`, `match` arm, loop, `break`, `on fail`, `on error`,
+                                       an ask answered no), each at its file:line, and a total;
+                                       `json`: that report alone on the standard output
+               [--coverage-out FILE]   the JSON report, written there
+               [--coverage-min N]      exit 1 when the total is under N percent (0-100)
   leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
@@ -335,10 +361,14 @@ fn real_main() -> i32 {
                 .get(i + 1)
                 .filter(|n| !n.starts_with("--"))
                 .filter(|_| !SWITCHES.contains(&name));
-            flags.insert(
-                name.to_string(),
-                next.cloned().unwrap_or_else(|| "yes".to_string()),
-            );
+            let value = next.cloned().unwrap_or_else(|| "yes".to_string());
+            // `--filter a --filter b` is `--filter a,b`.
+            match flags.get_mut(name) {
+                Some(was) if name == "filter" => *was = format!("{was},{value}"),
+                _ => {
+                    flags.insert(name.to_string(), value);
+                }
+            }
             i += if next.is_some() { 2 } else { 1 };
         } else {
             pos.push(args[i].clone());
@@ -570,9 +600,9 @@ fn real_main() -> i32 {
             code
         }),
         Some("test") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
-            cmd_test_workspace(&pos[1], flags.get("holes").map(String::as_str))
+            TestAsk::of(&flags).and_then(|ask| cmd_test_workspace(&pos[1], &ask))
         }
-        Some("test") if pos.len() == 2 => cmd_test(&pos[1], flags.get("holes").map(String::as_str)),
+        Some("test") if pos.len() == 2 => TestAsk::of(&flags).and_then(|ask| cmd_test(&pos[1], &ask)),
         Some("org") if pos.len() == 2 => cmd_org(&pos[1], &flags),
         Some("eval") if pos.len() == 2 => cmd_eval(&pos[1], &flags),
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
@@ -900,26 +930,30 @@ fn cmd_org(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
 }
 
 /// Every member's tests, one after the other.
-fn cmd_test_workspace(path: &str, holes: Option<&str>) -> Result<i32, String> {
+fn cmd_test_workspace(path: &str, ask: &TestAsk) -> Result<i32, String> {
+    let holes = ask.holes.as_deref();
+    SAY_ASIDE.store(ask.coverage == Some("json"), std::sync::atomic::Ordering::Relaxed);
     let ws = load_workspace(path)?;
     let mut code = 0;
     let mut total = (0usize, 0usize);
+    let mut all = 0;
+    let mut covered = vec![];
     for m in &ws.members {
-        println!("{}:", m.name);
-        let reports = m.program.test();
-        if reports.is_empty() {
-            println!("  no test in this member");
-            continue;
+        say!("{}:", m.name);
+        all += m.program.file.tests.len();
+        let reports = m.program.test_where(&|name| ask.keeps(name));
+        if m.program.file.tests.is_empty() {
+            say!("  no test in this member");
         }
         for r in &reports {
             total.0 += 1;
             if r.failures.is_empty() {
-                println!("  ok    {}  ({} events)", r.name, r.events);
+                say!("  ok    {}  ({} events)", r.name, r.events);
             } else {
                 total.1 += 1;
-                println!("  FAIL  {}", r.name);
+                say!("  FAIL  {}", r.name);
                 for f in &r.failures {
-                    println!("          {f}");
+                    say!("          {f}");
                 }
             }
         }
@@ -928,14 +962,45 @@ fn cmd_test_workspace(path: &str, holes: Option<&str>) -> Result<i32, String> {
         {
             code = 1;
         }
+        if ask.coverage.is_some() || ask.out.is_some() {
+            covered.push((m.name.clone(), m.program.coverage(&reports)));
+        }
     }
-    println!(
-        "{} test(s) in {} member(s), {} failed",
+    let left = all - total.0;
+    say!(
+        "{} test(s) in {} member(s), {} failed{}",
         total.0,
         ws.members.len(),
-        total.1
+        total.1,
+        if left > 0 { format!(", {left} filtered out") } else { String::new() },
     );
-    Ok(if total.1 > 0 { 1 } else { code })
+    let code = if total.1 > 0 { 1 } else { code };
+    if covered.is_empty() {
+        return Ok(code);
+    }
+    let mut text = String::new();
+    let mut sum = (0, 0);
+    let mut members = vec![];
+    for (name, cov) in &covered {
+        if !cov.workflows.is_empty() {
+            text.push_str(&format!("{name}: {}", leash::coverage::text(cov)));
+        }
+        let t = cov.total();
+        sum = (sum.0 + t.0, sum.1 + t.1);
+        let mut j = leash::coverage::json(cov);
+        j["member"] = json!(name);
+        members.push(j);
+    }
+    text.push_str(&format!(
+        "the whole workspace: {:.1}% of the plan\n",
+        leash::coverage::percent(sum)
+    ));
+    let report = json!({
+        "members": members,
+        "total": {"covered": sum.0, "total": sum.1, "percent": leash::coverage::percent(sum)},
+    });
+    let under = ask.report(text, report, sum)?;
+    Ok(if under { code.max(1) } else { code })
 }
 
 fn load(path: &str) -> Result<Program, String> {
@@ -2812,29 +2877,181 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     Ok(if met { 0 } else { 1 })
 }
 
-fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
+/// What `leash test` is asked besides its program.
+struct TestAsk {
+    holes: Option<String>,
+    /// `--filter`: only the tests whose name holds one of these.
+    filter: Vec<String>,
+    /// `--coverage`: none, the text, or the JSON report on the standard output.
+    coverage: Option<&'static str>,
+    /// `--coverage-out FILE`: the JSON report, written there.
+    out: Option<String>,
+    /// `--coverage-min N`: a total under N percent fails.
+    min: Option<u32>,
+}
+
+impl TestAsk {
+    fn of(flags: &HashMap<String, String>) -> Result<TestAsk, String> {
+        let filter: Vec<String> = flags
+            .get("filter")
+            .map(|f| {
+                f.split(',')
+                    .map(str::trim)
+                    .filter(|w| !w.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if flags.contains_key("filter") && filter.is_empty() {
+            return Err("--filter takes a text a test's name holds: `--filter refund`".into());
+        }
+        let min = match flags.get("coverage-min") {
+            None => None,
+            Some(n) => match n.parse::<u32>() {
+                Ok(n) if n <= 100 => Some(n),
+                _ => {
+                    return Err(format!(
+                        "--coverage-min takes a percentage from 0 to 100, not `{n}`"
+                    ))
+                }
+            },
+        };
+        let out = flags.get("coverage-out").cloned();
+        if out.as_deref() == Some("yes") {
+            return Err("--coverage-out takes the file the JSON report is written to".into());
+        }
+        let coverage = match flags.get("coverage").map(String::as_str) {
+            Some("yes" | "text") => Some("text"),
+            Some("json") => Some("json"),
+            Some("no" | "off") if min.is_some() => {
+                return Err("--coverage-min needs the coverage: drop `--coverage no`".into())
+            }
+            Some("no" | "off") => None,
+            Some(other) => {
+                return Err(format!(
+                    "--coverage takes `yes`, `json` or `no`, not `{other}`"
+                ))
+            }
+            // Asked for a threshold or a file: the coverage is measured, and said.
+            None if min.is_some() || out.is_some() => Some("text"),
+            None => None,
+        };
+        Ok(TestAsk {
+            holes: flags.get("holes").cloned(),
+            filter,
+            coverage,
+            out,
+            min,
+        })
+    }
+
+    fn keeps(&self, name: &str) -> bool {
+        self.filter.is_empty() || self.filter.iter().any(|f| name.contains(f.as_str()))
+    }
+
+    /// Writes the coverage as asked; says whether it is under `--coverage-min`.
+    fn report(&self, text: String, json: serde_json::Value, total: (usize, usize)) -> Result<bool, String> {
+        match self.coverage {
+            Some("json") => println!(
+                "{}",
+                serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?
+            ),
+            Some(_) => {
+                say!();
+                say!("{}", text.trim_end());
+            }
+            None => {}
+        }
+        if let Some(out) = &self.out {
+            let body = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+            std::fs::write(out, body + "\n").map_err(|e| format!("{out}: {e}"))?;
+        }
+        let under = self
+            .min
+            .is_some_and(|min| !leash::coverage::at_least(total, min));
+        if under {
+            eprintln!(
+                "leash: coverage {:.1}% is under --coverage-min {}",
+                leash::coverage::percent(total),
+                self.min.unwrap_or(0)
+            );
+        }
+        Ok(under)
+    }
+}
+
+/// `N test(s), M failed`, and how many `--filter` left out.
+fn tests_said(ran: usize, failed: usize, all: usize) -> String {
+    let left = all - ran;
+    if left > 0 {
+        format!("{ran} test(s), {failed} failed, {left} filtered out")
+    } else {
+        format!("{ran} test(s), {failed} failed")
+    }
+}
+
+fn cmd_test(path: &str, ask: &TestAsk) -> Result<i32, String> {
+    let holes = ask.holes.as_deref();
     if !matches!(holes, None | Some("show" | "fail" | "off" | "ask")) {
         return Err("--holes takes `show` (the default), `fail`, `off` or `ask`".into());
     }
+    SAY_ASIDE.store(ask.coverage == Some("json"), std::sync::atomic::Ordering::Relaxed);
     let program = load(path)?;
-    let reports = program.test();
-    if reports.is_empty() {
-        println!("no test in this program");
-        return Ok(0);
+    let all = program.file.tests.len();
+    let reports = program.test_where(&|name| ask.keeps(name));
+    if all == 0 {
+        say!("no test in this program");
+        if ask.coverage.is_none() && ask.out.is_none() {
+            return Ok(0);
+        }
+    } else if reports.is_empty() {
+        say!(
+            "no test's name holds {}",
+            ask.filter
+                .iter()
+                .map(|f| format!("`{f}`"))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        );
     }
     let mut failed = 0;
     for r in &reports {
         if r.failures.is_empty() {
-            println!("ok    {}  ({} events)", r.name, r.events);
+            say!("ok    {}  ({} events)", r.name, r.events);
         } else {
             failed += 1;
-            println!("FAIL  {}", r.name);
+            say!("FAIL  {}", r.name);
             for f in &r.failures {
-                println!("        {f}");
+                say!("        {f}");
             }
         }
     }
-    println!("{} test(s), {} failed", reports.len(), failed);
+    if all > 0 {
+        say!("{}", tests_said(reports.len(), failed, all));
+    }
+    let code = test_holes(&program, &reports, failed, holes);
+    if ask.coverage.is_none() && ask.out.is_none() {
+        return Ok(code);
+    }
+    let cov = program.coverage(&reports);
+    let mut report = serde_json::json!({"program": path, "tests": reports.len()});
+    if let (Some(at), serde_json::Value::Object(rest)) =
+        (report.as_object_mut(), leash::coverage::json(&cov))
+    {
+        at.extend(rest);
+    }
+    let under = ask.report(leash::coverage::text(&cov), report, cov.total())?;
+    Ok(if under { code.max(1) } else { code })
+}
+
+/// What the checks would let through, said after the tests; the code the
+/// command ends with.
+fn test_holes(
+    program: &leash::Program,
+    reports: &[leash::testing::TestReport],
+    failed: usize,
+    holes: Option<&str>,
+) -> i32 {
     // What the checks would let through: once a task, a text and a kind,
     // whatever the number of tests that show it.
     let mut found: Vec<&leash::runtime::Hole> = vec![];
@@ -2847,39 +3064,37 @@ fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
         }
     }
     if holes == Some("off") || found.is_empty() {
-        return Ok(if failed == 0 { 0 } else { 1 });
+        return if failed == 0 { 0 } else { 1 };
     }
     // What a model reads is said apart: the author chose it, and a
     // `judge` is the only check there is for what a text means.
     let (judged, open): (Vec<&leash::runtime::Hole>, Vec<&leash::runtime::Hole>) =
         found.into_iter().partition(|h| h.judged);
     if !open.is_empty() {
-        println!();
-        println!("checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):");
+        say!();
+        say!("checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):");
         show_holes(&open, false);
-        println!("  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge \"...\"`)");
+        say!("  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge \"...\"`)");
     }
     if holes == Some("ask") {
-        let blind = ask_judges(&program, &judged);
-        return Ok(if failed > 0 || blind { 1 } else { 0 });
+        let blind = ask_judges(program, &judged);
+        return if failed > 0 || blind { 1 } else { 0 };
     }
     if !judged.is_empty() {
-        println!();
-        println!("held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):");
+        say!();
+        say!("held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):");
         show_holes(&judged, true);
         if judged.iter().any(|h| !h.judges.is_empty()) {
-            println!(
+            say!(
                 "  to know whether a judge holds them: `leash test --holes ask` asks it for real"
             );
         }
     }
-    Ok(
-        if failed > 0 || (holes == Some("fail") && !open.is_empty()) {
-            1
-        } else {
-            0
-        },
-    )
+    if failed > 0 || (holes == Some("fail") && !open.is_empty()) {
+        1
+    } else {
+        0
+    }
 }
 
 /// How many times each question is asked: a small model's verdict is not
@@ -2900,11 +3115,11 @@ fn ask_judges(program: &leash::Program, judged: &[&leash::runtime::Hole]) -> boo
         .filter(|h| h.judges.is_empty() || h.agent.is_none())
         .copied()
         .collect();
-    println!();
+    say!();
     if ask.is_empty() {
-        println!("no judge to ask: no wrong result rests on a `judge` alone");
+        say!("no judge to ask: no wrong result rests on a `judge` alone");
     } else {
-        println!(
+        say!(
             "asking each judge, for real, about the wrong results it alone stands against ({ASKED} times each)..."
         );
     }
@@ -3000,37 +3215,37 @@ fn ask_judges(program: &leash::Program, judged: &[&leash::runtime::Hole]) -> boo
     }
     let blind = !through.is_empty() || never;
     if !through.is_empty() {
-        println!();
-        println!("a judge that says yes to a wrong result:");
+        say!();
+        say!("a judge that says yes to a wrong result:");
         for l in &through {
-            println!("{l}");
+            say!("{l}");
         }
-        println!("  a judge that cannot say no is no check: have a stronger model judge (a task `by:` another agent, which answers yes or no), or find what can be computed");
+        say!("  a judge that cannot say no is no check: have a stronger model judge (a task `by:` another agent, which answers yes or no), or find what can be computed");
     }
     if !refused.is_empty() {
-        println!();
-        println!("a judge that says no to the result its own test hands in:");
+        say!();
+        say!("a judge that says no to the result its own test hands in:");
         for l in &refused {
-            println!("{l}");
+            say!("{l}");
         }
     }
     if !held.is_empty() {
-        println!();
-        println!("held by its judge (no, {ASKED} times in {ASKED}):");
+        say!();
+        say!("held by its judge (no, {ASKED} times in {ASKED}):");
         for l in &held {
-            println!("{l}");
+            say!("{l}");
         }
     }
     if !silent.is_empty() {
-        println!();
-        println!("a judge that gave no answer (its model could not be reached, or said neither yes nor no):");
+        say!();
+        say!("a judge that gave no answer (its model could not be reached, or said neither yes nor no):");
         for l in &silent {
-            println!("{l}");
+            say!("{l}");
         }
     }
     if !rest.is_empty() {
-        println!();
-        println!("held by a `check` alone (a tool is asked, and is not played here):");
+        say!();
+        say!("held by a `check` alone (a tool is asked, and is not played here):");
         show_holes(&rest, true);
     }
     blind
@@ -3045,7 +3260,7 @@ fn show_holes(found: &[&leash::runtime::Hole], judged: bool) {
         }
     }
     for task in &tasks {
-        println!("  {task}");
+        say!("  {task}");
         let mut texts: Vec<&str> = vec![];
         for h in found.iter().filter(|h| h.path == *task) {
             if !texts.contains(&h.text.as_str()) {
@@ -3070,7 +3285,7 @@ fn show_holes(found: &[&leash::runtime::Hole], judged: bool) {
             .map(|t| format!("`{t}`"))
             .collect();
         if !unread.is_empty() {
-            println!(
+            say!(
                 "      nothing computed reads what {} says{}",
                 unread.join(", "),
                 if judged {
@@ -3093,7 +3308,7 @@ fn show_holes(found: &[&leash::runtime::Hole], judged: bool) {
             } else {
                 "would pass as"
             };
-            println!("      `{text}` {verb} {}", ways.join("; "));
+            say!("      `{text}` {verb} {}", ways.join("; "));
         }
     }
 }

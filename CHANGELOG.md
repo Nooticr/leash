@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **`leash test --filter TEXT`**: only the tests whose name holds the text
+  (repeated, or `--filter a,b`: any of them), as `cargo test NAME`; the last
+  line says how many were left out (`2 test(s), 0 failed, 3 filtered out`).
+- **`leash test --coverage yes|json`**: what of the plan the tests played,
+  read from their journals as `leash audit` reads a run. For each workflow,
+  the steps no test reached (tasks, questions, calls, runs, `say`, `emit`,
+  waits, an `ensure` of the workflow...) and the branches none took (an `if`
+  never true or never false, a `match` arm never matched, a loop never
+  entered, a `break` or `continue` never hit, an `on fail` never played, an
+  `on error` or `on cancel`, an approval never answered no, a timeout), each
+  at its file and line, then a total percentage. `json`: the report alone on
+  stdout, the tests on stderr; `--coverage-out FILE` writes it to a file.
+  For a workspace, member by member. SPEC §9, *Which tests, and what of the
+  plan they played*.
+- **`leash test --coverage-min N`**: exits 1 when the total coverage is
+  under N percent, for a pipeline.
+
 ## 2.5.0 (2026-12-16)
 
 Leash code can now be shared between repositories as packages, pinned to a

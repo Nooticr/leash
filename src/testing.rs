@@ -28,6 +28,8 @@ pub struct TestReport {
     /// The workflows agents started as tools as the test played: where,
     /// by whom, how each ended.
     pub calls: Vec<crate::offered::Called>,
+    /// The run's journal, every event as written: what coverage reads.
+    pub journal: Vec<Value>,
 }
 
 /// A call the engine refused, as the journal says it.
@@ -794,6 +796,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         said: vec![],
         denied: vec![],
         calls: vec![],
+        journal: vec![],
     };
     let holes: Arc<Mutex<Vec<crate::runtime::Hole>>> = Arc::default();
     let fail = |report: &mut TestReport, m: String| report.failures.push(m);
@@ -1226,6 +1229,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     }
     let clock_now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
     report.events = journal.events.len();
+    report.journal = journal.events.clone();
     report.calls = crate::offered::calls(&journal.events);
     report.holes = holes.lock().unwrap().clone();
     report.said = said.lock().unwrap().clone();

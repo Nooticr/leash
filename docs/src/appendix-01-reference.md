@@ -7128,6 +7128,7 @@ no program, `leash run` uses the current directory.
 | `leash lsp` | a language server, for an editor |
 | `leash repl [program]` | Leash a line at a time: an expression's value and type; `let`, `fn`, `type`, `enum` kept; the program's declarations there; no model, tool or person reached |
 | `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |
+| `leash test <program-or-workspace> [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text, and how many were left out; `--coverage`: what of the plan the tests played, each workflow's steps never played and branches never taken (`if`, `else`, `match` arm, loop, `break`, `continue`, `on fail`, `on error`, an approval never answered no) at file:line, and a total percentage; `json` alone on stdout, `--coverage-out` to a file; `--coverage-min N` exits 1 under N percent |
 | `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |
 | `leash plan <program> [--workflow NAME]` | the plan, before anything runs |

@@ -5063,16 +5063,24 @@ impl<'s> Parser<'s> {
                                     &self.fingerprint_range(a.from, a.to).to_string(),
                                 ]),
                                 def_else: head,
+                                else_line: 0,
+                                arm: false,
+                                last_arm: None,
                             })),
                             None => all.extend(then),
                         }
                         all
                     }));
                 }
+                // Never played as an `if`: it holds the last arm's steps,
+                // its line, and its pattern as written.
+                let src = self.src[self.toks[a.from].start..self.toks[a.arrow - 1].start]
+                    .trim()
+                    .to_string();
                 chain = Some(IfStep {
                     bind: None,
                     cond: Expr::Lit(Value::Bool(true)),
-                    src: String::new(),
+                    src,
                     then,
                     els: vec![],
                     line: a.line,
@@ -5080,6 +5088,9 @@ impl<'s> Parser<'s> {
                     def: 0,
                     def_then: 0,
                     def_else: 0,
+                    else_line: 0,
+                    arm: true,
+                    last_arm: None,
                 });
                 continue;
             }
@@ -5127,6 +5138,12 @@ impl<'s> Parser<'s> {
                 &self.fingerprint_range(a.to, finish).to_string(),
             ]);
             let next = chain.take().expect("the arm after this one was read");
+            // The arm after this one, where coverage says it was never taken.
+            let (else_line, last_arm) = if i + 2 == count {
+                (next.line, Some(format!("{of_src} is {}", next.src)))
+            } else {
+                (0, None)
+            };
             // What the arms after this one hand out is handed on.
             let name = match (&bind, i) {
                 (Some(b), 0) => Some(b.clone()),
@@ -5159,6 +5176,9 @@ impl<'s> Parser<'s> {
                 def,
                 def_then,
                 def_else,
+                else_line,
+                arm: true,
+                last_arm,
             });
         }
         let first = chain.expect("a `match` has at least one arm");
@@ -7862,6 +7882,7 @@ impl<'s> Parser<'s> {
         let then_at = self.pos;
         let then = self.block(n)?;
         let else_at = self.pos;
+        let else_line = if self.is_kw("else") { self.line() } else { 0 };
         let els = if self.eat_kw("else") {
             if self.is_kw("if") {
                 // `else if`: another choice, made only when this one said no.
@@ -7898,6 +7919,9 @@ impl<'s> Parser<'s> {
             def: head,
             def_then,
             def_else,
+            else_line,
+            arm: false,
+            last_arm: None,
         })
     }
 
@@ -8372,6 +8396,9 @@ impl<'s> Parser<'s> {
             def: crate::journal::key_of(&[&t.def.to_string(), "keep"]),
             def_then: crate::journal::key_of(&[&t.def.to_string(), "keep", "then"]),
             def_else: crate::journal::key_of(&[&t.def.to_string(), "keep", "else"]),
+            else_line: 0,
+            arm: false,
+            last_arm: None,
         });
         Step::Seq(vec![candidates, picker, keep])
     }

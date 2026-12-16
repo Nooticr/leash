@@ -2438,6 +2438,14 @@ pub struct IfStep {
     /// Fingerprints of the condition with each branch.
     pub def_then: u32,
     pub def_else: u32,
+    /// Where its `else` is written (0 when none is): what `leash test
+    /// --coverage` points at when the branch was never taken.
+    pub else_line: usize,
+    /// An arm of a `match` among the steps, read as this `if`.
+    pub arm: bool,
+    /// For the arm before the last: the last arm, as written (`x is _`),
+    /// which is its `else`.
+    pub last_arm: Option<String>,
 }
 
 /// `repeat up to N until condition { ... }`: a loop with a ceiling written

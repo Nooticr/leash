@@ -7178,6 +7178,60 @@ skill, or read that file of it.
   test has no answer left to give; a run that ended first fails the test,
   and a role that may not stop the workflow is refused at compile time.
 
+### Which tests, and what of the plan they played
+
+`leash test --filter TEXT` plays only the tests whose name holds the text
+(repeated, or `--filter a,b`: any of them) and says how many it left out:
+`2 test(s), 0 failed, 3 filtered out`.
+
+`leash test --coverage yes` reads each test's journal back against the plan,
+as `leash audit` reads a run's, and says after the tests what of each
+workflow no test played. It counts the plan, not lines:
+
+| | Played when |
+|---|---|
+| a step: a `task`, an `ask`, a `call`, a `run` or `spawn`, a nested `workflow`, `say`, `emit`, `wait`, `wait for signal`, `follow`, `post`, `note` and the steps of carried work, an `ensure` of the workflow | a test reached it (an event at its address) |
+| an `if` | it was true in one test, and false (its `else`, written or not) in one |
+| an arm of a `match` among the steps | it took the value in one test |
+| a `for` | it had an item in one test |
+| a `break`, a `continue` | it left an item or a round |
+| the `on fail` behind a task (the task's, its workflow's, its agent's) | an attempt of the task was refused or failed |
+| `on error`, `on cancel` of a workflow | the workflow failed, was stopped |
+| an `ask` of an `Approval` | it was answered no |
+| a `timeout` of an `ask`, a `wait for signal` | the time ran out; and, for the wait, a signal came |
+
+A step in a loop counts once, whatever the number of items; a workflow run
+from another, or started by an agent as a tool, counts where it is
+declared. Each step and branch never played is said at its file and line,
+then a total:
+
+```
+$ leash test examples/welcome --coverage yes
+...
+coverage of the plan (steps played and branches taken by at least one test):
+  welcome  steps 3/3  branches 1/2  80.0%  (examples/welcome/main.leash:14)
+      examples/welcome/main.leash:28  branch ask `ok`: never answered no
+total: steps 3/3, branches 1/2, 80.0% of the plan
+```
+
+The percentage is of steps and branches together, rounded down: 100% is
+said only when nothing is missed. A workflow no test plays counts in the
+total, with all it holds. `--coverage json` writes the report as JSON, alone
+on the standard output (the tests are then said on the error output):
+for each workflow its file and line, `steps` and `branches` (`covered`,
+`total`, `percent`), its `percent`, and what it `missed` (`kind`, `what`,
+`file`, `line`); then the `total`. `--coverage-out FILE` writes the same to
+a file. `--coverage-min N` (0 to 100) makes the command exit 1 when the
+total is under N percent; it measures the coverage without `--coverage`.
+Nothing in the report changes from one run to the next.
+
+What it does not see: an `on fail` that comes from the workflow that runs
+this one, or from an agent handed over as a value, is not counted; a
+`break` is counted as hit when its loop was left by a `break` and its block
+was entered, so two `break`s of one loop are not told apart; the expressions
+of a step (`let`, the arms of a `match` that gives a value, `fn`) are not
+counted, only the steps and the ways between them.
+
 ### Evals: how often the models get it right
 
 A test plays the run with the agents written in, and says the program does

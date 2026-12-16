@@ -718,6 +718,37 @@ is told why the first was refused. That is the way to read the prompts of a prog
 (who does a task when no agent is named, what happens when no `on fail`
 says), and needs no test.
 
+## Which tests, and what they played
+
+`--filter TEXT` plays only the tests whose name holds the text, as `cargo
+test NAME` does; repeated, or written `a,b`, any of them. The last line says
+how many were left out: `2 test(s), 0 failed, 3 filtered out`.
+
+`--coverage yes` then says what of the plan the tests played, workflow by
+workflow. It is coverage of the plan, not of lines: a step is a task, a
+question, a call, a `run`, a `say`, an `emit`, a `wait`, an `ensure` of the
+workflow; a branch is a way the run can go: an `if` true and an `if` false
+(its `else`), each arm of a `match`, a loop that had an item, a `break` or a
+`continue` hit, an `on fail` played (an attempt refused or failed), an `on
+error` or `on cancel` played, an approval answered no, a timeout. Each step
+and branch no test reached is said at its file and line:
+
+```text
+$ leash test examples/welcome --coverage yes
+ok    a note that is too long is refused, then accepted  (20 events)
+1 test(s), 0 failed
+
+coverage of the plan (steps played and branches taken by at least one test):
+  welcome  steps 3/3  branches 1/2  80.0%  (examples/welcome/main.leash:14)
+      examples/welcome/main.leash:28  branch ask `ok`: never answered no
+total: steps 3/3, branches 1/2, 80.0% of the plan
+```
+
+`--coverage json` writes the same as JSON, alone on the standard output
+(the tests are said on the error output); `--coverage-out FILE` writes it to
+a file. `--coverage-min 90` makes the command exit 1 when the total is under
+90 percent, for a pipeline that wants every way a run can go tested.
+
 ## Tests in a build
 
 `leash test` exits with 0 when every test passed and with 1 otherwise, so it

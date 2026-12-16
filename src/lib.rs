@@ -8,6 +8,7 @@
 pub mod analyze;
 pub mod ast;
 pub mod audit;
+pub mod coverage;
 pub mod autonomy;
 pub mod board;
 pub mod keep;
@@ -1859,15 +1860,26 @@ impl Program {
 
     /// Plays every `test` block. Nothing leaves the process.
     pub fn test(&self) -> Vec<TestReport> {
+        self.test_where(&|_| true)
+    }
+
+    /// Plays the `test` blocks whose name `keep` says yes to.
+    pub fn test_where(&self, keep: &dyn Fn(&str) -> bool) -> Vec<TestReport> {
         self.file
             .tests
             .iter()
+            .filter(|t| keep(&t.name))
             .map(|t| {
                 let mut r = testing::run_test(&self.file, &self.plan, t);
                 r.failures = r.failures.iter().map(|f| locate(f, &self.files)).collect();
                 r
             })
             .collect()
+    }
+
+    /// What of the plan the tests whose reports are given played.
+    pub fn coverage(&self, reports: &[TestReport]) -> coverage::Coverage {
+        coverage::of(&self.file, &self.files, reports)
     }
 }
 
