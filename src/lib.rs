@@ -2933,9 +2933,21 @@ pub fn status(journal: &str) -> Result<Value, String> {
         // from the journal took none).
         "model_ms": sum("agent.turn", "ms"),
     });
+    // When it began and, once it ended, when: the first event's time and the last one's, in
+    // milliseconds, for a host that shows the runs beside its own (nooticr-server's runs page).
+    let started_at = j.events[0]["ts"].clone();
+    let ended_at = if matches!(run, "done" | "failed" | "cancelled") {
+        j.events
+            .last()
+            .map(|e| e["ts"].clone())
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
     Ok(json!({
         "plan": plan, "kept": versions::is_kept(journal, &plan),
         "state": run, "events": j.events.len(), "cost": cost,
+        "started_at": started_at, "ended_at": ended_at,
         "workflow": j.events[0]["data"]["workflow"], "steps": steps,
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.

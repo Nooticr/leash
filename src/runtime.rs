@@ -10841,6 +10841,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             &["provide"]
         };
+        let mut context = match &s.backup {
+            Some((to, after)) => json!({"show": show, "backup": {"to": to, "after": after}}),
+            None => json!({"show": show}),
+        };
+        // What a `provide` answer may be, for a host that draws the question (nooticr-server's
+        // Inbox): one of a type's texts, or any text. Other types are said by neither.
+        match &s.out_type {
+            Type::Named(n) => {
+                if let Some(d) = self.file.type_decl(n).filter(|d| !d.choices.is_empty()) {
+                    context["options"] = json!(d.choices);
+                }
+            }
+            Type::Text => context["text"] = json!(true),
+            _ => {}
+        }
+        // The type every `provide` answer is held to, said for all of them: a host can tell a
+        // question of another type (a number, a file) from one asked before these hints.
+        if !approval {
+            context["wants"] = json!(expr::type_name(&s.out_type));
+            // And a person may decline it (`reject`, see `record_answer_as`).
+            context["declines"] = json!(true);
+        }
         let mut asked = 0;
         loop {
             let ans = self.ask(
@@ -10851,12 +10873,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 std::slice::from_ref(&s.role),
                 &label,
                 choices,
-                match &s.backup {
-                    Some((to, after)) => {
-                        json!({"show": show, "backup": {"to": to, "after": after}})
-                    }
-                    None => json!({"show": show}),
-                },
+                context.clone(),
             );
             self.escalate_asks();
             // Still unanswered after its `timeout`: what the step says to do
@@ -10899,6 +10916,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return Err(Stop::Failed(format!("{p}: rejected by {}", s.role)));
                 }
                 Value::Bool(true)
+            } else if ans["answer"] == "reject" {
+                // Declined by a person: the step ends, as a refused approval does. A run that
+                // would go on without the answer says so with an `on timeout` or a backup.
+                self.emit(
+                    &a,
+                    &p,
+                    "ask.rejected",
+                    0,
+                    json!({"reason": format!("declined by {}", s.role)}),
+                );
+                self.heard();
+                return Err(Stop::Failed(format!("{p}: declined by {}", s.role)));
             } else {
                 ans["value"].clone()
             };

@@ -1179,9 +1179,17 @@ impl Journal {
                 list(&d["roles"])
             ));
         }
-        if !d["choices"]
-            .as_array()
-            .is_some_and(|c| c.iter().any(|x| x == answer))
+        // A question answered in words (`provide`) also takes a person's `reject`: they
+        // decline to answer it, and the step ends as a refused approval does. Not offered in
+        // its `choices`, so a host that reads them as the words to pick is unchanged; the
+        // question says it takes one (`context.declines`).
+        let declined = answer == "reject"
+            && d["choices"] == json!(["provide"])
+            && d["context"]["declines"] == true;
+        if !declined
+            && !d["choices"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|x| x == answer))
         {
             return Err(format!(
                 "`{answer}` is not offered here: choose {}",

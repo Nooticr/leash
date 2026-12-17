@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- A question answered in words says what the words may be: its `pending` entry's `context`
+  carries `options` (the texts of a type such as `"sent" | "not_yet"`) or `text: true` (any
+  text). A host drawing the question (nooticr-server's Inbox) offers them; an answer outside the
+  options is asked again, as before. Every such question also says the type its answer is held
+  to (`context.wants`: `Int`, `Text`, or the type's name as the program wrote it), so a host
+  tells a question of another type from one asked before these hints.
+- A person may decline a question answered in words: `reject` in `POST /runs/{id}/answers`,
+  from a role that may answer it, ends the step as a refused approval does (`ask.rejected`,
+  "declined by <role>"). It is not listed in the question's `choices`, which stay the words a
+  host offers; the question says it takes one (`context.declines: true`).
+- An answer may say which asking of its question it answers (`n` in `POST /runs/{id}/answers`,
+  as the run's `pending` lists it). One for an asking that is not the one waiting is refused
+  (409); the same answer again to an asking already answered so is told `again`. A host that
+  sends an answer late (a retry after a lost response, a decision taken in its own app) can
+  never answer a later asking of the same question with it. (On the owner's and a tenant's
+  route; an exposed route's answer does not read `n` yet.)
+- A run's status (`GET /runs/{id}`) and each row of `GET /runs` say when it began and, once it
+  ended, when (`started_at`, `ended_at`, in milliseconds): a host that shows Leash's runs beside
+  its own (nooticr-server's runs page) need not read each journal.
 - `ANTHROPIC_BASE_URL`, as Anthropic's SDKs read it, is where an `anthropic` agent that names
   no `url` is sent: a gateway, or a test stack's scripted model, without a copy of the program.
   An agent's own `url` wins.

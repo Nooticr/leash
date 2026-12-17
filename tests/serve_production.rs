@@ -27,6 +27,24 @@ workflow slow(secs: Text = "3") -> Text {
   return out
 }
 
+workflow twice() -> Text {
+  access { run: [owner]  decide: [owner] }
+  xs = for i in ["a", "b"] {
+    ask owner -> ok: Approval { label: "ok?" }
+    yield i
+  }
+  return "both"
+}
+
+type Said = "sent" | "not_yet"
+
+workflow words() -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> said: Said { label: "Sent?" }
+  ask owner -> at: Text { label: "When?" }
+  return "{said} {at}"
+}
+
 workflow nap() -> Text {
   access { run: [owner]  decide: [owner] }
   wait 2s
@@ -1251,4 +1269,180 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
         .and_then(|n| n.parse().ok())
         .unwrap();
     assert!(full >= 2, "{m}");
+}
+
+#[test]
+fn a_run_says_when_it_began_and_when_it_ended() {
+    let dir = project("times");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let id = start(&s, "asks", json!({}));
+    let waiting = until_state(&s, &id, "waiting");
+    let began = waiting["started_at"]
+        .as_u64()
+        .expect("started_at while it waits");
+    assert!(waiting["ended_at"].is_null(), "{waiting}");
+    let (code, _, _) = call(
+        "POST",
+        &s.url(&format!("/runs/{id}/answers")),
+        &[],
+        Some(json!({"ask": "1.1", "answer": "approve", "as": "owner"})),
+    );
+    assert_eq!(code, 200);
+    let done = until_state(&s, &id, "done");
+    assert_eq!(done["started_at"].as_u64(), Some(began));
+    let ended = done["ended_at"].as_u64().expect("ended_at once done");
+    assert!(ended >= began, "{done}");
+    // The list says the same, so a host need not read each run.
+    let (_, list, _) = call("GET", &s.url("/runs?as=owner"), &[], None);
+    let row = list["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{list}"))
+        .clone();
+    assert_eq!(row["started_at"].as_u64(), Some(began), "{row}");
+    assert_eq!(row["ended_at"].as_u64(), Some(ended), "{row}");
+}
+
+#[test]
+fn an_answer_for_one_asking_never_answers_another() {
+    let dir = project("asking");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let id = start(&s, "twice", json!({}));
+    let first = until_state(&s, &id, "waiting");
+    let ask = first["pending"][0].clone();
+    assert_eq!(ask["n"].as_u64(), Some(0), "{first}");
+    let q = ask["id"].as_str().unwrap().to_string();
+    let answer = |q: &str, n: u64, a: &str| {
+        call(
+            "POST",
+            &s.url(&format!("/runs/{id}/answers")),
+            &[],
+            Some(json!({"ask": q, "n": n, "answer": a, "as": "owner"})),
+        )
+    };
+    // An asking that is not the one waiting is refused, and nothing is recorded.
+    let (code, body, _) = answer(&q, 1, "approve");
+    assert_eq!(code, 409, "{body}");
+    let (_, still, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+    assert_eq!(
+        still["pending"][0]["id"].as_str(),
+        Some(q.as_str()),
+        "{still}"
+    );
+    let (code, body, _) = answer(&q, 0, "approve");
+    assert_eq!(code, 200, "{body}");
+    // Each turn of a loop asks under an id of its own.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let second = loop {
+        let (_, v, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+        if v["pending"][0]["id"].as_str().is_some_and(|p| p != q) {
+            break v;
+        }
+        assert!(Instant::now() < deadline, "never asked again: {v}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let q2 = second["pending"][0]["id"].as_str().unwrap().to_string();
+    // The first answer, sent again late, is told it is recorded; another answer to it is a
+    // conflict; neither answers the question now waiting.
+    let (code, body, _) = answer(&q, 0, "approve");
+    assert_eq!((code, body["again"].clone()), (200, json!(true)), "{body}");
+    let (code, _, _) = answer(&q, 0, "reject");
+    assert_eq!(code, 409);
+    let (_, still, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+    assert_eq!(
+        still["pending"][0]["id"].as_str(),
+        Some(q2.as_str()),
+        "{still}"
+    );
+    let (code, body, _) = answer(&q2, 0, "approve");
+    assert_eq!(code, 200, "{body}");
+    let done = until_state(&s, &id, "done");
+    assert_eq!(done["output"], "both", "{done}");
+}
+
+/// A question answered in words says what the words may be (`context.options`, or `text`), so
+/// a host can draw it; an answer outside the options is asked again, as the next asking.
+#[test]
+fn a_question_in_words_says_what_it_takes() {
+    let dir = project("words");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let id = start(&s, "words", json!({}));
+    let first = until_state(&s, &id, "waiting");
+    let ask = first["pending"][0].clone();
+    assert_eq!(ask["choices"], json!(["provide"]), "{first}");
+    assert_eq!(ask["context"]["wants"], "Said", "{first}");
+    assert_eq!(
+        ask["context"]["options"],
+        json!(["sent", "not_yet"]),
+        "{first}"
+    );
+    let q = ask["id"].as_str().unwrap().to_string();
+    let answer = |q: &str, n: u64, v: &str| {
+        call(
+            "POST",
+            &s.url(&format!("/runs/{id}/answers")),
+            &[],
+            Some(json!({"ask": q, "n": n, "answer": "provide", "value": v, "as": "owner"})),
+        )
+    };
+    let next = |past: &dyn Fn(&Value) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (_, v, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+            if v["pending"][0].is_object() && !past(&v["pending"][0]) {
+                break v;
+            }
+            assert!(Instant::now() < deadline, "never asked again: {v}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let (code, body, _) = answer(&q, 0, "maybe");
+    assert_eq!(code, 200, "{body}");
+    let again = next(&|p| p["n"] == 0);
+    assert_eq!(
+        (
+            again["pending"][0]["id"].as_str(),
+            again["pending"][0]["n"].as_u64()
+        ),
+        (Some(q.as_str()), Some(1)),
+        "{again}"
+    );
+    let (code, body, _) = answer(&q, 1, "sent");
+    assert_eq!(code, 200, "{body}");
+    let words = next(&|p| p["id"] == q.as_str());
+    let w = words["pending"][0].clone();
+    assert_eq!(w["context"]["text"], json!(true), "{words}");
+    assert_eq!(w["context"]["wants"], "Text", "{words}");
+    assert!(w["context"]["options"].is_null(), "{words}");
+    let (code, body, _) = answer(w["id"].as_str().unwrap(), 0, "2026-05-14 15:00");
+    assert_eq!(code, 200, "{body}");
+    let done = until_state(&s, &id, "done");
+    assert_eq!(done["output"], "sent 2026-05-14 15:00", "{done}");
+
+    // A person may decline a question in words (`reject`, said by `context.declines`): only a
+    // role that may answer it, and the step ends as a refused approval does.
+    let id = start(&s, "words", json!({}));
+    let first = until_state(&s, &id, "waiting");
+    let ask = first["pending"][0].clone();
+    assert_eq!(ask["context"]["declines"], json!(true), "{first}");
+    let q = ask["id"].as_str().unwrap().to_string();
+    let decline = |role: &str| {
+        call(
+            "POST",
+            &s.url(&format!("/runs/{id}/answers")),
+            &[],
+            Some(json!({"ask": q, "n": 0, "answer": "reject", "as": role})),
+        )
+    };
+    let (code, body, _) = decline("finance");
+    assert_ne!(code, 200, "{body}");
+    let (code, body, _) = decline("owner");
+    assert_eq!(code, 200, "{body}");
+    let failed = until_state(&s, &id, "failed");
+    assert!(failed.to_string().contains("declined by owner"), "{failed}");
 }
