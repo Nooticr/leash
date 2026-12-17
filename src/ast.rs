@@ -3091,6 +3091,15 @@ pub struct Endpoint {
     /// as `tool name { describe: "..." input { ... } output: Type }`. Their
     /// `method` is empty: the server makes the request, not the engine.
     pub contracts: Vec<ApiTool>,
+    /// `db stats { url: STATS_DB per tenant  tool x(...) -> T sql "select ..." }`:
+    /// tools that are read-only queries on a Postgres, MySQL or SQLite
+    /// database. Each tool of `apis` has `sql` as its method and its query as
+    /// its path. The connection string is `url` (written out) or the variable
+    /// named by `key` (`url: VAR`), each tenant's own when `key_per_tenant`.
+    pub db: bool,
+    /// `tenant: none` in a `db`: its data is no tenant's (reference data), so
+    /// its queries need not name `{tenant}` though its database is shared.
+    pub no_tenant: bool,
     /// The engine's own tools (`use tools { calc }`): no server behind them.
     pub builtin: bool,
     /// `allow: [grep, ls]`: programs of this machine, run directly.

@@ -724,8 +724,8 @@ struct Item {
     to: usize,
 }
 
-const ITEMS: [&str; 17] = [
-    "workflow", "agent", "type", "enum", "rule", "fn", "tools", "api", "signal", "handlers",
+const ITEMS: [&str; 18] = [
+    "workflow", "agent", "type", "enum", "rule", "fn", "tools", "api", "db", "signal", "handlers",
     "task", "test", "eval", "policy", "team", "use", "import",
 ];
 

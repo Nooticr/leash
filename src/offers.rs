@@ -44,10 +44,11 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 30] = [
+const TOP: [&str; 31] = [
     "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
-    "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public", "private",
-    "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox", "package",
+    "db", "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public",
+    "private", "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox",
+    "package",
 ];
 
 /// The words that begin a line of a workflow.
@@ -853,6 +854,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     | "policy"
                     | "tools"
                     | "api"
+                    | "db"
                     | "handlers"
                     | "task"
                     | "access"
@@ -1256,6 +1258,10 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             (_, "api" | "handlers") => {
                 out.words(&["url", "key", "tool", "header", "timeout"]);
+                return out.0;
+            }
+            (_, "db") => {
+                out.words(&["url", "tool", "timeout", "tenant"]);
                 return out.0;
             }
             (_, "access") => return vec![],

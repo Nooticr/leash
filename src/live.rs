@@ -2308,6 +2308,36 @@ impl Host for LiveHost {
             let file = args["file"].as_str().unwrap_or("gguf");
             return crate::hub::download_in(repo, file, self.file.pin_root()).map(Value::from);
         }
+        // A query on a database: read only, its inputs bound, its answer
+        // shaped as its output says.
+        if let Some(ep) = self.tools.get(set).filter(|e| e.db) {
+            let tool = ep
+                .apis
+                .iter()
+                .find(|t| t.name == name)
+                .ok_or_else(|| format!("db `{set}` has no tool `{name}`"))?;
+            let dsn = match self.key_for(ep)? {
+                Some(k) => k,
+                None => match (&ep.url, &ep.key) {
+                    (Some(u), _) => u.clone(),
+                    (None, Some(var)) => {
+                        return Err(format!(
+                            "db `{set}`: the variable {var} is not set: it holds the database's connection string"
+                        ))
+                    }
+                    (None, None) => return Err(format!("db `{set}` has no `url`")),
+                },
+            };
+            return crate::db::query(
+                &dsn,
+                self.file.root.as_deref(),
+                tool,
+                args,
+                &self.tenant,
+                call_limit(ep),
+                &self.file,
+            );
+        }
         if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
             let tool = ep
                 .apis

@@ -565,7 +565,7 @@ impl Server {
                             "workflow" | "task" | "fn" | "rule" => 12,
                             "type" => 23,
                             "enum" => 10,
-                            "agent" | "tools" | "api" | "handlers" => 5,
+                            "agent" | "tools" | "api" | "db" | "handlers" => 5,
                             "signal" => 24,
                             "test" => 6,
                             _ => 13,

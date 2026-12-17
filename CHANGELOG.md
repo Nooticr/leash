@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **`db`: a database, read only.** `db shop { url: SHOP_DB  tool top(min: Int)
+  -> List<Sale> sql "select ... where workspace_id = {tenant} and units >=
+  {min}" "..." }` makes each query a tool, on Postgres, MySQL/MariaDB or SQLite
+  (said by the connection string). Inputs are bound as parameters, never
+  spliced; `{tenant}` is the engine's; `leash check` refuses a query that
+  writes, one that reads a shared database without naming `{tenant}`, and a
+  connection string with a password written out; the database refuses a write
+  again (a read-only transaction, a file opened read-only). Rows come back as
+  the tool's output type says. `url: SHOP_DB per tenant` gives each tenant its
+  own database, by `PUT /tenants`.
+- `deny.toml`: BSL-1.0 is allowed (`rustyline`'s Windows clipboard, which made
+  `cargo deny` fail already), and `webpki`'s license file is read as ISC.
+
 - **A local model server whose port was taken is started on another.** The
   engine picks a free port and gives it to `serve`; another program could bind
   it first, and the run failed with "Address already in use". Such a server is

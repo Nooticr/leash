@@ -55,6 +55,9 @@ pub struct Server {
     /// The last lines it wrote to its standard error: what it says when it
     /// fails.
     said: Arc<Mutex<VecDeque<String>>>,
+    /// Told when its standard error has ended, so a failure after it
+    /// stopped quotes all it said.
+    drained: Receiver<()>,
     next_id: u64,
     what: String,
 }
@@ -135,6 +138,7 @@ impl Server {
         });
         let said: Arc<Mutex<VecDeque<String>>> = Default::default();
         let keep = said.clone();
+        let (drained_tx, drained) = channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 let mut k = keep.lock().unwrap();
@@ -143,12 +147,14 @@ impl Server {
                 }
                 k.push_back(line.chars().take(400).collect());
             }
+            let _ = drained_tx.send(());
         });
         let mut s = Server {
             child,
             stdin,
             lines,
             said,
+            drained,
             next_id: 0,
             what,
         };
@@ -174,7 +180,14 @@ impl Server {
     /// What went wrong, with the last words of its standard error.
     fn failed(&mut self, how: &str) -> String {
         let ended = match self.child.try_wait() {
-            Ok(Some(st)) => format!(" It stopped ({st})."),
+            Ok(Some(st)) => {
+                // It has stopped, so its last words are on their way to the
+                // reader: on a busy machine they had not arrived yet, and the
+                // reason it gave was missing from the failure. Bounded, since
+                // a child it started can hold its standard error open.
+                let _ = self.drained.recv_timeout(Duration::from_millis(500));
+                format!(" It stopped ({st}).")
+            }
             _ => String::new(),
         };
         let said = self

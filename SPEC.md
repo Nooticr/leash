@@ -1261,6 +1261,74 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### A database, read only: `db`
+
+A `db` is a set of tools each of which is one query on a database the program
+names. Postgres, MySQL (and MariaDB) and SQLite are read; which one is said by
+the connection string.
+
+```
+type Sale { name: Text  units: Int  active: Bool }
+
+db shop {
+  url: SHOP_DB                 // a variable: postgres://..., mysql://..., sqlite:data/shop.db
+  timeout: 10s                 // per query; 60s if unset
+  tool top(min: Int) -> List<Sale>
+    sql "select name, units, active from sales where workspace_id = {tenant} and units >= {min} order by units desc limit 50"
+    "Best sellers of the tenant."
+  tool best() -> Sale? sql "select name, units, active from sales where workspace_id = {tenant} order by units desc limit 1" "The best seller, if any."
+  tool sold(name: Text) -> Int sql "select count(*) from sales where workspace_id = {tenant} and name = {name}" "How many sales have this name."
+}
+```
+
+A tool of a `db` is a tool like any other: offered in a task's `tools:`, used
+in a `check` or a `call`, under the policy's gates and limits as `shop.top`.
+The query is the program's: an agent chooses the tool and its arguments, never
+the SQL.
+
+- **Its inputs are bound, never spliced.** `{min}` is a parameter of the
+  statement, sent apart from its text, so a value cannot change what the query
+  says. An input is a `Text`, an `Int`, a `Bool`, a `Url` or one of a type's
+  choices, or one of these optional (`null` when not given). Each input is in
+  the query, and the query names no `{x}` that is not an input. Braces inside
+  a quoted text of the query are the query's own.
+- **`{tenant}` is the engine's.** It is the tenant the run is for, never an
+  argument: no caller can read another tenant's rows by asking. A database the
+  tenants share holds all their rows, so `leash check` refuses a query of a
+  shared database that does not name `{tenant}`; a database each tenant has to
+  itself (`url: SHOP_DB per tenant`) need not, nor one whose data is no
+  tenant's (`tenant: none`: prices, a catalogue).
+- **It only reads, held twice.** `leash check` refuses a query that is more
+  than one statement, that does not begin with `select`, `with` or `values`, or that
+  says a word only a write holds (`insert`, `update`, `delete`, `merge`,
+  `create`, `alter`, `drop`, `truncate`, `grant`, `revoke`, `into`). And the
+  database holds it again: Postgres and MySQL run each query in a read-only
+  transaction, which refuses a function that writes as well as a statement;
+  SQLite opens the file read-only and asks the statement whether it writes.
+  A tool of a `db` is neither `once` nor `acts`.
+- **What it answers is its output.** `-> List<T>` is the rows; `-> T` one row
+  (none or more is a failure), `-> T?` one row or none. A row is a record when
+  `T` is a record type, its columns named as its fields; it is one value when
+  `T` is a value (`-> Int` for a `count(*)`), from a row of one column. A 0 or 1
+  where a `Bool` is wanted is a Bool (SQLite and MySQL have none), a number
+  where a `Text` is is its text. Postgres turns its own types into JSON (dates
+  as text, `json` columns as values); MySQL's decimals are numbers, its dates
+  text. A query that answers more than 1000 rows fails: it lacks a `limit`.
+- **The connection string is a secret.** `url:` names the variable that holds
+  it, read like a key; written out, it may only be a file (`url:
+  "sqlite:data/shop.db"`, from the program's directory; `sqlite:///var/...`
+  from the root), and `leash check` refuses one with a password in it.
+  `url: SHOP_DB per tenant` gives each tenant its own: given by `PUT
+  /tenants/{id}` (`{"keys": {"SHOP_DB": "postgres://..."}}`) or in
+  `SHOP_DB__<TENANT>`, as a key per tenant is (§3, *A key per tenant*); a
+  tenant with none reads nothing, never the shared database. What a database
+  says back is shown without the connection string or any password in it.
+  Postgres is reached over TLS when the server offers it (`sslmode=` in the
+  string as Postgres reads it), MySQL when the string asks (`require_ssl=true`).
+
+A `db` reads. What changes the application's data goes through the
+application's own tools, where its rules are.
+
 A workflow of the program can be a tool too: named by its path in a task's
 `tools:`, it is offered to the agent under its own name, with its inputs for
 arguments and its result for an answer, and the policy speaks of it as

@@ -312,6 +312,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.team();
     c.tenant_decl();
     c.apis();
+    c.dbs();
     c.contracts();
     let mut seen = HashSet::new();
     for w in &f.workflows {
@@ -1067,7 +1068,7 @@ impl<'a> Checker<'a> {
             .f
             .tools
             .iter()
-            .filter(|e| !e.apis.is_empty() || e.header.is_some())
+            .filter(|e| (!e.apis.is_empty() || e.header.is_some()) && !e.db)
         {
             if e.url.is_none() && e.url_var.is_none() {
                 self.err(
@@ -1133,6 +1134,129 @@ impl<'a> Checker<'a> {
                         Some(_) => {}
                     }
                     rest = &rest[i + j + 1..];
+                }
+            }
+        }
+    }
+
+    /// A `db` says where its database is, and each of its tools is a query
+    /// that only reads, takes what it names, and keeps to one tenant's rows.
+    fn dbs(&mut self) {
+        let f = self.f;
+        for e in f.tools.iter().filter(|e| e.db) {
+            match (&e.url, &e.key) {
+                (None, None) => self.err(
+                    e.line,
+                    format!(
+                        "db `{}` has no `url`: the variable that holds its connection string (`url: SHOP_DB`), or a file (`url: \"sqlite:data/shop.db\"`)",
+                        e.name
+                    ),
+                ),
+                (Some(u), _) => {
+                    if let Err(m) = crate::db::kind(u) {
+                        self.err(e.line, format!("db `{}`: {m}", e.name));
+                    } else if u.contains('@') {
+                        self.err(
+                            e.line,
+                            format!(
+                                "db `{}`: its connection string holds a password: put it in a variable and write its name (`url: SHOP_DB`)",
+                                e.name
+                            ),
+                        );
+                    }
+                }
+                _ => {}
+            }
+            let mut names = HashSet::new();
+            for t in &e.apis {
+                if !names.insert(&t.name) {
+                    self.err(
+                        t.line,
+                        format!("db `{}` has two tools named `{}`", e.name, t.name),
+                    );
+                }
+                if t.method != "sql" {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}` is a query: `sql \"select ...\"`",
+                            t.name, e.name
+                        ),
+                    );
+                    continue;
+                }
+                if t.once || t.acts {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}` only reads: it is neither `once` nor `acts`",
+                            t.name, e.name
+                        ),
+                    );
+                }
+                if let Err(m) = crate::db::read_only(&t.path) {
+                    self.err(t.line, format!("tool `{}` of db `{}`: {m}", t.name, e.name));
+                }
+                if t.output.is_none() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}` says what it answers: `-> List<Row>` for rows, `-> Row?` for one, `-> Int` for one value",
+                            t.name, e.name
+                        ),
+                    );
+                }
+                let named = crate::db::placeholders(&t.path);
+                for n in &named {
+                    if n == "tenant" && !t.inputs.iter().any(|(i, _)| i == "tenant") {
+                        continue;
+                    }
+                    if !t.inputs.iter().any(|(i, _)| i == n) {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: its query takes `{{{n}}}`, which is not one of its inputs (`{{tenant}}` is the engine's)",
+                                t.name
+                            ),
+                        );
+                    }
+                }
+                for (n, ty) in &t.inputs {
+                    if n == "tenant" {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: `tenant` is not an input: `{{tenant}}` is given by the engine, never by whoever calls the tool",
+                                t.name
+                            ),
+                        );
+                    }
+                    if !named.contains(n) {
+                        self.err(
+                            t.line,
+                            format!("tool `{}`: its input `{n}` is not in its query", t.name),
+                        );
+                    }
+                    if !crate::db::bindable(ty, f) {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: `{n}` is bound in a query, so it is a Text, an Int, a Bool, a Url or one of a type's choices (or one of these, optional)",
+                                t.name
+                            ),
+                        );
+                    }
+                }
+                // A database the tenants share holds every tenant's rows: a
+                // query that does not say whose reads them all.
+                if !e.key_per_tenant && !e.no_tenant && !named.iter().any(|n| n == "tenant") {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}`: its query does not name `{{tenant}}`, and the database is shared: keep it to the tenant's rows (`where workspace_id = {{tenant}}`), give each tenant its own (`url: VAR per tenant`), or say the data is no tenant's (`tenant: none`)",
+                            t.name, e.name
+                        ),
+                    );
                 }
             }
         }

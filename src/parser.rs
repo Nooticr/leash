@@ -295,6 +295,7 @@ fn named_seen(
                     | "enum"
                     | "tools"
                     | "api"
+                    | "db"
                     | "signal"
                     | "handlers"
                     | "trait"
@@ -334,6 +335,7 @@ fn named_seen(
                 | "enum"
                 | "tools"
                 | "api"
+                | "db"
                 | "signal"
                 | "handlers"
         ) || (depth == 0 && matches!(kw, "task" | "let" | "fn" | "trait"))
@@ -1660,7 +1662,7 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if self.is_kw("impl") {
                     return Err(format!(
@@ -1703,6 +1705,14 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("api") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 self.bump();
                 let mut e = self.api()?;
+                Self::guard_rules(&mut e, &mut f.rules);
+                f.tools.push(e);
+            } else if self.is_kw("db")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                self.bump();
+                let mut e = self.db()?;
                 Self::guard_rules(&mut e, &mut f.rules);
                 f.tools.push(e);
             } else if self.eat_kw("handlers") {
@@ -3055,6 +3065,77 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `db stats { url: STATS_DB per tenant  timeout: 10s
+    ///   tool top(days: Int) -> List<Sale> sql "select ... where workspace = {tenant}" "Best sellers." }`:
+    /// tools that are read-only queries on a database (Postgres, MySQL,
+    /// SQLite, said by the connection string). Each is an api tool whose
+    /// method is `sql` and whose path is its query.
+    fn db(&mut self) -> PResult<Endpoint> {
+        let mut e = Endpoint {
+            line: self.line(),
+            db: true,
+            ..Default::default()
+        };
+        e.name = self.ident()?;
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            if self.setting("url")? {
+                let what = format!("db `{}`", e.name);
+                // The connection string holds a password: written out only
+                // for a file (`"sqlite:data/shop.db"`), else a variable,
+                // read like a key, each tenant's own when `per tenant`.
+                let (url, var) = self.address(&what)?;
+                e.url = url;
+                e.key = var;
+                if self.is_kw("per") && self.is_kw_at(1, "tenant") {
+                    self.bump();
+                    self.bump();
+                    if e.key.is_none() {
+                        return Err(format!(
+                            "line {line}: db `{}`: `per tenant` names a variable (`url: SHOP_DB per tenant`), each tenant's own connection string",
+                            e.name
+                        ));
+                    }
+                    e.key_per_tenant = true;
+                }
+            } else if self.setting("tenant")? {
+                let w = self.ident()?;
+                if w != "none" {
+                    return Err(format!(
+                        "line {line}: db `{}`: `tenant` is `none` (its data is no tenant's), not `{w}`",
+                        e.name
+                    ));
+                }
+                e.no_tenant = true;
+            } else if self.setting("timeout")? {
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
+                        e.timeout = Some(d)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `timeout` takes a duration of a second or more: 10s, 1m"
+                        ))
+                    }
+                }
+            } else if self.eat_kw("tool") {
+                let mut t = self.tool_contract(line, true)?;
+                // A query reads: what it answers changes nothing.
+                t.reads = true;
+                e.names.push(t.name.clone());
+                e.apis.push(t);
+            } else {
+                return Err(format!(
+                    "line {line}: a db holds `url`, `timeout`, `tenant: none` and its `tool`s, each a query: `tool top(days: Int) -> List<Sale> sql \"select ...\" \"What it answers.\"`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(e)
+    }
+
     /// `once`, or `once by order`, in a tool's contract.
     fn once_word(&mut self, t: &mut ApiTool) -> PResult<()> {
         let line = self.line();
@@ -3178,7 +3259,7 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete"))
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "sql"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     t.method = self.ident()?;

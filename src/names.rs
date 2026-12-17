@@ -365,6 +365,7 @@ fn builds(toks: &[Seen], o: usize, decls: &dyn Fn(&Seen) -> bool) -> bool {
                 | "task"
                 | "tools"
                 | "api"
+                | "db"
                 | "handlers"
                 | "signal"
                 | "rule"
