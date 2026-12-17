@@ -574,6 +574,13 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 &format!("what note `{}` is before it is written", n.name),
             );
         }
+        // A schedule's `when` is true or false.
+        for s in &w.body.schedules {
+            if let Some(c) = &s.cond {
+                let got = t.expr(c, &scopes, &mut vec![], s.line);
+                t.boolean(&got, s.line, &format!("`when {}`", s.cond_src));
+            }
+        }
         // What a schedule gives the run it begins is of the inputs' types.
         for s in &w.body.schedules {
             for (name, value) in &s.inputs {

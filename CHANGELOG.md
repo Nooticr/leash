@@ -2,6 +2,75 @@
 
 ## Unreleased
 
+- `ANTHROPIC_BASE_URL`, as Anthropic's SDKs read it, is where an `anthropic` agent that names
+  no `url` is sent: a gateway, or a test stack's scripted model, without a copy of the program.
+  An agent's own `url` wins.
+- **`db`: a database, read only.** `db shop { url: SHOP_DB  tool top(min: Int)
+  -> List<Sale> sql "select ... where workspace_id = {tenant} and units >=
+  {min}" "..." }` makes each query a tool, on Postgres, MySQL/MariaDB or SQLite
+  (said by the connection string). Inputs are bound as parameters, never
+  spliced; `{tenant}` is the engine's; `leash check` refuses a query that
+  writes, one that reads a shared database without naming `{tenant}`, and a
+  connection string with a password written out; the database refuses a write
+  again (a read-only transaction, a file opened read-only). Rows come back as
+  the tool's output type says. `url: SHOP_DB per tenant` gives each tenant its
+  own database, by `PUT /tenants`.
+- `db`, after an independent review: the query is read as its database reads it (backslashes,
+  `$tag$`, nested comments, `#`, `[name]`), MySQL's `/*! */` is refused, functions a read-only
+  transaction does not stop are refused (`dblink_exec`, `set_config`, `load_file`, ...), and a
+  query in a variable is read as all three; only an SQLite file is written out as `url:`; on
+  Postgres a value goes in as its column's type (`uuid`, `date`, `numeric`) and a query may end on
+  a comment; `sslrootcert=` (Postgres) and `ssl=true` (MySQL); errors say their cause, still
+  masked. The SPEC says plainly that a `db` wants a user that can only read. `kind: postgres`
+  (`mysql`, `sqlite`) says which database a connection string in a variable is for, so its queries
+  are read as that one reads them (refused at run time on another); a quoted name is the function it
+  names (`"set_config"(...)`); each MySQL connection reads quotes as the check did (`sql_mode`).
+- Two tenants whose ids name one variable (`acme-corp`, `acme_corp`) take neither's key from it,
+  for a `per tenant` key and an endpoint's key alike.
+- `deny.toml`: BSL-1.0 is allowed (`rustyline`'s Windows clipboard, which made
+  `cargo deny` fail already), and `webpki`'s license file is read as ISC.
+
+- **A local model server whose port was taken is started on another.** The
+  engine picks a free port and gives it to `serve`; another program could bind
+  it first, and the run failed with "Address already in use". Such a server is
+  now started again on a fresh port, up to five times; any other early stop is
+  said at once, as before.
+- **`port: 8091` on a local agent**, for what outside the engine must know
+  the port ahead. Taken by another program, it is said with its number;
+  two agents on one port, or `port` on an agent that is not `local`, are
+  refused by `leash check`. Unsaid, the engine picks one, as before.
+- Items running side by side that meet the same lapsed credential at once put
+  one question to the owner, not one each: looking for the question and
+  putting it are one gesture.
+
+- **A judge behind `http` is shown the task's inputs.** In the turn's
+  `inputs`, masked as the question is: a classifier that is no model can go
+  first in a cascade and judge "the class fits the reply" from the reply
+  itself. A model's judge is shown the result alone, as before.
+
+- **A key per tenant: `key: NOOTICR_TOKEN per tenant`.** A set of tools that
+  answers for whoever its key is is called, for each tenant, with that
+  tenant's own key: given by `PUT /tenants/{id}` (`{"keys": {...}}`, kept in
+  the tenant's folder) or in `NOOTICR_TOKEN__<TENANT>`. A tenant with none
+  calls nothing on it; the shared key is only the default tenant's.
+
+- **A program for thousands of tenants.** A schedule may say `spread 50m`:
+  each tenant begins at the moment written plus a share of it that is its own
+  and the same each time, so tenants no longer all begin in the same second.
+  It may say `when <condition>`, read before the run is made, from the
+  tenant's profile, `today`, the workflow's notes and the shared sets: a
+  tenant it does not hold for gets nothing (no journal, no tokens), and the
+  moment is counted in `leash_schedule_passed_over_total`.
+- `leash serve` runs one clock, one sweeper and one look at carried work for
+  all the tenants of a program, in place of three threads per tenant; the
+  clock reads only the journal of the run a schedule last began, and the look
+  at carried work reads a tenant's board when it changed, when a run it began
+  ended, or every minute (`LEASH_READY_SECS`).
+- `leash serve --shard i/n` serves the tenants of one shard (`leash shard
+  <tenant> <n>` says which); a call for another's is `421`. `PUT
+  /tenants/{id}` provisions a tenant before it has begun anything, for
+  programs whose profiles a tool serves.
+
 - **A queued call a person refused is not asked again for 7 days.** The same
   tool with the very same inputs, asked for by a later run, begins nothing:
   the run writes `approval.queued` with `refused_before: true`, and its agent

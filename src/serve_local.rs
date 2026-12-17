@@ -188,6 +188,21 @@ fn watch(pgid: i32) {
     }
 }
 
+/// What a server says when the port it was given is already taken: Python's
+/// and Rust's words, Go's and Node's, llama.cpp's own.
+fn port_taken(said: &str) -> bool {
+    let said = said.to_lowercase();
+    [
+        "address already in use",
+        "eaddrinuse",
+        "address in use",
+        "couldn't bind",
+        "could not bind",
+    ]
+    .iter()
+    .any(|w| said.contains(w))
+}
+
 /// A server and whatever it started: its whole group goes, then it is
 /// waited for, so nothing outlives the run and no zombie is left.
 fn stop(child: &mut Child) {
@@ -249,115 +264,146 @@ impl Servers {
             .map_err(|why| format!("agent `{}`: {why}", a.name))?;
         let model = model_path(a, root)?;
         let with = with_path(a, root)?;
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .map(|a| a.port())
-            .map_err(|e| format!("no free port on this machine: {e}"))?;
-        // Words, not a shell: a model's path with a space in it stays one.
-        let words: Vec<String> = template
-            .split_whitespace()
-            .map(|w| {
-                w.replace("{model}", &model)
-                    .replace("{with}", with.as_deref().unwrap_or(""))
-                    .replace("{port}", &port.to_string())
-            })
-            .collect();
-        let Some((program, args)) = words.split_first() else {
-            return Err(format!("agent `{}`: `serve` is empty", a.name));
-        };
-        let program: &std::ffi::OsStr = match &built {
-            Some(path) => path.as_os_str(),
-            None => program.as_ref(),
-        };
-        // A log of its own, created new: a name taken in advance by a link
-        // is refused, not followed.
-        let log = std::env::temp_dir().join(format!(
-            "leash-model-{}-{port}-{}.log",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let out =
-            crate::private::create_new(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-        let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut cmd = Command::new(program);
-        // The servers the engine knows are told where to listen, whatever
-        // their defaults or the environment (`LLAMA_ARG_HOST`) say: this
-        // machine's own address. A model server has no key of its own.
-        let name = Path::new(asked)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if matches!(name.as_str(), "llama-server" | "whisper-server")
-            && !args
-                .iter()
-                .any(|w| w == "--host" || w.starts_with("--host="))
-        {
-            cmd.args(["--host", "127.0.0.1"]);
-        }
-        // Nor does it need the keys of the machine: what a program names as
-        // a key stays with the engine, not with every server it starts.
-        if !std::env::var("LEASH_SERVE_ENV").is_ok_and(|v| v.trim() == "inherit") {
-            for (var, _) in std::env::vars_os() {
-                let Some(var) = var.to_str().map(String::from) else {
-                    continue;
-                };
-                if crate::redact::looks_like_a_key(&var) {
-                    cmd.env_remove(var);
+        // A free port is only free when it is asked: another program (or
+        // another server started here at the same moment) can take it before
+        // ours binds it. A server that stops for that reason is started again
+        // on another port; any other failure is said at once.
+        let mut tries = 0;
+        let (url, child) = 'start: loop {
+            tries += 1;
+            let port = match a.port {
+                Some(port) => port,
+                None => std::net::TcpListener::bind("127.0.0.1:0")
+                    .and_then(|l| l.local_addr())
+                    .map(|a| a.port())
+                    .map_err(|e| format!("no free port on this machine: {e}"))?,
+            };
+            // Words, not a shell: a model's path with a space in it stays one.
+            let words: Vec<String> = template
+                .split_whitespace()
+                .map(|w| {
+                    w.replace("{model}", &model)
+                        .replace("{with}", with.as_deref().unwrap_or(""))
+                        .replace("{port}", &port.to_string())
+                })
+                .collect();
+            let Some((program, args)) = words.split_first() else {
+                return Err(format!("agent `{}`: `serve` is empty", a.name));
+            };
+            let program: &std::ffi::OsStr = match &built {
+                Some(path) => path.as_os_str(),
+                None => program.as_ref(),
+            };
+            // A log of its own, created new: a name taken in advance by a link
+            // is refused, not followed.
+            let log = std::env::temp_dir().join(format!(
+                "leash-model-{}-{port}-{}.log",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let out =
+                crate::private::create_new(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+            let err = out.try_clone().map_err(|e| e.to_string())?;
+            let mut cmd = Command::new(program);
+            // The servers the engine knows are told where to listen, whatever
+            // their defaults or the environment (`LLAMA_ARG_HOST`) say: this
+            // machine's own address. A model server has no key of its own.
+            let name = Path::new(asked)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if matches!(name.as_str(), "llama-server" | "whisper-server")
+                && !args
+                    .iter()
+                    .any(|w| w == "--host" || w.starts_with("--host="))
+            {
+                cmd.args(["--host", "127.0.0.1"]);
+            }
+            // Nor does it need the keys of the machine: what a program names as
+            // a key stays with the engine, not with every server it starts.
+            if !std::env::var("LEASH_SERVE_ENV").is_ok_and(|v| v.trim() == "inherit") {
+                for (var, _) in std::env::vars_os() {
+                    let Some(var) = var.to_str().map(String::from) else {
+                        continue;
+                    };
+                    if crate::redact::looks_like_a_key(&var) {
+                        cmd.env_remove(var);
+                    }
                 }
             }
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let mut child = cmd
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err))
-            .spawn()
-            .map_err(|e| format!("agent `{}`: `{asked}` could not be started: {e}", a.name))?;
-        #[cfg(unix)]
-        watch(child.id() as i32);
-        let url = format!("http://127.0.0.1:{port}/v1");
-        let probe = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(5))
-            .build();
-        let began = Instant::now();
-        loop {
-            // It answers: with its models, or, for a server that has no such
-            // page, by saying so. One still loading says 503, and is waited
-            // for.
-            match probe.get(&format!("{url}/models")).call() {
-                Ok(_) | Err(ureq::Error::Status(400..=499, _)) => break,
-                Err(_) => {}
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                cmd.process_group(0);
             }
-            if let Some(status) = child.try_wait().ok().flatten() {
-                stop(&mut child);
-                let said = std::fs::read_to_string(&log).unwrap_or_default();
-                let tail: String = {
-                    let all: Vec<char> = said.trim().chars().collect();
-                    all[all.len().saturating_sub(1500)..].iter().collect()
-                };
-                return Err(format!(
-                    "agent `{}`: the model server stopped ({status}): {tail}",
-                    a.name
-                ));
-            }
-            if began.elapsed() > Duration::from_secs(600) {
-                stop(&mut child);
-                return Err(format!(
+            let mut child = cmd
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(out))
+                .stderr(Stdio::from(err))
+                .spawn()
+                .map_err(|e| format!("agent `{}`: `{asked}` could not be started: {e}", a.name))?;
+            #[cfg(unix)]
+            watch(child.id() as i32);
+            let url = format!("http://127.0.0.1:{port}/v1");
+            let probe = ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(5))
+                .build();
+            let began = Instant::now();
+            loop {
+                // It answers: with its models, or, for a server that has no such
+                // page, by saying so. One still loading says 503, and is waited
+                // for.
+                // What answers is ours only while ours still runs: a port taken
+                // by another program answers too, and ours then stops.
+                let answered = matches!(
+                    probe.get(&format!("{url}/models")).call(),
+                    Ok(_) | Err(ureq::Error::Status(400..=499, _))
+                );
+                if answered {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if child.try_wait().ok().flatten().is_none() {
+                        break 'start (url, child);
+                    }
+                }
+                if let Some(status) = child.try_wait().ok().flatten() {
+                    stop(&mut child);
+                    let said = std::fs::read_to_string(&log).unwrap_or_default();
+                    if port_taken(&said) {
+                        if a.port.is_none() && tries < 5 {
+                            let _ = std::fs::remove_file(&log);
+                            continue 'start;
+                        }
+                        if let Some(port) = a.port {
+                            return Err(format!(
+                                "agent `{}`: port {port}, its `port:`, is taken by another program on this machine; free it, or leave `port` unsaid and the engine picks a free one",
+                                a.name
+                            ));
+                        }
+                    }
+                    let tail: String = {
+                        let all: Vec<char> = said.trim().chars().collect();
+                        all[all.len().saturating_sub(1500)..].iter().collect()
+                    };
+                    return Err(format!(
+                        "agent `{}`: the model server stopped ({status}): {tail}",
+                        a.name
+                    ));
+                }
+                if began.elapsed() > Duration::from_secs(600) {
+                    stop(&mut child);
+                    return Err(format!(
                     "agent `{}`: the model server did not answer within ten minutes (its log: {})",
                     a.name,
                     log.display()
                 ));
+                }
+                std::thread::sleep(Duration::from_millis(500));
             }
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        };
         running.insert(a.name.clone(), (url.clone(), child));
         Ok(url)
     }

@@ -845,6 +845,10 @@ pub struct Runtime<'a, 'h> {
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
+    /// Held from looking for a question already put to putting it, across
+    /// items running side by side: else two items that meet the same lapsed
+    /// credential at once each ask it.
+    asking: Arc<Mutex<()>>,
     /// Model turns begun and not yet on record, across everything running
     /// side by side: with them the policy's count of turns is exact.
     flying: Arc<AtomicI64>,
@@ -900,6 +904,8 @@ pub struct Runtime<'a, 'h> {
     /// Where the judges being asked stand (the step and the attempt), so that
     /// a verdict already written down is read back, not asked again.
     judge_at: (String, u32),
+    /// What the task being judged was given, for a judge behind `http`.
+    judge_inputs: Value,
     /// The vote of the last `ensure judge by`, for the event that records it.
     last_vote: Option<Value>,
     /// What a task with `best of`, a `sample` or media for its judges is in
@@ -994,9 +1000,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_reads: vec![],
             judge_turns: vec![],
             judge_at: (String::new(), 0),
+            judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
             till: Arc::new(Mutex::new(())),
+            asking: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
             default_turns: !file
                 .policy
@@ -1241,6 +1249,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             flows: self.flows.clone(),
             budgets: self.budgets.clone(),
             till: self.till.clone(),
+            asking: self.asking.clone(),
             flying: self.flying.clone(),
             default_turns: self.default_turns,
             board: self.board.clone(),
@@ -1269,6 +1278,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
             judge_at: (String::new(), 0),
+            judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
             skew_ms: self.skew_ms,
@@ -3060,6 +3070,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.stop_here()?;
         // The same question already put to a person, by another step: one
         // answer is every step's (a lapsed credential is asked after once).
+        let asking = self.asking.clone();
+        let _asking = asking.lock().unwrap_or_else(|e| e.into_inner());
         let put = self.journal.with(|j| {
             j.events.iter().any(|e| {
                 e["kind"] == "ask.waiting" && e["data"]["id"] == id && e["data"]["n"] == idx
@@ -4727,6 +4739,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What a task was given, as its turn is (the names its goal and
+    /// system text speak of, and its `reads:`): for a judge behind `http`.
+    fn task_given(&self, t: &Task) -> Value {
+        let scope = self.snapshot();
+        let mut wanted: Vec<String> = t.reads.clone();
+        let mut bound = vec![];
+        expr::parts_read(&t.goal, &mut bound, &mut wanted);
+        if let Some(parts) = &t.system {
+            expr::parts_read(parts, &mut bound, &mut wanted);
+        }
+        Value::Object(
+            wanted
+                .iter()
+                .filter_map(|n| Some((n.clone(), scope.get(n)?.clone())))
+                .collect(),
+        )
+    }
+
     fn verdict(
         &mut self,
         en: &Ensure,
@@ -4779,7 +4809,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 // What the judges are shown besides the result: pictures,
                 // and the words that stand for what is not (a transcript).
-                let mut kit = crate::host::JudgeKit::default();
+                let mut kit = crate::host::JudgeKit {
+                    inputs: self.judge_inputs.clone(),
+                    ..Default::default()
+                };
                 if let Some((e, src)) = by.as_ref().and_then(|b| b.with.as_ref()) {
                     match self.shown_to_judges(e, src) {
                         Ok((media, words)) => {
@@ -4965,6 +4998,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if kit.sure {
                 n.push_str("\u{0}sure");
             }
+            // A judge behind `http` is shown what the task was given: asked
+            // of other words, it is asked another question.
+            if j.provider == "http" && !kit.inputs.is_null() {
+                n.push_str(&format!("\u{0}inputs:{}", kit.inputs));
+            }
             format!("{:08x}", crate::journal::key_of(&[&n]))
         };
         let (at, attempt) = self.judge_at.clone();
@@ -5019,9 +5057,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
         let prompt = masker.text(prompt);
         let output = masker.value(output);
+        let shown = crate::host::JudgeKit {
+            media: kit.media.clone(),
+            sure: kit.sure,
+            inputs: if j.provider == "http" {
+                masker.value(&kit.inputs)
+            } else {
+                Value::Null
+            },
+        };
+        let kit = &shown;
         let deny = crate::data_policy::denied_to_model(self.file, j);
         let mut counts = crate::data_policy::count_in_text(&prompt, &deny);
         for (k, n) in crate::data_policy::count_in_value(&output, &deny) {
+            *counts.entry(k).or_insert(0) += n;
+        }
+        for (k, n) in crate::data_policy::count_in_value(&kit.inputs, &deny) {
             *counts.entry(k).or_insert(0) += n;
         }
         let held_back = if counts.is_empty() {
@@ -5031,7 +5082,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let began = Instant::now();
         let said = match &held_back {
-            None if kit.media.is_empty() && !kit.sure => self
+            None if kit.media.is_empty() && !kit.sure && kit.inputs.is_null() => self
                 .host
                 .judge_why(j, task, &prompt, &output)
                 .map(|(pass, why)| Said {
@@ -9723,8 +9774,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             self.judge_at = (a.to_string(), n);
             self.last_vote = None;
+            if matches!(en, Ensure::Judge(..)) {
+                self.judge_inputs = self.task_given(t);
+            }
             let (ok, why) = self.verdict(en, agent, &t.name, v);
             self.judge_at = (String::new(), 0);
+            self.judge_inputs = Value::Null;
             self.flush_checks(a, p, n);
             for (i, turn) in std::mem::take(&mut self.judge_turns)
                 .into_iter()

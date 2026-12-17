@@ -312,6 +312,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.team();
     c.tenant_decl();
     c.apis();
+    c.dbs();
     c.contracts();
     let mut seen = HashSet::new();
     for w in &f.workflows {
@@ -1067,7 +1068,7 @@ impl<'a> Checker<'a> {
             .f
             .tools
             .iter()
-            .filter(|e| !e.apis.is_empty() || e.header.is_some())
+            .filter(|e| (!e.apis.is_empty() || e.header.is_some()) && !e.db)
         {
             if e.url.is_none() && e.url_var.is_none() {
                 self.err(
@@ -1133,6 +1134,154 @@ impl<'a> Checker<'a> {
                         Some(_) => {}
                     }
                     rest = &rest[i + j + 1..];
+                }
+            }
+        }
+    }
+
+    /// A `db` says where its database is, and each of its tools is a query
+    /// that only reads, takes what it names, and keeps to one tenant's rows.
+    fn dbs(&mut self) {
+        let f = self.f;
+        for e in f.tools.iter().filter(|e| e.db) {
+            match (&e.url, &e.key) {
+                (None, None) => self.err(
+                    e.line,
+                    format!(
+                        "db `{}` has no `url`: the variable that holds its connection string (`url: SHOP_DB`), or a file (`url: \"sqlite:data/shop.db\"`)",
+                        e.name
+                    ),
+                ),
+                (Some(u), _) => match crate::db::kind(u) {
+                    Err(m) => self.err(e.line, format!("db `{}`: {m}", e.name)),
+                    // Written out, a connection string is in the program's
+                    // source, and a server's holds its password one way or
+                    // another (`user:pass@`, `?password=`): only a file may.
+                    Ok(crate::db::Kind::Sqlite) => {}
+                    Ok(_) => self.err(
+                        e.line,
+                        format!(
+                            "db `{}`: a connection string to a server is a secret: put it in a variable and write its name (`url: SHOP_DB`); only an SQLite file is written out",
+                            e.name
+                        ),
+                    ),
+                },
+                _ => {}
+            }
+            // Which database, when the program says (its file, or `kind:`):
+            // else the queries are read as each of the three.
+            let named = e.db_kind.as_deref().and_then(crate::db::kind_named);
+            let written = e.url.as_deref().and_then(|u| crate::db::kind(u).ok());
+            if let (Some(n), Some(w)) = (named, written) {
+                if n != w {
+                    self.err(
+                        e.line,
+                        format!(
+                            "db `{}`: `kind: {}` and its connection string, which is {}'s",
+                            e.name,
+                            e.db_kind.as_deref().unwrap_or(""),
+                            crate::db::name(w)
+                        ),
+                    );
+                }
+            }
+            let kind = written.or(named);
+            let mut names = HashSet::new();
+            for t in &e.apis {
+                if !names.insert(&t.name) {
+                    self.err(
+                        t.line,
+                        format!("db `{}` has two tools named `{}`", e.name, t.name),
+                    );
+                }
+                if t.method != "sql" {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}` is a query: `sql \"select ...\"`",
+                            t.name, e.name
+                        ),
+                    );
+                    continue;
+                }
+                if t.once || t.acts {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}` only reads: it is neither `once` nor `acts`",
+                            t.name, e.name
+                        ),
+                    );
+                }
+                if let Err(m) = crate::db::read_only(&t.path, kind) {
+                    self.err(t.line, format!("tool `{}` of db `{}`: {m}", t.name, e.name));
+                }
+                if t.output.is_none() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}` says what it answers: `-> List<Row>` for rows, `-> Row?` for one, `-> Int` for one value",
+                            t.name, e.name
+                        ),
+                    );
+                }
+                let named = crate::db::placeholders(&t.path, kind);
+                for n in &named {
+                    if n == "tenant" && !t.inputs.iter().any(|(i, _)| i == "tenant") {
+                        continue;
+                    }
+                    if !t.inputs.iter().any(|(i, _)| i == n) {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: its query takes `{{{n}}}`, which is not one of its inputs (`{{tenant}}` is the engine's)",
+                                t.name
+                            ),
+                        );
+                    }
+                }
+                for (n, ty) in &t.inputs {
+                    if n == "tenant" {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: `tenant` is not an input: `{{tenant}}` is given by the engine, never by whoever calls the tool",
+                                t.name
+                            ),
+                        );
+                    }
+                    if !named.contains(n) {
+                        self.err(
+                            t.line,
+                            format!("tool `{}`: its input `{n}` is not in its query", t.name),
+                        );
+                    }
+                    if !crate::db::bindable(ty, f) {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}`: `{n}` is bound in a query, so it is a Text, an Int, a Bool, a Url or one of a type's choices (or one of these, optional)",
+                                t.name
+                            ),
+                        );
+                    }
+                }
+                // A database the tenants share holds every tenant's rows: a
+                // query that does not say whose reads them all.
+                if !e.key_per_tenant && !e.no_tenant && !named.iter().any(|n| n == "tenant") {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` of db `{}`: its query does not name `{{tenant}}`, and the database is shared: keep it to the tenant's rows (`where workspace_id = {{tenant}}`), give each tenant its own (`url: VAR per tenant`), or say the data is no tenant's (`tenant: none`){}",
+                            t.name,
+                            e.name,
+                            if kind.is_none() && crate::db::placeholders(&t.path, Some(crate::db::Kind::Postgres)).iter().any(|n| n == "tenant") {
+                                " (one of the databases its query may be for reads `{tenant}` as part of a comment: say which it is with `kind: postgres`, `mysql` or `sqlite`)"
+                            } else {
+                                ""
+                            }
+                        ),
+                    );
                 }
             }
         }
@@ -1502,6 +1651,9 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+                if let Some(cond) = &s.cond {
+                    self.schedule_when(w, s, cond);
+                }
                 if !self.f.context.is_empty() {
                     self.err(
                         s.line,
@@ -1511,6 +1663,104 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+            }
+        }
+    }
+
+    /// A schedule's `when` is asked before any run exists, for every tenant,
+    /// at every moment: it reads only what is there without a run (the
+    /// tenant's profile, `today`, the notes on the board) and calls nothing,
+    /// so that saying no costs a read and not a run.
+    fn schedule_when(&mut self, w: &Workflow, s: &Schedule, cond: &Expr) {
+        let mut allowed: Vec<String> = vec!["today".into()];
+        if self.f.tenant.is_some() {
+            allowed.push("tenant".into());
+        }
+        allowed.extend(w.body.notes.iter().map(|n| n.name.clone()));
+        allowed.extend(self.f.shared_notes.iter().map(|n| n.name.clone()));
+        let mut read = vec![];
+        crate::expr::reads(cond, &mut vec![], &mut read);
+        for n in read.iter().filter(|n| !allowed.contains(n)) {
+            self.err(
+                s.line,
+                format!(
+                    "schedule: `when` reads `{n}`, which does not exist before a run: it may read {}",
+                    allowed
+                        .iter()
+                        .map(|a| format!("`{a}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        fn calls(e: &Expr, f: &File, out: &mut Vec<String>) {
+            match e {
+                Expr::Rule(name, args) => {
+                    if !out.contains(name) {
+                        out.push(name.clone());
+                        // An `fn` calls no tool and no agent: the
+                        // language keeps them pure. A rule's body is read.
+                        if let Some(r) = f.rule(name) {
+                            calls(&r.body, f, out);
+                        }
+                    }
+                    args.iter().for_each(|x| calls(x, f, out));
+                }
+                Expr::Agent(r) => {
+                    out.push(format!("agent {}", r.name));
+                }
+                Expr::Check(t, _) => out.push(format!("check {t}")),
+                Expr::Lit(_) | Expr::Var(_) => {}
+                Expr::Str(parts) => {
+                    for p in parts {
+                        if let Part::Expr(x) = p {
+                            calls(x, f, out);
+                        }
+                    }
+                }
+                Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => calls(o, f, out),
+                Expr::Binary(l, _, r) => {
+                    calls(l, f, out);
+                    calls(r, f, out);
+                }
+                Expr::List(items) | Expr::Tuple(items) => {
+                    items.iter().for_each(|x| calls(x, f, out))
+                }
+                Expr::Struct(_, items) => {
+                    for i in items {
+                        match i {
+                            StructItem::Spread(x) | StructItem::Field(_, x) => calls(x, f, out),
+                        }
+                    }
+                }
+                Expr::Call(o, _, args) => {
+                    calls(o, f, out);
+                    for a in args {
+                        match a {
+                            Arg::Expr(x) | Arg::Lambda(_, x) => calls(x, f, out),
+                        }
+                    }
+                }
+                Expr::If(..) | Expr::Match(..) => {
+                    for (x, _) in e.inner() {
+                        calls(x, f, out);
+                    }
+                }
+            }
+        }
+        let mut called = vec![];
+        calls(cond, self.f, &mut called);
+        for c in &called {
+            if c.starts_with("check ") || c.starts_with("agent ") {
+                self.err(
+                    s.line,
+                    format!("schedule: `when` asks for `{c}`: it is asked for every tenant at every moment, before any run, and may call no tool and no agent"),
+                );
+            } else if self.f.rule(c).is_some() && self.f.func(c).is_none() {
+                self.err(
+                    s.line,
+                    format!("schedule: `when` uses the rule `{c}`: a rule may read the application through a tool; write the condition with an `fn`, or in the `when` itself"),
+                );
             }
         }
     }
@@ -2581,6 +2831,15 @@ impl<'a> Checker<'a> {
                     ),
                 );
             }
+            if a.port.is_some() && a.provider != "local" {
+                self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `port` is for `provider: local`, whose model the engine serves; this one is reached at its `url`",
+                        a.name
+                    ),
+                );
+            }
             match a.provider.as_str() {
                 "anthropic" | "openai" if a.model.is_empty() && !gives("model") => {
                     self.err(a.line, format!("agent `{}` needs a `model`", a.name))
@@ -2606,7 +2865,21 @@ impl<'a> Checker<'a> {
                         a.name
                     ),
                 ),
-                "local" => {}
+                "local" => {
+                    if let Some(port) = a.port {
+                        if let Some(other) = self.f.agents.iter().find(|o| {
+                            o.name != a.name && o.port == Some(port) && o.line < a.line
+                        }) {
+                            self.err(
+                                a.line,
+                                format!(
+                                    "agent `{}`: port {port} is already agent `{}`'s: two model servers cannot listen on one port",
+                                    a.name, other.name
+                                ),
+                            );
+                        }
+                    }
+                }
                 // A workflow another engine exposes: the whole task goes
                 // to it, and it works with what is its own.
                 "remote" => {

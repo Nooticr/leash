@@ -38,8 +38,17 @@ allow = [
     "Unlicense",
     "0BSD",
     "MPL-2.0",
+    # `rustyline`'s clipboard on Windows (`clipboard-win`, `error-code`).
+    "BSL-1.0",
 ]
 confidence-threshold = 0.9
+
+# `webpki` 0.22 (the MySQL driver's TLS errors) names a license file and no
+# SPDX expression: it is ISC, with test data from Chromium under BSD-3-Clause.
+[[licenses.clarify]]
+crate = "webpki"
+expression = "ISC AND BSD-3-Clause"
+license-files = [{ path = "LICENSE", hash = 0x001c7e6c }]
 
 [bans]
 multiple-versions = "warn"

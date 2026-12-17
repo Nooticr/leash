@@ -109,6 +109,12 @@ pub struct JudgeKit {
     pub media: Vec<Attachment>,
     /// The judge is also asked whether it is sure of its verdict.
     pub sure: bool,
+    /// The values the task was given (those its goal names, and its
+    /// `reads:`), masked as the question is. Sent only to a judge behind the
+    /// `http` door, in the turn's `inputs`: a classifier that reads the
+    /// customer's own words needs them, and is told nothing it could take
+    /// for an instruction. A model's judge is not shown them.
+    pub inputs: Value,
 }
 
 /// What a judge said: yes or no, why when it is a no, and whether it was
@@ -276,6 +282,10 @@ pub trait Host: Send {
     fn prepare(&mut self, _agent: &AgentDecl) -> Result<(), String> {
         Ok(())
     }
+    /// The tenant the run is for, and its folder, said before anything is
+    /// called: a host whose tools take a key per tenant (`key: X per tenant`)
+    /// reads that tenant's.
+    fn act_for(&mut self, _tenant: &str, _folder: Option<&std::path::Path>) {}
     /// A test says time instead of spending it: the engine's own waits
     /// between two tries of a busy service return at once.
     fn no_sleep(&mut self) {}

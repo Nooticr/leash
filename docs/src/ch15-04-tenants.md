@@ -410,6 +410,70 @@ A tenant with no such variable has no door the shared key opens, since a
 caller of one tenant must not be able to name another's. `LEASH_TOKEN`, the
 owner's, opens all of them.
 
+## Thousands of tenants
+
+A platform where anyone can hire an employee has thousands of tenants, and
+most of them have nothing to do at most moments of most schedules. Two words
+at the end of a schedule keep that from costing anything:
+
+```leash
+workflow inbox_sweep() -> Text {
+  access { run: [owner] }
+  notes { last: Text = "" }
+  schedule every 1h as owner spread 50m when tenant.hired.contains("support") && last != today
+  …
+}
+```
+
+- `spread 50m` puts each tenant's moments off by a share of fifty minutes
+  that is its own and the same every hour: the tenants begin over fifty
+  minutes, not all in the first second. The run is still named for the moment
+  written.
+- `when …` is read at the moment, before anything is made. For a tenant that
+  has not hired the support employee, or was swept today already, there is no
+  journal, no profile fetched for a run, no token: the moment is only counted
+  (`leash_schedule_passed_over_total` in `/metrics`). It reads the profile,
+  `today`, the workflow's notes and the shared sets; the compiler refuses
+  anything else, since nothing else exists before a run.
+
+`GET /tenants/acme/schedules` says Acme's own next moment, its `offset_ms`
+and its `when`. One clock, one sweeper and one look at carried work serve all
+the tenants: a tenant costs no thread.
+
+A tenant whose profile a tool serves has no file the server can find at
+start. Whoever hires says so: `PUT /tenants/acme` makes its folder and starts
+its schedules, before it has begun anything.
+
+A service whose token is one client's (a platform's API key belongs to one
+workspace) must be called with each client's own token, never the operator's:
+
+```leash
+tools nooticr {
+  url: NOOTICR_MCP_URL
+  key: NOOTICR_TOKEN per tenant
+  use: [workspace_profile, care_list_threads]
+}
+```
+
+The token comes with the tenant: `PUT /tenants/acme` with `{"keys":
+{"NOOTICR_TOKEN": "nk_..."}}` keeps it in Acme's folder (never shown back,
+never in a journal), or the variable `NOOTICR_TOKEN__ACME` holds it. A tenant
+with neither calls nothing on that set; the shared `NOOTICR_TOKEN` is the
+default tenant's alone.
+
+When one process is not enough, share the tenants out:
+
+```bash
+leash serve . --runs runs --shard 0/4 --port 7745
+leash serve . --runs runs --shard 1/4 --port 7746   # … up to 3/4
+leash shard acme 4                                   # 2: the shard that serves acme
+```
+
+Each process serves the tenants whose number (FNV-1a of the id, modulo 4) is
+its own, and the default tenant on shard 0. A call for another shard's tenant
+is `421 Misdirected Request`, naming the right shard, and makes nothing: a
+proxy in front sends each call by the same number.
+
 ## Between members
 
 In a workspace ([Workspaces and the organisation](ch13-02-workspaces.md)),

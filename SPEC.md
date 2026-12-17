@@ -1261,6 +1261,111 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### A database, read only: `db`
+
+A `db` is a set of tools each of which is one query on a database the program
+names. Postgres, MySQL (and MariaDB) and SQLite are read; which one is said by
+the connection string.
+
+```
+type Sale { name: Text  units: Int  active: Bool }
+
+db shop {
+  url: SHOP_DB                 // a variable: postgres://..., mysql://..., sqlite:data/shop.db
+  kind: postgres               // which database the variable's is (read as that one)
+  timeout: 10s                 // per query; 60s if unset
+  tool top(min: Int) -> List<Sale>
+    sql "select name, units, active from sales where workspace_id = {tenant} and units >= {min} order by units desc limit 50"
+    "Best sellers of the tenant."
+  tool best() -> Sale? sql "select name, units, active from sales where workspace_id = {tenant} order by units desc limit 1" "The best seller, if any."
+  tool sold(name: Text) -> Int sql "select count(*) from sales where workspace_id = {tenant} and name = {name}" "How many sales have this name."
+}
+```
+
+A tool of a `db` is a tool like any other: offered in a task's `tools:`, used
+in a `check` or a `call`, under the policy's gates and limits as `shop.top`.
+The query is the program's: an agent chooses the tool and its arguments, never
+the SQL.
+
+- **Its inputs are bound, never spliced.** `{min}` is a parameter of the
+  statement, sent apart from its text, so a value cannot change what the query
+  says. An input is a `Text`, an `Int`, a `Bool`, a `Url` or one of a type's
+  choices, or one of these optional (`null` when not given). Each input is in
+  the query, and the query names no `{x}` that is not an input. Braces inside
+  a quoted text, a quoted name or a comment are the query's own. On Postgres a
+  value goes in as the type of what it meets (`owner = {tenant}` where `owner`
+  is a `uuid`, `day >= {since}` where `day` is a `date`): it is sent as text
+  for Postgres to read as that type, still apart from the statement.
+- **`{tenant}` is the engine's.** It is the tenant the run is for, never an
+  argument: no caller can read another tenant's rows by asking. A database the
+  tenants share holds all their rows, so `leash check` refuses a query of a
+  shared database that does not name `{tenant}`; a database each tenant has to
+  itself (`url: SHOP_DB per tenant`) need not, nor one whose data is no
+  tenant's (`tenant: none`: prices, a catalogue). A `{tenant}` in a comment or
+  a quoted name does not count. The check sees that the query names the
+  tenant, not what it does with it: `where {tenant} is not null` keeps no row
+  to anyone, and that is the program's to get right.
+- **It only reads.** `leash check` refuses a query that is more than one
+  statement, that does not begin with `select`, `with` or `values`, that says
+  a word only a write holds (`insert`, `update`, `delete`, `merge`, `create`,
+  `alter`, `drop`, `truncate`, `grant`, `revoke`, `into`, `outfile`,
+  `dumpfile`), or that calls a function that acts beyond reading where a
+  read-only transaction does not stop it (`dblink_exec`, `set_config`,
+  `pg_notify`, `pg_terminate_backend`, `pg_read_file`, `lo_export`, the
+  advisory locks, `load_file`, `get_lock`, ...). It reads the query as its
+  database does: a backslash escapes only in MySQL's strings and Postgres's
+  `E'...'`, `$tag$` quotes only in Postgres, comments nest only in Postgres,
+  `#` and `-- ` begin one in MySQL, `[name]` is a name in SQLite; a quoted
+  name is still the name it quotes (`"set_config"(...)` calls `set_config`,
+  and Postgres's `U&"..."` is refused); and it refuses MySQL's `/*! ... */`, a
+  comment MySQL runs. Leash sets each MySQL connection to read quotes as the
+  check did (no `NO_BACKSLASH_ESCAPES`, no `ANSI_QUOTES`). Where the connection
+  string is in a variable, which `leash check` cannot read, say which database
+  it is: `kind: postgres` (`mysql`, `sqlite`); the query is then read as that
+  one, and a connection string to another is refused when it runs. Without
+  `kind`, the query is read as each of the three, and refused if one of them
+  would read it otherwise (a Postgres `#>` is a comment to MySQL). Then the
+  database holds it: Postgres and MySQL run each query in a read-only
+  transaction, which refuses a write and a function that writes through the
+  same connection; SQLite opens the file read-only and asks the statement
+  whether it writes. What neither stops is what the database's own user may
+  do another way (an extension that opens its own connection, a file written
+  by a user allowed to write files): **give a `db` a user that can only read**
+  (`grant select`, no `FILE` on MySQL), and the rest is a second wall, not
+  the first. A tool of a `db` is neither `once` nor `acts`.
+- **What it answers is its output.** `-> List<T>` is the rows; `-> T` one row
+  (none or more is a failure), `-> T?` one row or none. A row is a record when
+  `T` is a record type, its columns named as its fields; it is one value when
+  `T` is a value (`-> Int` for a `count(*)`), from a row of one column. A 0 or 1
+  where a `Bool` is wanted is a Bool (SQLite and MySQL have none), a number
+  where a `Text` is is its text. Postgres turns its own types into JSON (dates
+  as text, `json` columns as values); MySQL's decimals are numbers, its dates
+  text. A query that answers more than 1000 rows fails: it lacks a `limit`.
+  What JSON cannot hold is said here: a number too large for it (a
+  Postgres `numeric` past 1e308) fails the call, SQLite's infinity is `null`,
+  a MySQL `DECIMAL` past 15 digits is rounded and its `JSON` columns are text;
+  cast in the query (`amount::text`) where the exact digits matter.
+- **The connection string is a secret.** `url:` names the variable that holds
+  it, read like a key; written out, it may only be a file (`url:
+  "sqlite:data/shop.db"`, from the program's directory; `sqlite:///var/...`
+  from the root): `leash check` refuses a server's written out, since it holds
+  a password one way or another (`user:pass@`, `?password=`).
+  `url: SHOP_DB per tenant` gives each tenant its own: given by `PUT
+  /tenants/{id}` (`{"keys": {"SHOP_DB": "postgres://..."}}`) or in
+  `SHOP_DB__<TENANT>`, as a key per tenant is (§8, *One program, many client businesses: tenants*); a
+  tenant with none reads nothing, never the shared database (the `default`
+  tenant's own is `SHOP_DB`). What a database says back is shown without the
+  connection string or any password in it.
+- **TLS.** Postgres is reached over TLS when the server offers it (`sslmode=`
+  in the string as Postgres reads it: `disable`, `prefer`, `require`), its
+  certificate checked against the machine's authorities; a server with a
+  certificate of its own authority names it with `sslrootcert=/path/ca.pem` in
+  the string (or `PGSSLROOTCERT`). MySQL is reached over TLS when the string
+  asks: `ssl=true`, or `root_cert_path=/path/ca.pem` for its own authority.
+
+A `db` reads. What changes the application's data goes through the
+application's own tools, where its rules are.
+
 A workflow of the program can be a tool too: named by its path in a task's
 `tools:`, it is offered to the agent under its own name, with its inputs for
 arguments and its result for an answer, and the policy speaks of it as
@@ -2349,6 +2454,7 @@ and how far it is.
 | `LEASH_SERVE_ENV=inherit` | a model server the engine starts gets the keys of the machine in its environment |
 | `LEASH_OPEN=yes` (or `leash serve --open yes`) | the server may listen beyond this machine with no `LEASH_TOKEN` |
 | `LEASH_TOKEN_PREVIOUS` | the token being replaced: `leash serve` lets it in beside `LEASH_TOKEN` until it is removed |
+| `ANTHROPIC_BASE_URL` | where an `anthropic` agent that names no `url` is sent, as Anthropic's SDKs read it (a gateway, a test model); an agent's own `url` wins |
 
 A server of your own choosing is one you put on the machine's path or
 name in `serve`: the engine builds only what is missing.
@@ -2365,6 +2471,16 @@ agent here {
 `{model}` and `{port}` (and `{with}`); the agent's own is the last word,
 then what the catalogue says of the model, then the way of its kind. A text
 model is spoken to one JSON object a turn, the reply held to its shape.
+
+`{port}` is a free port the engine picks when the server starts; should
+another program bind it first (the server stops saying the address is in
+use), the server is started again on another, up to five times. An agent
+may say `port: 8091` when something outside the engine must know the port
+ahead (a firewall, a probe): its server is started there, and a port taken
+by another program is said, not dodged. Two agents on one port, or `port`
+on an agent the engine does not serve, are refused by `leash check`. Two
+engines on one machine with the same program would collide on it, so a
+program that runs as several (`--shard`) leaves it unsaid.
 
 **Each family's own ways are the server's to know.** A text model is sent
 the agent's `system` text as a system message, and its server's chat
@@ -3596,6 +3712,19 @@ both is refused). The `judge.voted` event of a cascade says `cascade: true` and
 the next judge was asked after it); a judge's `agent.turn` carries `sure`. The
 question put to a judge in a cascade is not the question put to one alone, so
 the two never read each other's verdicts back from the journal.
+
+**A judge behind `http` is shown what the task was given.** Beside the
+question, a judge of the `http` door receives in its turn's `inputs` the
+values the task's own turn had (those its goal and system text name, and its
+`reads:`), masked and held back as the question is under a data policy. That
+is for a classifier that is no model: the criterion "the class fits the reply"
+cannot be judged from a result that holds a quote at most, and a classifier
+cannot be talked into a verdict by what it reads. A model's judge
+(`anthropic`, `openai`, `local`) is shown the result alone, as before: its
+door reads no `inputs`. Shown other inputs, the same judge is asked another
+question. This is how a small classifier goes first in a cascade (`judge by
+[classifier, haiku, sonnet] cascade`): its sure yes ends the asking, and
+anything it doubts goes on to the models.
 
 **Sampled judging.** `judge by expert "…" sample 10%` (or `sample every 10`)
 spares a judge's turns once a step has a record that can be trusted: a share of
@@ -4900,7 +5029,45 @@ workflow digest(topic: Text = "the week") -> Text {
   `overlap allow` to begin it anyway. A call whose approval is `queued`
   does not hold the run (§8, *A question that does not hold the run*): the
   run ends, and the next moment begins.
-- `leash schedule <program>` and `GET /schedules` give the next moments.
+- `leash schedule <program>` and `GET /schedules` give the next moments
+  (for a tenant, `GET /tenants/{id}/schedules`: its own, with `offset_ms` and
+  `when`).
+
+**For many tenants: `spread` and `when`.** A program that serves thousands of
+tenants (§*One program, many client businesses*) has thousands of runs due at
+each moment written, and for most of them nothing to do. Two words, after the
+rest of the schedule, keep that from costing anything:
+
+```
+schedule every 1h as owner spread 50m when tenant.hired.contains("support") && last != today
+```
+
+- `spread <duration>` puts each tenant's moments off by a share of the
+  duration that is its own and the same at every moment: a hash of the
+  tenant (FNV-1a, fixed for good), to the second. It is the tenant's share,
+  not the schedule's: every schedule with the same spread is put off by the
+  same amount for one tenant, so its day moves as one, and a schedule written
+  to follow another (a brief at 7:00, its follow-up at 7:40) still follows it. A hundred thousand tenants of an hourly schedule with `spread 50m`
+  begin over fifty minutes, not in one second. The run's id is still made from
+  the moment written, so a server started again begins it once. A spread is a
+  second at least and shorter than the time between two moments of the
+  schedule (`spread 1h` on `every 1h` is refused: a run would begin after the
+  next moment's).
+- `when <condition>` is read at the moment, before the run is made: when it
+  does not hold, nothing is made for that tenant (no journal, no profile asked
+  for a run, no token spent), and the moment is counted in
+  `leash_schedule_passed_over_total`, not said. It may read `tenant` (the
+  profile, read once a tick for the tenants due), `today` (in the tenant's
+  zone), the workflow's own notes and the shared sets of notes (their values on
+  the tenant's board, or their start), and call functions; nothing else exists
+  before a run (no input, no `check`, no agent, no rule), and the compiler says
+  so, naming what it may read. A `when` that cannot be read (the profile tool
+  fails) passes the moment over and says why, once until the reason changes.
+  It is written last: it runs to the end of the line.
+- One clock, one sweeper and one look at carried work serve all the tenants
+  of a server, each remembering what it needs of a tenant by its id: a tenant
+  costs no thread. Whether a schedule's last run has ended is read from the
+  journal of the run it began, not from every journal it ever made.
 
 ### Whose day it is: `zone`
 
@@ -7258,6 +7425,36 @@ workflow main(order: Text, cents: Int) -> Text {
   tenant in capitals, `-` as `_`): a tenant with no such variable has no door
   that the shared key opens, since a caller of one tenant must not be able to
   name another's. `LEASH_TOKEN`, the owner's, opens all.
+- *Provisioning.* `PUT /tenants/{id}` makes a tenant served from now on: its
+  folder, then its schedules and sweeps, before it has begun anything (as a
+  call that begins something would). A program whose profiles a tool serves
+  has no list of tenants to start from, so whoever hires says so; asked again,
+  it changes nothing. It answers as `GET /tenants/{id}`, with the names of the
+  keys the tenant has of its own (`"keys": ["NOOTICR_TOKEN"]`), never their
+  values.
+- *A key per tenant.* A service that answers for whoever its key is (a
+  platform whose token belongs to one workspace) must be called, for each
+  tenant, with that tenant's key: `key: NOOTICR_TOKEN per tenant` on a set of
+  tools says so. A tenant's key is the one `PUT /tenants/{id}` was given in
+  `{"keys": {"NOOTICR_TOKEN": "..."}}` (kept in `<folder>/.keys.json`, readable
+  by the server's user alone; an empty value takes it away), else the variable
+  `NOOTICR_TOKEN__<TENANT>` (the tenant in capitals, `-` as `_`). Two tenants
+  whose ids name one variable (`acme-corp`, `acme_corp`: `__ACME_CORP`) are
+  given neither's by it, and an endpoint's key the same: each gets its own by
+  `PUT /tenants/{id}`. Only tenants with a folder are seen, so where ids that
+  differ by `-` and `_` alone may come, give keys by `PUT /tenants/{id}`, not
+  by variable. A tenant with
+  neither calls nothing on that set: the call fails, saying so, and the shared
+  `NOOTICR_TOKEN` is never used for it (only for `default`). The profile a
+  tool serves is read with the tenant's key too. A tenant's key is taken out of
+  every journal and every error, as the machine's keys are.
+- *Shards.* `leash serve --shard i/n` serves only the tenants of shard `i` of
+  `n`: FNV-1a over the id and a zero byte, modulo `n` (`leash shard <id> <n>`
+  says which; the `default` tenant is shard 0's). The processes may share the
+  runs folder, since each tenant's folder is one shard's. A call for a tenant of
+  another shard is a `421 Misdirected Request` naming the right one, and makes
+  nothing; a folder of another shard's tenant is not started. A proxy in front
+  sends each call by the same number.
 - *Between members, and over NATS.* A signal one member's run emits is handed
   to the tenant of the same name in the members that hear it. Over a
   transport its subject is `leash.<workspace>.signal.<signal>.<tenant>` (the

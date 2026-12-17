@@ -38,9 +38,9 @@ impl Format {
 }
 
 /// The order kinds are shown in on a page.
-const KINDS: [&str; 14] = [
+const KINDS: [&str; 15] = [
     "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "rubric", "agent",
-    "tools", "api", "schedule", "role",
+    "tools", "api", "db", "schedule", "role",
 ];
 
 /// One line under a declaration: a field, a variant, a tool, a method.
@@ -385,13 +385,22 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         if e.hub || e.workflows {
             continue;
         }
-        let kind = if !e.apis.is_empty() { "api" } else { "tools" };
+        let kind = if e.db {
+            "db"
+        } else if !e.apis.is_empty() {
+            "api"
+        } else {
+            "tools"
+        };
         let Some(at) = add(&mut items, kind, &e.name, e.line, Cut::Header) else {
             continue;
         };
         let it = &mut items[at];
         it.parts_title = "Tools";
-        if e.builtin {
+        if e.db {
+            it.facts
+                .push(("served by".into(), "a database, read only".into()));
+        } else if e.builtin {
             it.facts.push(("served by".into(), "the engine".into()));
         } else if e.cli {
             it.facts
@@ -1279,6 +1288,7 @@ fn plural(kind: &str) -> String {
         "agent" => "Agents",
         "tools" => "Tool sets",
         "api" => "API tools",
+        "db" => "Databases",
         "schedule" => "Schedules",
         "role" => "Roles",
         other => other,

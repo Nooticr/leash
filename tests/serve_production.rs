@@ -499,11 +499,36 @@ fn too_many_connections_are_told_to_come_back() {
     let dir = project("conns");
     let runs = dir.join("runs");
     let s = serve(&dir, &runs, &["--max-connections", "2"], &[]);
-    // Two callers that hold a line and say nothing.
-    let idle: Vec<TcpStream> = (0..2)
-        .map(|_| TcpStream::connect(("127.0.0.1", s.port)).unwrap())
-        .collect();
-    std::thread::sleep(Duration::from_millis(300));
+    // Two callers that hold a line and say nothing. The readiness probe's
+    // connection is still counted for a moment after its answer, so the
+    // second of them can be the one refused: a line the server answered (its
+    // 503) is not held, and is opened again until both are.
+    let held = |c: &TcpStream| {
+        c.set_nonblocking(true).unwrap();
+        let quiet =
+            matches!(c.peek(&mut [0u8; 1]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+        c.set_nonblocking(false).unwrap();
+        quiet
+    };
+    let mut idle: Vec<TcpStream> = vec![];
+    let mut refused_early = 0;
+    let began = Instant::now();
+    loop {
+        let before = idle.len();
+        idle.retain(|c| held(c));
+        refused_early += before - idle.len();
+        if idle.len() == 2 {
+            break;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "two lines never held"
+        );
+        while idle.len() < 2 {
+            idle.push(TcpStream::connect(("127.0.0.1", s.port)).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
     let answer = raw(s.port, b"GET /health HTTP/1.1\r\nhost: localhost\r\n\r\n");
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     assert!(
@@ -516,9 +541,10 @@ fn too_many_connections_are_told_to_come_back() {
     assert_eq!(code, 200);
     let (_, m, _) = call("GET", &s.url("/metrics"), &[], None);
     assert!(
-        m.as_str()
-            .unwrap()
-            .contains("leash_http_refused_total{reason=\"connections\"} 1"),
+        m.as_str().unwrap().contains(&format!(
+            "leash_http_refused_total{{reason=\"connections\"}} {}",
+            1 + refused_early
+        )),
         "{m}"
     );
 }

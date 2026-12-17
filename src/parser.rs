@@ -295,6 +295,7 @@ fn named_seen(
                     | "enum"
                     | "tools"
                     | "api"
+                    | "db"
                     | "signal"
                     | "handlers"
                     | "trait"
@@ -334,6 +335,7 @@ fn named_seen(
                 | "enum"
                 | "tools"
                 | "api"
+                | "db"
                 | "signal"
                 | "handlers"
         ) || (depth == 0 && matches!(kw, "task" | "let" | "fn" | "trait"))
@@ -1472,41 +1474,7 @@ impl<'s> Parser<'s> {
                 break;
             }
             if self.eat_kw("use") {
-                let what = self.ident()?;
-                match what.as_str() {
-                    "roles" => f.roles.extend(self.ident_block()?),
-                    "context" => f.context.extend(self.ident_block()?),
-                    // The engine's own tools. Asked for in several places,
-                    // they are one set.
-                    "tools" => {
-                        let line = self.line();
-                        let mut asked: Vec<String> = f
-                            .tools
-                            .iter()
-                            .filter(|e| e.builtin)
-                            .flat_map(|e| e.names.clone())
-                            .collect();
-                        asked.extend(self.ident_block()?);
-                        f.tools.retain(|e| !e.builtin);
-                        f.tools.push(crate::builtin::endpoint(&asked, line)?);
-                    }
-                    // `use finance { invoice_paid }`: what another member of
-                    // the workspace makes public.
-                    member if matches!(self.peek(), Tok::Sym("{")) => {
-                        let line = self.line();
-                        let names = self.ident_block()?;
-                        f.uses.push(UseMember {
-                            member: member.to_string(),
-                            names,
-                            line,
-                        });
-                    }
-                    _ => {
-                        return self.err(
-                            "expected `roles`, `context`, `tools` or the name of a member of the workspace after `use`",
-                        )
-                    }
-                }
+                self.file_use(&mut f)?;
             } else if self.eat_kw("import") {
                 let line = self.line();
                 let path = self.string()?;
@@ -1537,35 +1505,7 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Ident(w) if w == "from")
             {
-                // `package support from "https://..." at "v1.2.0"`, or
-                // `package lib from "../shared/lib"`: another program's
-                // folder, reached by its name.
-                let line = self.line();
-                self.bump();
-                let name = self.ident()?;
-                if name.contains("::")
-                    || !name
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_lowercase() || c == '_')
-                {
-                    return Err(format!(
-                        "line {line}: `package {name}`: a package is named by one plain word in small letters (`package support from ...`)"
-                    ));
-                }
-                self.bump();
-                let source = plain(&self.raw_string()?);
-                let at = if self.eat_kw("at") {
-                    Some(plain(&self.raw_string()?))
-                } else {
-                    None
-                };
-                f.packages.push(PackageDecl {
-                    name,
-                    source,
-                    at,
-                    line,
-                });
+                self.file_package(&mut f)?;
             } else if self.is_kw("rules")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{"))
@@ -1705,400 +1645,16 @@ impl<'s> Parser<'s> {
                 let notes = self.note_fields()?;
                 f.shared_notes.push(SharedNotes { name, notes, line });
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                let line = self.line();
-                self.bump();
-                let name = self.ident()?;
-                self.expect_sym(":")?;
-                let ty = self.ty()?;
-                // `priority high`: what a run reads of each signal of this
-                // name as `received.priority`.
-                let priority = if self.is_kw("priority")
-                    && matches!(self.peek_n(1), Tok::Ident(w) if crate::ast::PRIORITIES.contains(&w.as_str()))
-                {
-                    self.bump();
-                    Some(self.ident()?)
-                } else {
-                    None
-                };
-                f.signals.push(SignalDecl {
-                    name,
-                    ty,
-                    priority,
-                    line,
-                });
+                self.file_signal(&mut f)?;
             } else if self.is_kw("team") && matches!(self.peek_n(1), Tok::Sym("{")) {
-                let line = self.line();
-                if f.team.is_some() {
-                    return Err(format!("line {line}: a program has one `team`"));
-                }
-                self.bump();
-                self.bump();
-                let mut team = Team {
-                    line,
-                    ..Default::default()
-                };
-                while !self.is_sym("}") {
-                    let l = self.line();
-                    if self.setting("goal")? {
-                        team.goal = Some(self.label()?);
-                    } else if self.eat_kw("metric") {
-                        let name = self.ident()?;
-                        self.expect_sym(":")?;
-                        let ty = self.ty()?;
-                        self.expect_sym("=")?;
-                        let start = match self.expr()? {
-                            Expr::Lit(v) => v,
-                            Expr::Neg(x) => match *x {
-                                Expr::Lit(Value::Number(n)) => {
-                                    Value::from(-n.as_i64().unwrap_or(0))
-                                }
-                                _ => {
-                                    return Err(format!(
-                                    "line {l}: a metric starts from a plain value: 0, \"\", false"
-                                ))
-                                }
-                            },
-                            Expr::Str(parts) if parts.iter().all(|p| matches!(p, Part::Lit(_))) => {
-                                Value::String(
-                                    parts
-                                        .iter()
-                                        .map(|p| match p {
-                                            Part::Lit(t) => t.as_str(),
-                                            _ => "",
-                                        })
-                                        .collect(),
-                                )
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {l}: a metric starts from a plain value: 0, \"\", false"
-                                ))
-                            }
-                        };
-                        team.metrics.push(Metric {
-                            name,
-                            ty,
-                            start,
-                            line: l,
-                        });
-                    } else if self.eat_kw("target") {
-                        let (e, src) = self.expr_src()?;
-                        team.targets.push((e, src, l));
-                    } else {
-                        return Err(format!(
-                            "line {l}: a team holds `goal: \"...\"`, `metric name: Type = start` and `target condition`"
-                        ));
-                    }
-                    self.eat_sym(",");
-                }
-                self.expect_sym("}")?;
-                f.team = Some(team);
+                self.file_team(&mut f)?;
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for")
             {
                 self.agent_policy(&mut f)?;
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
-                self.bump();
-                self.bump();
-                while !self.is_sym("}") {
-                    let line = self.line();
-                    if self.is_kw("rule")
-                        && matches!(self.peek_n(1), Tok::Ident(_))
-                        && matches!(self.peek_n(2), Tok::Ident(w) if w == "for")
-                    {
-                        let r = self.autonomy_rule()?;
-                        f.autonomy_rules.push(r);
-                    } else if self.eat_kw("approve") {
-                        f.policy.extend(self.approve_line(line)?);
-                    } else if self.eat_kw("gate") {
-                        self.expect_kw("tool_call")?;
-                        let pattern = self.dotted()?;
-                        self.expect_sym("{")?;
-                        self.expect_kw("require")?;
-                        let (e, src) = self.expr_src()?;
-                        self.expect_sym("}")?;
-                        f.policy_gates.push(Hook::Gate(pattern, e, src));
-                        f.policy_gate_lines.push(line);
-                    } else if self.is_kw("tools")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
-                    {
-                        self.bump();
-                        self.bump();
-                        self.expect_kw("only")?;
-                        f.policy.push(Policy::VerifiedOnly(line));
-                    } else if self.is_kw("retries")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "idempotent")
-                    {
-                        // `retries idempotent only`
-                        self.bump();
-                        self.bump();
-                        self.expect_kw("only")?;
-                        f.policy.push(Policy::IdempotentRetries(line));
-                    } else if self.is_kw("only")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
-                    {
-                        // `only verified tools`
-                        self.bump();
-                        self.bump();
-                        self.expect_kw("tools")?;
-                        f.policy.push(Policy::VerifiedOnly(line));
-                    } else if matches!(self.peek(), Tok::Ident(_))
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "approves")
-                    {
-                        // `owner approves mail.* within 24h`
-                        let role = self.ident()?;
-                        self.bump();
-                        let pattern = self.dotted()?;
-                        let limit = if self.eat_kw("within") {
-                            match self.bump() {
-                                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => Some(d),
-                                _ => {
-                                    return Err(format!(
-                                        "line {line}: `within` takes a duration of a minute or more: 30m, 24h, 2d"
-                                    ))
-                                }
-                            }
-                        } else {
-                            None
-                        };
-                        f.policy.push(Policy::Approve(pattern, role, limit, line));
-                    } else if self.is_kw("at")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
-                    {
-                        // `at most 20 calls to mail.*`, `at most 300 turns`,
-                        // `at most 2.00 USD per day`
-                        self.bump();
-                        self.bump();
-                        let amount = match self.bump() {
-                            Tok::Int(n) => n.to_string(),
-                            Tok::Dec(d) => d,
-                            Tok::Str(s) => plain(&s),
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `at most` takes a number: `at most 20 calls to set.tool`, `at most 300 turns`, `at most 2.00 USD`"
-                                ))
-                            }
-                        };
-                        let whole = amount.parse::<i64>().ok();
-                        if self.eat_kw("in") {
-                            // `at most 100000 in total for shop.refund.cents`
-                            self.expect_kw("total")?;
-                            self.expect_kw("for")?;
-                            let path = self.dotted()?;
-                            let n = whole.ok_or(format!(
-                                "line {line}: a total of calls is a whole number"
-                            ))?;
-                            f.policy.push(Self::total(&path, n, line)?);
-                        } else if self.eat_kw("calls") {
-                            self.expect_kw("to")?;
-                            let pattern = self.dotted()?;
-                            let n = whole.ok_or(format!(
-                                "line {line}: a number of calls is a whole number"
-                            ))?;
-                            f.policy.push(Policy::LimitCalls(pattern, n, line));
-                        } else if self.eat_kw("turns") {
-                            let n = whole.ok_or(format!(
-                                "line {line}: a number of turns is a whole number"
-                            ))?;
-                            f.policy.push(Policy::LimitTurns(n, line));
-                        } else if matches!(self.peek(), Tok::Ident(w) if matches!(w.as_str(), "input" | "output"))
-                            && matches!(self.peek_n(1), Tok::Ident(w) if w == "tokens")
-                        {
-                            // `at most 200000 input tokens`
-                            let side = if self.is_kw("input") {
-                                TokenSide::Input
-                            } else {
-                                TokenSide::Output
-                            };
-                            self.bump();
-                            self.bump();
-                            let n = whole.ok_or(format!(
-                                "line {line}: a number of tokens is a whole number"
-                            ))?;
-                            f.policy.push(Policy::LimitTokens(side, n, line));
-                        } else if self.eat_kw("tokens") {
-                            let n = whole.ok_or(format!(
-                                "line {line}: a number of tokens is a whole number"
-                            ))?;
-                            f.policy.push(Policy::LimitTokens(TokenSide::Both, n, line));
-                        } else if let Some(which) = self.run_limit_word() {
-                            let n = whole.ok_or(format!(
-                                "line {line}: a number of {} is a whole number",
-                                which.word()
-                            ))?;
-                            f.policy.push(Policy::LimitRun(which, Some(n), line));
-                        } else {
-                            let micros = decimal_micros(&amount).ok_or(format!(
-                                "line {line}: `{amount}` is not an amount: write 2.00"
-                            ))?;
-                            // What follows the number says what it counts.
-                            let named = matches!(self.peek(), Tok::Ident(c) if c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()));
-                            if !named {
-                                return Err(format!(
-                                    "line {line}: `at most {amount}` of what? `calls to set.tool`, `turns`, or a currency: `at most {amount} USD`"
-                                ));
-                            }
-                            let currency = self.ident()?;
-                            let mut daily = false;
-                            if self.eat_kw("per") {
-                                match self.ident()?.as_str() {
-                                    "day" => daily = true,
-                                    "run" => {}
-                                    _ => {
-                                        return Err(format!(
-                                            "line {line}: a money limit is `per run` or `per day`"
-                                        ))
-                                    }
-                                }
-                            }
-                            f.policy
-                                .push(Policy::LimitMoney(micros, currency, amount, daily, line));
-                        }
-                    } else if self.is_kw("keep")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
-                    {
-                        // `keep journals 90d`, `keep journals for 90d`
-                        self.bump();
-                        self.bump();
-                        self.eat_kw("for");
-                        match self.bump() {
-                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
-                                f.policy.push(Policy::KeepJournals(d, line));
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `keep journals` takes a duration of an hour or more: `keep journals 90d`"
-                                ))
-                            }
-                        }
-                    } else if self.is_kw("migrate")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "waiting")
-                    {
-                        // `migrate waiting runs auto`, `... ask for refund, intake`
-                        self.bump();
-                        self.bump();
-                        let usage = format!(
-                            "line {line}: `migrate waiting runs auto`, `migrate waiting runs ask` or `migrate waiting runs never`, and `for refund, intake` to name workflows"
-                        );
-                        if !self.eat_kw("runs") {
-                            return Err(usage);
-                        }
-                        let mode = self.ident()?;
-                        if !matches!(mode.as_str(), "auto" | "ask" | "never") {
-                            return Err(usage);
-                        }
-                        let mut only = vec![];
-                        if self.eat_kw("for") {
-                            only.push(self.ident()?);
-                            while self.eat_sym(",") {
-                                only.push(self.ident()?);
-                            }
-                        }
-                        f.policy.push(Policy::Migrate(mode, only, line));
-                    } else if self.is_kw("keep")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "notes" || w == "carried")
-                    {
-                        // `keep notes 180d`, `keep carried 30d`
-                        self.bump();
-                        let what = self.ident()?;
-                        self.eat_kw("for");
-                        match self.bump() {
-                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
-                                f.policy.push(Policy::KeepState(what, d, line));
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `keep {what}` takes a duration of an hour or more: `keep {what} 90d`"
-                                ))
-                            }
-                        }
-                    } else if self.is_kw("sign")
-                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
-                    {
-                        // `sign journals with JOURNAL_KEY`
-                        self.bump();
-                        self.bump();
-                        if !self.eat_kw("with") {
-                            return Err(format!(
-                                "line {line}: `sign journals` says the variable that holds the key: `sign journals with JOURNAL_KEY`"
-                            ));
-                        }
-                        let var = self.ident()?;
-                        if f.policy
-                            .iter()
-                            .any(|p| matches!(p, Policy::SignJournals(..)))
-                        {
-                            return Err(format!(
-                                "line {line}: a policy signs journals with one key"
-                            ));
-                        }
-                        f.policy.push(Policy::SignJournals(var, line));
-                    } else if self.is_kw("redact") {
-                        // `redact emails, cards after 7d`
-                        self.bump();
-                        let mut kinds = vec![self.ident()?];
-                        while self.eat_sym(",") {
-                            kinds.push(self.ident()?);
-                        }
-                        if !self.eat_kw("after") {
-                            return Err(format!(
-                                "line {line}: `redact` says after how long: `redact emails, cards after 7d` (a run's result is read from its journal; the caller needs time to read it)"
-                            ));
-                        }
-                        match self.bump() {
-                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => {
-                                f.policy.push(Policy::Redact(kinds, d, line));
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `after` takes a duration of a minute or more: `redact emails after 7d`"
-                                ))
-                            }
-                        }
-                    } else if self.eat_kw("limit") {
-                        let l = self.limit_line(line, None)?;
-                        f.policy.push(l);
-                    } else if self.is_kw("mask")
-                        || self.is_kw("egress")
-                        || ((self.is_kw("deny") || self.is_kw("allow"))
-                            && !matches!(self.peek_n(1), Tok::Ident(w) if w == "tools"))
-                    {
-                        self.data_or_egress(&mut f, None)?;
-                    } else {
-                        return Err(format!(
-                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
-                        ));
-                    }
-                    self.eat_sym(",");
-                }
-                self.expect_sym("}")?;
+                self.file_policy(&mut f)?;
             } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                let line = self.line();
-                self.bump();
-                let name = self.ident()?;
-                self.expect_sym("(")?;
-                let mut params = vec![];
-                while !self.is_sym(")") {
-                    let pname = self.ident()?;
-                    self.expect_sym(":")?;
-                    params.push(Param {
-                        name: pname,
-                        ty: self.ty()?,
-                        default: None,
-                        untrusted: false,
-                        labels: Default::default(),
-                    });
-                    self.eat_sym(",");
-                }
-                self.expect_sym(")")?;
-                self.expect_sym("=")?;
-                let (body, src) = self.expr_src()?;
-                f.rules.push(RuleDecl {
-                    name,
-                    params,
-                    body,
-                    src,
-                    line,
-                });
+                self.file_rule(&mut f)?;
             } else if self.is_kw("public") || self.is_kw("private") {
                 // `public workflow send(...)`: what comes next may be reached
                 // from outside its module. `private` says the default aloud.
@@ -2106,7 +1662,7 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if self.is_kw("impl") {
                     return Err(format!(
@@ -2151,6 +1707,14 @@ impl<'s> Parser<'s> {
                 let mut e = self.api()?;
                 Self::guard_rules(&mut e, &mut f.rules);
                 f.tools.push(e);
+            } else if self.is_kw("db")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                self.bump();
+                let mut e = self.db()?;
+                Self::guard_rules(&mut e, &mut f.rules);
+                f.tools.push(e);
             } else if self.eat_kw("handlers") {
                 let e = self.endpoint(true)?;
                 f.handlers.extend(e.names.iter().cloned());
@@ -2190,6 +1754,489 @@ impl<'s> Parser<'s> {
         }
         f.applied = std::mem::take(&mut self.applied);
         Ok(f)
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_use(&mut self, f: &mut File) -> PResult<()> {
+        let what = self.ident()?;
+        match what.as_str() {
+            "roles" => f.roles.extend(self.ident_block()?),
+            "context" => f.context.extend(self.ident_block()?),
+            // The engine's own tools. Asked for in several places,
+            // they are one set.
+            "tools" => {
+                let line = self.line();
+                let mut asked: Vec<String> = f
+                    .tools
+                    .iter()
+                    .filter(|e| e.builtin)
+                    .flat_map(|e| e.names.clone())
+                    .collect();
+                asked.extend(self.ident_block()?);
+                f.tools.retain(|e| !e.builtin);
+                f.tools.push(crate::builtin::endpoint(&asked, line)?);
+            }
+            // `use finance { invoice_paid }`: what another member of
+            // the workspace makes public.
+            member if matches!(self.peek(), Tok::Sym("{")) => {
+                let line = self.line();
+                let names = self.ident_block()?;
+                f.uses.push(UseMember {
+                    member: member.to_string(),
+                    names,
+                    line,
+                });
+            }
+            _ => {
+                return self.err(
+                    "expected `roles`, `context`, `tools` or the name of a member of the workspace after `use`",
+                )
+            }
+        }
+        Ok(())
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_package(&mut self, f: &mut File) -> PResult<()> {
+        // `package support from "https://..." at "v1.2.0"`, or
+        // `package lib from "../shared/lib"`: another program's
+        // folder, reached by its name.
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        if name.contains("::")
+            || !name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_lowercase() || c == '_')
+        {
+            return Err(format!(
+                "line {line}: `package {name}`: a package is named by one plain word in small letters (`package support from ...`)"
+            ));
+        }
+        self.bump();
+        let source = plain(&self.raw_string()?);
+        let at = if self.eat_kw("at") {
+            Some(plain(&self.raw_string()?))
+        } else {
+            None
+        };
+        f.packages.push(PackageDecl {
+            name,
+            source,
+            at,
+            line,
+        });
+        Ok(())
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_signal(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        self.expect_sym(":")?;
+        let ty = self.ty()?;
+        // `priority high`: what a run reads of each signal of this
+        // name as `received.priority`.
+        let priority = if self.is_kw("priority")
+            && matches!(self.peek_n(1), Tok::Ident(w) if crate::ast::PRIORITIES.contains(&w.as_str()))
+        {
+            self.bump();
+            Some(self.ident()?)
+        } else {
+            None
+        };
+        f.signals.push(SignalDecl {
+            name,
+            ty,
+            priority,
+            line,
+        });
+        Ok(())
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_team(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        if f.team.is_some() {
+            return Err(format!("line {line}: a program has one `team`"));
+        }
+        self.bump();
+        self.bump();
+        let mut team = Team {
+            line,
+            ..Default::default()
+        };
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.setting("goal")? {
+                team.goal = Some(self.label()?);
+            } else if self.eat_kw("metric") {
+                let name = self.ident()?;
+                self.expect_sym(":")?;
+                let ty = self.ty()?;
+                self.expect_sym("=")?;
+                let start = match self.expr()? {
+                    Expr::Lit(v) => v,
+                    Expr::Neg(x) => match *x {
+                        Expr::Lit(Value::Number(n)) => Value::from(-n.as_i64().unwrap_or(0)),
+                        _ => {
+                            return Err(format!(
+                                "line {l}: a metric starts from a plain value: 0, \"\", false"
+                            ))
+                        }
+                    },
+                    Expr::Str(parts) if parts.iter().all(|p| matches!(p, Part::Lit(_))) => {
+                        Value::String(
+                            parts
+                                .iter()
+                                .map(|p| match p {
+                                    Part::Lit(t) => t.as_str(),
+                                    _ => "",
+                                })
+                                .collect(),
+                        )
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {l}: a metric starts from a plain value: 0, \"\", false"
+                        ))
+                    }
+                };
+                team.metrics.push(Metric {
+                    name,
+                    ty,
+                    start,
+                    line: l,
+                });
+            } else if self.eat_kw("target") {
+                let (e, src) = self.expr_src()?;
+                team.targets.push((e, src, l));
+            } else {
+                return Err(format!(
+                    "line {l}: a team holds `goal: \"...\"`, `metric name: Type = start` and `target condition`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        f.team = Some(team);
+        Ok(())
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_policy(&mut self, f: &mut File) -> PResult<()> {
+        self.bump();
+        self.bump();
+        while !self.is_sym("}") {
+            let line = self.line();
+            if self.is_kw("rule")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "for")
+            {
+                let r = self.autonomy_rule()?;
+                f.autonomy_rules.push(r);
+            } else if self.eat_kw("approve") {
+                f.policy.extend(self.approve_line(line)?);
+            } else if self.eat_kw("gate") {
+                self.expect_kw("tool_call")?;
+                let pattern = self.dotted()?;
+                self.expect_sym("{")?;
+                self.expect_kw("require")?;
+                let (e, src) = self.expr_src()?;
+                self.expect_sym("}")?;
+                f.policy_gates.push(Hook::Gate(pattern, e, src));
+                f.policy_gate_lines.push(line);
+            } else if self.is_kw("tools")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
+            {
+                self.bump();
+                self.bump();
+                self.expect_kw("only")?;
+                f.policy.push(Policy::VerifiedOnly(line));
+            } else if self.is_kw("retries")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "idempotent")
+            {
+                // `retries idempotent only`
+                self.bump();
+                self.bump();
+                self.expect_kw("only")?;
+                f.policy.push(Policy::IdempotentRetries(line));
+            } else if self.is_kw("only")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
+            {
+                // `only verified tools`
+                self.bump();
+                self.bump();
+                self.expect_kw("tools")?;
+                f.policy.push(Policy::VerifiedOnly(line));
+            } else if matches!(self.peek(), Tok::Ident(_))
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "approves")
+            {
+                // `owner approves mail.* within 24h`
+                let role = self.ident()?;
+                self.bump();
+                let pattern = self.dotted()?;
+                let limit = if self.eat_kw("within") {
+                    match self.bump() {
+                        Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => Some(d),
+                        _ => {
+                            return Err(format!(
+                                "line {line}: `within` takes a duration of a minute or more: 30m, 24h, 2d"
+                            ))
+                        }
+                    }
+                } else {
+                    None
+                };
+                f.policy.push(Policy::Approve(pattern, role, limit, line));
+            } else if self.is_kw("at") && matches!(self.peek_n(1), Tok::Ident(w) if w == "most") {
+                // `at most 20 calls to mail.*`, `at most 300 turns`,
+                // `at most 2.00 USD per day`
+                self.bump();
+                self.bump();
+                let amount = match self.bump() {
+                    Tok::Int(n) => n.to_string(),
+                    Tok::Dec(d) => d,
+                    Tok::Str(s) => plain(&s),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `at most` takes a number: `at most 20 calls to set.tool`, `at most 300 turns`, `at most 2.00 USD`"
+                        ))
+                    }
+                };
+                let whole = amount.parse::<i64>().ok();
+                if self.eat_kw("in") {
+                    // `at most 100000 in total for shop.refund.cents`
+                    self.expect_kw("total")?;
+                    self.expect_kw("for")?;
+                    let path = self.dotted()?;
+                    let n =
+                        whole.ok_or(format!("line {line}: a total of calls is a whole number"))?;
+                    f.policy.push(Self::total(&path, n, line)?);
+                } else if self.eat_kw("calls") {
+                    self.expect_kw("to")?;
+                    let pattern = self.dotted()?;
+                    let n =
+                        whole.ok_or(format!("line {line}: a number of calls is a whole number"))?;
+                    f.policy.push(Policy::LimitCalls(pattern, n, line));
+                } else if self.eat_kw("turns") {
+                    let n =
+                        whole.ok_or(format!("line {line}: a number of turns is a whole number"))?;
+                    f.policy.push(Policy::LimitTurns(n, line));
+                } else if matches!(self.peek(), Tok::Ident(w) if matches!(w.as_str(), "input" | "output"))
+                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "tokens")
+                {
+                    // `at most 200000 input tokens`
+                    let side = if self.is_kw("input") {
+                        TokenSide::Input
+                    } else {
+                        TokenSide::Output
+                    };
+                    self.bump();
+                    self.bump();
+                    let n = whole
+                        .ok_or(format!("line {line}: a number of tokens is a whole number"))?;
+                    f.policy.push(Policy::LimitTokens(side, n, line));
+                } else if self.eat_kw("tokens") {
+                    let n = whole
+                        .ok_or(format!("line {line}: a number of tokens is a whole number"))?;
+                    f.policy.push(Policy::LimitTokens(TokenSide::Both, n, line));
+                } else if let Some(which) = self.run_limit_word() {
+                    let n = whole.ok_or(format!(
+                        "line {line}: a number of {} is a whole number",
+                        which.word()
+                    ))?;
+                    f.policy.push(Policy::LimitRun(which, Some(n), line));
+                } else {
+                    let micros = decimal_micros(&amount).ok_or(format!(
+                        "line {line}: `{amount}` is not an amount: write 2.00"
+                    ))?;
+                    // What follows the number says what it counts.
+                    let named = matches!(self.peek(), Tok::Ident(c) if c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()));
+                    if !named {
+                        return Err(format!(
+                            "line {line}: `at most {amount}` of what? `calls to set.tool`, `turns`, or a currency: `at most {amount} USD`"
+                        ));
+                    }
+                    let currency = self.ident()?;
+                    let mut daily = false;
+                    if self.eat_kw("per") {
+                        match self.ident()?.as_str() {
+                            "day" => daily = true,
+                            "run" => {}
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: a money limit is `per run` or `per day`"
+                                ))
+                            }
+                        }
+                    }
+                    f.policy
+                        .push(Policy::LimitMoney(micros, currency, amount, daily, line));
+                }
+            } else if self.is_kw("keep")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
+            {
+                // `keep journals 90d`, `keep journals for 90d`
+                self.bump();
+                self.bump();
+                self.eat_kw("for");
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
+                        f.policy.push(Policy::KeepJournals(d, line));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `keep journals` takes a duration of an hour or more: `keep journals 90d`"
+                        ))
+                    }
+                }
+            } else if self.is_kw("migrate")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "waiting")
+            {
+                // `migrate waiting runs auto`, `... ask for refund, intake`
+                self.bump();
+                self.bump();
+                let usage = format!(
+                    "line {line}: `migrate waiting runs auto`, `migrate waiting runs ask` or `migrate waiting runs never`, and `for refund, intake` to name workflows"
+                );
+                if !self.eat_kw("runs") {
+                    return Err(usage);
+                }
+                let mode = self.ident()?;
+                if !matches!(mode.as_str(), "auto" | "ask" | "never") {
+                    return Err(usage);
+                }
+                let mut only = vec![];
+                if self.eat_kw("for") {
+                    only.push(self.ident()?);
+                    while self.eat_sym(",") {
+                        only.push(self.ident()?);
+                    }
+                }
+                f.policy.push(Policy::Migrate(mode, only, line));
+            } else if self.is_kw("keep")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "notes" || w == "carried")
+            {
+                // `keep notes 180d`, `keep carried 30d`
+                self.bump();
+                let what = self.ident()?;
+                self.eat_kw("for");
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
+                        f.policy.push(Policy::KeepState(what, d, line));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `keep {what}` takes a duration of an hour or more: `keep {what} 90d`"
+                        ))
+                    }
+                }
+            } else if self.is_kw("sign")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
+            {
+                // `sign journals with JOURNAL_KEY`
+                self.bump();
+                self.bump();
+                if !self.eat_kw("with") {
+                    return Err(format!(
+                        "line {line}: `sign journals` says the variable that holds the key: `sign journals with JOURNAL_KEY`"
+                    ));
+                }
+                let var = self.ident()?;
+                if f.policy
+                    .iter()
+                    .any(|p| matches!(p, Policy::SignJournals(..)))
+                {
+                    return Err(format!("line {line}: a policy signs journals with one key"));
+                }
+                f.policy.push(Policy::SignJournals(var, line));
+            } else if self.is_kw("redact") {
+                // `redact emails, cards after 7d`
+                self.bump();
+                let mut kinds = vec![self.ident()?];
+                while self.eat_sym(",") {
+                    kinds.push(self.ident()?);
+                }
+                if !self.eat_kw("after") {
+                    return Err(format!(
+                        "line {line}: `redact` says after how long: `redact emails, cards after 7d` (a run's result is read from its journal; the caller needs time to read it)"
+                    ));
+                }
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => {
+                        f.policy.push(Policy::Redact(kinds, d, line));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `after` takes a duration of a minute or more: `redact emails after 7d`"
+                        ))
+                    }
+                }
+            } else if self.eat_kw("limit") {
+                let l = self.limit_line(line, None)?;
+                f.policy.push(l);
+            } else if self.is_kw("mask")
+                || self.is_kw("egress")
+                || ((self.is_kw("deny") || self.is_kw("allow"))
+                    && !matches!(self.peek_n(1), Tok::Ident(w) if w == "tools"))
+            {
+                self.data_or_egress(f, None)?;
+            } else {
+                return Err(format!(
+                    "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(())
+    }
+
+    /// A branch of `file`, out of line: inlined, every branch shared one
+    /// frame, large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn file_rule(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        self.expect_sym("(")?;
+        let mut params = vec![];
+        while !self.is_sym(")") {
+            let pname = self.ident()?;
+            self.expect_sym(":")?;
+            params.push(Param {
+                name: pname,
+                ty: self.ty()?,
+                default: None,
+                untrusted: false,
+                labels: Default::default(),
+            });
+            self.eat_sym(",");
+        }
+        self.expect_sym(")")?;
+        self.expect_sym("=")?;
+        let (body, src) = self.expr_src()?;
+        f.rules.push(RuleDecl {
+            name,
+            params,
+            body,
+            src,
+            line,
+        });
+        Ok(())
     }
 
     /// `(name: Type, other: Type = value)`: the inputs of a workflow, a task
@@ -2603,6 +2650,15 @@ impl<'s> Parser<'s> {
                 "max_turns" => a.max_turns = Some(self.int()?),
                 // What the model can hold, and what it cannot do: said once
                 // so that the engine can check before it asks.
+                "port" => match self.bump() {
+                    Tok::Int(n) if (1..=65535).contains(&n) => a.port = Some(n as u16),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `port` is where its local model is served, a whole number from 1 to 65535: `port: 8091`",
+                            a.name
+                        ))
+                    }
+                },
                 "context" => match self.bump() {
                     Tok::Int(n) if (1..=100_000_000).contains(&n) => a.context = Some(n),
                     _ => {
@@ -3009,6 +3065,86 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `db stats { url: STATS_DB per tenant  timeout: 10s
+    ///   tool top(days: Int) -> List<Sale> sql "select ... where workspace = {tenant}" "Best sellers." }`:
+    /// tools that are read-only queries on a database (Postgres, MySQL,
+    /// SQLite, said by the connection string). Each is an api tool whose
+    /// method is `sql` and whose path is its query.
+    fn db(&mut self) -> PResult<Endpoint> {
+        let mut e = Endpoint {
+            line: self.line(),
+            db: true,
+            ..Default::default()
+        };
+        e.name = self.ident()?;
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            if self.setting("url")? {
+                let what = format!("db `{}`", e.name);
+                // The connection string holds a password: written out only
+                // for a file (`"sqlite:data/shop.db"`), else a variable,
+                // read like a key, each tenant's own when `per tenant`.
+                let (url, var) = self.address(&what)?;
+                e.url = url;
+                e.key = var;
+                if self.is_kw("per") && self.is_kw_at(1, "tenant") {
+                    self.bump();
+                    self.bump();
+                    if e.key.is_none() {
+                        return Err(format!(
+                            "line {line}: db `{}`: `per tenant` names a variable (`url: SHOP_DB per tenant`), each tenant's own connection string",
+                            e.name
+                        ));
+                    }
+                    e.key_per_tenant = true;
+                }
+            } else if self.setting("kind")? {
+                let w = self.ident()?;
+                if !matches!(w.as_str(), "postgres" | "mysql" | "sqlite") {
+                    return Err(format!(
+                        "line {line}: db `{}`: `kind` is `postgres`, `mysql` or `sqlite`, not `{w}`",
+                        e.name
+                    ));
+                }
+                e.db_kind = Some(w);
+            } else if self.setting("tenant")? {
+                let w = self.ident()?;
+                if w != "none" {
+                    return Err(format!(
+                        "line {line}: db `{}`: `tenant` is `none` (its data is no tenant's), not `{w}`",
+                        e.name
+                    ));
+                }
+                e.no_tenant = true;
+            } else if self.setting("timeout")? {
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
+                        e.timeout = Some(d)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `timeout` takes a duration of a second or more: 10s, 1m"
+                        ))
+                    }
+                }
+            } else if self.eat_kw("tool") {
+                let mut t = self.tool_contract(line, true)?;
+                // A query reads: what it answers changes nothing.
+                t.reads = true;
+                e.names.push(t.name.clone());
+                e.apis.push(t);
+            } else {
+                return Err(format!(
+                    "line {line}: a db holds `url`, `kind`, `timeout`, `tenant: none` and its `tool`s, each a query: `tool top(days: Int) -> List<Sale> sql \"select ...\" \"What it answers.\"`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(e)
+    }
+
     /// `once`, or `once by order`, in a tool's contract.
     fn once_word(&mut self, t: &mut ApiTool) -> PResult<()> {
         let line = self.line();
@@ -3132,7 +3268,7 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete"))
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "sql"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     t.method = self.ident()?;
@@ -3352,7 +3488,14 @@ impl<'s> Parser<'s> {
                     }
                     e.root = Some(r)
                 }
-                "key" => e.key = Some(self.key_name()?),
+                "key" => {
+                    e.key = Some(self.key_name()?);
+                    if self.is_kw("per") && self.is_kw_at(1, "tenant") {
+                        self.bump();
+                        self.bump();
+                        e.key_per_tenant = true;
+                    }
+                }
                 "use" => {
                     served = true;
                     self.expect_sym("[")?;
@@ -6007,6 +6150,9 @@ impl<'s> Parser<'s> {
                 overlap: false,
                 inputs: vec![],
                 inputs_src: String::new(),
+                cond: None,
+                cond_src: String::new(),
+                spread: None,
                 line,
             }],
             steps: vec![watch, Step::Return(Expr::Var("sent".into()), line)],
@@ -6048,8 +6194,21 @@ impl<'s> Parser<'s> {
         };
         let (mut zone, mut role, mut overlap) = (None, None, false);
         let (mut inputs, mut inputs_src) = (vec![], String::new());
+        let (mut cond, mut cond_src, mut spread) = (None, String::new(), None);
         loop {
-            if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
+            if self.is_kw("spread") && matches!(self.peek_n(1), Tok::Dur(_)) && spread.is_none() {
+                self.bump();
+                if let Tok::Dur(d) = self.bump() {
+                    spread = Some(d);
+                }
+            } else if self.is_kw("when") && cond.is_none() {
+                // `when tenant.hired.contains("care")`: the last thing a
+                // schedule says, since an expression runs to the end.
+                self.bump();
+                let start = self.toks[self.pos].start;
+                cond = Some(self.expr()?);
+                cond_src = self.src[start..self.toks[self.pos - 1].end].to_string();
+            } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 self.bump();
                 zone = Some(self.string()?);
             } else if self.is_kw("as") && role.is_none() {
@@ -6085,6 +6244,9 @@ impl<'s> Parser<'s> {
             overlap,
             inputs,
             inputs_src,
+            cond,
+            cond_src,
+            spread,
             line,
         })
     }
@@ -7178,36 +7340,7 @@ impl<'s> Parser<'s> {
             }
         }
         if self.is_kw("task") {
-            self.explore = (None, None);
-            let mut t = self.task()?;
-            t.num = next_num(n);
-            match std::mem::take(&mut self.explore) {
-                (None, None) => Ok(Step::Task(t)),
-                (Some(_), _) | (_, Some(_)) if t.best.is_some() => Err(format!(
-                    "line {line}: task `{}` has `best of` and `explore`: they both make several candidates; keep one",
-                    t.name
-                )),
-                // Each candidate would have to call the tool: a tool that
-                // writes would write once a candidate.
-                (Some(_), Some(_)) if !t.requires.is_empty() => Err(format!(
-                    "line {line}: task `{}` is open (`explore`) and `requires` a tool: each candidate would call it. Do the tool's work in a task of its own",
-                    t.name
-                )),
-                // Each candidate would write what it remembers, side by side.
-                (Some(_), Some(_)) if !t.kept.remembers.is_empty() => Err(format!(
-                    "line {line}: task `{}` is open (`explore`) and `remembers`: each candidate would write. Remember what the picked one says in a task after it",
-                    t.name
-                )),
-                (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
-                    Ok(self.explored(t, count, criterion, n))
-                }
-                (Some(_), Some(_)) => Err(format!(
-                    "line {line}: `explore` takes 2 to 8 candidates"
-                )),
-                _ => Err(format!(
-                    "line {line}: `explore: N` and `pick: \"what makes one better\"` go together: several candidates, and how the best is told"
-                )),
-            }
+            self.step_task(n, line)
         } else if self.is_kw("workflow") {
             let mut w = self.workflow(false)?;
             w.num = next_num(n);
@@ -7274,122 +7407,7 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("=") | Tok::Sym(":"))
         {
-            self.bump();
-            // `let x = if …`, `let xs = for …`, `let x = repeat …`: the same
-            // as without `let`, which is how anyone would first write it.
-            // An `if` or a `match` whose branches hold steps hands its
-            // value out with `yield`; with none, it is a value worked out
-            // on the spot, like any other.
-            if matches!(self.peek_n(1), Tok::Sym("="))
-                && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
-                    || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
-                        && self.holds_steps(self.pos + 2)))
-            {
-                return self.step(n);
-            }
-            let start = self.pos;
-            let name = self.binder("a value")?;
-            let ty = if self.eat_sym(":") {
-                Some(self.ty()?)
-            } else {
-                None
-            };
-            self.expect_sym("=")?;
-            // `let model = await huggingface::download("owner/name", "q4")`:
-            // a call to the hub, made once and kept in the journal.
-            let hub = |t: &Tok| matches!(t, Tok::Ident(h) if h.starts_with("huggingface::") || h.starts_with("hub::"));
-            let awaited = self.is_kw("await") && hub(self.peek_n(1));
-            if awaited {
-                self.bump();
-            }
-            if matches!(self.peek(), Tok::Ident(h) if h.starts_with("hub::")) {
-                // `let model = await hub::text::qwen_0_5b`: the same call,
-                // with what the catalogue says of the model.
-                let m = self.hub_model()?;
-                self.uses_hub = true;
-                return Ok(Step::Call(CallStep {
-                    tool: "download".into(),
-                    args: vec![
-                        ("repo".into(), Expr::Lit(Value::from(m.repo))),
-                        ("file".into(), Expr::Lit(Value::from(m.file))),
-                    ],
-                    out_name: name,
-                    out_type: ty.unwrap_or(Type::Text),
-                    line,
-                    num: next_num(n),
-                    def: self.fingerprint(start),
-                }));
-            }
-            if matches!(self.peek(), Tok::Ident(h) if h.starts_with("huggingface::")) {
-                let what = self.ident()?;
-                if what != "huggingface::download" {
-                    return self
-                        .err("the hub offers `huggingface::download(\"owner/name\", \"file\")`");
-                }
-                self.expect_sym("(")?;
-                let repo = self.expr()?;
-                self.eat_sym(",");
-                let file = if self.is_sym(")") {
-                    Expr::Lit(Value::from("gguf"))
-                } else {
-                    self.expr()?
-                };
-                self.expect_sym(")")?;
-                self.uses_hub = true;
-                return Ok(Step::Call(CallStep {
-                    tool: "download".into(),
-                    args: vec![("repo".into(), repo), ("file".into(), file)],
-                    out_name: name,
-                    out_type: ty.unwrap_or(Type::Text),
-                    line,
-                    num: next_num(n),
-                    def: self.fingerprint(start),
-                }));
-            }
-            // `let w = fixes.figures()`: the work figures of a queue.
-            if ty.is_none()
-                && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
-                && matches!(self.peek_n(1), Tok::Sym("."))
-                && matches!(self.peek_n(2), Tok::Ident(m) if m == "figures")
-                && matches!(self.peek_n(3), Tok::Sym("("))
-                && matches!(self.peek_n(4), Tok::Sym(")"))
-            {
-                let queue = self.ident()?;
-                for _ in 0..4 {
-                    self.bump();
-                }
-                return Ok(Step::Keep(Keep {
-                    op: KeepOp::Count { queue, bind: name },
-                    line,
-                    num: next_num(n),
-                    def: self.fingerprint(start),
-                }));
-            }
-            // `let s = reviews.status(key)`: the state of an item, on record.
-            if ty.is_none()
-                && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
-                && matches!(self.peek_n(1), Tok::Sym("."))
-                && matches!(self.peek_n(2), Tok::Ident(m) if m == "status")
-                && matches!(self.peek_n(3), Tok::Sym("("))
-            {
-                let queue = self.ident()?;
-                self.bump();
-                self.bump();
-                self.bump();
-                let key = self.expr()?;
-                self.expect_sym(")")?;
-                return Ok(Step::Keep(Keep {
-                    op: KeepOp::Look {
-                        queue,
-                        key,
-                        bind: name,
-                    },
-                    line,
-                    num: next_num(n),
-                    def: self.fingerprint(start),
-                }));
-            }
-            Ok(Step::Let(name, self.expr()?, line, ty))
+            self.step_let(n, line)
         } else if self.is_kw("say")
             && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
         {
@@ -7419,148 +7437,12 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(1), Tok::Ident(k) if k == "for")
             && matches!(self.peek_n(2), Tok::Ident(k) if k == "signal")
         {
-            let start = self.pos;
-            self.bump();
-            self.bump();
-            self.bump();
-            let signal = self.ident()?;
-            let (cond, cond_src) = if self.eat_kw("where") {
-                let (e, src) = self.expr_src()?;
-                (Some(e), src)
-            } else {
-                (None, String::new())
-            };
-            let timeout = if self.eat_kw("timeout") {
-                match self.bump() {
-                    Tok::Dur(d) => d,
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` takes a duration: `timeout 3d`"
-                        ))
-                    }
-                }
-            } else {
-                return Err(format!(
-                    "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
-                ));
-            };
-            if !crate::expr::duration_ms(&timeout)
-                .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
-            {
-                return Err(format!(
-                    "line {line}: `timeout` takes from 1s to 90 days (30s, 5m, 1h, 3d)"
-                ));
-            }
-            self.expect_sym("->")?;
-            let out_name = self.ident()?;
-            Ok(Step::WaitSignal(WaitSignal {
-                signal,
-                cond,
-                cond_src,
-                timeout,
-                out_name,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_wait(n, line)
         } else if self.is_kw("follow")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("("))
         {
-            let start = self.pos;
-            self.bump();
-            let tool = self.ident()?;
-            let args = self.named_args()?;
-            self.expect_sym("->")?;
-            let out_name = self.ident()?;
-            self.expect_sym(":")?;
-            let out_type = self.ty()?;
-            let look = vec![Step::Call(CallStep {
-                tool,
-                args,
-                out_name,
-                out_type,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            })];
-            let (mut every, mut within, mut until) = (None, None, None);
-            let mut wake = None;
-            loop {
-                if self.is_kw("every") && every.is_none() {
-                    self.bump();
-                    let Tok::Dur(d) = self.bump() else {
-                        return Err(format!(
-                            "line {line}: `every` takes a duration: `every 30m`"
-                        ));
-                    };
-                    every = Some(d);
-                } else if self.is_kw("for") && within.is_none() {
-                    self.bump();
-                    let Tok::Dur(d) = self.bump() else {
-                        return Err(format!("line {line}: `for` takes a duration: `for 2d`"));
-                    };
-                    within = Some(d);
-                } else if self.is_kw("until") && until.is_none() {
-                    self.bump();
-                    until = Some(self.expr_src()?);
-                } else if self.is_kw("wake")
-                    && matches!(self.peek_n(1), Tok::Ident(k) if k == "on")
-                    && wake.is_none()
-                {
-                    self.bump();
-                    self.bump();
-                    let signal = self.ident()?;
-                    self.expect_kw("as")?;
-                    let bind = self.ident()?;
-                    let (cond, cond_src) = if self.eat_kw("where") {
-                        let (e, src) = self.expr_src()?;
-                        (Some(e), src)
-                    } else {
-                        (None, String::new())
-                    };
-                    wake = Some(FollowWake {
-                        signal,
-                        bind,
-                        cond,
-                        cond_src,
-                    });
-                } else {
-                    break;
-                }
-            }
-            let (Some(every), Some(within), Some((until, until_src))) = (every, within, until)
-            else {
-                return Err(format!(
-                    "line {line}: a `follow` says how often, for how long and until what: `follow get_pr(id: id) -> pr: Pr every 30m for 2d until pr.checks == \"green\"`"
-                ));
-            };
-            for (what, d) in [("every", &every), ("for", &within)] {
-                if !crate::expr::duration_ms(d)
-                    .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
-                {
-                    return Err(format!(
-                        "line {line}: `{what}` takes from 1s to 90 days (30m, 6h, 2d)"
-                    ));
-                }
-            }
-            let steps = if self.is_sym("{") {
-                self.block(n)?
-            } else {
-                vec![]
-            };
-            Ok(Step::Follow(Follow {
-                look,
-                every,
-                within,
-                until,
-                until_src,
-                wake,
-                steps,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_follow(n, line)
         } else if self.is_kw("wait") && matches!(self.peek_n(1), Tok::Dur(_)) {
             let start = self.pos;
             self.bump();
@@ -7621,36 +7503,7 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }))
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
-            // `propose rule refunds auto when cents <= 5000 because "..."`
-            let start = self.pos;
-            self.bump();
-            self.bump();
-            let rule = self.ident()?;
-            let level = self.level()?;
-            let when = if self.eat_kw("when") {
-                Some(self.expr_src()?.1)
-            } else {
-                None
-            };
-            if !self.eat_kw("because") {
-                return Err(format!(
-                    "line {line}: a proposal says why: `propose rule {rule} {} because \"...\"`",
-                    level.word()
-                ));
-            }
-            let because = self.expr()?;
-            Ok(Step::Keep(Keep {
-                op: KeepOp::Propose {
-                    name: format!("propose_{rule}"),
-                    rule,
-                    level,
-                    when,
-                    because,
-                },
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_propose(n, line)
         } else if self.is_kw("note")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && (matches!(self.peek_n(2), Tok::Sym("=" | "+="))
@@ -7658,259 +7511,22 @@ impl<'s> Parser<'s> {
                     && matches!(self.peek_n(3), Tok::Ident(_))
                     && matches!(self.peek_n(4), Tok::Sym("=" | "+="))))
         {
-            let start = self.pos;
-            self.bump();
-            let first = self.ident()?;
-            // `note care.last_run = today`: a note of the shared notes `care`.
-            let (set, name) = if self.eat_sym(".") {
-                (Some(first), self.ident()?)
-            } else {
-                (None, first)
-            };
-            let add = self.eat_sym("+=");
-            if !add {
-                self.expect_sym("=")?;
-            }
-            let value = self.expr()?;
-            let anyway = self.eat_kw("anyway");
-            Ok(Step::Keep(Keep {
-                op: KeepOp::Note {
-                    set,
-                    name,
-                    add,
-                    anyway,
-                    value,
-                },
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_note(n, line)
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "mark" | "refuse"))
             && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
         {
-            // `mark fixes f stage "..." next "..."`, `refuse pricing p "why"`.
-            let start = self.pos;
-            let Tok::Ident(verb) = self.bump() else {
-                unreachable!()
-            };
-            let queue = self.ident()?;
-            let item = self.expr()?;
-            let op = if verb == "mark" {
-                let (_, work) = self.work(line, false)?;
-                if work.is_empty() {
-                    return Err(format!(
-                        "line {line}: `mark {queue} ...` says what changes: `priority high`, `due in 2d`, `assign \"ana\"`, `stage \"waiting for approval\"`, `next \"...\"`, `evidence ...` or `comment \"...\"`"
-                    ));
-                }
-                KeepOp::Mark { queue, item, work }
-            } else {
-                if !matches!(self.peek(), Tok::Str(_)) {
-                    return Err(format!(
-                        "line {line}: an item refused says why, for whoever handed it: `refuse {queue} item \"not a price question\"`"
-                    ));
-                }
-                KeepOp::Refuse {
-                    queue,
-                    item,
-                    reason: self.expr()?,
-                }
-            };
-            Ok(Step::Keep(Keep {
-                op,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_mark(n, line)
         } else if self.is_kw("hand")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && !matches!(self.peek_n(2), Tok::Sym("=" | "(" | ":"))
         {
-            // `hand fixes f to pricing within 1d done within 3d else notify
-            // owner "..."`, or `hand f to pricing ...` for an item that is in
-            // no queue of the sender's.
-            let start = self.pos;
-            self.bump();
-            let from = match (self.peek().clone(), self.peek_n(1).clone()) {
-                (Tok::Ident(q), Tok::Ident(t)) if self.is_queue(&q) && t != "to" => {
-                    self.bump();
-                    Some(q)
-                }
-                _ => None,
-            };
-            let item = self.expr()?;
-            if !self.eat_kw("to") {
-                return Err(format!(
-                    "line {line}: `hand` says to which queue: `hand fixes f to pricing within 1d`"
-                ));
-            }
-            let queue = self.ident()?;
-            let dur = |p: &mut Self, what: &str| -> PResult<String> {
-                match p.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => Ok(d),
-                    _ => Err(format!(
-                        "line {line}: `{what}` takes a duration: `hand fixes f to {queue} within 1d done within 3d`"
-                    )),
-                }
-            };
-            let (mut accept, mut finish, mut notify) = (None, None, None);
-            loop {
-                if self.is_kw("within") && accept.is_none() {
-                    self.bump();
-                    accept = Some(dur(self, "within")?);
-                } else if self.is_kw("done")
-                    && finish.is_none()
-                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "within")
-                {
-                    self.bump();
-                    self.bump();
-                    finish = Some(dur(self, "done within")?);
-                } else if self.is_kw("else") && notify.is_none() {
-                    self.bump();
-                    if !self.eat_kw("notify") {
-                        return Err(format!(
-                            "line {line}: when a time passes, someone is told: `else notify owner \"pricing has not taken it\"`"
-                        ));
-                    }
-                    let role = self.ident()?;
-                    let msg = self.expr()?;
-                    notify = Some((role, msg));
-                } else {
-                    break;
-                }
-            }
-            if accept.is_none() && finish.is_none() && notify.is_some() {
-                return Err(format!(
-                    "line {line}: `else notify` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
-                ));
-            }
-            let (reason, work) = self.work(line, true)?;
-            Ok(Step::Keep(Keep {
-                op: KeepOp::Hand {
-                    from,
-                    queue,
-                    item,
-                    accept,
-                    finish,
-                    notify,
-                    reason,
-                    work,
-                },
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_hand(n, line)
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "add" | "defer" | "close"))
             && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
         {
-            let start = self.pos;
-            let Tok::Ident(verb) = self.bump() else {
-                unreachable!()
-            };
-            let queue = self.ident()?;
-            let item = self.expr()?;
-            let op = match verb.as_str() {
-                "add" => {
-                    let (reason, work) = self.work(line, true)?;
-                    KeepOp::Put {
-                        queue,
-                        item,
-                        until: None,
-                        reason,
-                        work,
-                    }
-                }
-                "defer" => {
-                    let until = self.until(line)?;
-                    let (reason, work) = self.work(line, true)?;
-                    KeepOp::Put {
-                        queue,
-                        item,
-                        until: Some(until),
-                        reason,
-                        work,
-                    }
-                }
-                _ => {
-                    let done = if self.eat_kw("done") {
-                        true
-                    } else if self.eat_kw("blocked") {
-                        false
-                    } else {
-                        return Err(format!(
-                            "line {line}: `close {queue} ...` says how: `done` or `blocked \"why\"`"
-                        ));
-                    };
-                    let (reason, work) = self.work(line, true)?;
-                    if !done && reason.is_none() {
-                        return Err(format!(
-                            "line {line}: an item closed `blocked` says why, for whoever looks at it: `close {queue} item blocked \"the store never connected\"`"
-                        ));
-                    }
-                    KeepOp::Close {
-                        queue,
-                        item,
-                        done,
-                        reason,
-                        work,
-                    }
-                }
-            };
-            Ok(Step::Keep(Keep {
-                op,
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_add(n, line)
         } else if self.is_kw("start") && matches!(self.peek_n(1), Tok::Ident(_)) {
-            // `start wf(args) -> job` … `await job -> out`: the workflow
-            // begins now and what is written up to its `await` goes on beside
-            // it. It is a `parallel` of the two, so nothing new can be lost:
-            // a start with no await does not compile.
-            self.bump();
-            let target = self.ident()?;
-            let (args, names) = self.given(&target)?;
-            self.expect_sym("->")?;
-            let job = self.ident()?;
-            let num = next_num(n);
-            let mut between = vec![];
-            loop {
-                if self.is_sym("}") || matches!(self.peek(), Tok::Eof) {
-                    return Err(format!(
-                        "line {line}: `start {target}(...) -> {job}` is never awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
-                    ));
-                }
-                if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                    let at = self.line();
-                    self.bump();
-                    let name = self.ident()?;
-                    if name != job {
-                        return Err(format!(
-                            "line {at}: `await {name}`: `{job}` was started after it and is still open; what is started last is awaited first"
-                        ));
-                    }
-                    break;
-                }
-                let step = self.step(n)?;
-                if matches!(step, Step::Return(..) | Step::Yield(..)) {
-                    return Err(format!(
-                        "line {line}: `start {target}(...) -> {job}` is never awaited before the block hands something out: write `await {job} -> name` first"
-                    ));
-                }
-                between.push(step);
-            }
-            self.expect_sym("->")?;
-            let out_name = self.ident()?;
-            let run = Step::Run(Run {
-                target,
-                args,
-                names,
-                agents: vec![],
-                out_name,
-                line,
-                num,
-                background: false,
-            });
-            Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
+            self.step_start(n, line)
         } else if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
             Err(format!(
                 "line {line}: `await` with nothing started: `start name(...) -> job` comes first, in the same block"
@@ -7983,6 +7599,621 @@ impl<'s> Parser<'s> {
                 "expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...)",
             )
         }
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_task(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        self.explore = (None, None);
+        let mut t = self.task()?;
+        t.num = next_num(n);
+        match std::mem::take(&mut self.explore) {
+            (None, None) => Ok(Step::Task(t)),
+            (Some(_), _) | (_, Some(_)) if t.best.is_some() => Err(format!(
+                "line {line}: task `{}` has `best of` and `explore`: they both make several candidates; keep one",
+                t.name
+            )),
+            // Each candidate would have to call the tool: a tool that
+            // writes would write once a candidate.
+            (Some(_), Some(_)) if !t.requires.is_empty() => Err(format!(
+                "line {line}: task `{}` is open (`explore`) and `requires` a tool: each candidate would call it. Do the tool's work in a task of its own",
+                t.name
+            )),
+            // Each candidate would write what it remembers, side by side.
+            (Some(_), Some(_)) if !t.kept.remembers.is_empty() => Err(format!(
+                "line {line}: task `{}` is open (`explore`) and `remembers`: each candidate would write. Remember what the picked one says in a task after it",
+                t.name
+            )),
+            (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
+                Ok(self.explored(t, count, criterion, n))
+            }
+            (Some(_), Some(_)) => Err(format!(
+                "line {line}: `explore` takes 2 to 8 candidates"
+            )),
+            _ => Err(format!(
+                "line {line}: `explore: N` and `pick: \"what makes one better\"` go together: several candidates, and how the best is told"
+            )),
+        }
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_let(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        self.bump();
+        // `let x = if …`, `let xs = for …`, `let x = repeat …`: the same
+        // as without `let`, which is how anyone would first write it.
+        // An `if` or a `match` whose branches hold steps hands its
+        // value out with `yield`; with none, it is a value worked out
+        // on the spot, like any other.
+        if matches!(self.peek_n(1), Tok::Sym("="))
+            && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
+                || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
+                    && self.holds_steps(self.pos + 2)))
+        {
+            return self.step(n);
+        }
+        let start = self.pos;
+        let name = self.binder("a value")?;
+        let ty = if self.eat_sym(":") {
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        self.expect_sym("=")?;
+        // `let model = await huggingface::download("owner/name", "q4")`:
+        // a call to the hub, made once and kept in the journal.
+        let hub = |t: &Tok| matches!(t, Tok::Ident(h) if h.starts_with("huggingface::") || h.starts_with("hub::"));
+        let awaited = self.is_kw("await") && hub(self.peek_n(1));
+        if awaited {
+            self.bump();
+        }
+        if matches!(self.peek(), Tok::Ident(h) if h.starts_with("hub::")) {
+            // `let model = await hub::text::qwen_0_5b`: the same call,
+            // with what the catalogue says of the model.
+            let m = self.hub_model()?;
+            self.uses_hub = true;
+            return Ok(Step::Call(CallStep {
+                tool: "download".into(),
+                args: vec![
+                    ("repo".into(), Expr::Lit(Value::from(m.repo))),
+                    ("file".into(), Expr::Lit(Value::from(m.file))),
+                ],
+                out_name: name,
+                out_type: ty.unwrap_or(Type::Text),
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        if matches!(self.peek(), Tok::Ident(h) if h.starts_with("huggingface::")) {
+            let what = self.ident()?;
+            if what != "huggingface::download" {
+                return self
+                    .err("the hub offers `huggingface::download(\"owner/name\", \"file\")`");
+            }
+            self.expect_sym("(")?;
+            let repo = self.expr()?;
+            self.eat_sym(",");
+            let file = if self.is_sym(")") {
+                Expr::Lit(Value::from("gguf"))
+            } else {
+                self.expr()?
+            };
+            self.expect_sym(")")?;
+            self.uses_hub = true;
+            return Ok(Step::Call(CallStep {
+                tool: "download".into(),
+                args: vec![("repo".into(), repo), ("file".into(), file)],
+                out_name: name,
+                out_type: ty.unwrap_or(Type::Text),
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let w = fixes.figures()`: the work figures of a queue.
+        if ty.is_none()
+            && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
+            && matches!(self.peek_n(1), Tok::Sym("."))
+            && matches!(self.peek_n(2), Tok::Ident(m) if m == "figures")
+            && matches!(self.peek_n(3), Tok::Sym("("))
+            && matches!(self.peek_n(4), Tok::Sym(")"))
+        {
+            let queue = self.ident()?;
+            for _ in 0..4 {
+                self.bump();
+            }
+            return Ok(Step::Keep(Keep {
+                op: KeepOp::Count { queue, bind: name },
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let s = reviews.status(key)`: the state of an item, on record.
+        if ty.is_none()
+            && matches!(self.peek(), Tok::Ident(q) if self.is_queue(q))
+            && matches!(self.peek_n(1), Tok::Sym("."))
+            && matches!(self.peek_n(2), Tok::Ident(m) if m == "status")
+            && matches!(self.peek_n(3), Tok::Sym("("))
+        {
+            let queue = self.ident()?;
+            self.bump();
+            self.bump();
+            self.bump();
+            let key = self.expr()?;
+            self.expect_sym(")")?;
+            return Ok(Step::Keep(Keep {
+                op: KeepOp::Look {
+                    queue,
+                    key,
+                    bind: name,
+                },
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        Ok(Step::Let(name, self.expr()?, line, ty))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_wait(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        self.bump();
+        self.bump();
+        let signal = self.ident()?;
+        let (cond, cond_src) = if self.eat_kw("where") {
+            let (e, src) = self.expr_src()?;
+            (Some(e), src)
+        } else {
+            (None, String::new())
+        };
+        let timeout = if self.eat_kw("timeout") {
+            match self.bump() {
+                Tok::Dur(d) => d,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `timeout` takes a duration: `timeout 3d`"
+                    ))
+                }
+            }
+        } else {
+            return Err(format!(
+                "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
+            ));
+        };
+        if !crate::expr::duration_ms(&timeout)
+            .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
+        {
+            return Err(format!(
+                "line {line}: `timeout` takes from 1s to 90 days (30s, 5m, 1h, 3d)"
+            ));
+        }
+        self.expect_sym("->")?;
+        let out_name = self.ident()?;
+        Ok(Step::WaitSignal(WaitSignal {
+            signal,
+            cond,
+            cond_src,
+            timeout,
+            out_name,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_follow(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let tool = self.ident()?;
+        let args = self.named_args()?;
+        self.expect_sym("->")?;
+        let out_name = self.ident()?;
+        self.expect_sym(":")?;
+        let out_type = self.ty()?;
+        let look = vec![Step::Call(CallStep {
+            tool,
+            args,
+            out_name,
+            out_type,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        })];
+        let (mut every, mut within, mut until) = (None, None, None);
+        let mut wake = None;
+        loop {
+            if self.is_kw("every") && every.is_none() {
+                self.bump();
+                let Tok::Dur(d) = self.bump() else {
+                    return Err(format!(
+                        "line {line}: `every` takes a duration: `every 30m`"
+                    ));
+                };
+                every = Some(d);
+            } else if self.is_kw("for") && within.is_none() {
+                self.bump();
+                let Tok::Dur(d) = self.bump() else {
+                    return Err(format!("line {line}: `for` takes a duration: `for 2d`"));
+                };
+                within = Some(d);
+            } else if self.is_kw("until") && until.is_none() {
+                self.bump();
+                until = Some(self.expr_src()?);
+            } else if self.is_kw("wake")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "on")
+                && wake.is_none()
+            {
+                self.bump();
+                self.bump();
+                let signal = self.ident()?;
+                self.expect_kw("as")?;
+                let bind = self.ident()?;
+                let (cond, cond_src) = if self.eat_kw("where") {
+                    let (e, src) = self.expr_src()?;
+                    (Some(e), src)
+                } else {
+                    (None, String::new())
+                };
+                wake = Some(FollowWake {
+                    signal,
+                    bind,
+                    cond,
+                    cond_src,
+                });
+            } else {
+                break;
+            }
+        }
+        let (Some(every), Some(within), Some((until, until_src))) = (every, within, until) else {
+            return Err(format!(
+                "line {line}: a `follow` says how often, for how long and until what: `follow get_pr(id: id) -> pr: Pr every 30m for 2d until pr.checks == \"green\"`"
+            ));
+        };
+        for (what, d) in [("every", &every), ("for", &within)] {
+            if !crate::expr::duration_ms(d)
+                .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
+            {
+                return Err(format!(
+                    "line {line}: `{what}` takes from 1s to 90 days (30m, 6h, 2d)"
+                ));
+            }
+        }
+        let steps = if self.is_sym("{") {
+            self.block(n)?
+        } else {
+            vec![]
+        };
+        Ok(Step::Follow(Follow {
+            look,
+            every,
+            within,
+            until,
+            until_src,
+            wake,
+            steps,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_propose(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        // `propose rule refunds auto when cents <= 5000 because "..."`
+        let start = self.pos;
+        self.bump();
+        self.bump();
+        let rule = self.ident()?;
+        let level = self.level()?;
+        let when = if self.eat_kw("when") {
+            Some(self.expr_src()?.1)
+        } else {
+            None
+        };
+        if !self.eat_kw("because") {
+            return Err(format!(
+                "line {line}: a proposal says why: `propose rule {rule} {} because \"...\"`",
+                level.word()
+            ));
+        }
+        let because = self.expr()?;
+        Ok(Step::Keep(Keep {
+            op: KeepOp::Propose {
+                name: format!("propose_{rule}"),
+                rule,
+                level,
+                when,
+                because,
+            },
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_note(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let first = self.ident()?;
+        // `note care.last_run = today`: a note of the shared notes `care`.
+        let (set, name) = if self.eat_sym(".") {
+            (Some(first), self.ident()?)
+        } else {
+            (None, first)
+        };
+        let add = self.eat_sym("+=");
+        if !add {
+            self.expect_sym("=")?;
+        }
+        let value = self.expr()?;
+        let anyway = self.eat_kw("anyway");
+        Ok(Step::Keep(Keep {
+            op: KeepOp::Note {
+                set,
+                name,
+                add,
+                anyway,
+                value,
+            },
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_mark(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        // `mark fixes f stage "..." next "..."`, `refuse pricing p "why"`.
+        let start = self.pos;
+        let Tok::Ident(verb) = self.bump() else {
+            unreachable!()
+        };
+        let queue = self.ident()?;
+        let item = self.expr()?;
+        let op = if verb == "mark" {
+            let (_, work) = self.work(line, false)?;
+            if work.is_empty() {
+                return Err(format!(
+                    "line {line}: `mark {queue} ...` says what changes: `priority high`, `due in 2d`, `assign \"ana\"`, `stage \"waiting for approval\"`, `next \"...\"`, `evidence ...` or `comment \"...\"`"
+                ));
+            }
+            KeepOp::Mark { queue, item, work }
+        } else {
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return Err(format!(
+                    "line {line}: an item refused says why, for whoever handed it: `refuse {queue} item \"not a price question\"`"
+                ));
+            }
+            KeepOp::Refuse {
+                queue,
+                item,
+                reason: self.expr()?,
+            }
+        };
+        Ok(Step::Keep(Keep {
+            op,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_hand(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        // `hand fixes f to pricing within 1d done within 3d else notify
+        // owner "..."`, or `hand f to pricing ...` for an item that is in
+        // no queue of the sender's.
+        let start = self.pos;
+        self.bump();
+        let from = match (self.peek().clone(), self.peek_n(1).clone()) {
+            (Tok::Ident(q), Tok::Ident(t)) if self.is_queue(&q) && t != "to" => {
+                self.bump();
+                Some(q)
+            }
+            _ => None,
+        };
+        let item = self.expr()?;
+        if !self.eat_kw("to") {
+            return Err(format!(
+                "line {line}: `hand` says to which queue: `hand fixes f to pricing within 1d`"
+            ));
+        }
+        let queue = self.ident()?;
+        let dur = |p: &mut Self, what: &str| -> PResult<String> {
+            match p.bump() {
+                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => Ok(d),
+                _ => Err(format!(
+                    "line {line}: `{what}` takes a duration: `hand fixes f to {queue} within 1d done within 3d`"
+                )),
+            }
+        };
+        let (mut accept, mut finish, mut notify) = (None, None, None);
+        loop {
+            if self.is_kw("within") && accept.is_none() {
+                self.bump();
+                accept = Some(dur(self, "within")?);
+            } else if self.is_kw("done")
+                && finish.is_none()
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "within")
+            {
+                self.bump();
+                self.bump();
+                finish = Some(dur(self, "done within")?);
+            } else if self.is_kw("else") && notify.is_none() {
+                self.bump();
+                if !self.eat_kw("notify") {
+                    return Err(format!(
+                        "line {line}: when a time passes, someone is told: `else notify owner \"pricing has not taken it\"`"
+                    ));
+                }
+                let role = self.ident()?;
+                let msg = self.expr()?;
+                notify = Some((role, msg));
+            } else {
+                break;
+            }
+        }
+        if accept.is_none() && finish.is_none() && notify.is_some() {
+            return Err(format!(
+                "line {line}: `else notify` is for a time that passes: say it, `within 1d` (to take it) or `done within 3d`"
+            ));
+        }
+        let (reason, work) = self.work(line, true)?;
+        Ok(Step::Keep(Keep {
+            op: KeepOp::Hand {
+                from,
+                queue,
+                item,
+                accept,
+                finish,
+                notify,
+                reason,
+                work,
+            },
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_add(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        let Tok::Ident(verb) = self.bump() else {
+            unreachable!()
+        };
+        let queue = self.ident()?;
+        let item = self.expr()?;
+        let op = match verb.as_str() {
+            "add" => {
+                let (reason, work) = self.work(line, true)?;
+                KeepOp::Put {
+                    queue,
+                    item,
+                    until: None,
+                    reason,
+                    work,
+                }
+            }
+            "defer" => {
+                let until = self.until(line)?;
+                let (reason, work) = self.work(line, true)?;
+                KeepOp::Put {
+                    queue,
+                    item,
+                    until: Some(until),
+                    reason,
+                    work,
+                }
+            }
+            _ => {
+                let done = if self.eat_kw("done") {
+                    true
+                } else if self.eat_kw("blocked") {
+                    false
+                } else {
+                    return Err(format!(
+                        "line {line}: `close {queue} ...` says how: `done` or `blocked \"why\"`"
+                    ));
+                };
+                let (reason, work) = self.work(line, true)?;
+                if !done && reason.is_none() {
+                    return Err(format!(
+                        "line {line}: an item closed `blocked` says why, for whoever looks at it: `close {queue} item blocked \"the store never connected\"`"
+                    ));
+                }
+                KeepOp::Close {
+                    queue,
+                    item,
+                    done,
+                    reason,
+                    work,
+                }
+            }
+        };
+        Ok(Step::Keep(Keep {
+            op,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// A branch of `step`, out of line: each arm inlined there made the
+    /// one frame of `step` large enough to overflow a small stack in a debug build.
+    #[inline(never)]
+    fn step_start(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        // `start wf(args) -> job` … `await job -> out`: the workflow
+        // begins now and what is written up to its `await` goes on beside
+        // it. It is a `parallel` of the two, so nothing new can be lost:
+        // a start with no await does not compile.
+        self.bump();
+        let target = self.ident()?;
+        let (args, names) = self.given(&target)?;
+        self.expect_sym("->")?;
+        let job = self.ident()?;
+        let num = next_num(n);
+        let mut between = vec![];
+        loop {
+            if self.is_sym("}") || matches!(self.peek(), Tok::Eof) {
+                return Err(format!(
+                    "line {line}: `start {target}(...) -> {job}` is never awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
+                ));
+            }
+            if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                let at = self.line();
+                self.bump();
+                let name = self.ident()?;
+                if name != job {
+                    return Err(format!(
+                        "line {at}: `await {name}`: `{job}` was started after it and is still open; what is started last is awaited first"
+                    ));
+                }
+                break;
+            }
+            let step = self.step(n)?;
+            if matches!(step, Step::Return(..) | Step::Yield(..)) {
+                return Err(format!(
+                    "line {line}: `start {target}(...) -> {job}` is never awaited before the block hands something out: write `await {job} -> name` first"
+                ));
+            }
+            between.push(step);
+        }
+        self.expect_sym("->")?;
+        let out_name = self.ident()?;
+        let run = Step::Run(Run {
+            target,
+            args,
+            names,
+            agents: vec![],
+            out_name,
+            line,
+            num,
+            background: false,
+        });
+        Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
     }
 
     /// A task written as a call, read as the task it stands for:

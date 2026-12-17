@@ -35,6 +35,11 @@ html2text = "0.17"
 url = "2"
 # `leash repl` at a terminal: line editing, history, Tab completion. No default features (no C dependency: the musl build stays static).
 rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
+postgres = { version = "0.19", default-features = false }
+bytes = "1"
+tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

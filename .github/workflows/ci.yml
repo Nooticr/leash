@@ -53,6 +53,41 @@ jobs:
           cargo build --examples
           LEASH_BIN="$GITHUB_WORKSPACE/target/release/leash" cargo test
 
+  # `db` against real servers: the queries of tests/db.rs read two tenants'
+  # rows from one table, and a query that writes is refused by Postgres and
+  # MySQL themselves. Elsewhere those two tests say they did not run.
+  databases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: leash
+          POSTGRES_PASSWORD: leash
+          POSTGRES_DB: leash_dbtest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U leash" --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: leash_dbtest
+          MYSQL_USER: leash
+          MYSQL_PASSWORD: leash
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      LEASH_TEST_POSTGRES_URL: postgres://leash:leash@127.0.0.1:5432/leash_dbtest
+      LEASH_TEST_MYSQL_URL: mysql://leash:leash@127.0.0.1:3306/leash_dbtest
+    steps:
+      - uses: actions/checkout@v4
+      # The test's function that writes needs this on a server that logs.
+      - run: mysql -h 127.0.0.1 -uroot -proot -e "SET GLOBAL log_bin_trust_function_creators = 1"
+      - run: cargo test --test db -- --nocapture
+
   # The installers: shellcheck and actionlint on what is shell and YAML, then
   # install.sh end to end against a local server (scripts/test-install.sh):
   # the binary packed as the release packs it, checked, installed, run,

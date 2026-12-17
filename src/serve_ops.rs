@@ -998,6 +998,16 @@ pub fn metrics_text() -> String {
             "leash_runs_queued {}\n",
             QUEUED.load(Ordering::SeqCst).max(0)
         ));
+        head(
+            &mut out,
+            "leash_schedule_passed_over_total",
+            "counter",
+            "Scheduled moments a `when` passed over: no run was made for them.",
+        );
+        out.push_str(&format!(
+            "leash_schedule_passed_over_total {}\n",
+            crate::serve::passed_over()
+        ));
         head(&mut out, "leash_run_walks_total", "counter", "Walks of runs, by how they stopped (a run waiting on a person or a moment stops walking).");
         for (o, n) in &r.walks {
             out.push_str(&format!(

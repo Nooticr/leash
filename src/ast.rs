@@ -1936,6 +1936,16 @@ pub struct Schedule {
     /// and those words as written.
     pub inputs: Vec<(String, Expr)>,
     pub inputs_src: String,
+    /// `when tenant.hired.contains("care")`: whether the moment begins a run
+    /// at all, asked before anything is made. A moment it says no to leaves
+    /// no journal: a client who has not hired an employee pays nothing for
+    /// its schedules, however many clients the server has.
+    pub cond: Option<Expr>,
+    pub cond_src: String,
+    /// `spread 20m`: each tenant's moment is put off by a share of this
+    /// that is its own and never changes, so that a hundred thousand
+    /// tenants do not all begin at nine o'clock sharp.
+    pub spread: Option<String>,
     pub line: usize,
 }
 
@@ -1966,7 +1976,17 @@ impl Schedule {
         } else {
             format!(" with {}", self.inputs_src)
         };
-        format!("{when}{zone} as {}{with}", self.role)
+        let spread = self
+            .spread
+            .as_ref()
+            .map(|d| format!(" spread {d}"))
+            .unwrap_or_default();
+        let cond = if self.cond.is_some() {
+            format!(" when {}", self.cond_src)
+        } else {
+            String::new()
+        };
+        format!("{when}{zone} as {}{with}{spread}{cond}", self.role)
     }
 }
 
@@ -2981,6 +3001,12 @@ pub struct AgentDecl {
     pub model_ref: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
+    /// `port: 8091`: the port a local model is served on, for something
+    /// outside the engine that must know it ahead (a firewall, a probe).
+    /// Unsaid, the engine picks a free one and, should another program take
+    /// it first, another: a fixed port cannot dodge, so it is only for that.
+    /// Not inherited: two agents on one port would collide.
+    pub port: Option<u16>,
     /// What its model does, when that is not answering in words: hearing,
     /// speaking, drawing (`does: text_to_image`, or said by the model's
     /// place in the catalogue, `hub::text_to_image::sdxs`).
@@ -3047,6 +3073,11 @@ pub struct Endpoint {
     /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
     pub url_var: Option<String>,
     pub key: Option<String>,
+    /// `key: NOOTICR_TOKEN per tenant`: each tenant calls the set with its
+    /// own key (`tenant::key`), never with the variable's: the service then
+    /// answers for that tenant alone. A tenant with none of its own gets an
+    /// error, not the shared key.
+    pub key_per_tenant: bool,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
@@ -3060,6 +3091,19 @@ pub struct Endpoint {
     /// as `tool name { describe: "..." input { ... } output: Type }`. Their
     /// `method` is empty: the server makes the request, not the engine.
     pub contracts: Vec<ApiTool>,
+    /// `db stats { url: STATS_DB per tenant  tool x(...) -> T sql "select ..." }`:
+    /// tools that are read-only queries on a Postgres, MySQL or SQLite
+    /// database. Each tool of `apis` has `sql` as its method and its query as
+    /// its path. The connection string is `url` (written out) or the variable
+    /// named by `key` (`url: VAR`), each tenant's own when `key_per_tenant`.
+    pub db: bool,
+    /// `tenant: none` in a `db`: its data is no tenant's (reference data), so
+    /// its queries need not name `{tenant}` though its database is shared.
+    pub no_tenant: bool,
+    /// `kind: postgres` (`mysql`, `sqlite`) in a `db` whose connection string
+    /// is in a variable: which database it is, so that its queries are read
+    /// as that one reads them, and a connection string to another refused.
+    pub db_kind: Option<String>,
     /// The engine's own tools (`use tools { calc }`): no server behind them.
     pub builtin: bool,
     /// `allow: [grep, ls]`: programs of this machine, run directly.
