@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ANTHROPIC_BASE_URL`, as Anthropic's SDKs read it, is where an `anthropic` agent that names
+  no `url` is sent: a gateway, or a test stack's scripted model, without a copy of the program.
+  An agent's own `url` wins.
 - **`db`: a database, read only.** `db shop { url: SHOP_DB  tool top(min: Int)
   -> List<Sale> sql "select ... where workspace_id = {tenant} and units >=
   {min}" "..." }` makes each query a tool, on Postgres, MySQL/MariaDB or SQLite

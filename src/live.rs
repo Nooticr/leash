@@ -999,9 +999,16 @@ impl LiveHost {
 
     fn anthropic(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
+        // `ANTHROPIC_BASE_URL`, as Anthropic's own SDKs read it, stands in
+        // for an agent that names no `url`: a gateway, or the scripted model
+        // of a test stack, without a copy of the program that names it.
+        let from_env = std::env::var("ANTHROPIC_BASE_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
         let base = a
             .url
             .as_deref()
+            .or(from_env.as_deref())
             .unwrap_or("https://api.anthropic.com")
             .trim_end_matches('/');
         // A task with no tool of its own has one thing to produce. It is

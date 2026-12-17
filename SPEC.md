@@ -2417,6 +2417,7 @@ and how far it is.
 | `LEASH_SERVE_ENV=inherit` | a model server the engine starts gets the keys of the machine in its environment |
 | `LEASH_OPEN=yes` (or `leash serve --open yes`) | the server may listen beyond this machine with no `LEASH_TOKEN` |
 | `LEASH_TOKEN_PREVIOUS` | the token being replaced: `leash serve` lets it in beside `LEASH_TOKEN` until it is removed |
+| `ANTHROPIC_BASE_URL` | where an `anthropic` agent that names no `url` is sent, as Anthropic's SDKs read it (a gateway, a test model); an agent's own `url` wins |
 
 A server of your own choosing is one you put on the machine's path or
 name in `serve`: the engine builds only what is missing.
