@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `tool.returned` keeps a call's whole answer in `whole` (20 000 characters at most, secrets
+  masked like the rest of the journal), for a host that shows what a run did: nooticr-server
+  draws a call's card in the employee's thread from it. `result` is still the answer cut to a
+  line. A failed call has no `whole`; a once-tool's `answer` is unchanged.
 - A question answered in words says what the words may be: its `pending` entry's `context`
   carries `options` (the texts of a type such as `"sent" | "not_yet"`) or `text: true` (any
   text). A host drawing the question (nooticr-server's Inbox) offers them; an answer outside the
