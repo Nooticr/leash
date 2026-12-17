@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A run's status (`GET /runs/{id}`) and each row of `GET /runs` say when it began and, once it
+  ended, when (`started_at`, `ended_at`, in milliseconds): a host that shows Leash's runs beside
+  its own (nooticr-server's runs page) need not read each journal.
 - `ANTHROPIC_BASE_URL`, as Anthropic's SDKs read it, is where an `anthropic` agent that names
   no `url` is sent: a gateway, or a test stack's scripted model, without a copy of the program.
   An agent's own `url` wins.

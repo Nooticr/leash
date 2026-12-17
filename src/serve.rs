@@ -2254,6 +2254,7 @@ fn handle_request(
                     "id": id, "workflow": s["workflow"], "state": s["state"], "events": s["events"],
                     "plan": s["plan"], "newest": s["plan"] == server.program.plan,
                     "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
+                    "started_at": s["started_at"], "ended_at": s["ended_at"],
                 });
                 if let Some(name) = &called {
                     let calls: Vec<Value> = crate::trace::read(&path)

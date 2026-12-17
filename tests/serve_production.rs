@@ -1252,3 +1252,38 @@ fn the_sweeper_watches_the_runs_not_over_and_still_finds_the_others() {
         .unwrap();
     assert!(full >= 2, "{m}");
 }
+
+#[test]
+fn a_run_says_when_it_began_and_when_it_ended() {
+    let dir = project("times");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let id = start(&s, "asks", json!({}));
+    let waiting = until_state(&s, &id, "waiting");
+    let began = waiting["started_at"]
+        .as_u64()
+        .expect("started_at while it waits");
+    assert!(waiting["ended_at"].is_null(), "{waiting}");
+    let (code, _, _) = call(
+        "POST",
+        &s.url(&format!("/runs/{id}/answers")),
+        &[],
+        Some(json!({"ask": "1.1", "answer": "approve", "as": "owner"})),
+    );
+    assert_eq!(code, 200);
+    let done = until_state(&s, &id, "done");
+    assert_eq!(done["started_at"].as_u64(), Some(began));
+    let ended = done["ended_at"].as_u64().expect("ended_at once done");
+    assert!(ended >= began, "{done}");
+    // The list says the same, so a host need not read each run.
+    let (_, list, _) = call("GET", &s.url("/runs?as=owner"), &[], None);
+    let row = list["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{list}"))
+        .clone();
+    assert_eq!(row["started_at"].as_u64(), Some(began), "{row}");
+    assert_eq!(row["ended_at"].as_u64(), Some(ended), "{row}");
+}
