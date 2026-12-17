@@ -825,11 +825,15 @@ fn build(
 /// has one of its own. A tenant other than `default` has no door the shared
 /// key opens: a caller of one tenant's endpoint must not be able to name
 /// another's.
-fn endpoint_key_var(name: &str, tenant: &str) -> String {
+///
+/// None: another tenant's id names the same variable (`acme-corp`,
+/// `acme_corp`), and a caller holding one's key would open the other's door.
+fn endpoint_key_var(name: &str, tenant: &str, runs: &str) -> Option<String> {
     if tenant == "default" {
-        name.to_string()
+        Some(name.to_string())
     } else {
-        format!("{name}__{}", tenant.to_ascii_uppercase().replace('-', "_"))
+        let root = crate::tenant::root_of(std::path::Path::new(runs));
+        crate::tenant::key_var(Some(&root), tenant, name)
     }
 }
 
@@ -853,7 +857,10 @@ fn build_for(
     let mut keys = std::collections::HashMap::new();
     for (w, e) in endpoint::all(&program.file) {
         if let Some(name) = &e.key {
-            let name = &endpoint_key_var(name, tenant);
+            let Some(name) = &endpoint_key_var(name, tenant, runs) else {
+                // Two tenants, one variable: neither has a door by it.
+                continue;
+            };
             match std::env::var(name).ok().filter(|v| !v.is_empty()) {
                 Some(v) => {
                     keys.insert(e.path.clone(), v);

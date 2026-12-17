@@ -3100,6 +3100,10 @@ pub struct Endpoint {
     /// `tenant: none` in a `db`: its data is no tenant's (reference data), so
     /// its queries need not name `{tenant}` though its database is shared.
     pub no_tenant: bool,
+    /// `kind: postgres` (`mysql`, `sqlite`) in a `db` whose connection string
+    /// is in a variable: which database it is, so that its queries are read
+    /// as that one reads them, and a connection string to another refused.
+    pub db_kind: Option<String>,
     /// The engine's own tools (`use tools { calc }`): no server behind them.
     pub builtin: bool,
     /// `allow: [grep, ls]`: programs of this machine, run directly.

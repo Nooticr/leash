@@ -341,6 +341,10 @@ pub fn key_names(folder: &Path) -> Vec<String> {
 /// in its folder, else the variable `<VAR>__<TENANT>` (the tenant in
 /// capitals, `-` as `_`), as an endpoint's key is. None: it has none, and the
 /// shared variable is not a stand-in for it.
+///
+/// `acme-corp` and `acme_corp` both name `<VAR>__ACME_CORP`: while both are
+/// tenants, neither takes its key from the variable (one would be given the
+/// other's database or account), and each is given its own by `PUT /tenants`.
 pub fn key(folder: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
     if let Some(k) = folder
         .map(read_keys)
@@ -349,8 +353,25 @@ pub fn key(folder: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
     {
         return Some(k);
     }
-    let name = format!("{var}__{}", tenant.to_ascii_uppercase().replace('-', "_"));
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    let root = folder.map(root_of);
+    key_var(root.as_deref(), tenant, var)
+        .and_then(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+}
+
+/// The variable that holds a tenant's own key for `var`: `<VAR>__<TENANT>`,
+/// the tenant in capitals and `-` as `_`. None when another tenant under
+/// `root` (the runs folder) names the same variable (see `key`).
+pub fn key_var(root: Option<&Path>, tenant: &str, var: &str) -> Option<String> {
+    let upper = |id: &str| id.to_ascii_uppercase().replace('-', "_");
+    let mine = upper(tenant);
+    let shared = root
+        .and_then(|r| std::fs::read_dir(r.join(FOLDER)).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .any(|id| id != tenant && valid(&id) && upper(&id) == mine);
+    (!shared).then(|| format!("{var}__{mine}"))
 }
 
 // ---------------------------------------------------------------------------

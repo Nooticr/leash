@@ -900,6 +900,7 @@ name = "leash"
 version = "2.7.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "chrono-tz",
  "flate2",

@@ -1261,7 +1261,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 return out.0;
             }
             (_, "db") => {
-                out.words(&["url", "tool", "timeout", "tenant"]);
+                out.words(&["url", "kind", "tool", "timeout", "tenant"]);
                 return out.0;
             }
             (_, "access") => return vec![],

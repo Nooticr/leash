@@ -24,6 +24,16 @@ pub enum Kind {
     Sqlite,
 }
 
+/// The database `kind:` names in a `db`.
+pub fn kind_named(w: &str) -> Option<Kind> {
+    match w {
+        "postgres" => Some(Kind::Postgres),
+        "mysql" => Some(Kind::MySql),
+        "sqlite" => Some(Kind::Sqlite),
+        _ => None,
+    }
+}
+
 /// Which database a connection string is for.
 pub fn kind(dsn: &str) -> Result<Kind, String> {
     let scheme = dsn.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -46,8 +56,16 @@ enum Piece {
 
 /// The query cut where its `{inputs}` are, and the same text with what is
 /// quoted and what is a comment left out (where the words that write are
-/// looked for). A brace inside a string or a comment is the query's own.
-fn scan(sql: &str) -> (Vec<Piece>, String) {
+/// looked for). A brace inside a string, a quoted name or a comment is the
+/// query's own.
+///
+/// It reads the query as its database does, since a scanner that reads a
+/// quote or a comment otherwise is one a query can hide a statement from:
+/// a backslash escapes only in MySQL's strings and Postgres's `E'...'`, a
+/// `$tag$` quotes only in Postgres, comments nest only in Postgres, `#` and
+/// `-- ` (with its space) begin a comment in MySQL, `[name]` is a name in
+/// SQLite. MySQL runs what is in `/*! ... */`, so that is refused.
+fn scan(sql: &str, kind: Kind) -> Result<(Vec<Piece>, String), String> {
     let chars: Vec<char> = sql.chars().collect();
     let mut pieces = vec![];
     let mut text = String::new();
@@ -58,33 +76,81 @@ fn scan(sql: &str) -> (Vec<Piece>, String) {
             pieces.push(Piece::Text(std::mem::take(text)));
         }
     };
+    let word_before = |i: usize| i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
     while i < chars.len() {
         let c = chars[i];
-        // A quoted text, a quoted name: to its closing quote, doubled
-        // quotes inside it kept.
-        if c == '\'' || c == '"' || c == '`' {
+        // A quoted text, a quoted name: to its closing quote, a doubled quote
+        // inside it kept.
+        let close = match (c, kind) {
+            ('\'' | '"' | '`', _) => Some(c),
+            ('[', Kind::Sqlite) => Some(']'),
+            _ => None,
+        };
+        if let Some(close) = close {
+            let backslash = c == '\''
+                && match kind {
+                    Kind::MySql => true,
+                    Kind::Postgres => {
+                        i > 0 && matches!(chars[i - 1], 'e' | 'E') && !word_before(i - 1)
+                    }
+                    Kind::Sqlite => false,
+                }
+                || c == '"' && kind == Kind::MySql;
             let start = i;
             i += 1;
             while i < chars.len() {
-                if chars[i] == c {
-                    if chars.get(i + 1) == Some(&c) {
+                if chars[i] == close {
+                    if close != ']' && chars.get(i + 1) == Some(&close) {
                         i += 2;
                         continue;
                     }
                     break;
                 }
-                if chars[i] == '\\' && c == '\'' {
+                if backslash && chars[i] == '\\' {
                     i += 1;
                 }
                 i += 1;
             }
-            i = (i + 1).min(chars.len());
+            if i >= chars.len() {
+                return Err(format!("a quote (`{c}`) is never closed"));
+            }
+            // A quoted name is still a name: `"set_config"(...)` calls the
+            // function, so its words are looked at as the bare ones are. A
+            // text (`'...'`, and `"..."` in MySQL) is the data's.
+            let is_name = match c {
+                '\'' => false,
+                '"' => kind != Kind::MySql,
+                _ => true,
+            };
+            if is_name {
+                if kind == Kind::Postgres
+                    && start >= 2
+                    && chars[start - 1] == '&'
+                    && matches!(chars[start - 2], 'u' | 'U')
+                {
+                    return Err(
+                        "it holds a name written with escapes (`U&\"...\"`): write the name as it is"
+                            .into(),
+                    );
+                }
+                bare.push(' ');
+                bare.extend(chars[start + 1..i].iter().map(|c| {
+                    if c.is_alphanumeric() || *c == '_' {
+                        *c
+                    } else {
+                        ' '
+                    }
+                }));
+                bare.push(' ');
+            } else {
+                bare.push(' ');
+            }
+            i += 1;
             text.extend(&chars[start..i]);
-            bare.push(' ');
             continue;
         }
-        // Postgres's `$tag$ ... $tag$`.
-        if c == '$' {
+        // Postgres's `$tag$ ... $tag$` (a `$1` is a parameter, not a tag).
+        if c == '$' && kind == Kind::Postgres && !word_before(i) {
             let mut j = i + 1;
             while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_') {
                 j += 1;
@@ -93,17 +159,24 @@ fn scan(sql: &str) -> (Vec<Piece>, String) {
             {
                 let tag: String = chars[i..=j].iter().collect();
                 let rest: String = chars[j + 1..].iter().collect();
-                let end = rest
-                    .find(&tag)
-                    .map(|k| j + 1 + rest[..k].chars().count() + tag.chars().count());
-                let end = end.unwrap_or(chars.len());
+                let Some(k) = rest.find(&tag) else {
+                    return Err(format!("a quote (`{tag}`) is never closed"));
+                };
+                let end = j + 1 + rest[..k].chars().count() + tag.chars().count();
                 text.extend(&chars[i..end]);
                 bare.push(' ');
                 i = end;
                 continue;
             }
         }
-        if c == '-' && chars.get(i + 1) == Some(&'-') {
+        let line_comment = (c == '-'
+            && chars.get(i + 1) == Some(&'-')
+            && (kind != Kind::MySql
+                || chars
+                    .get(i + 2)
+                    .is_none_or(|n| n.is_whitespace() || n.is_control())))
+            || (c == '#' && kind == Kind::MySql);
+        if line_comment {
             while i < chars.len() && chars[i] != '\n' {
                 text.push(chars[i]);
                 i += 1;
@@ -112,12 +185,32 @@ fn scan(sql: &str) -> (Vec<Piece>, String) {
             continue;
         }
         if c == '/' && chars.get(i + 1) == Some(&'*') {
-            let start = i;
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
+            if kind == Kind::MySql && matches!(chars.get(i + 2), Some('!' | 'M')) {
+                return Err(
+                    "it holds a comment MySQL runs (`/*! ... */`): write what it says as SQL"
+                        .into(),
+                );
             }
-            i = (i + 2).min(chars.len());
+            let start = i;
+            let mut depth = 1;
+            i += 2;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                } else if kind == Kind::Postgres
+                    && chars[i] == '/'
+                    && chars.get(i + 1) == Some(&'*')
+                {
+                    depth += 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if depth > 0 {
+                return Err("a comment (`/*`) is never closed".into());
+            }
             text.extend(&chars[start..i]);
             bare.push(' ');
             continue;
@@ -140,32 +233,121 @@ fn scan(sql: &str) -> (Vec<Piece>, String) {
         i += 1;
     }
     flush(&mut text, &mut pieces);
-    (pieces, bare)
+    Ok((pieces, bare))
 }
 
-/// The `{inputs}` a query names, in the order it names them.
-pub fn placeholders(sql: &str) -> Vec<String> {
-    scan(sql)
-        .0
-        .into_iter()
-        .filter_map(|p| match p {
-            Piece::Param(n) => Some(n),
-            Piece::Text(_) => None,
-        })
-        .collect()
+/// The databases a query may be for: the one its connection string says, or,
+/// when that is in a variable `leash check` cannot read, all three, so that
+/// what one of them would read otherwise is refused all the same.
+fn kinds(kind: Option<Kind>) -> Vec<Kind> {
+    match kind {
+        Some(k) => vec![k],
+        None => vec![Kind::Postgres, Kind::MySql, Kind::Sqlite],
+    }
+}
+
+pub fn name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Postgres => "Postgres",
+        Kind::MySql => "MySQL",
+        Kind::Sqlite => "SQLite",
+    }
+}
+
+/// The `{inputs}` a query names, in the order it names them: those every one
+/// of its possible databases reads as an input (one that is a comment to one
+/// of them is not named).
+pub fn placeholders(sql: &str, kind: Option<Kind>) -> Vec<String> {
+    let mut each = kinds(kind).into_iter().map(|k| {
+        scan(sql, k)
+            .map(|(p, _)| p)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| match p {
+                Piece::Param(n) => Some(n),
+                Piece::Text(_) => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    let first = each.next().unwrap_or_default();
+    each.fold(first, |acc, other| {
+        if acc == other {
+            acc
+        } else {
+            acc.into_iter().filter(|n| other.contains(n)).collect()
+        }
+    })
 }
 
 /// Words that only a statement that changes something holds, outside what
 /// is quoted. `replace` and `set` are left out: they are also a function and
 /// a word of `select`.
-const WRITES: [&str; 11] = [
+const WRITES: [&str; 13] = [
     "insert", "update", "delete", "merge", "create", "alter", "drop", "truncate", "grant",
-    "revoke", "into",
+    "revoke", "into", "outfile", "dumpfile",
 ];
 
-/// Why a query is not one that only reads, if it is not.
-pub fn read_only(sql: &str) -> Result<(), String> {
-    let (_, bare) = scan(sql);
+/// Functions that change something, reach past the database or hold a lock,
+/// which a read-only transaction does not stop (`dblink_exec` writes through a
+/// connection of its own; a file a user with the right may write).
+const ACTS: [&str; 33] = [
+    "dblink",
+    "dblink_exec",
+    "dblink_connect",
+    "dblink_connect_u",
+    "dblink_send_query",
+    "set_config",
+    "pg_notify",
+    "pg_terminate_backend",
+    "pg_cancel_backend",
+    "pg_reload_conf",
+    "pg_rotate_logfile",
+    "pg_switch_wal",
+    "pg_create_restore_point",
+    "pg_promote",
+    "pg_read_file",
+    "pg_read_binary_file",
+    "pg_ls_dir",
+    "pg_stat_file",
+    "lo_import",
+    "lo_export",
+    "lo_unlink",
+    "lo_create",
+    "pg_advisory_lock",
+    "pg_advisory_lock_shared",
+    "pg_advisory_xact_lock",
+    "pg_try_advisory_lock",
+    "pg_try_advisory_xact_lock",
+    "get_lock",
+    "release_lock",
+    "release_all_locks",
+    "load_file",
+    "sys_exec",
+    "sys_eval",
+];
+
+/// Why a query is not one that only reads, if it is not. `kind`: its
+/// database, or `None` when the connection string is not known yet (then it
+/// is read as each of the three).
+pub fn read_only(sql: &str, kind: Option<Kind>) -> Result<(), String> {
+    let ks = kinds(kind);
+    for k in &ks {
+        read_only_as(sql, *k).map_err(|m| {
+            if ks.len() > 1 {
+                format!(
+                    "{m} (read as {}: its connection string is in a variable, so the query is read as each database; say which with `kind: postgres`, `mysql` or `sqlite`)",
+                    name(*k)
+                )
+            } else {
+                m
+            }
+        })?;
+    }
+    Ok(())
+}
+
+fn read_only_as(sql: &str, kind: Kind) -> Result<(), String> {
+    let (_, bare) = scan(sql, kind)?;
     let body = bare.trim().trim_end_matches(';').trim();
     if body.contains(';') {
         return Err("it holds more than one statement: a tool is one query".into());
@@ -187,6 +369,11 @@ pub fn read_only(sql: &str) -> Result<(), String> {
     if let Some(w) = words.iter().find(|w| WRITES.contains(&w.as_str())) {
         return Err(format!(
             "it says `{w}`, which changes something: a query of a db only reads"
+        ));
+    }
+    if let Some(w) = words.iter().find(|w| ACTS.contains(&w.as_str())) {
+        return Err(format!(
+            "it calls `{w}`, which acts beyond reading (a read-only transaction does not stop it): a query of a db only reads"
         ));
     }
     Ok(())
@@ -255,8 +442,9 @@ pub fn query(
     f: &File,
 ) -> Result<Value, String> {
     let kind = kind(dsn)?;
-    read_only(&tool.path).map_err(|m| format!("`{}`: its query is refused: {m}", tool.name))?;
-    let (pieces, _) = scan(&tool.path);
+    read_only(&tool.path, Some(kind))
+        .map_err(|m| format!("`{}`: its query is refused: {m}", tool.name))?;
+    let (pieces, _) = scan(&tool.path, kind)?;
     // Each input once, in the order first named: Postgres and SQLite number
     // them; MySQL takes one `?` for each place.
     let mut names: Vec<String> = vec![];
@@ -290,15 +478,10 @@ pub fn query(
                 };
                 each.push(b.clone());
                 match kind {
-                    Kind::Postgres => sql.push_str(&format!(
-                        "(${}::{})",
-                        k + 1,
-                        match b {
-                            Bound::Int(_) => "bigint",
-                            Bound::Bool(_) => "boolean",
-                            Bound::Text(_) => "text",
-                        }
-                    )),
+                    // Untyped: Postgres gives the parameter the type of what
+                    // it meets (`workspace_id = {tenant}` a uuid), and
+                    // `Loose` sends the value as that type.
+                    Kind::Postgres => sql.push_str(&format!("${}", k + 1)),
                     Kind::MySql => sql.push('?'),
                     Kind::Sqlite => sql.push_str(&format!("?{}", k + 1)),
                 }
@@ -430,28 +613,143 @@ fn fit(v: Value, ty: &Type) -> Value {
 }
 
 /// What a database said, without the connection string (it holds a
-/// password) wherever the driver repeats it.
-fn said(e: impl std::fmt::Display, dsn: &str) -> String {
-    let m = e.to_string();
-    let m = if dsn.len() > 8 {
+/// password) wherever the driver repeats it, and with the causes it gives
+/// below its first line: Postgres says only "db error" at the top.
+fn said(e: impl std::error::Error, dsn: &str) -> String {
+    let mut m = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        let c_text = c.to_string();
+        if !m.contains(&c_text) {
+            m = format!("{m}: {c_text}");
+        }
+        cause = c.source();
+    }
+    mask(&m, dsn)
+}
+
+fn mask(m: &str, dsn: &str) -> String {
+    let mut m = if dsn.len() > 8 {
         m.replace(dsn, "<connection string>")
     } else {
-        m
+        m.to_string()
     };
+    // Its password, wherever it is written back: `user:pass@` or
+    // `password=pass`.
+    // The address part ends at its first `/`, and the user's part at the
+    // last `@` before it: a password may hold an `@`.
+    let userinfo = dsn
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(rest))
+        .and_then(|host| host.rsplit_once('@'))
+        .and_then(|(info, _)| info.split_once(':'))
+        .map(|(_, pass)| pass.to_string());
+    let param = take_param(dsn, "password").1;
+    for pass in [userinfo, param].into_iter().flatten() {
+        // As written, and as a driver writes it back: decoded.
+        for form in [pass.clone(), percent_decoded(&pass)] {
+            if form.len() >= 4 {
+                m = m.replace(&form, "…");
+            }
+        }
+    }
     // Any other address with a name and a password in it, as a driver may
     // write one back.
-    match regex::Regex::new(r"(?i)\b(postgres(?:ql)?|mysql|mariadb)://[^\s@/]*@") {
+    let m = match regex::Regex::new(r"(?i)\b(postgres(?:ql)?|mysql|mariadb)://[^\s@/]*@") {
         Ok(re) => re.replace_all(&m, "$1://…@").to_string(),
+        Err(_) => m,
+    };
+    match regex::Regex::new(r"(?i)\b(password|pass|pwd)=[^\s&]+") {
+        Ok(re) => re.replace_all(&m, "$1=…").to_string(),
         Err(_) => m,
     }
 }
 
-fn tls() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A connection string without one of its settings, and that setting's
+/// value: one the driver does not know (`sslrootcert` for Postgres, `ssl` for
+/// MySQL), read here. Both forms: an address (`?a=1&b=2`) and Postgres's
+/// `key=value key=value`.
+fn take_param(dsn: &str, key: &str) -> (String, Option<String>) {
+    if let Some((base, query)) = dsn.split_once('?') {
+        let mut value = None;
+        let rest: Vec<&str> = query
+            .split('&')
+            .filter(|kv| match kv.split_once('=') {
+                Some((k, v)) if k == key => {
+                    value = Some(v.to_string());
+                    false
+                }
+                _ => true,
+            })
+            .collect();
+        let dsn = if rest.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base}?{}", rest.join("&"))
+        };
+        return (dsn, value);
+    }
+    if dsn.contains("://") {
+        return (dsn.to_string(), None);
+    }
+    let mut value = None;
+    let rest: Vec<&str> = dsn
+        .split_whitespace()
+        .filter(|kv| match kv.split_once('=') {
+            Some((k, v)) if k == key => {
+                value = Some(v.to_string());
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    (rest.join(" "), value)
+}
+
+/// The certificates a connection trusts: the machine's (else the web's), and
+/// those of `extra`, a PEM file of a private authority (`sslrootcert=`), as a
+/// database on a private network has.
+fn tls(extra: Option<&str>) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
     let mut roots = rustls::RootCertStore::empty();
     let native = rustls_native_certs::load_native_certs().unwrap_or_default();
     roots.add_parsable_certificates(native);
     if roots.is_empty() {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    }
+    if let Some(path) = extra {
+        let bytes = std::fs::read(path).map_err(|e| format!("sslrootcert {path}: {e}"))?;
+        let certs: Vec<CertificateDer> = CertificateDer::pem_slice_iter(&bytes)
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("sslrootcert {path}: {e:?}"))?;
+        if certs.is_empty() {
+            return Err(format!("sslrootcert {path}: no certificate in it"));
+        }
+        let (added, _) = roots.add_parsable_certificates(certs);
+        if added == 0 {
+            return Err(format!(
+                "sslrootcert {path}: no certificate it holds could be read"
+            ));
+        }
     }
     #[allow(deprecated)] // the ring provider is the one `ureq` links
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
@@ -463,6 +761,45 @@ fn tls() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
     Ok(std::sync::Arc::new(config))
 }
 
+/// A value bound in a Postgres query, sent as text for Postgres to read as
+/// the type it gave the parameter: an id goes where a `uuid` is, a day where
+/// a `date` is, a number where a `numeric` is, as Postgres parses them. Still
+/// a parameter: the text is a value, never part of the statement.
+#[derive(Debug)]
+struct Loose(Bound);
+
+impl postgres::types::ToSql for Loose {
+    fn to_sql(
+        &self,
+        _ty: &postgres::types::Type,
+        out: &mut bytes::BytesMut,
+    ) -> Result<postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        use bytes::BufMut;
+        let text = match &self.0 {
+            Bound::Int(v) => v.map(|v| v.to_string()),
+            Bound::Bool(v) => v.map(|v| v.to_string()),
+            Bound::Text(v) => v.clone(),
+        };
+        match text {
+            None => Ok(postgres::types::IsNull::Yes),
+            Some(t) => {
+                out.put_slice(t.as_bytes());
+                Ok(postgres::types::IsNull::No)
+            }
+        }
+    }
+
+    fn accepts(_: &postgres::types::Type) -> bool {
+        true
+    }
+
+    fn encode_format(&self, _ty: &postgres::types::Type) -> postgres::types::Format {
+        postgres::types::Format::Text
+    }
+
+    postgres::types::to_sql_checked!();
+}
+
 fn postgres(
     dsn: &str,
     sql: &str,
@@ -470,14 +807,16 @@ fn postgres(
     limit: Duration,
 ) -> Result<Vec<Map<String, Value>>, String> {
     use postgres::types::ToSql;
-    let mut config: postgres::Config = dsn.parse().map_err(|e| {
+    let (plain, rootcert) = take_param(dsn, "sslrootcert");
+    let rootcert = rootcert.or_else(|| std::env::var("PGSSLROOTCERT").ok());
+    let mut config: postgres::Config = plain.parse().map_err(|e| {
         format!(
             "its connection string is not one Postgres reads: {}",
             said(e, dsn)
         )
     })?;
     config.connect_timeout(limit);
-    let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls()?).clone());
+    let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls(rootcert.as_deref())?).clone());
     let mut client = config
         .connect(tls)
         .map_err(|e| format!("the database could not be reached: {}", said(e, dsn)))?;
@@ -485,20 +824,11 @@ fn postgres(
     // JSON columns, as it knows them. One row past the most is fetched, to
     // tell a full answer from one cut short.
     let wrapped = format!(
-        "select coalesce(json_agg(q), '[]'::json)::text from (select * from ({sql}) as leash_rows limit {}) as q",
+        "select coalesce(json_agg(q), '[]'::json)::text from (select * from (\n{sql}\n) as leash_rows limit {}) as q",
         MAX_ROWS + 1
     );
-    let params: Vec<Box<dyn ToSql + Sync>> = values
-        .iter()
-        .map(|b| -> Box<dyn ToSql + Sync> {
-            match b {
-                Bound::Int(v) => Box::new(*v),
-                Bound::Bool(v) => Box::new(*v),
-                Bound::Text(v) => Box::new(v.clone()),
-            }
-        })
-        .collect();
-    let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.as_ref()).collect();
+    let params: Vec<Loose> = values.iter().cloned().map(Loose).collect();
+    let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
     let mut tx = client
         .build_transaction()
         .read_only(true)
@@ -514,7 +844,7 @@ fn postgres(
             .as_db_error()
             .map(|d| d.message().to_string())
             .unwrap_or_else(|| e.to_string());
-        format!("the database refused its query: {}", said(detail, dsn))
+        format!("the database refused its query: {}", mask(&detail, dsn))
     })?;
     let text: String = row.get(0);
     let _ = tx.rollback();
@@ -536,14 +866,30 @@ fn mysql(
 ) -> Result<Vec<Map<String, Value>>, String> {
     use mysql::consts::ColumnType;
     use mysql::prelude::Queryable;
-    let dsn_mysql = dsn.replacen("mariadb://", "mysql://", 1);
+    let (dsn_mysql, ssl) = take_param(&dsn.replacen("mariadb://", "mysql://", 1), "ssl");
+    let ssl = match ssl.as_deref() {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(v) => {
+            return Err(format!(
+                "`ssl={v}` in its connection string is `true` or `false`"
+            ))
+        }
+    };
     let opts = mysql::Opts::from_url(&dsn_mysql).map_err(|e| {
         format!(
             "its connection string is not one MySQL reads: {}",
             said(e, dsn)
         )
     })?;
-    let opts = mysql::OptsBuilder::from_opts(opts)
+    // `ssl=true`: TLS with the machine's authorities; `root_cert_path=` (the
+    // driver's own) adds one and asks for TLS too.
+    let has_ssl = opts.get_ssl_opts().is_some();
+    let mut opts = mysql::OptsBuilder::from_opts(opts);
+    if ssl && !has_ssl {
+        opts = opts.ssl_opts(Some(mysql::SslOpts::default()));
+    }
+    let opts = opts
         .tcp_connect_timeout(Some(limit))
         .read_timeout(Some(limit))
         .write_timeout(Some(limit));
@@ -559,6 +905,13 @@ fn mysql(
         "SET SESSION max_statement_time={}",
         limit.as_secs_f64()
     ));
+    // The query was read with a backslash escaping and `"` quoting a text,
+    // as MySQL reads by default; a server set otherwise (`NO_BACKSLASH_ESCAPES`,
+    // `ANSI_QUOTES`) would read another statement than the one checked.
+    conn.query_drop(
+        "SET SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', ''), 'ANSI_QUOTES', '')",
+    )
+    .map_err(|e| format!("the database's SQL mode could not be set: {}", said(e, dsn)))?;
     let mut tx = conn
         .start_transaction(
             mysql::TxOpts::default().set_access_mode(Some(mysql::AccessMode::ReadOnly)),

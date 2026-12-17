@@ -343,8 +343,16 @@ db shop {{
     // Words inside a quoted text are the data's, not the query's.
     let quoted = r#"tool a() -> List<Sale> sql "select name from sales where workspace = {tenant} and note <> 'delete me; {not_an_input}'" "A.""#;
     assert_eq!(refused(quoted, file), "");
-    let e = refused(ok, "\"postgres://app:hunter2@db/shop\"");
-    assert!(e.contains("holds a password"), "{e}");
+    // A server's connection string is a secret, however its password is
+    // written: only a file is written out.
+    for url in [
+        "\"postgres://app:hunter2@db/shop\"",
+        "\"postgres://db/shop?user=app&password=hunter2\"",
+        "\"mysql://db/shop?user=app&password=hunter2\"",
+    ] {
+        let e = refused(ok, url);
+        assert!(e.contains("is a secret"), "{url}: {e}");
+    }
     // A database each tenant has to itself, or data that is no tenant's,
     // need not name the tenant.
     let all = r#"tool a() -> List<Sale> sql "select name from sales" "A.""#;
@@ -418,6 +426,280 @@ workflow main() -> Text {{
             "{t} read another tenant's database: {said}"
         );
     }
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&runs);
+}
+
+/// The query is read as its database reads it, so a statement cannot hide
+/// from the check in what one database calls a string or a comment and
+/// another runs. A connection string in a variable is read as all three.
+#[test]
+fn a_query_is_read_as_its_database_reads_it() {
+    use leash::db::{placeholders, read_only, Kind};
+    let pg = Some(Kind::Postgres);
+    let my = Some(Kind::MySql);
+    let lite = Some(Kind::Sqlite);
+    for (sql, kind, says) in [
+        // Postgres does not escape with a backslash: the quote ends at `\'`.
+        (
+            r"select 'a\'; delete from t; select 'x'",
+            pg,
+            "more than one statement",
+        ),
+        // MySQL runs what is in `/*! */`.
+        (
+            "select 1 /*! into outfile '/tmp/x' */",
+            my,
+            "comment MySQL runs",
+        ),
+        ("select 1 /*!, (select 2) */", my, "comment MySQL runs"),
+        // `$a$` is a name in MySQL, not a quote.
+        (
+            "select 1 as $a$, 2 into outfile '/tmp/x' -- $a$",
+            my,
+            "says `into`",
+        ),
+        ("select 1 into dumpfile '/tmp/x'", my, "says `into`"),
+        // What a read-only transaction does not stop.
+        (
+            "select dblink_exec('host=x', 'delete from t')",
+            pg,
+            "calls `dblink_exec`",
+        ),
+        (
+            "select set_config('transaction_read_only', 'off', false)",
+            pg,
+            "calls `set_config`",
+        ),
+        ("select pg_notify('c', 'x')", pg, "calls `pg_notify`"),
+        (
+            "select pg_terminate_backend(1)",
+            pg,
+            "calls `pg_terminate_backend`",
+        ),
+        ("select load_file('/etc/passwd')", my, "calls `load_file`"),
+        ("select get_lock('x', 10)", my, "calls `get_lock`"),
+        // A quoted name is still the function it names.
+        (
+            r#"select "set_config"('statement_timeout', '0', false)"#,
+            pg,
+            "calls `set_config`",
+        ),
+        (r#"select "pg_notify"('c', 'x')"#, pg, "calls `pg_notify`"),
+        ("select `get_lock`('x', 1)", my, "calls `get_lock`"),
+        ("select `load_file`('/etc/passwd')", my, "calls `load_file`"),
+        (
+            r#"select U&"\0073et_config"('a', 'b', false)"#,
+            pg,
+            "written with escapes",
+        ),
+        // Unknown database: refused if any of the three would run it.
+        (
+            "select 1 /*! into outfile '/tmp/x' */",
+            None,
+            "read as MySQL",
+        ),
+        (r"select 'a\'; delete from t; select '", None, "read as"),
+    ] {
+        let e = read_only(sql, kind).err().unwrap_or_default();
+        assert!(
+            e.contains(says),
+            "{sql} ({kind:?})\nwanted: {says}\ngot: {e}"
+        );
+    }
+    // What each database reads as a string is still the data's.
+    for (sql, kind) in [
+        (r"select 'C:\' as p", pg),
+        (r"select E'it\'s; delete' as p", pg),
+        (r"select 'it\'s; delete' as p", my),
+        ("select $x$; delete$x$ as p", pg),
+        (
+            "select 1 /* outer /* inner; delete */ still a comment; drop */ as n",
+            pg,
+        ),
+        ("select 1 as n # ; delete", my),
+        ("select [order; total] from t", lite),
+        ("select 2--1 as n", my),
+        // Postgres's own operators and strings, with the database said.
+        ("select j #> '{a}' as v from t", pg),
+        (r"select 1 as n where 'x' <> E'\''", pg),
+        (r#"select "Name" from "Sales""#, pg),
+    ] {
+        assert_eq!(read_only(sql, kind), Ok(()), "{sql} ({kind:?})");
+    }
+    // A `{tenant}` in a comment or a quoted name keeps no row to a tenant.
+    for (sql, kind) in [
+        ("select * from t # where w = {tenant}", my),
+        ("select * from t /* /* */ where w = {tenant} */", pg),
+        ("select w as [{tenant}] from t", lite),
+        ("select * from t -- where w = {tenant}", None),
+    ] {
+        assert!(
+            !placeholders(sql, kind).contains(&"tenant".to_string()),
+            "{sql} ({kind:?}): {:?}",
+            placeholders(sql, kind)
+        );
+    }
+    assert_eq!(
+        placeholders("select * from t where w = {tenant} and n > {n}", None),
+        ["tenant", "n"]
+    );
+}
+
+/// `acme-corp` and `acme_corp` name one variable, `X__ACME_CORP`: while both
+/// are tenants it is neither's, so neither is given the other's database.
+#[test]
+fn two_tenants_never_share_a_variable() {
+    let runs = dir("collide");
+    std::env::set_var("LEASH_TEST_COLLIDE__ACME_CORP", "sqlite:acme.db");
+    std::fs::create_dir_all(runs.join("tenants/acme-corp")).unwrap();
+    let alone = leash::tenant::key(
+        Some(&runs.join("tenants/acme-corp")),
+        "acme-corp",
+        "LEASH_TEST_COLLIDE",
+    );
+    assert_eq!(
+        alone.as_deref(),
+        Some("sqlite:acme.db"),
+        "alone, it is its own"
+    );
+    std::fs::create_dir_all(runs.join("tenants/acme_corp")).unwrap();
+    for t in ["acme-corp", "acme_corp"] {
+        let k = leash::tenant::key(Some(&runs.join("tenants").join(t)), t, "LEASH_TEST_COLLIDE");
+        assert_eq!(k, None, "{t} took a variable another tenant names too");
+    }
+    let _ = std::fs::remove_dir_all(&runs);
+}
+
+/// On Postgres a value goes in as the type of what it meets: a tenant's id
+/// where a `uuid` is, a day where a `date` is, a number where a `numeric`
+/// is; and a query may end on a comment.
+#[test]
+fn a_postgres_value_is_bound_as_its_columns_type() {
+    let Ok(url) = std::env::var("LEASH_TEST_POSTGRES_URL") else {
+        eprintln!("LEASH_TEST_POSTGRES_URL is not set: the Postgres typing test did not run");
+        return;
+    };
+    let mine = "4f0e9a2c-1b7d-4c55-9e1a-0d3b6c7f8a90";
+    let theirs = "7d2c5b1e-9a3f-4e88-b0c4-5e6f7a8b9c0d";
+    let mut c = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    c.batch_execute(&format!(
+        "drop table if exists owned;
+         create table owned (owner uuid, day date, amount numeric(12,2), name text);
+         insert into owned values ('{mine}', '2026-03-01', 12.50, 'mine-new'),
+                                  ('{mine}', '2025-01-01', 99.00, 'mine-old'),
+                                  ('{theirs}', '2026-03-01', 50.00, 'theirs');"
+    ))
+    .unwrap();
+    std::env::set_var("LEASH_TEST_TYPED_PG", &url);
+    let runs = dir("typed-pg");
+    let (m, seen) = model(vec![
+        call("since", json!({"day": "2026-01-01", "least": "10"})),
+        call("submit", json!({"note": "ok"})),
+    ]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{m}" model: "tiny" max_turns: 4 }}
+db books {{
+  url: LEASH_TEST_TYPED_PG
+  tool since(day: Text, least: Text) -> List<Text> sql "select name from owned where owner = {{tenant}} and day >= {{day}} and amount > {{least}} -- the newest" "Since a day."
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  task t -> note: Text {{ goal: "g" tools: [since] ensure note.exists }}
+  return note
+}}"#
+    );
+    let _ = run_for(&src, &runs, mine);
+    let said = answers(&seen).join("\n");
+    let kept = std::fs::read_to_string(runs.join("tenants").join(mine).join("run.jsonl"))
+        .unwrap_or_default();
+    assert!(said.contains("mine-new"), "{said}\n{kept}");
+    assert!(!said.contains("mine-old"), "{said}");
+    assert!(
+        !said.contains("theirs"),
+        "read another tenant's rows: {said}"
+    );
+    let _ = std::fs::remove_dir_all(&runs);
+}
+
+/// A `db` whose connection string is in a variable says which database it
+/// is, and its queries are read as that one reads them: a Postgres JSON
+/// operator (`#>`, a comment to MySQL) keeps `{tenant}`, and a connection
+/// string to another database is refused when it runs.
+#[test]
+fn a_db_says_which_database_it_is() {
+    let src = |kind: &str| {
+        format!(
+            r#"
+type Doc {{ v: Text }}
+db docs {{
+  url: LEASH_TEST_KIND_DB
+  {kind}
+  tool a() -> List<Doc> sql "select j #>> '{{a}}' as v from docs where w = {{tenant}}" "A."
+}}"#
+        )
+    };
+    let unsaid = Program::parse(&src(""))
+        .err()
+        .unwrap_or_default()
+        .join("\n");
+    assert!(unsaid.contains("with `kind: postgres`"), "{unsaid}");
+    assert!(Program::parse(&src("kind: postgres")).is_ok());
+    let bad = Program::parse(&src("kind: oracle"))
+        .err()
+        .unwrap_or_default()
+        .join("\n");
+    assert!(
+        bad.contains("`kind` is `postgres`, `mysql` or `sqlite`"),
+        "{bad}"
+    );
+    let mismatch = Program::parse(
+        "type Doc { v: Text }\ndb docs {\n  url: \"sqlite:docs.db\"\n  kind: postgres\n  tool a() -> List<Doc> sql \"select v from docs where w = {tenant}\" \"A.\"\n}",
+    )
+    .err()
+    .unwrap_or_default()
+    .join("\n");
+    assert!(mismatch.contains("SQLite's"), "{mismatch}");
+
+    // At run time: a Postgres program given an SQLite file is refused.
+    let d = dir("kind");
+    let path = d.join("docs.db");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("create table docs (w text, v text); insert into docs values ('acme', 'x');")
+        .unwrap();
+    drop(c);
+    std::env::set_var(
+        "LEASH_TEST_KIND_RUN",
+        format!("sqlite://{}", path.display()),
+    );
+    let (m, seen) = model(vec![
+        call("a", json!({})),
+        call("submit", json!({"note": "ok"})),
+    ]);
+    let program = format!(
+        r#"
+agent small {{ provider: openai url: "{m}" model: "tiny" max_turns: 4 }}
+type Doc {{ v: Text }}
+db docs {{
+  url: LEASH_TEST_KIND_RUN
+  kind: postgres
+  tool a() -> List<Doc> sql "select v from docs where w = {{tenant}}" "A."
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  task t -> note: Text {{ goal: "g" tools: [a] ensure note.exists }}
+  return note
+}}"#
+    );
+    let runs = dir("kind-runs");
+    let _ = run_for(&program, &runs, "acme");
+    let said = answers(&seen).join("\n");
+    assert!(said.contains("`a` failed"), "{said}");
+    let kept = std::fs::read_to_string(runs.join("tenants/acme/run.jsonl")).unwrap();
+    assert!(kept.contains("is `kind: postgres`"), "{kept}");
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&runs);
 }

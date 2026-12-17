@@ -3099,6 +3099,15 @@ impl<'s> Parser<'s> {
                     }
                     e.key_per_tenant = true;
                 }
+            } else if self.setting("kind")? {
+                let w = self.ident()?;
+                if !matches!(w.as_str(), "postgres" | "mysql" | "sqlite") {
+                    return Err(format!(
+                        "line {line}: db `{}`: `kind` is `postgres`, `mysql` or `sqlite`, not `{w}`",
+                        e.name
+                    ));
+                }
+                e.db_kind = Some(w);
             } else if self.setting("tenant")? {
                 let w = self.ident()?;
                 if w != "none" {
@@ -3127,7 +3136,7 @@ impl<'s> Parser<'s> {
                 e.apis.push(t);
             } else {
                 return Err(format!(
-                    "line {line}: a db holds `url`, `timeout`, `tenant: none` and its `tool`s, each a query: `tool top(days: Int) -> List<Sale> sql \"select ...\" \"What it answers.\"`"
+                    "line {line}: a db holds `url`, `kind`, `timeout`, `tenant: none` and its `tool`s, each a query: `tool top(days: Int) -> List<Sale> sql \"select ...\" \"What it answers.\"`"
                 ));
             }
             self.eat_sym(",");

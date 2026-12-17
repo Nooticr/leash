@@ -15,6 +15,18 @@
   again (a read-only transaction, a file opened read-only). Rows come back as
   the tool's output type says. `url: SHOP_DB per tenant` gives each tenant its
   own database, by `PUT /tenants`.
+- `db`, after an independent review: the query is read as its database reads it (backslashes,
+  `$tag$`, nested comments, `#`, `[name]`), MySQL's `/*! */` is refused, functions a read-only
+  transaction does not stop are refused (`dblink_exec`, `set_config`, `load_file`, ...), and a
+  query in a variable is read as all three; only an SQLite file is written out as `url:`; on
+  Postgres a value goes in as its column's type (`uuid`, `date`, `numeric`) and a query may end on
+  a comment; `sslrootcert=` (Postgres) and `ssl=true` (MySQL); errors say their cause, still
+  masked. The SPEC says plainly that a `db` wants a user that can only read. `kind: postgres`
+  (`mysql`, `sqlite`) says which database a connection string in a variable is for, so its queries
+  are read as that one reads them (refused at run time on another); a quoted name is the function it
+  names (`"set_config"(...)`); each MySQL connection reads quotes as the check did (`sql_mode`).
+- Two tenants whose ids name one variable (`acme-corp`, `acme_corp`) take neither's key from it,
+  for a `per tenant` key and an endpoint's key alike.
 - `deny.toml`: BSL-1.0 is allowed (`rustyline`'s Windows clipboard, which made
   `cargo deny` fail already), and `webpki`'s license file is read as ISC.
 

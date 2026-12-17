@@ -1272,6 +1272,7 @@ type Sale { name: Text  units: Int  active: Bool }
 
 db shop {
   url: SHOP_DB                 // a variable: postgres://..., mysql://..., sqlite:data/shop.db
+  kind: postgres               // which database the variable's is (read as that one)
   timeout: 10s                 // per query; 60s if unset
   tool top(min: Int) -> List<Sale>
     sql "select name, units, active from sales where workspace_id = {tenant} and units >= {min} order by units desc limit 50"
@@ -1291,21 +1292,47 @@ the SQL.
   says. An input is a `Text`, an `Int`, a `Bool`, a `Url` or one of a type's
   choices, or one of these optional (`null` when not given). Each input is in
   the query, and the query names no `{x}` that is not an input. Braces inside
-  a quoted text of the query are the query's own.
+  a quoted text, a quoted name or a comment are the query's own. On Postgres a
+  value goes in as the type of what it meets (`owner = {tenant}` where `owner`
+  is a `uuid`, `day >= {since}` where `day` is a `date`): it is sent as text
+  for Postgres to read as that type, still apart from the statement.
 - **`{tenant}` is the engine's.** It is the tenant the run is for, never an
   argument: no caller can read another tenant's rows by asking. A database the
   tenants share holds all their rows, so `leash check` refuses a query of a
   shared database that does not name `{tenant}`; a database each tenant has to
   itself (`url: SHOP_DB per tenant`) need not, nor one whose data is no
-  tenant's (`tenant: none`: prices, a catalogue).
-- **It only reads, held twice.** `leash check` refuses a query that is more
-  than one statement, that does not begin with `select`, `with` or `values`, or that
-  says a word only a write holds (`insert`, `update`, `delete`, `merge`,
-  `create`, `alter`, `drop`, `truncate`, `grant`, `revoke`, `into`). And the
-  database holds it again: Postgres and MySQL run each query in a read-only
-  transaction, which refuses a function that writes as well as a statement;
-  SQLite opens the file read-only and asks the statement whether it writes.
-  A tool of a `db` is neither `once` nor `acts`.
+  tenant's (`tenant: none`: prices, a catalogue). A `{tenant}` in a comment or
+  a quoted name does not count. The check sees that the query names the
+  tenant, not what it does with it: `where {tenant} is not null` keeps no row
+  to anyone, and that is the program's to get right.
+- **It only reads.** `leash check` refuses a query that is more than one
+  statement, that does not begin with `select`, `with` or `values`, that says
+  a word only a write holds (`insert`, `update`, `delete`, `merge`, `create`,
+  `alter`, `drop`, `truncate`, `grant`, `revoke`, `into`, `outfile`,
+  `dumpfile`), or that calls a function that acts beyond reading where a
+  read-only transaction does not stop it (`dblink_exec`, `set_config`,
+  `pg_notify`, `pg_terminate_backend`, `pg_read_file`, `lo_export`, the
+  advisory locks, `load_file`, `get_lock`, ...). It reads the query as its
+  database does: a backslash escapes only in MySQL's strings and Postgres's
+  `E'...'`, `$tag$` quotes only in Postgres, comments nest only in Postgres,
+  `#` and `-- ` begin one in MySQL, `[name]` is a name in SQLite; a quoted
+  name is still the name it quotes (`"set_config"(...)` calls `set_config`,
+  and Postgres's `U&"..."` is refused); and it refuses MySQL's `/*! ... */`, a
+  comment MySQL runs. Leash sets each MySQL connection to read quotes as the
+  check did (no `NO_BACKSLASH_ESCAPES`, no `ANSI_QUOTES`). Where the connection
+  string is in a variable, which `leash check` cannot read, say which database
+  it is: `kind: postgres` (`mysql`, `sqlite`); the query is then read as that
+  one, and a connection string to another is refused when it runs. Without
+  `kind`, the query is read as each of the three, and refused if one of them
+  would read it otherwise (a Postgres `#>` is a comment to MySQL). Then the
+  database holds it: Postgres and MySQL run each query in a read-only
+  transaction, which refuses a write and a function that writes through the
+  same connection; SQLite opens the file read-only and asks the statement
+  whether it writes. What neither stops is what the database's own user may
+  do another way (an extension that opens its own connection, a file written
+  by a user allowed to write files): **give a `db` a user that can only read**
+  (`grant select`, no `FILE` on MySQL), and the rest is a second wall, not
+  the first. A tool of a `db` is neither `once` nor `acts`.
 - **What it answers is its output.** `-> List<T>` is the rows; `-> T` one row
   (none or more is a failure), `-> T?` one row or none. A row is a record when
   `T` is a record type, its columns named as its fields; it is one value when
@@ -1314,17 +1341,27 @@ the SQL.
   where a `Text` is is its text. Postgres turns its own types into JSON (dates
   as text, `json` columns as values); MySQL's decimals are numbers, its dates
   text. A query that answers more than 1000 rows fails: it lacks a `limit`.
+  What JSON cannot hold is said here: a number too large for it (a
+  Postgres `numeric` past 1e308) fails the call, SQLite's infinity is `null`,
+  a MySQL `DECIMAL` past 15 digits is rounded and its `JSON` columns are text;
+  cast in the query (`amount::text`) where the exact digits matter.
 - **The connection string is a secret.** `url:` names the variable that holds
   it, read like a key; written out, it may only be a file (`url:
   "sqlite:data/shop.db"`, from the program's directory; `sqlite:///var/...`
-  from the root), and `leash check` refuses one with a password in it.
+  from the root): `leash check` refuses a server's written out, since it holds
+  a password one way or another (`user:pass@`, `?password=`).
   `url: SHOP_DB per tenant` gives each tenant its own: given by `PUT
   /tenants/{id}` (`{"keys": {"SHOP_DB": "postgres://..."}}`) or in
-  `SHOP_DB__<TENANT>`, as a key per tenant is (§3, *A key per tenant*); a
-  tenant with none reads nothing, never the shared database. What a database
-  says back is shown without the connection string or any password in it.
-  Postgres is reached over TLS when the server offers it (`sslmode=` in the
-  string as Postgres reads it), MySQL when the string asks (`require_ssl=true`).
+  `SHOP_DB__<TENANT>`, as a key per tenant is (§8, *One program, many client businesses: tenants*); a
+  tenant with none reads nothing, never the shared database (the `default`
+  tenant's own is `SHOP_DB`). What a database says back is shown without the
+  connection string or any password in it.
+- **TLS.** Postgres is reached over TLS when the server offers it (`sslmode=`
+  in the string as Postgres reads it: `disable`, `prefer`, `require`), its
+  certificate checked against the machine's authorities; a server with a
+  certificate of its own authority names it with `sslrootcert=/path/ca.pem` in
+  the string (or `PGSSLROOTCERT`). MySQL is reached over TLS when the string
+  asks: `ssl=true`, or `root_cert_path=/path/ca.pem` for its own authority.
 
 A `db` reads. What changes the application's data goes through the
 application's own tools, where its rules are.
@@ -7401,7 +7438,12 @@ workflow main(order: Text, cents: Int) -> Text {
   tools says so. A tenant's key is the one `PUT /tenants/{id}` was given in
   `{"keys": {"NOOTICR_TOKEN": "..."}}` (kept in `<folder>/.keys.json`, readable
   by the server's user alone; an empty value takes it away), else the variable
-  `NOOTICR_TOKEN__<TENANT>` (the tenant in capitals, `-` as `_`). A tenant with
+  `NOOTICR_TOKEN__<TENANT>` (the tenant in capitals, `-` as `_`). Two tenants
+  whose ids name one variable (`acme-corp`, `acme_corp`: `__ACME_CORP`) are
+  given neither's by it, and an endpoint's key the same: each gets its own by
+  `PUT /tenants/{id}`. Only tenants with a folder are seen, so where ids that
+  differ by `-` and `_` alone may come, give keys by `PUT /tenants/{id}`, not
+  by variable. A tenant with
   neither calls nothing on that set: the call fails, saying so, and the shared
   `NOOTICR_TOKEN` is never used for it (only for `default`). The profile a
   tool serves is read with the tenant's key too. A tenant's key is taken out of

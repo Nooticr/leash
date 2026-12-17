@@ -1152,21 +1152,40 @@ impl<'a> Checker<'a> {
                         e.name
                     ),
                 ),
-                (Some(u), _) => {
-                    if let Err(m) = crate::db::kind(u) {
-                        self.err(e.line, format!("db `{}`: {m}", e.name));
-                    } else if u.contains('@') {
-                        self.err(
-                            e.line,
-                            format!(
-                                "db `{}`: its connection string holds a password: put it in a variable and write its name (`url: SHOP_DB`)",
-                                e.name
-                            ),
-                        );
-                    }
-                }
+                (Some(u), _) => match crate::db::kind(u) {
+                    Err(m) => self.err(e.line, format!("db `{}`: {m}", e.name)),
+                    // Written out, a connection string is in the program's
+                    // source, and a server's holds its password one way or
+                    // another (`user:pass@`, `?password=`): only a file may.
+                    Ok(crate::db::Kind::Sqlite) => {}
+                    Ok(_) => self.err(
+                        e.line,
+                        format!(
+                            "db `{}`: a connection string to a server is a secret: put it in a variable and write its name (`url: SHOP_DB`); only an SQLite file is written out",
+                            e.name
+                        ),
+                    ),
+                },
                 _ => {}
             }
+            // Which database, when the program says (its file, or `kind:`):
+            // else the queries are read as each of the three.
+            let named = e.db_kind.as_deref().and_then(crate::db::kind_named);
+            let written = e.url.as_deref().and_then(|u| crate::db::kind(u).ok());
+            if let (Some(n), Some(w)) = (named, written) {
+                if n != w {
+                    self.err(
+                        e.line,
+                        format!(
+                            "db `{}`: `kind: {}` and its connection string, which is {}'s",
+                            e.name,
+                            e.db_kind.as_deref().unwrap_or(""),
+                            crate::db::name(w)
+                        ),
+                    );
+                }
+            }
+            let kind = written.or(named);
             let mut names = HashSet::new();
             for t in &e.apis {
                 if !names.insert(&t.name) {
@@ -1194,7 +1213,7 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                if let Err(m) = crate::db::read_only(&t.path) {
+                if let Err(m) = crate::db::read_only(&t.path, kind) {
                     self.err(t.line, format!("tool `{}` of db `{}`: {m}", t.name, e.name));
                 }
                 if t.output.is_none() {
@@ -1206,7 +1225,7 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                let named = crate::db::placeholders(&t.path);
+                let named = crate::db::placeholders(&t.path, kind);
                 for n in &named {
                     if n == "tenant" && !t.inputs.iter().any(|(i, _)| i == "tenant") {
                         continue;
@@ -1253,8 +1272,14 @@ impl<'a> Checker<'a> {
                     self.err(
                         t.line,
                         format!(
-                            "tool `{}` of db `{}`: its query does not name `{{tenant}}`, and the database is shared: keep it to the tenant's rows (`where workspace_id = {{tenant}}`), give each tenant its own (`url: VAR per tenant`), or say the data is no tenant's (`tenant: none`)",
-                            t.name, e.name
+                            "tool `{}` of db `{}`: its query does not name `{{tenant}}`, and the database is shared: keep it to the tenant's rows (`where workspace_id = {{tenant}}`), give each tenant its own (`url: VAR per tenant`), or say the data is no tenant's (`tenant: none`){}",
+                            t.name,
+                            e.name,
+                            if kind.is_none() && crate::db::placeholders(&t.path, Some(crate::db::Kind::Postgres)).iter().any(|n| n == "tenant") {
+                                " (one of the databases its query may be for reads `{tenant}` as part of a comment: say which it is with `kind: postgres`, `mysql` or `sqlite`)"
+                            } else {
+                                ""
+                            }
                         ),
                     );
                 }

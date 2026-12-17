@@ -2150,11 +2150,17 @@ impl LiveHost {
                 Ok(Some(k))
             }
             None => Err(format!(
-                "tools `{}`: tenant `{}` has no key of its own for {var} (`key: {var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}, or the variable {var}__{}; the shared {var} is never used for a tenant",
+                "tools `{}`: tenant `{}` has no key of its own for {var} (`key: {var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}{}; the shared {var} is never used for a tenant",
                 ep.name,
                 self.tenant,
                 self.tenant,
-                self.tenant.to_ascii_uppercase().replace('-', "_")
+                crate::tenant::key_var(
+                    self.tenant_folder.as_deref().map(crate::tenant::root_of).as_deref(),
+                    &self.tenant,
+                    var
+                )
+                .map(|v| format!(", or the variable {v}"))
+                .unwrap_or_default()
             )),
         }
     }
@@ -2335,6 +2341,19 @@ impl Host for LiveHost {
                     (None, None) => return Err(format!("db `{set}` has no `url`")),
                 },
             };
+            // The database the program said it is: its queries were checked
+            // as that one reads them, so a connection string to another is
+            // not one they may run on.
+            if let Some(named) = ep.db_kind.as_deref().and_then(crate::db::kind_named) {
+                let is = crate::db::kind(&dsn).map_err(|m| format!("db `{set}`: {m}"))?;
+                if is != named {
+                    return Err(format!(
+                        "db `{set}` is `kind: {}`, and its connection string is {}'s",
+                        ep.db_kind.as_deref().unwrap_or(""),
+                        crate::db::name(is)
+                    ));
+                }
+            }
             return crate::db::query(
                 &dsn,
                 self.file.root.as_deref(),
