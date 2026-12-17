@@ -10860,6 +10860,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // question of another type (a number, a file) from one asked before these hints.
         if !approval {
             context["wants"] = json!(expr::type_name(&s.out_type));
+            // And a person may decline it (`reject`, see `record_answer_as`).
+            context["declines"] = json!(true);
         }
         let mut asked = 0;
         loop {
@@ -10914,6 +10916,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return Err(Stop::Failed(format!("{p}: rejected by {}", s.role)));
                 }
                 Value::Bool(true)
+            } else if ans["answer"] == "reject" {
+                // Declined by a person: the step ends, as a refused approval does. A run that
+                // would go on without the answer says so with an `on timeout` or a backup.
+                self.emit(
+                    &a,
+                    &p,
+                    "ask.rejected",
+                    0,
+                    json!({"reason": format!("declined by {}", s.role)}),
+                );
+                self.heard();
+                return Err(Stop::Failed(format!("{p}: declined by {}", s.role)));
             } else {
                 ans["value"].clone()
             };

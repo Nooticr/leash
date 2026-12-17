@@ -1423,4 +1423,26 @@ fn a_question_in_words_says_what_it_takes() {
     assert_eq!(code, 200, "{body}");
     let done = until_state(&s, &id, "done");
     assert_eq!(done["output"], "sent 2026-05-14 15:00", "{done}");
+
+    // A person may decline a question in words (`reject`, said by `context.declines`): only a
+    // role that may answer it, and the step ends as a refused approval does.
+    let id = start(&s, "words", json!({}));
+    let first = until_state(&s, &id, "waiting");
+    let ask = first["pending"][0].clone();
+    assert_eq!(ask["context"]["declines"], json!(true), "{first}");
+    let q = ask["id"].as_str().unwrap().to_string();
+    let decline = |role: &str| {
+        call(
+            "POST",
+            &s.url(&format!("/runs/{id}/answers")),
+            &[],
+            Some(json!({"ask": q, "n": 0, "answer": "reject", "as": role})),
+        )
+    };
+    let (code, body, _) = decline("finance");
+    assert_ne!(code, 200, "{body}");
+    let (code, body, _) = decline("owner");
+    assert_eq!(code, 200, "{body}");
+    let failed = until_state(&s, &id, "failed");
+    assert!(failed.to_string().contains("declined by owner"), "{failed}");
 }
