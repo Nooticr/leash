@@ -36,6 +36,15 @@ workflow twice() -> Text {
   return "both"
 }
 
+type Said = "sent" | "not_yet"
+
+workflow words() -> Text {
+  access { run: [owner]  decide: [owner] }
+  ask owner -> said: Said { label: "Sent?" }
+  ask owner -> at: Text { label: "When?" }
+  return "{said} {at}"
+}
+
 workflow nap() -> Text {
   access { run: [owner]  decide: [owner] }
   wait 2s
@@ -1353,4 +1362,63 @@ fn an_answer_for_one_asking_never_answers_another() {
     assert_eq!(code, 200, "{body}");
     let done = until_state(&s, &id, "done");
     assert_eq!(done["output"], "both", "{done}");
+}
+
+/// A question answered in words says what the words may be (`context.options`, or `text`), so
+/// a host can draw it; an answer outside the options is asked again, as the next asking.
+#[test]
+fn a_question_in_words_says_what_it_takes() {
+    let dir = project("words");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let id = start(&s, "words", json!({}));
+    let first = until_state(&s, &id, "waiting");
+    let ask = first["pending"][0].clone();
+    assert_eq!(ask["choices"], json!(["provide"]), "{first}");
+    assert_eq!(
+        ask["context"]["options"],
+        json!(["sent", "not_yet"]),
+        "{first}"
+    );
+    let q = ask["id"].as_str().unwrap().to_string();
+    let answer = |q: &str, n: u64, v: &str| {
+        call(
+            "POST",
+            &s.url(&format!("/runs/{id}/answers")),
+            &[],
+            Some(json!({"ask": q, "n": n, "answer": "provide", "value": v, "as": "owner"})),
+        )
+    };
+    let next = |past: &dyn Fn(&Value) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (_, v, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+            if v["pending"][0].is_object() && !past(&v["pending"][0]) {
+                break v;
+            }
+            assert!(Instant::now() < deadline, "never asked again: {v}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let (code, body, _) = answer(&q, 0, "maybe");
+    assert_eq!(code, 200, "{body}");
+    let again = next(&|p| p["n"] == 0);
+    assert_eq!(
+        (
+            again["pending"][0]["id"].as_str(),
+            again["pending"][0]["n"].as_u64()
+        ),
+        (Some(q.as_str()), Some(1)),
+        "{again}"
+    );
+    let (code, body, _) = answer(&q, 1, "sent");
+    assert_eq!(code, 200, "{body}");
+    let words = next(&|p| p["id"] == q.as_str());
+    let w = words["pending"][0].clone();
+    assert_eq!(w["context"]["text"], json!(true), "{words}");
+    assert!(w["context"]["options"].is_null(), "{words}");
+    let (code, body, _) = answer(w["id"].as_str().unwrap(), 0, "2026-05-14 15:00");
+    assert_eq!(code, 200, "{body}");
+    let done = until_state(&s, &id, "done");
+    assert_eq!(done["output"], "sent 2026-05-14 15:00", "{done}");
 }

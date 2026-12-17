@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A question answered in words says what the words may be: its `pending` entry's `context`
+  carries `options` (the texts of a type such as `"sent" | "not_yet"`) or `text: true` (any
+  text). A host drawing the question (nooticr-server's Inbox) offers them; an answer outside the
+  options is asked again, as before.
 - An answer may say which asking of its question it answers (`n` in `POST /runs/{id}/answers`,
   as the run's `pending` lists it). One for an asking that is not the one waiting is refused
   (409); the same answer again to an asking already answered so is told `again`. A host that

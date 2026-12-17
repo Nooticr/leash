@@ -10841,6 +10841,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             &["provide"]
         };
+        let mut context = match &s.backup {
+            Some((to, after)) => json!({"show": show, "backup": {"to": to, "after": after}}),
+            None => json!({"show": show}),
+        };
+        // What a `provide` answer may be, for a host that draws the question (nooticr-server's
+        // Inbox): one of a type's texts, or any text. Other types are said by neither.
+        match &s.out_type {
+            Type::Named(n) => {
+                if let Some(d) = self.file.type_decl(n).filter(|d| !d.choices.is_empty()) {
+                    context["options"] = json!(d.choices);
+                }
+            }
+            Type::Text => context["text"] = json!(true),
+            _ => {}
+        }
         let mut asked = 0;
         loop {
             let ans = self.ask(
@@ -10851,12 +10866,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 std::slice::from_ref(&s.role),
                 &label,
                 choices,
-                match &s.backup {
-                    Some((to, after)) => {
-                        json!({"show": show, "backup": {"to": to, "after": after}})
-                    }
-                    None => json!({"show": show}),
-                },
+                context.clone(),
             );
             self.escalate_asks();
             // Still unanswered after its `timeout`: what the step says to do
