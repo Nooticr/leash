@@ -2748,10 +2748,6 @@ fn post_signal(
     }
 }
 
-/// What a refusal to stop a run is, as a status: not allowed, too late, or
-/// not understood.
-/// The last answer recorded to a question no longer open: what was answered,
-/// and its value.
 /// The answer to give an answer that names the `n`th asking of `ask`, when that asking is not
 /// the one waiting: the same answer again to an asking already answered so (200, `again`),
 /// another answer to it (409), or an asking that is not open (409). `None` when the `n`th
@@ -2797,6 +2793,8 @@ fn asking_mismatch(
     })
 }
 
+/// The last answer recorded to a question no longer open: what was answered,
+/// and its value.
 fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
     if ask.is_empty() {
         return None;
@@ -2818,6 +2816,8 @@ fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
         })
 }
 
+/// What a refusal to stop a run is, as a status: not allowed, too late, or
+/// not understood.
 fn refusal_code(why: &str) -> u16 {
     if why.contains("may not stop") {
         403
