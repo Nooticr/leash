@@ -6,7 +6,7 @@
   carries `options` (the texts of a type such as `"sent" | "not_yet"`) or `text: true` (any
   text). A host drawing the question (nooticr-server's Inbox) offers them; an answer outside the
   options is asked again, as before. Every such question also says the type its answer is held
-  to (`context.wants`, as `Int` or `tasks::x::Said`), so a host tells a question of another type
+  to (`context.wants`: `Int`, `Text`, or the type's name as the program wrote it), so a host tells a question of another type
   from one asked before these hints.
 - An answer may say which asking of its question it answers (`n` in `POST /runs/{id}/answers`,
   as the run's `pending` lists it). One for an asking that is not the one waiting is refused
