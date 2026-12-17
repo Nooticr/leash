@@ -27,6 +27,15 @@ workflow slow(secs: Text = "3") -> Text {
   return out
 }
 
+workflow twice() -> Text {
+  access { run: [owner]  decide: [owner] }
+  xs = for i in ["a", "b"] {
+    ask owner -> ok: Approval { label: "ok?" }
+    yield i
+  }
+  return "both"
+}
+
 workflow nap() -> Text {
   access { run: [owner]  decide: [owner] }
   wait 2s
@@ -1286,4 +1295,62 @@ fn a_run_says_when_it_began_and_when_it_ended() {
         .clone();
     assert_eq!(row["started_at"].as_u64(), Some(began), "{row}");
     assert_eq!(row["ended_at"].as_u64(), Some(ended), "{row}");
+}
+
+#[test]
+fn an_answer_for_one_asking_never_answers_another() {
+    let dir = project("asking");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let id = start(&s, "twice", json!({}));
+    let first = until_state(&s, &id, "waiting");
+    let ask = first["pending"][0].clone();
+    assert_eq!(ask["n"].as_u64(), Some(0), "{first}");
+    let q = ask["id"].as_str().unwrap().to_string();
+    let answer = |q: &str, n: u64, a: &str| {
+        call(
+            "POST",
+            &s.url(&format!("/runs/{id}/answers")),
+            &[],
+            Some(json!({"ask": q, "n": n, "answer": a, "as": "owner"})),
+        )
+    };
+    // An asking that is not the one waiting is refused, and nothing is recorded.
+    let (code, body, _) = answer(&q, 1, "approve");
+    assert_eq!(code, 409, "{body}");
+    let (_, still, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+    assert_eq!(
+        still["pending"][0]["id"].as_str(),
+        Some(q.as_str()),
+        "{still}"
+    );
+    let (code, body, _) = answer(&q, 0, "approve");
+    assert_eq!(code, 200, "{body}");
+    // Each turn of a loop asks under an id of its own.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let second = loop {
+        let (_, v, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+        if v["pending"][0]["id"].as_str().is_some_and(|p| p != q) {
+            break v;
+        }
+        assert!(Instant::now() < deadline, "never asked again: {v}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let q2 = second["pending"][0]["id"].as_str().unwrap().to_string();
+    // The first answer, sent again late, is told it is recorded; another answer to it is a
+    // conflict; neither answers the question now waiting.
+    let (code, body, _) = answer(&q, 0, "approve");
+    assert_eq!((code, body["again"].clone()), (200, json!(true)), "{body}");
+    let (code, _, _) = answer(&q, 0, "reject");
+    assert_eq!(code, 409);
+    let (_, still, _) = call("GET", &s.url(&format!("/runs/{id}?as=owner")), &[], None);
+    assert_eq!(
+        still["pending"][0]["id"].as_str(),
+        Some(q2.as_str()),
+        "{still}"
+    );
+    let (code, body, _) = answer(&q2, 0, "approve");
+    assert_eq!(code, 200, "{body}");
+    let done = until_state(&s, &id, "done");
+    assert_eq!(done["output"], "both", "{done}");
 }

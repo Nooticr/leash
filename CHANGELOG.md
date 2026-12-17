@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An answer may say which asking of its question it answers (`n` in `POST /runs/{id}/answers`,
+  as the run's `pending` lists it). One for an asking that is not the one waiting is refused
+  (409); the same answer again to an asking already answered so is told `again`. A host that
+  sends an answer late (a retry after a lost response, a decision taken in its own app) can
+  never answer a later asking of the same question with it.
 - A run's status (`GET /runs/{id}`) and each row of `GET /runs` say when it began and, once it
   ended, when (`started_at`, `ended_at`, in milliseconds): a host that shows Leash's runs beside
   its own (nooticr-server's runs page) need not read each journal.

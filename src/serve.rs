@@ -2617,6 +2617,14 @@ fn handle_request(
             } else {
                 Some(b["value"].clone())
             };
+            // Which asking of the question this answers (`n`, as the run's status lists it):
+            // a loop asks one question again, and an answer late for its asking must never
+            // answer the next one.
+            if let Some(n) = b["n"].as_u64() {
+                if let Some((code, body)) = asking_mismatch(&path, ask, n, answer, &b["value"]) {
+                    return respond(&stream, code, &body);
+                }
+            }
             let done = if b["always"] == true {
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
@@ -2744,6 +2752,51 @@ fn post_signal(
 /// not understood.
 /// The last answer recorded to a question no longer open: what was answered,
 /// and its value.
+/// The answer to give an answer that names the `n`th asking of `ask`, when that asking is not
+/// the one waiting: the same answer again to an asking already answered so (200, `again`),
+/// another answer to it (409), or an asking that is not open (409). `None` when the `n`th
+/// asking is the one waiting, and the answer goes on to be recorded.
+fn asking_mismatch(
+    journal: &str,
+    ask: &str,
+    n: u64,
+    answer: &str,
+    value: &Value,
+) -> Option<(u16, Value)> {
+    let open = crate::pending(journal)
+        .ok()?
+        .into_iter()
+        .map(|p| match p["data"].is_object() {
+            true => p["data"].clone(),
+            false => p,
+        })
+        .find(|d| d["id"] == ask)
+        .map(|d| d["n"].as_u64().unwrap_or(0));
+    if open == Some(n) {
+        return None;
+    }
+    let text = std::fs::read_to_string(journal).ok()?;
+    let given = text
+        .lines()
+        .filter(|l| l.contains("\"ask.answered\""))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["kind"] == "ask.answered" && e["data"]["id"] == ask)
+        .nth(n as usize);
+    Some(match given {
+        Some(e) if e["data"]["answer"] == answer && e["data"]["value"] == *value => {
+            (200, json!({"recorded": true, "again": true}))
+        }
+        Some(e) => (
+            409,
+            json!({"error": format!("asking {n} of `{ask}` was already answered `{}`", e["data"]["answer"].as_str().unwrap_or(""))}),
+        ),
+        None => (
+            409,
+            json!({"error": format!("asking {n} of `{ask}` is not waiting")}),
+        ),
+    })
+}
+
 fn answered_before(journal: &str, ask: &str) -> Option<(String, Value)> {
     if ask.is_empty() {
         return None;
