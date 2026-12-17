@@ -1375,6 +1375,7 @@ fn a_question_in_words_says_what_it_takes() {
     let first = until_state(&s, &id, "waiting");
     let ask = first["pending"][0].clone();
     assert_eq!(ask["choices"], json!(["provide"]), "{first}");
+    assert_eq!(ask["context"]["wants"], "Said", "{first}");
     assert_eq!(
         ask["context"]["options"],
         json!(["sent", "not_yet"]),
@@ -1416,6 +1417,7 @@ fn a_question_in_words_says_what_it_takes() {
     let words = next(&|p| p["id"] == q.as_str());
     let w = words["pending"][0].clone();
     assert_eq!(w["context"]["text"], json!(true), "{words}");
+    assert_eq!(w["context"]["wants"], "Text", "{words}");
     assert!(w["context"]["options"].is_null(), "{words}");
     let (code, body, _) = answer(w["id"].as_str().unwrap(), 0, "2026-05-14 15:00");
     assert_eq!(code, 200, "{body}");

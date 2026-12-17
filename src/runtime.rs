@@ -10856,6 +10856,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Type::Text => context["text"] = json!(true),
             _ => {}
         }
+        // The type every `provide` answer is held to, said for all of them: a host can tell a
+        // question of another type (a number, a file) from one asked before these hints.
+        if !approval {
+            context["wants"] = json!(expr::type_name(&s.out_type));
+        }
         let mut asked = 0;
         loop {
             let ans = self.ask(
