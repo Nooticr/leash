@@ -2366,6 +2366,16 @@ agent here {
 then what the catalogue says of the model, then the way of its kind. A text
 model is spoken to one JSON object a turn, the reply held to its shape.
 
+`{port}` is a free port the engine picks when the server starts; should
+another program bind it first (the server stops saying the address is in
+use), the server is started again on another, up to five times. An agent
+may say `port: 8091` when something outside the engine must know the port
+ahead (a firewall, a probe): its server is started there, and a port taken
+by another program is said, not dodged. Two agents on one port, or `port`
+on an agent the engine does not serve, are refused by `leash check`. Two
+engines on one machine with the same program would collide on it, so a
+program that runs as several (`--shard`) leaves it unsaid.
+
 **Each family's own ways are the server's to know.** A text model is sent
 the agent's `system` text as a system message, and its server's chat
 template puts it where the model reads it. Gemma 4, Phi-4 and Phi-4 mini

@@ -2682,6 +2682,15 @@ impl<'a> Checker<'a> {
                     ),
                 );
             }
+            if a.port.is_some() && a.provider != "local" {
+                self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `port` is for `provider: local`, whose model the engine serves; this one is reached at its `url`",
+                        a.name
+                    ),
+                );
+            }
             match a.provider.as_str() {
                 "anthropic" | "openai" if a.model.is_empty() && !gives("model") => {
                     self.err(a.line, format!("agent `{}` needs a `model`", a.name))
@@ -2707,7 +2716,21 @@ impl<'a> Checker<'a> {
                         a.name
                     ),
                 ),
-                "local" => {}
+                "local" => {
+                    if let Some(port) = a.port {
+                        if let Some(other) = self.f.agents.iter().find(|o| {
+                            o.name != a.name && o.port == Some(port) && o.line < a.line
+                        }) {
+                            self.err(
+                                a.line,
+                                format!(
+                                    "agent `{}`: port {port} is already agent `{}`'s: two model servers cannot listen on one port",
+                                    a.name, other.name
+                                ),
+                            );
+                        }
+                    }
+                }
                 // A workflow another engine exposes: the whole task goes
                 // to it, and it works with what is its own.
                 "remote" => {

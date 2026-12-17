@@ -734,3 +734,84 @@ eval "taken once" {{
     assert!(r.to_string().contains("no model here"), "{r}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `port:` serves a local model where the agent says, for what outside the
+/// engine must know it ahead. Taken by another program, it is said, not
+/// dodged. Two agents on one port, or a port on an agent the engine does not
+/// serve, are refused before anything runs.
+#[test]
+fn a_local_model_is_served_on_the_port_its_agent_declares() {
+    let dir = scratch_path("port");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("llama.py"), LLAMA).unwrap();
+    std::fs::write(dir.join("m.gguf"), "not a model").unwrap();
+    let log = dir.join("log.txt");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    let src = |port: u16| {
+        format!(
+            r#"
+agent first {{ provider: local model: "m.gguf" port: {port} serve: "python3 {} {{port}} {} first" }}
+use roles {{ owner }}
+workflow classify(text: Text, brain: Agent = first) -> Text {{
+  agent: brain
+  on fail {{ notify owner "x" abort }}
+  task sort -> label: Text {{ goal: "Positive or negative? {{text}}" ensure label == "positive" || label == "negative" }}
+  return label
+}}
+eval "on its port" {{
+  cases [ {{ text: "I love it" }} ]
+  run classify(text: case.text) as owner
+  times 1
+  score "positive": result == "positive" at least 100%
+}}
+"#,
+            dir.join("llama.py").display(),
+            log.display()
+        )
+    };
+    // Held by another program: said, with the port, and not dodged.
+    std::fs::write(dir.join("main.leash"), src(port)).unwrap();
+    let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let opts = options(&dir.join("journals"));
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = serde_json::to_value(&r).unwrap();
+    assert_eq!(r["done"], 0, "{r}");
+    assert!(
+        r.to_string()
+            .contains(&format!("port {port}, its `port:`, is taken")),
+        "{r}"
+    );
+    // Free: the server is started on it, and answers there.
+    drop(held);
+    let p = Program::load(dir.to_str().unwrap()).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = serde_json::to_value(&r).unwrap();
+    assert_eq!(r["done"], 1, "{r}");
+
+    // Two agents on one port, and a port on an agent reached at its url.
+    std::fs::write(
+        dir.join("main.leash"),
+        format!(
+            r#"
+agent a {{ provider: local model: "m.gguf" port: {port} }}
+agent b {{ provider: local model: "m.gguf" port: {port} }}
+agent c {{ provider: openai url: "http://127.0.0.1:9/v1" model: "x" port: 9 }}
+"#
+        ),
+    )
+    .unwrap();
+    let errs = Program::load(dir.to_str().unwrap())
+        .err()
+        .unwrap()
+        .join("\n");
+    assert!(
+        errs.contains(&format!("port {port} is already agent `a`'s")),
+        "{errs}"
+    );
+    assert!(
+        errs.contains("agent `c`: `port` is for `provider: local`"),
+        "{errs}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

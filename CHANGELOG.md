@@ -7,6 +7,10 @@
   it first, and the run failed with "Address already in use". Such a server is
   now started again on a fresh port, up to five times; any other early stop is
   said at once, as before.
+- **`port: 8091` on a local agent**, for what outside the engine must know
+  the port ahead. Taken by another program, it is said with its number;
+  two agents on one port, or `port` on an agent that is not `local`, are
+  refused by `leash check`. Unsaid, the engine picks one, as before.
 - Items running side by side that meet the same lapsed credential at once put
   one question to the owner, not one each: looking for the question and
   putting it are one gesture.

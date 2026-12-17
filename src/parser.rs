@@ -2640,6 +2640,15 @@ impl<'s> Parser<'s> {
                 "max_turns" => a.max_turns = Some(self.int()?),
                 // What the model can hold, and what it cannot do: said once
                 // so that the engine can check before it asks.
+                "port" => match self.bump() {
+                    Tok::Int(n) if (1..=65535).contains(&n) => a.port = Some(n as u16),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `port` is where its local model is served, a whole number from 1 to 65535: `port: 8091`",
+                            a.name
+                        ))
+                    }
+                },
                 "context" => match self.bump() {
                     Tok::Int(n) if (1..=100_000_000).contains(&n) => a.context = Some(n),
                     _ => {

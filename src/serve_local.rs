@@ -271,10 +271,13 @@ impl Servers {
         let mut tries = 0;
         let (url, child) = 'start: loop {
             tries += 1;
-            let port = std::net::TcpListener::bind("127.0.0.1:0")
-                .and_then(|l| l.local_addr())
-                .map(|a| a.port())
-                .map_err(|e| format!("no free port on this machine: {e}"))?;
+            let port = match a.port {
+                Some(port) => port,
+                None => std::net::TcpListener::bind("127.0.0.1:0")
+                    .and_then(|l| l.local_addr())
+                    .map(|a| a.port())
+                    .map_err(|e| format!("no free port on this machine: {e}"))?,
+            };
             // Words, not a shell: a model's path with a space in it stays one.
             let words: Vec<String> = template
                 .split_whitespace()
@@ -369,9 +372,17 @@ impl Servers {
                 if let Some(status) = child.try_wait().ok().flatten() {
                     stop(&mut child);
                     let said = std::fs::read_to_string(&log).unwrap_or_default();
-                    if tries < 5 && port_taken(&said) {
-                        let _ = std::fs::remove_file(&log);
-                        continue 'start;
+                    if port_taken(&said) {
+                        if a.port.is_none() && tries < 5 {
+                            let _ = std::fs::remove_file(&log);
+                            continue 'start;
+                        }
+                        if let Some(port) = a.port {
+                            return Err(format!(
+                                "agent `{}`: port {port}, its `port:`, is taken by another program on this machine; free it, or leave `port` unsaid and the engine picks a free one",
+                                a.name
+                            ));
+                        }
                     }
                     let tail: String = {
                         let all: Vec<char> = said.trim().chars().collect();

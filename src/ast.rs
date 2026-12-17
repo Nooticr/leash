@@ -3001,6 +3001,12 @@ pub struct AgentDecl {
     pub model_ref: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
+    /// `port: 8091`: the port a local model is served on, for something
+    /// outside the engine that must know it ahead (a firewall, a probe).
+    /// Unsaid, the engine picks a free one and, should another program take
+    /// it first, another: a fixed port cannot dodge, so it is only for that.
+    /// Not inherited: two agents on one port would collide.
+    pub port: Option<u16>,
     /// What its model does, when that is not answering in words: hearing,
     /// speaking, drawing (`does: text_to_image`, or said by the model's
     /// place in the catalogue, `hub::text_to_image::sdxs`).
