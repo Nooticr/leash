@@ -1499,7 +1499,9 @@ impl<'f> Taint<'f> {
             // Whoever writes the key chooses the subject: a customer's
             // record is not read, nor written, for a name an outsider typed.
             let key = self.ev(&r.key, &mut vec![]);
-            if let Some(o) = self.whole(&key).origin() {
+            // A recall by meaning only reads: what it is compared with
+            // chooses nothing that is written.
+            if let Some(o) = self.whole(&key).origin().filter(|_| r.similar.is_none()) {
                 self.err(
                     r.line,
                     format!(
@@ -1509,6 +1511,10 @@ impl<'f> Taint<'f> {
                 );
             }
             if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
+                let ty = match r.similar {
+                    Some(_) => Type::List(Box::new(ty)),
+                    None => ty,
+                };
                 let v = V {
                     t: T::default(),
                     ty: Some(ty),

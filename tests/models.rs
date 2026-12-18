@@ -390,7 +390,7 @@ fn what_such_an_agent_may_say_of_itself_is_held_to_its_kind() {
     );
     refused(
         &with("agent ear { provider: openai model: \"whisper-1\" does: listening }"),
-        "`does` is `text`, `speech_to_text`, `text_to_speech`, `text_to_image`, not `listening`",
+        "`does` is `text`, `speech_to_text`, `text_to_speech`, `text_to_image`, `embedding`, not `listening`",
     );
     refused(
         &with("agent ear { provider: anthropic model: \"m\" does: speech_to_text }"),

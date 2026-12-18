@@ -288,6 +288,81 @@ fn an_edited_removed_or_added_line_is_found_at_its_line() {
 }
 
 #[test]
+fn a_journal_cut_short_at_its_end_is_told_by_the_head_kept_beside_it() {
+    let at = place("cut");
+    let p = at.write(&program(""));
+    let j = at.refund(&p, 1500);
+    let original = lines(&j);
+    let n = original.len();
+    let head_file = chain::head_file(std::path::Path::new(&j));
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&head_file).unwrap()).unwrap();
+    assert_eq!(kept["head"], events(&j).last().unwrap()["h"], "{kept}");
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--verify"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("is its last line"), "{out}");
+
+    // Its last two lines taken away: the chain holds, the head does not.
+    write_lines(&j, &original[..n - 2]);
+    assert!(verified(&j).intact(), "a chain alone cannot tell");
+    let (code, out) = leash(&["audit", &at.prog(), &j]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("head: CUT SHORT"), "{out}");
+    let (_, out) = leash(&["audit", &at.prog(), &j, "--format", "json"]);
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["head"]["found"], false, "{doc}");
+
+    // A head written down elsewhere is given; the journal may go on past it.
+    write_lines(&j, &original);
+    let earlier = chain::hash_of(&original[n - 3]).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--head", &earlier]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("2 line(s) were written after it"), "{out}");
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--head", &"ab".repeat(32)]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("CUT SHORT") && out.contains("the head given"),
+        "{out}"
+    );
+
+    // Deleted on purpose by the retention rules, its head goes with it.
+    std::fs::remove_file(&head_file).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--verify"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("none kept beside it"), "{out}");
+}
+
+#[test]
+fn a_signed_journal_keeps_a_signed_head_nobody_else_can_move_back() {
+    let var = "LEASH_ASSURANCE_KEY_HEAD";
+    let at = place("signed-head");
+    let p = at.write(&program(&format!("  sign journals with {var}")));
+    std::env::set_var(var, "22".repeat(32));
+    let j = at.refund(&p, 1500);
+    let original = lines(&j);
+    let n = original.len();
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--verify"]);
+    assert_eq!(code, 0, "{out}");
+    // Cut back, and the head file moved back with it by someone without the
+    // key: the head names a line the journal has, and is not the engine's.
+    write_lines(&j, &original[..n - 2]);
+    let head_file = chain::head_file(std::path::Path::new(&j));
+    let mut kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(&head_file).unwrap()).unwrap();
+    kept["head"] = json!(chain::hash_of(&original[n - 3]).unwrap());
+    std::fs::write(&head_file, kept.to_string()).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("NOT THE ENGINE'S"), "{out}");
+    // And one with no signature at all, beside a signed journal.
+    kept.as_object_mut().unwrap().remove("sig");
+    std::fs::write(&head_file, kept.to_string()).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("NOT THE ENGINE'S"), "{out}");
+    std::env::remove_var(var);
+}
+
+#[test]
 fn a_line_added_by_another_process_while_the_run_is_open_keeps_the_chain() {
     let at = place("writers");
     let p = at.write(&program(""));
@@ -1230,7 +1305,11 @@ fn a_judge_scores_the_share_and_is_the_only_model_called() {
     // The judge has a journal of its own for each run: its turns, what they
     // cost, and each verdict; chained like any journal.
     let dir = leash::scoring::folder(std::path::Path::new(&at.runs()), "tone");
-    let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+    let kept: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        .collect();
     assert_eq!(kept.len(), chosen.len());
     let one = events(&kept[0].path().to_string_lossy());
     assert!(one
@@ -1392,8 +1471,175 @@ fn a_signed_program_signs_the_judges_journals_too() {
     assert!(!done.scored.is_empty());
     let dir = leash::scoring::folder(std::path::Path::new(&at.runs()), "tone");
     let key = chain::public_key(&chain::Signer::from_env(var).unwrap().public).unwrap();
-    for f in std::fs::read_dir(dir).unwrap().flatten() {
+    for f in std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+    {
         let v = chain::verify_file(&f.path().to_string_lossy(), Some(&key)).unwrap();
         assert!(v.intact() && v.signatures_checked(), "{:?}", v.broken);
     }
+}
+
+/// A journal written by hand, as the engine writes one: what a replay reads.
+fn hand_journal(path: &str, id: &str, events: &[(&str, &str, &str, u64, Value)]) {
+    let mut out = format!(
+        "{}\n",
+        json!({"ts": events.first().map(|e| e.3).unwrap_or(0), "plan": "p", "addr": "1", "path": "main",
+            "kind": "run.started", "data": {"workflow": "main", "inputs": {}, "context": {}, "by": "owner", "id": id}})
+    );
+    for (kind, addr, path, ts, data) in events {
+        out.push_str(&format!(
+            "{}\n",
+            json!({"ts": ts, "plan": "p", "addr": addr, "path": path, "kind": kind, "data": data})
+        ));
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+const DAY_PROGRAM: &str = r#"
+use roles { owner }
+
+agent writer {
+  provider: http
+  url: "http://agent.invalid"
+  price { input: "1.00" output: "1.00" currency: USD }
+}
+
+policy {
+  limit money "1.00" USD per day
+}
+
+workflow main() -> Text {
+  agent: writer
+  access { run: [owner]  decide: [owner] }
+  note: Text = task draft {
+    goal: "Write a note"
+    autonomy: ask
+    ensure note.words <= 50
+  }
+  return note
+}
+"#;
+
+/// `limit money … per day` is replayed over every run given, day by day: the run whose turn
+/// comes after the day's money is spent would have stopped there, whichever journal it is in.
+/// And a task's `autonomy` is put to what the run did: asked then, or let through.
+#[test]
+fn a_day_of_money_and_the_autonomy_of_tasks_are_replayed() {
+    let at = place("daily");
+    let new = at.write(DAY_PROGRAM);
+    let day = 1_772_442_000_000u64; // 2026-03-02T09:00:00Z
+    let turn = |ts: u64, micros: i64| {
+        (
+            "agent.turn",
+            "1.1",
+            "main/draft",
+            ts,
+            json!({"agent": "writer", "money": {"currency": "USD", "micros": micros}}),
+        )
+    };
+    let started = |ts: u64| {
+        (
+            "task.started",
+            "1.1",
+            "main/draft",
+            ts,
+            json!({"attempt": 1}),
+        )
+    };
+    // r1 spends 0.60 at 09:00, r2 0.50 at 09:10 (1.10 in all), r1 again at 09:20: over.
+    let (r1, r2, r3) = (at.journal(), at.journal(), at.journal());
+    hand_journal(
+        &r1,
+        "a",
+        &[
+            started(day),
+            turn(day, 600_000),
+            turn(day + 1_200_000, 100_000),
+        ],
+    );
+    hand_journal(
+        &r2,
+        "b",
+        &[started(day + 600_000), turn(day + 600_000, 500_000)],
+    );
+    // The next day the count begins again.
+    hand_journal(
+        &r3,
+        "c",
+        &[started(day + 86_400_000), turn(day + 86_400_000, 500_000)],
+    );
+    let r = leash::whatif::check(
+        &new.file,
+        "new",
+        &new.plan,
+        &leash::whatif::journals(&at.runs()),
+        &leash::whatif::no_settings(),
+        "code",
+    );
+    let stopped: Vec<(String, Option<usize>)> = r
+        .runs
+        .iter()
+        .map(|run| (run.id.clone(), run.stopped.as_ref().map(|(at, _)| *at)))
+        .collect();
+    assert_eq!(
+        stopped,
+        vec![
+            ("a".to_string(), Some(4)),
+            ("b".to_string(), None),
+            ("c".to_string(), None)
+        ],
+        "{}",
+        r.text()
+    );
+    assert!(
+        r.runs[0].stopped.as_ref().unwrap().1.contains("per day"),
+        "{:?}",
+        r.runs[0].stopped
+    );
+    // Each task ran without a question; now it would be asked first.
+    let tasks: Vec<(&str, &str)> = r
+        .tasks()
+        .map(|c| (c.then.fate.word(), c.now.fate.word()))
+        .collect();
+    assert_eq!(tasks, vec![("let through", "asked"); 3], "{}", r.text());
+    assert!(r.tasks().all(|c| c.now.why.contains("task `draft`")));
+    assert_eq!(r.changed(), 3);
+    let text = r.text();
+    assert!(
+        text.contains("3 task(s) replayed: 0 the same, 3 changed"),
+        "{text}"
+    );
+    assert!(text.contains("task main/draft"), "{text}");
+    assert_eq!(r.json()["runs"][0]["tasks"][0]["task"], "main/draft");
+    // A task the program no longer has is not guessed.
+    let gone = at.journal();
+    hand_journal(
+        &gone,
+        "d",
+        &[(
+            "task.started",
+            "1.1",
+            "main/old",
+            day,
+            json!({"attempt": 1}),
+        )],
+    );
+    let r = leash::whatif::check(
+        &new.file,
+        "new",
+        &new.plan,
+        &[std::path::PathBuf::from(&gone)],
+        &leash::whatif::no_settings(),
+        "code",
+    );
+    let t = r.tasks().next().unwrap();
+    assert!(
+        t.now
+            .unknown
+            .as_deref()
+            .is_some_and(|u| u.contains("main/old")),
+        "{t:?}"
+    );
 }

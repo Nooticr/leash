@@ -44,36 +44,42 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 
 ### 14. What this version does not do yet
 
-- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a type that takes types (`Page<Order>`) does not cross
-  from one member to another, and neither does an `fn`, a method or a rule: what
-  members share is the shape of data and the signals that carry it. `leash
+- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a method (`impl`) or a rule does not cross from one
+  member to another: what members share is the shape of data, the signals that
+  carry it, rubrics, and `fn`s. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it
-  starts: a changed member is served after a restart, and the runs of the old
-  one go on under the version they began on. A member started alone, outside
+  starts, as `leash serve <program>` reads its program: a changed member is
+  served after a restart, and the runs of the old one go on under the version
+  they began on. Each member's server holds loops (schedules, its inbox, its
+  tenants) over its folder of runs that cannot yet be handed to a newer one in
+  the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
-- **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry,
-  no range of versions (`at` is one tag, branch or commit, and two versions
-  of one package are refused, not reconciled), and the fetched copies are
-  kept in each program's folder, not in a cache shared by the machine. A
-  package brings no tools, state or knowledge, takes nothing from a
-  workspace, and begins no workflow on its own. `leash fetch` asks `git`
-  for the whole history of each package (a shallow fetch is not tried).
-- **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
-  short at its end, nor one rewritten whole and, if it is not signed, chained
-  again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): write the head down elsewhere, or sign. `leash policy check`
-  does not replay `limit money … per day`, nor the `autonomy` of workflows and
-  tasks, and a gate that reads what a journal does not hold is left unsettled
-  ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
+- **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
+  range of versions takes the highest tag in it on its own: two declarations
+  of one package whose ranges take two commits are refused, not reconciled
+  to a version both would take. A package brings no tools, state or
+  knowledge, takes nothing from a workspace, and begins no workflow on its
+  own. The machine's cache of packages is trusted as the engine wrote it
+  where no lock names the commit (`~/.cache/leash`, as the servers it builds
+  are).
+- **Assurance.** The journal's chain shows an edit, and the head kept beside it
+  a journal cut back; neither shows a journal cut back together with its kept
+  head (deleted, or put back to an older one), nor one rewritten whole and, if
+  it is not signed, chained again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): send the head elsewhere and give it
+  back with `--head`, or sign. `leash policy check`
+  replays `limit money … per day` over the runs it is given only, and a gate
+  that reads what a journal does not hold is left unsettled ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
 - **Policy for agents, windows and people** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
   prove who they are; that is what stands in front of `leash serve`. A
-  window is a fixed slice of time, not a sliding one, so a burst across a
-  boundary can be twice the limit; a judge's turn is paid for in a run's
-  money and is not counted in a window; `business_hours` knows no holidays
-  and is for the policy's gates only. The compiler follows an agent to
+  window is a fixed slice of time unless it says `sliding`, and a fixed one
+  lets a burst across a boundary be twice the limit; a judge's turn is paid
+  for in a run's money and is not counted in a window; `business_hours`
+  knows the holidays it is given, no country's calendar, and is for the
+  policy's gates only. The compiler follows an agent to
   where it is named, handed, chosen or escalated to; an agent behind an
   expression it cannot see through is every agent of the program. A line of
   a `policy for` that asks a person (`approve`) does not stand in for the
@@ -83,15 +89,18 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   the count is not given back.
 
 - **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
-  A memory is read for a key, not searched: there is no recall by meaning
-  (`recall customer similar(q)`), and the one index of a knowledge source is
-  BM25, which finds passages that share words with the question: an
-  embedding index (a pinned local model in `models.lock`) is not built. A
-  knowledge source is read when the program is, whole: very large corpora
-  belong behind a tool (`from tool`), not in the program's folder. A session
-  keeps the last `window` turns and lets the oldest go: summarizing them
-  first is a task the program declares, which the engine does not make for
-  it. Erasing a memory takes the subject out of the journals of finished
+  A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
+  every subject or passage with the question each time, in the process: no
+  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
+  and `mask` and `deny ... to model` do not read what is sent to an embedding
+  model. The one embedding model of the catalogue was served for real once
+  (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
+  passage of three that answers a question sharing none of its words); how
+  well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
+  large corpora belong behind a tool (`from tool`), not in the program's
+  folder. A session that
+  is `summarized` keeps what leaves its window until a task the program runs
+  summarizes it; the engine decides neither when nor how. Erasing a memory takes the subject out of the journals of finished
   runs under `--runs`, not out of copies of them made elsewhere, and not out
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every
@@ -100,7 +109,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   find what looks like an email, a phone number, a card, an IBAN or a social
   security number; a name, a street or a customer number they have no shape
   for pass, and a labelled field (`pii`) is followed by the compiler only
-  where a value's type is known. A turn is held to what the policy says of the
+  where a value's type is known. Names and addresses are left out on purpose:
+  no pattern tells a name from an ordinary word ("Rose", "Mark"), an
+  address's form changes with each country, and a model that found them would
+  be a judgment that differs from run to run, and would read the very text
+  `mask` keeps from models. Label the fields that hold them (`pii`) instead. A turn is held to what the policy says of the
   agent that makes it, not of a model behind it that another program chose;
   `mask` and `deny ... to model` read what the engine sends, not a `remote`
   agent's own tools or what a provider logs. `egress` holds the requests the

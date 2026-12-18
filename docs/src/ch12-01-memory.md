@@ -346,6 +346,36 @@ main.leash:3:8: memory `customer` names its subjects by `customer_id`, and `Prof
 A task that is open (`explore`) may not `remembers`: remember what the picked
 candidate says, in a task after it.
 
+## Recalling by meaning
+
+A memory is read for a key: the customer whose ticket this is. Sometimes the
+task needs the subjects that are *like* this one instead: the cases solved
+before that look like the problem in front of it. A memory that says `recall
+by` an agent that `does: embedding` can be read that way:
+
+```leash,fragment
+agent embedder { provider: local  model: hub::embedding::nomic_embed_v1_5 }
+
+type Case { id: Text, problem: Text, fix: Text }
+
+memory cases: Case by id { recall by embedder }
+
+task advise(problem: Text) -> fix: Text {
+  reads: [cases similar(problem) top 3]
+  goal:  "Fix {problem}. Fixed before: {cases}"
+  ensure fix.words >= 2
+}
+```
+
+`cases similar(problem) top 3` gives the task `cases`, a `List<Case>` of the
+three subjects nearest the problem in meaning, the nearest first. What was
+found goes on the journal as `memory.recalled`, with each subject's key,
+version and score, so a run played again recalls nothing. A recall only
+reads: the task may not `remembers: cases(...)`, since a write is held to the
+one subject a task read for its key. In `leash test`, `given cases("c-1") =
+Case { ... }` fills the memory, and the stand-in that hashes words plays the
+embedding agent.
+
 ## Sessions: what was said in a conversation
 
 A ticket goes back and forth. The customer's second message ("And my
@@ -440,7 +470,8 @@ session <name> by <key> {
   conversations are named by a key, a text or a number. The key is given
   where the task reads it: `chat(ticket.id)`.
 - `window 10 turns` is how many turns a task is given, and how many are
-  kept: a conversation that grows past its window loses its oldest turns.
+  kept: a conversation that grows past its window loses its oldest turns,
+  unless the session is `summarized` (below).
 - `keep`, `redact` and `erase on request` work as for a memory, and so does
   `leash memory`.
 
@@ -455,6 +486,40 @@ Both sides of a turn are untrusted: what a customer wrote, and what a model
 made after reading it. A task that reads a session is a task that reads
 untrusted text, and is not offered a tool that acts without a person's
 approval ([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
+### Summarizing what leaves the window
+
+A long conversation forgets how it began. Say `summarized` and the turns that
+leave the window are not let go: they wait beside it for a task that reads
+them with `leaving` and keeps what it made of them in a memory.
+
+```leash,fragment
+session chat by ticket { window 10 turns  summarized }
+
+type Notes { ticket: Text, summary: Text untrusted }
+memory notes: Notes by ticket
+
+task fold -> r: Text {
+  goal:      "So far: {notes.summary}. Add what was said since: {chat}"
+  reads:     [chat(ticket.id) leaving, notes(ticket.id)]
+  remembers: notes(ticket.id) { summary: r }
+  ensure r.words >= 5
+}
+```
+
+`chat(ticket.id) leaving` gives the task the turns that left the window since
+the last summary, oldest first, as a list of `ChatTurn`. Once `fold` has
+passed its checks, its summary is written and those turns are let go, in one
+step held to the version read: a turn that left meanwhile waits for the next
+summary. The task that answers reads `notes(ticket.id)` beside
+`chat(ticket.id)`.
+
+The engine does not decide when to summarize, and asks no model on its own:
+the program runs `fold` where it wants, after each reply or once a day. The
+compiler refuses a task that reads the leaving turns and writes no memory,
+since what it read would be lost, and one that also adds a turn to the
+conversation. The turns waiting are bounded: past 1000, or past what one
+conversation may weigh, the oldest go anyway.
 
 ### Testing what is remembered
 

@@ -582,3 +582,265 @@ fn a_tool_a_policy_asks_a_person_about_is_not_a_source() {
         "an `approve tool_call` of the policy stands in front of",
     );
 }
+
+// ---------------------------------------------------------------- by meaning
+
+const BY_MEANING: &str = r#"
+agent care { provider: http url: "http://agent.invalid" }
+agent embedder { provider: openai url: "http://embed.invalid/v1" model: "nomic-embed-text" does: embedding }
+use roles { owner }
+
+knowledge policies {
+  from: "kb/policies/*.md"
+  index: meaning by embedder
+}
+
+type Answer { text: Text, sources: List<Text> }
+
+workflow ask(question: Text) -> Text {
+  agent: care
+  on fail { retry 1 then notify owner "x" then abort }
+  task answer -> a: Answer {
+    goal: "Answer from the policies: {question}"
+    knows: [policies top 1 about question]
+    ensure a.sources.all(s => policies.contains(s))    else "cite only the passages you were given"
+    ensure a.text.words >= 3
+  }
+  return a.text
+}
+
+test "the stand-in finds the passage that shares the words" {
+  run ask(question: "How long does a refund take to reach my card?") as owner
+  task answer returns Answer { text: "Within five business days.", sources: ["returns.md#refunds"] }
+  expect done
+  expect event knowledge.retrieved in answer
+}
+"#;
+
+/// An embedding model of two ideas: money given back, and a parcel on its way. A text is
+/// near the idea its words are about, whatever the words: "cash" and "refund" are one idea.
+#[derive(Clone, Default)]
+struct Meanings {
+    care: Care,
+    asked: Arc<Mutex<Vec<String>>>,
+    refuse: bool,
+}
+
+fn idea(text: &str) -> Vec<f32> {
+    let t = text.to_lowercase();
+    let money = ["refund", "cash", "money", "card"]
+        .iter()
+        .filter(|w| t.contains(*w))
+        .count() as f32;
+    let parcel = ["shipping", "parcel", "deliver", "arrive"]
+        .iter()
+        .filter(|w| t.contains(*w))
+        .count() as f32;
+    vec![money, parcel, 0.1]
+}
+
+impl Host for Meanings {
+    fn embed(
+        &mut self,
+        a: &leash::ast::AgentDecl,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>, String> {
+        assert_eq!(a.name, "embedder");
+        if self.refuse {
+            panic!("an embedding model was asked, and none should be");
+        }
+        self.asked.lock().unwrap().extend(texts.iter().cloned());
+        Ok(texts.iter().map(|t| idea(t)).collect())
+    }
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.care.turn(req)
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        self.care.tool(full, args)
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        None
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn meaning_desk(name: &str) -> std::path::PathBuf {
+    let dir = desk(name);
+    std::fs::write(dir.join("main.leash"), BY_MEANING).unwrap();
+    dir
+}
+
+#[test]
+fn an_index_by_meaning_finds_what_shares_no_word_with_the_question() {
+    let dir = meaning_desk("meaning");
+    let p = load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let host = Meanings {
+        care: Care::says(vec![reply(
+            "Within five business days.",
+            &["returns.md#refunds"],
+        )]),
+        ..Default::default()
+    };
+    let j = journal(&dir, 1);
+    // No word of the question is in the passage about refunds: BM25 would find nothing there.
+    let q = "Cash credited when?";
+    assert!(leash::knowledge::search(&p.file.knowledge[0], q, 1)
+        .first()
+        .is_none_or(|h| h.chunk.id != "returns.md#refunds"));
+    let out = Engine::new(&p, host.clone())
+        .journal(&j)
+        .run(Some("ask"), &json!({"question": q}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    let got = &events(&j, "knowledge.retrieved")[0]["data"];
+    assert_eq!(got["index"], "meaning");
+    assert_eq!(got["by"], "embedder");
+    assert_eq!(got["chunks"][0]["id"], "returns.md#refunds", "{got}");
+    assert!(host.care.prompts.lock().unwrap()[0].contains("5 business days"));
+    // Every passage and the question were asked once.
+    let asked = host.asked.lock().unwrap().clone();
+    assert!(asked.contains(&q.to_string()), "{asked:?}");
+    // Played again: neither the embedding model nor the model is asked.
+    let silent = Meanings {
+        refuse: true,
+        care: Care {
+            refuse: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let again = Engine::new(&p, silent)
+        .journal(&j)
+        .run(Some("ask"), &json!({"question": q}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(matches!(again, Outcome::Done(_)), "{again:?}");
+    // `leash test` plays it with the stand-in, which hashes words.
+    for r in p.test() {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn what_an_index_by_meaning_is_refused_for() {
+    let base = BY_MEANING
+        .split("\ntest ")
+        .next()
+        .unwrap()
+        .replace("  from: \"kb/policies/*.md\"\n", "  from tool crm.search\n");
+    refused(
+        &base.replace("index: meaning by embedder", "index: meaning"),
+        "says which agent compares meanings",
+    );
+    refused(
+        &base.replace("index: meaning by embedder", "index: meaning by care"),
+        "name an agent that turns texts into numbers",
+    );
+    refused(
+        &base.replace("index: meaning by embedder", "index: meaning by nobody"),
+        "no agent of that name",
+    );
+    refused(
+        &base.replace("index: meaning by embedder", "index: bm25 by embedder"),
+        "only `index: meaning` is compared by an agent",
+    );
+    // An agent that turns texts into numbers does no task.
+    let dir = meaning_desk("no-task");
+    std::fs::write(
+        dir.join("main.leash"),
+        BY_MEANING.replace("  agent: care\n", "  agent: embedder\n"),
+    )
+    .unwrap();
+    let errs = load(&dir).err().unwrap_or_default();
+    assert!(
+        errs.iter().any(|e| e.contains("it performs no task")),
+        "{errs:?}"
+    );
+}
+
+/// The server's half of OpenAI's `/embeddings`, as `llama-server --embeddings` answers it.
+#[test]
+fn a_live_embedding_agent_is_asked_over_openais_embeddings() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Value::Null));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut s, _) = listener.accept().unwrap();
+        let mut buf = vec![0u8; 65536];
+        let mut got = 0;
+        let body = loop {
+            got += s.read(&mut buf[got..]).unwrap();
+            let text = String::from_utf8_lossy(&buf[..got]).to_string();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                if body.len() >= len {
+                    *kept.lock().unwrap() = json!({"head": head});
+                    break body.to_string();
+                }
+            }
+        };
+        let asked: Value = serde_json::from_str(&body).unwrap();
+        kept.lock().unwrap()["body"] = asked.clone();
+        // Out of order, as a server may answer: each vector says its index.
+        let n = asked["input"].as_array().unwrap().len();
+        let data: Vec<Value> = (0..n)
+            .rev()
+            .map(|i| json!({"object": "embedding", "index": i, "embedding": [i as f64, 1.0]}))
+            .collect();
+        let out = json!({"object": "list", "data": data}).to_string();
+        write!(
+            s,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}",
+            out.len()
+        )
+        .unwrap();
+    });
+    let dir = meaning_desk("live");
+    std::fs::write(
+        dir.join("main.leash"),
+        BY_MEANING.replace(
+            "http://embed.invalid/v1",
+            &format!("http://127.0.0.1:{port}/v1"),
+        ),
+    )
+    .unwrap();
+    let p = load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let mut live = leash::live::LiveHost::new(&p.file);
+    let a = p.file.agent("embedder").unwrap();
+    let got = live
+        .embed(a, &["one".to_string(), "two".to_string()])
+        .unwrap();
+    assert_eq!(got, vec![vec![0.0, 1.0], vec![1.0, 1.0]]);
+    let s = seen.lock().unwrap().clone();
+    assert!(
+        s["head"]
+            .as_str()
+            .unwrap()
+            .starts_with("POST /v1/embeddings"),
+        "{s}"
+    );
+    assert_eq!(
+        s["body"],
+        json!({"model": "nomic-embed-text", "input": ["one", "two"]})
+    );
+}

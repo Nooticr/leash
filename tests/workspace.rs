@@ -249,7 +249,10 @@ fn a_name_the_member_does_not_have_is_refused_with_the_nearest() {
             ),
         ],
     );
-    let errs = refused(&d, "member `a` declares no signal or type `sad`");
+    let errs = refused(
+        &d,
+        "member `a` declares no signal, type, rubric or fn `sad`",
+    );
     assert!(
         errs.iter().any(|e| e.contains("did you mean `said`")),
         "{errs:?}"
@@ -359,6 +362,123 @@ test "empty" { run total(c: Cart { lines: [] }) as owner  expect done }
     for t in ["Cart", "Line", "Money"] {
         assert!(f.type_decl(t).is_some(), "{t} did not come with the signal");
     }
+}
+
+#[test]
+fn a_type_that_takes_types_crosses_and_each_member_makes_its_own() {
+    let d = tree(
+        "generic",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["shapes", "user"] }"#,
+            ),
+            (
+                "shapes/main.leash",
+                r#"
+public type Page<T> { items: List<T>, next: Text? }
+public type Order { id: Text, cents: Int }
+public type Batch { orders: Page<Order>, from: Text }
+public signal batched: Batch
+workflow go() -> Text { emit batched(Batch { orders: Page { items: [], next: none }, from: "x" })  return "x" }
+"#,
+            ),
+            (
+                "user/main.leash",
+                r#"
+use shapes { batched, Page }
+use roles { owner }
+type Ticket { id: Text }
+workflow count(b: Batch) -> Int {
+  on signal batched as owner
+  return b.orders.items.len
+}
+workflow tickets(p: Page<Ticket>) -> Int {
+  return p.items.len
+}
+test "a batch of two" {
+  run count(b: Batch { orders: Page { items: [Order { id: "o-1", cents: 5 }, Order { id: "o-2", cents: 7 }], next: none }, from: "x" }) as owner
+  expect result == 2
+}
+test "a page of its own" {
+  run tickets(p: Page { items: [Ticket { id: "t-1" }], next: "2" }) as owner
+  expect result == 1
+}
+"#,
+            ),
+        ],
+    );
+    let ws = leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let user = &ws.member("user").unwrap().program;
+    for t in ["Page", "Order", "Batch", "Page<Order>", "Page<Ticket>"] {
+        assert!(user.file.type_decl(t).is_some(), "{t} is not in the member");
+    }
+    for r in user.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}
+
+#[test]
+fn an_fn_crosses_with_the_types_and_the_fns_it_calls() {
+    let files = |helper: &str| {
+        vec![
+            (
+                "workspace.leash".to_string(),
+                r#"workspace w { members: ["money", "user"] }"#.to_string(),
+            ),
+            (
+                "money/main.leash".to_string(),
+                format!(
+                    r#"
+public type Price {{ cents: Int, currency: Text }}
+{helper} fn units(cents: Int) -> Text = "{{cents / 100}}.{{if cents % 100 < 10 {{ "0" }} else {{ "" }}}}{{cents % 100}}"
+public fn shown(p: Price) -> Text = "{{units(p.cents)}} {{p.currency}}"
+public fn free(currency: Text) -> Price = Price {{ cents: 0, currency: currency }}
+"#
+                ),
+            ),
+            (
+                "user/main.leash".to_string(),
+                r#"
+use money { shown, free }
+use roles { owner }
+workflow label(cents: Int) -> Text {
+  return "{shown(Price { cents: cents, currency: "EUR" })} / {shown(free("EUR"))}"
+}
+test "a price" {
+  run label(cents: 1205) as owner
+  expect result == "12.05 EUR / 0.00 EUR"
+}
+"#
+                .to_string(),
+            ),
+        ]
+    };
+    let open = files("public");
+    let d = tree(
+        "fns",
+        &open
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let ws = leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let user = &ws.member("user").unwrap().program;
+    assert!(user.file.type_decl("Price").is_some());
+    for r in user.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+    // A private helper does not become a name of every program that uses
+    // the fn that calls it.
+    let closed = files("");
+    let d = tree(
+        "fns-private",
+        &closed
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    refused(&d, "calls `units`, which is not public there");
 }
 
 #[test]
@@ -932,7 +1052,7 @@ fn the_command_line_takes_a_workspace() {
     assert_eq!(code, 1);
     assert!(
         err.contains("employees/editor/main.leash:1")
-            && err.contains("declares no signal or type `nothing`"),
+            && err.contains("declares no signal, type, rubric or fn `nothing`"),
         "{err}"
     );
 }

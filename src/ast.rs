@@ -1568,6 +1568,11 @@ pub enum Window {
     Month,
     /// `30d`, `12h`: as written.
     Span(String),
+    /// `per sliding hour`, `per sliding 30m`: the time just before each
+    /// call, as long as `hour`, `day`, `week` or the duration written (as
+    /// written). A burst across a boundary of fixed slices can be twice the
+    /// limit; over this window it cannot.
+    Sliding(String),
 }
 
 /// What a counted limit counts.
@@ -2235,13 +2240,21 @@ impl TaskKept {
     }
 }
 
-/// One memory or session read for one key: `customer(c.id)`.
+/// One memory or session read for one key: `customer(c.id)`; or the
+/// subjects of a memory nearest in meaning to a text: `customer similar(q)
+/// top 3`.
 #[derive(Debug, Clone)]
 pub struct KeptRef {
     pub name: String,
+    /// The key, or for `similar`, the text the subjects are compared with.
     pub key: Expr,
     /// The key as written.
     pub src: String,
+    /// `similar(q) top N`: the N subjects nearest `q`, as a list.
+    pub similar: Option<usize>,
+    /// `chat(t) leaving`: the turns that left a `summarized` session's
+    /// window and wait for this task to summarize them.
+    pub leaving: bool,
     pub line: usize,
 }
 
@@ -2285,6 +2298,9 @@ pub struct MemoryDecl {
     pub redact: Vec<(Vec<String>, String)>,
     /// `erase on request`: `leash memory ... erase` may forget a subject.
     pub erasable: bool,
+    /// `recall by embedder`: subjects may be recalled by what they mean
+    /// (`reads: [customer similar(q) top 3]`), compared by this agent.
+    pub recall: Option<String>,
     pub line: usize,
 }
 
@@ -2358,6 +2374,10 @@ pub struct SessionDecl {
     pub keep: Option<String>,
     pub redact: Vec<(Vec<String>, String)>,
     pub erasable: bool,
+    /// `summarized`: the turns that leave the window are kept, beside it,
+    /// until a task that reads them (`chat(t) leaving`) has passed its
+    /// checks, instead of being let go.
+    pub summarized: bool,
     /// Declared as `lessons NAME { ... }`: its turns are examples of what
     /// was refused, kept by the engine for the task that learns from them,
     /// keyed by the task's name.
@@ -2393,8 +2413,11 @@ pub struct KnowledgeDecl {
     pub from: Vec<String>,
     /// `from tool crm.search_articles`: asked for passages, and untrusted.
     pub tool: Option<String>,
-    /// `index: bm25`.
+    /// `index: bm25`, or `index: meaning by embedder`.
     pub index: String,
+    /// `index: meaning by embedder`: the agent (`does: embedding`) that turns
+    /// each passage and each question into numbers to compare.
+    pub embedder: Option<String>,
     /// `lock`: a `knowledge.lock` pins every file by its hash.
     pub lock: bool,
     /// The files it was read from, as the program holds them.

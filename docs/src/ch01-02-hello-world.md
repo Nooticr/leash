@@ -370,12 +370,14 @@ leash audit . runs/first.jsonl
 2 of 2 planned step(s) played
 no call to a tool that acts
 chain: intact, 5 line(s) chained; head c3f53cb249904134cb907e4d65100a716a2f9dacb80c2babe354f9badc8c0ead
+head: the head the engine kept beside it (c3f53cb24990) is its last line
 ```
 
 Both steps of the plan were played. No tool that changes the world (sends a
 mail, moves money) was called. And the chain of hashes holds from the first
-line to the last, whose hash is the *head*: write the head down somewhere
-else, and you can later prove that nothing was added after it.
+line to the last, whose hash is the *head*. The engine keeps the head beside
+the journal, so a journal cut short later is told; write it down somewhere
+else too, and `--head` proves it even if both files were cut.
 
 To see the chain at work, copy the journal, change the result in the last
 line of the copy from `Hello, Ana!` to `Hello, Bob!`, and audit the copy

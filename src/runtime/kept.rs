@@ -15,6 +15,10 @@ use crate::memory::Mop;
 
 type Saved = Vec<(String, Option<Value>)>;
 
+/// The most turns a `summarized` session keeps waiting beside its window: a
+/// program that never summarizes does not grow a conversation without end.
+const LEAVING_MOST: usize = 1000;
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// Reads what the task says it reads, and finds what it says it knows;
     /// each is put where the task's goal and checks read it by name. What
@@ -43,6 +47,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn kept_read(&mut self, t: &Task, r: &KeptRef, i: u32, a: &str, p: &str) -> R<Value> {
+        if let Some(top) = r.similar {
+            return self.kept_recall(t, r, top, i, a, p);
+        }
         let shown = format!("task `{}`: `reads: {}({})`", t.name, r.name, r.src);
         let key_v = self.ev(&r.key)?;
         let key =
@@ -122,8 +129,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .lock()
             .unwrap()
             .insert(slot, (version, stored.clone()));
-        // What the task is given: the record, or the turns.
+        // What the task is given: the record, or the turns, or the turns
+        // that left the window and wait to be summarized.
         let given = match session {
+            Some(_) if r.leaving => {
+                Value::Array(stored["leaving"].as_array().cloned().unwrap_or_default())
+            }
             Some(s) => {
                 let turns = stored["turns"].as_array().cloned().unwrap_or_default();
                 let from = turns.len().saturating_sub(s.window);
@@ -140,6 +151,94 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ))
         })?;
         Ok(given)
+    }
+
+    /// The subjects of a memory nearest a text in meaning (`reads: [customer
+    /// similar(q) top 3]`), found once and on the journal (`memory.recalled`,
+    /// each with its key, version, score and value). A run played again
+    /// reads them there and asks no model and no store.
+    fn kept_recall(
+        &mut self,
+        t: &Task,
+        r: &KeptRef,
+        top: usize,
+        i: u32,
+        a: &str,
+        p: &str,
+    ) -> R<Value> {
+        let shown = format!("task `{}`: `reads: {} similar({})`", t.name, r.name, r.src);
+        let file: &'a File = self.file;
+        let ty = crate::memory::read_type(file, &r.name).expect("checked at compile time");
+        let subjects: Vec<Value> =
+            if let Some(ev) = self.journal.recorded(a, "memory.recalled", i) {
+                ev["data"]["subjects"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                let query: String = expr::text(&self.ev(&r.key)?).chars().take(2000).collect();
+                let by = file
+                    .memory(&r.name)
+                    .and_then(|m| m.recall.as_deref())
+                    .and_then(|n| file.agent(n))
+                    .expect("checked at compile time");
+                let board = self.board.clone().ok_or_else(|| {
+                    Stop::Failed(format!("{shown}: this run has nowhere to keep it"))
+                })?;
+                let all = crate::board::kept(
+                    &*board,
+                    "",
+                    &crate::keep::Op::Memory(Mop::List {
+                        memory: r.name.clone(),
+                    }),
+                    self.clock(),
+                )
+                .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                let held: Vec<&Value> = all
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s["erased"] != true && !s["value"].is_null())
+                    .collect();
+                // A subject is compared by its record as a model would read it.
+                let texts: Vec<String> = held.iter().map(|s| expr::text(&s["value"])).collect();
+                let host = &mut *self.host;
+                let found =
+                    crate::knowledge::nearest(&query, &texts, top, &mut |xs| host.embed(by, xs))
+                        .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                let subjects: Vec<Value> = found
+                    .iter()
+                    .map(|(n, score)| {
+                        let s = held[*n];
+                        json!({"key": s["key"], "version": s["version"],
+                            "score": (score * 1000.0).round() / 1000.0, "value": s["value"]})
+                    })
+                    .collect();
+                self.emit(
+                    a,
+                    p,
+                    "memory.recalled",
+                    i,
+                    json!({"memory": r.name, "query": query, "top": top, "by": by.name,
+                        "subjects": subjects}),
+                );
+                subjects
+            };
+        // What an erasure took out of a finished run is not given back.
+        let values: Vec<Value> = subjects
+            .iter()
+            .map(|s| s["value"].clone())
+            .filter(|v| *v != json!({"erased": true}))
+            .collect();
+        for v in &values {
+            conform(v, &ty, file).map_err(|m| {
+                Stop::Failed(format!(
+                    "{shown}: a subject kept is not a {} as the program now declares it ({m})",
+                    expr::type_name(&ty)
+                ))
+            })?;
+        }
+        Ok(Value::Array(values))
     }
 
     /// The passages a source gives for one task, found once and on the
@@ -161,12 +260,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let query: String = query.chars().take(2000).collect();
             let mut data = json!({"source": k.source, "index": decl.index, "query": query, "top": k.top,
                 "untrusted": untrusted});
-            let hits: Vec<Value> = match &decl.tool {
-                None => crate::knowledge::search(decl, &query, k.top)
+            let hits: Vec<Value> = match (&decl.tool, &decl.embedder) {
+                (None, None) => crate::knowledge::search(decl, &query, k.top)
                     .iter()
                     .map(|h| h.json())
                     .collect(),
-                Some(tool) => {
+                // `index: meaning by <agent>`: compared by what they mean.
+                (None, Some(by)) => {
+                    let agent = self.file.agent(by).expect("checked at compile time");
+                    data["by"] = json!(by);
+                    let host = &mut *self.host;
+                    match crate::knowledge::search_meaning(decl, &query, k.top, &mut |xs| {
+                        host.embed(agent, xs)
+                    }) {
+                        Ok(hits) => hits.iter().map(|h| h.json()).collect(),
+                        Err(m) => {
+                            return self
+                                .task_failed(
+                                    a,
+                                    p,
+                                    &format!("task `{}`: `knows: [{}]`: {m}", t.name, k.source),
+                                )
+                                .map(|_| Value::Null)
+                        }
+                    }
+                }
+                (Some(tool), _) => {
                     data["tool"] = json!(tool);
                     self.know_from_tool(t, k, tool, &query, j, a, p)?
                 }
@@ -302,7 +421,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let result = match own {
             Some(own) => own,
-            None => self.host.tool_keyed(&full, &args, &key),
+            None => {
+                let agent = t.by.as_ref().map(|r| r.name.clone());
+                self.tool_from(a, agent.as_deref(), &full, &args, &key)
+            }
         };
         let ms = began.elapsed().as_millis() as i64;
         self.charge(0, ms);
@@ -416,9 +538,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut turns = stored["turns"].as_array().cloned().unwrap_or_default();
                 turns.push(json!({"user": user, "assistant": assistant}));
                 let from = turns.len().saturating_sub(s.window);
-                ("session", json!({"turns": turns[from..].to_vec()}))
+                if s.summarized {
+                    // What leaves the window waits beside it for the task
+                    // that summarizes it, up to a bound past which the
+                    // oldest go anyway.
+                    let mut leaving = stored["leaving"].as_array().cloned().unwrap_or_default();
+                    leaving.extend_from_slice(&turns[..from]);
+                    let mut gone = leaving.len().saturating_sub(LEAVING_MOST);
+                    let kept = turns[from..].to_vec();
+                    // Nor past what a conversation may weigh, which the
+                    // window's own turns are given first.
+                    let mut weight = json!({"turns": kept}).to_string().len()
+                        + leaving[gone..]
+                            .iter()
+                            .map(|t| t.to_string().len() + 1)
+                            .sum::<usize>()
+                        + 12;
+                    while weight > crate::memory::LIMIT && gone < leaving.len() {
+                        weight -= leaving[gone].to_string().len() + 1;
+                        gone += 1;
+                    }
+                    (
+                        "session",
+                        json!({"turns": kept, "leaving": leaving[gone..].to_vec()}),
+                    )
+                } else {
+                    ("session", json!({"turns": turns[from..].to_vec()}))
+                }
             };
             out.push(json!({"memory": r.name, "key": key, "kind": kind, "expect": version, "value": value}));
+        }
+        // The turns a task summarized are let go once it has passed its
+        // checks: held to the version it read, so a turn that left the
+        // window meanwhile is not let go unread.
+        for r in t.kept.reads.iter().filter(|r| r.leaving) {
+            let shown = format!("`reads: {}({}) leaving`", r.name, r.src);
+            let key_v = self.eval(&r.key).map_err(|m| format!("{shown}: {m}"))?;
+            let key = crate::memory::key_of(&key_v).map_err(|m| format!("{shown}: {m}"))?;
+            let slot = format!("{}\u{0}{key}", r.name);
+            let (version, stored) = self
+                .kept_seen
+                .lock()
+                .unwrap()
+                .get(&slot)
+                .cloned()
+                .ok_or_else(|| format!("{shown}: the task has not read it"))?;
+            if stored["leaving"].as_array().is_none_or(|l| l.is_empty()) {
+                continue;
+            }
+            out.push(
+                json!({"memory": r.name, "key": key, "kind": "session", "expect": version,
+                "value": {"turns": stored["turns"], "leaving": []}}),
+            );
         }
         Ok(out)
     }

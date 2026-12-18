@@ -286,6 +286,10 @@ pub trait Host: Send {
     /// called: a host whose tools take a key per tenant (`key: X per tenant`)
     /// reads that tenant's.
     fn act_for(&mut self, _tenant: &str, _folder: Option<&std::path::Path>) {}
+    /// The run, step and agent the next tool call is made for, said just
+    /// before it: a tool server that bills or audits its calls reads which
+    /// run made one (`_meta.leash` on an MCP `tools/call`).
+    fn called_from(&mut self, _run: &str, _addr: &str, _agent: Option<&str>) {}
     /// A test says time instead of spending it: the engine's own waits
     /// between two tries of a busy service return at once.
     fn no_sleep(&mut self) {}
@@ -294,6 +298,14 @@ pub trait Host: Send {
     fn hold_long_waits(&mut self, _on: bool) {}
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
+    /// What an agent that `does: embedding` makes of each text, in order: the
+    /// vectors `index: meaning` and `recall` compare.
+    fn embed(&mut self, agent: &AgentDecl, _texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        Err(format!(
+            "agent `{}` cannot be asked what a text means here",
+            agent.name
+        ))
+    }
     /// Ask the models for their answers as they come, and hand each piece to
     /// `sink`. A host that cannot stream ignores it: its turns come whole.
     fn stream_to(&mut self, _sink: Sink) {}

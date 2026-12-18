@@ -214,7 +214,23 @@ pub fn playing(journal: &str) -> Option<String> {
     held_by_another(std::path::Path::new(&format!("{journal}.playing")))
 }
 
+/// A journal let go keeps its head beside it: the last line this process
+/// wrote, which a journal cut back later no longer has. One that cannot be
+/// kept is said, and the run is not failed for it.
+impl Drop for Journal {
+    fn drop(&mut self) {
+        if let (Some(h), Some(path)) = (self.wrote.take(), self.path.as_deref()) {
+            if let Err(e) = crate::chain::keep_head(path, &h, self.signer.as_ref()) {
+                eprintln!("leash: the head of {path} was not kept: {e}");
+            }
+        }
+    }
+}
+
 pub struct Journal {
+    /// The hash of the last line this process wrote: kept beside the file
+    /// (`chain::keep_head`) when it lets the journal go.
+    wrote: Option<String>,
     /// Held while this process plays the run; see `play`.
     held: Option<Held>,
     /// Lines that are not events: what a crash cut. More than a crash or
@@ -275,6 +291,7 @@ pub struct Journal {
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
+            wrote: None,
             held: None,
             unread: 0,
             ragged: false,
@@ -761,7 +778,8 @@ impl Journal {
             let mut f = f;
             f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
             self.tail.pos = len + text.len() as u64;
-            self.tail.prev = Some(h);
+            self.tail.prev = Some(h.clone());
+            self.wrote = Some(h);
             Ok(())
         })();
         if locked {
@@ -1487,6 +1505,19 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["memory"]),
             s(&d["key"]),
             d["version"]
+        ),
+        "memory.recalled" => format!(
+            "{}: {} subject(s) nearest \"{}\" ({})",
+            s(&d["memory"]),
+            d["subjects"].as_array().map(|c| c.len()).unwrap_or(0),
+            short(&d["query"], 40),
+            d["subjects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x["key"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         "knowledge.retrieved" => format!(
             "{}: {} passage(s) for \"{}\"",

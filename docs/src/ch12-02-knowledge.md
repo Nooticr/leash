@@ -110,7 +110,9 @@ knowledge <name> { from tool <set>.<tool> }
 - `from: "kb/policies/*.md"` is a path or a glob (`*`, `?`, `**`), read from
   the folder of the file that declares the source. A file outside the
   program's folder is refused.
-- `index: bm25` is the index. It is the one there is (below).
+- `index: bm25` is the index: passages ranked by the words they share with
+  the question (below). `index: meaning by embedder` ranks them by what they
+  mean ([By meaning](#by-meaning)).
 - `lock`, optional, pins each file by its hash (below).
 
 And the task says what it knows:
@@ -169,16 +171,43 @@ service to call and no model: **the same words and the same files give the
 same passages in the same order**, on every machine. A passage that shares
 no word with the question is not an answer, so fewer than `top` may be found.
 
-That is a deliberate choice. An embedding index would find passages that say
-the same thing in other words, but it needs a model to build and to query,
-and its answers move when that model changes. BM25 can be explained, played
-again and audited. The compiler says so if you ask for another index.
+BM25 is the default for a reason: it can be explained, played again and
+audited, and it needs no model. Ranking by words has a cost you should know: a
+question phrased unlike the policy finds the wrong passage. Asked "how long
+does a refund take", the same source ranks the shipping times first, because
+they share "takes"; "when is my refund paid back to my card" finds the refund
+passage. `leash knowledge search` is the way to try the questions your
+customers ask.
 
-Ranking by words has a cost you should know: a question phrased unlike the
-policy finds the wrong passage. Asked "how long does a refund take", the
-same source ranks the shipping times first, because they share "takes";
-"when is my refund paid back to my card" finds the refund passage. `leash
-knowledge search` is the way to try the questions your customers ask.
+## By meaning
+
+When your customers' words are not the policy's, rank the passages by what
+they mean. An agent that `does: embedding` turns each passage and each
+question into a vector of numbers, and the passages whose vectors point the
+same way as the question's come first:
+
+```leash,fragment
+agent embedder { provider: local  model: hub::embedding::nomic_embed_v1_5 }
+
+knowledge policies {
+  from:  "kb/policies/*.md"
+  index: meaning by embedder
+}
+```
+
+`hub::embedding::nomic_embed_v1_5` is an 84 MB model the engine serves with
+`llama-server --embeddings`, as it serves a model that answers in words; an
+`openai` agent with a `url` and `does: embedding` reaches any server that
+answers OpenAI's `/embeddings`. Every passage is now an answer, the nearest
+first, so "cash credited when?" can find the passage on refunds, which shares
+none of its words. The passages are embedded once by the process, the question
+each time, and the journal keeps what the task was given (`knowledge.retrieved`
+with `"index": "meaning"`), so a run played again asks no model.
+
+`leash test` asks no model either: a stand-in that hashes each word plays the
+embedding agent, and finds the passages that share words. A test checks what
+your program does with the passages; how well a model finds them is measured
+by playing the program on the questions you expect.
 
 ## On the journal
 
@@ -400,6 +429,7 @@ A task that names a source the program does not have is refused too
   tool that reads.
 - `knows: [source top N about words]` finds passages by BM25 before the model
   is asked; the same words and files always give the same passages.
+  `index: meaning by <agent>` finds them by what they mean instead.
 - Passages have ids (`returns.md#refunds`); an `ensure` over the source's
   name checks that every citation was among those given.
 - The files are part of the program; `lock` and `knowledge.lock` pin them by

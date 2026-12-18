@@ -75,6 +75,9 @@ pub struct Call {
     pub now: Verdict,
     /// After the point the policy's run limits would have stopped the run.
     pub reached: bool,
+    /// Not a call: a task, and what its `autonomy` did (`tool` is `task
+    /// <path>`).
+    pub task: bool,
 }
 
 impl Call {
@@ -93,6 +96,8 @@ pub struct RunReport {
     pub workflow: String,
     pub plan: String,
     pub calls: Vec<Call>,
+    /// The tasks it began, and what their `autonomy` did and would do.
+    pub tasks: Vec<Call>,
     /// Where a limit on the whole run would have stopped it: the place in
     /// the journal of the model turn it would not have taken, and why.
     pub stopped: Option<(usize, String)>,
@@ -114,11 +119,19 @@ impl Report {
     pub fn calls(&self) -> impl Iterator<Item = &Call> {
         self.runs.iter().flat_map(|r| r.calls.iter())
     }
+    /// The tasks of every run, with their `autonomy` then and now.
+    pub fn tasks(&self) -> impl Iterator<Item = &Call> {
+        self.runs.iter().flat_map(|r| r.tasks.iter())
+    }
+    /// What is replayed: the calls, then the tasks.
+    fn all(&self) -> impl Iterator<Item = &Call> {
+        self.calls().chain(self.tasks())
+    }
     pub fn changed(&self) -> usize {
-        self.calls().filter(|c| c.changed()).count()
+        self.all().filter(|c| c.changed()).count()
     }
     pub fn unknown(&self) -> usize {
-        self.calls()
+        self.all()
             .filter(|c| c.reached && (c.now.unknown.is_some() || c.then.unknown.is_some()))
             .count()
     }
@@ -130,7 +143,7 @@ impl Report {
     /// How many calls went from one fate to another, strictest last.
     fn moves(&self) -> Vec<(Fate, Fate, usize)> {
         let mut m: HashMap<(Fate, Fate), usize> = HashMap::new();
-        for c in self.calls().filter(|c| c.changed()) {
+        for c in self.all().filter(|c| c.changed()) {
             *m.entry((c.then.fate, c.now.fate)).or_default() += 1;
         }
         let mut v: Vec<_> = m.into_iter().map(|((a, b), n)| (a, b, n)).collect();
@@ -151,10 +164,16 @@ impl Report {
                         "then": c.then.json(), "now": c.now.json(),
                         "reached": c.reached, "changed": c.changed(),
                     })).collect::<Vec<_>>(),
+                    "tasks": r.tasks.iter().map(|c| json!({
+                        "event": c.event, "addr": c.addr,
+                        "task": c.tool.strip_prefix("task ").unwrap_or(&c.tool),
+                        "then": c.then.json(), "now": c.now.json(),
+                        "reached": c.reached, "changed": c.changed(),
+                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
-        let total = self.calls().count();
+        let total = self.all().count();
         let mut doc = json!({
             "program": self.program, "plan": self.plan, "settings": self.settings,
             "summary": {
@@ -179,7 +198,6 @@ impl Report {
     /// The report, as `leash policy check` prints it.
     pub fn text(&self) -> String {
         let mut out = String::new();
-        let total = self.calls().count();
         out.push_str(&format!(
             "policy check of {} (plan {}) against {} run(s)\n",
             self.program,
@@ -187,16 +205,28 @@ impl Report {
             self.runs.len()
         ));
         out.push_str(&format!("rules' settings: {}\n", self.settings));
-        out.push_str(&format!(
-            "{total} call(s) replayed: {} the same, {} changed{}\n",
-            total - self.changed() - self.unknown(),
-            self.changed(),
-            if self.unknown() > 0 {
-                format!(", {} that the journal cannot settle", self.unknown())
-            } else {
-                String::new()
-            }
-        ));
+        let line = |what: &str, items: Vec<&Call>| {
+            let total = items.len();
+            let changed = items.iter().filter(|c| c.changed()).count();
+            let unknown = items
+                .iter()
+                .filter(|c| c.reached && (c.now.unknown.is_some() || c.then.unknown.is_some()))
+                .count();
+            format!(
+                "{total} {what} replayed: {} the same, {changed} changed{}\n",
+                total - changed - unknown,
+                if unknown > 0 {
+                    format!(", {unknown} that the journal cannot settle")
+                } else {
+                    String::new()
+                }
+            )
+        };
+        out.push_str(&line("call(s)", self.calls().collect()));
+        // `autonomy`, said only of a program or a journal that has tasks.
+        if self.tasks().next().is_some() {
+            out.push_str(&line("task(s)", self.tasks().collect()));
+        }
         let moves = self.moves();
         if !moves.is_empty() {
             out.push_str("\nwhat happened -> what would happen now\n");
@@ -207,23 +237,27 @@ impl Report {
         let changed: Vec<(&RunReport, &Call)> = self
             .runs
             .iter()
-            .flat_map(|r| r.calls.iter().map(move |c| (r, c)))
+            .flat_map(|r| r.calls.iter().chain(&r.tasks).map(move |c| (r, c)))
             .filter(|(_, c)| c.changed())
             .collect();
         if !changed.is_empty() {
-            out.push_str("\nchanged calls\n");
+            out.push_str("\nchanged calls and tasks\n");
             for (r, c) in changed {
                 let args = c
                     .args
                     .as_ref()
                     .map(|a| expr::short(a, 70))
                     .unwrap_or_else(|| "(arguments not on record)".to_string());
+                let what = if c.task {
+                    c.tool.clone()
+                } else {
+                    format!("{}({args})", c.tool)
+                };
                 out.push_str(&format!(
-                    "  {} #{}  {}  {}({args})\n    then: {}\n    now:  {}\n",
+                    "  {} #{}  {}  {what}\n    then: {}\n    now:  {}\n",
                     r.path,
                     c.event,
                     c.addr,
-                    c.tool,
                     said(&c.then),
                     said(&c.now)
                 ));
@@ -232,7 +266,7 @@ impl Report {
         let unknown: Vec<(&RunReport, &Call)> = self
             .runs
             .iter()
-            .flat_map(|r| r.calls.iter().map(move |c| (r, c)))
+            .flat_map(|r| r.calls.iter().chain(&r.tasks).map(move |c| (r, c)))
             .filter(|(_, c)| c.reached && (c.now.unknown.is_some() || c.then.unknown.is_some()))
             .collect();
         if !unknown.is_empty() {
@@ -335,13 +369,7 @@ pub fn check(
         settings: settings.to_string(),
         ..Default::default()
     };
-    for p in &file.policy {
-        if let Policy::LimitMoney(_, currency, text, true, _) = p {
-            report.not_replayed.push(format!(
-                "`limit money {text} {currency} per day` counts every run of a day together"
-            ));
-        }
-    }
+    let mut loaded: Vec<(String, Vec<Value>)> = vec![];
     for path in paths {
         let name = path.to_string_lossy().to_string();
         let Ok(text) = std::fs::read_to_string(path) else {
@@ -359,9 +387,89 @@ pub fn check(
                 .push((name, "not the journal of a run".into()));
             continue;
         }
-        report.runs.push(replay(file, &name, &events, stored));
+        loaded.push((name, events));
+    }
+    let daily = file
+        .policy
+        .iter()
+        .any(|p| matches!(p, Policy::LimitMoney(_, _, _, true, _)));
+    if daily && !loaded.is_empty() {
+        report.not_replayed.push(
+            "`limit money … per day` is replayed over the runs given, day by day (UTC): what runs \
+             outside them spent on those days is not counted"
+                .to_string(),
+        );
+    }
+    let runs: Vec<&[Value]> = loaded.iter().map(|(_, e)| e.as_slice()).collect();
+    let stops = stops(file, &runs);
+    for ((name, events), stop) in loaded.iter().zip(stops) {
+        report.runs.push(replay(file, name, events, stored, stop));
     }
     report
+}
+
+/// Where the policy's limits on model turns and money would have stopped
+/// each run: the place in its journal of the turn it would not have taken,
+/// and why. Turns and money per run are counted in each run; `limit money
+/// … per day` over every run given, in the order their turns were taken,
+/// each day (UTC) on its own. A run stopped spends nothing after it.
+fn stops(file: &File, runs: &[&[Value]]) -> Vec<Option<(usize, String)>> {
+    let mut turns: Vec<(u64, usize, usize)> = vec![];
+    for (r, events) in runs.iter().enumerate() {
+        for (i, e) in events.iter().enumerate() {
+            if e["kind"] == "agent.turn" {
+                turns.push((e["ts"].as_u64().unwrap_or(0), r, i));
+            }
+        }
+    }
+    // The same moment keeps each journal's own order.
+    turns.sort();
+    let mut out: Vec<Option<(usize, String)>> = vec![None; runs.len()];
+    let mut taken = vec![0i64; runs.len()];
+    let mut spent: Vec<HashMap<String, i64>> = vec![HashMap::new(); runs.len()];
+    let mut daily: HashMap<(String, i64), i64> = HashMap::new();
+    for (ts, r, i) in turns {
+        if out[r].is_some() {
+            continue;
+        }
+        let day = (ts / 86_400_000) as i64;
+        let mut stop: Option<String> = None;
+        for p in &file.policy {
+            stop = match p {
+                Policy::LimitTurns(most, _) if taken[r] >= *most => {
+                    Some(format!("the policy allows {most} model turn(s) per run"))
+                }
+                Policy::LimitMoney(most, cur, text, false, _)
+                    if spent[r].get(cur).copied().unwrap_or(0) >= *most =>
+                {
+                    Some(format!("the policy allows {text} {cur} per run"))
+                }
+                Policy::LimitMoney(most, cur, text, true, _)
+                    if daily.get(&(cur.clone(), day)).copied().unwrap_or(0) >= *most =>
+                {
+                    Some(format!(
+                        "the policy allows {text} {cur} per day, for every run of the program together"
+                    ))
+                }
+                _ => None,
+            };
+            if stop.is_some() {
+                break;
+            }
+        }
+        if let Some(why) = stop {
+            out[r] = Some((i + 1, why));
+            continue;
+        }
+        taken[r] += 1;
+        let e = &runs[r][i];
+        if let Some(c) = e["data"]["money"]["currency"].as_str() {
+            let m = e["data"]["money"]["micros"].as_i64().unwrap_or(0);
+            *spent[r].entry(c.to_string()).or_default() += m;
+            *daily.entry((c.to_string(), day)).or_default() += m;
+        }
+    }
+    out
 }
 
 /// What a journal says of how a call came out.
@@ -552,7 +660,13 @@ fn globals_of(file: &File, first: &Value) -> HashMap<String, Value> {
     g
 }
 
-fn replay(file: &File, path: &str, events: &[Value], stored: &Value) -> RunReport {
+fn replay(
+    file: &File,
+    path: &str,
+    events: &[Value],
+    stored: &Value,
+    stop: Option<(usize, String)>,
+) -> RunReport {
     let first = &events[0];
     let mut report = RunReport {
         path: path.to_string(),
@@ -560,55 +674,18 @@ fn replay(file: &File, path: &str, events: &[Value], stored: &Value) -> RunRepor
         workflow: first["data"]["workflow"].as_str().unwrap_or("").to_string(),
         plan: first["plan"].as_str().unwrap_or("").to_string(),
         calls: vec![],
+        tasks: vec![],
         stopped: None,
     };
     let past = past_calls(events);
     let mut globals = globals_of(file, first);
-    // Where the policy's limits on the whole run would have stopped it, and
-    // each team figure as the run had it at each place.
-    let mut turns = 0i64;
-    let mut money: HashMap<String, i64> = HashMap::new();
-    let mut stop: Option<(usize, String)> = None;
+    // Each team figure as the run had it at each place.
     let mut figures_at: Vec<(usize, String, Value)> = vec![];
     for (i, e) in events.iter().enumerate() {
-        match e["kind"].as_str() {
-            Some("agent.turn") => {
-                if stop.is_none() {
-                    for p in &file.policy {
-                        match p {
-                            Policy::LimitTurns(most, _) if turns >= *most => {
-                                stop = Some((
-                                    i + 1,
-                                    format!("the policy allows {most} model turn(s) per run"),
-                                ));
-                            }
-                            Policy::LimitMoney(most, cur, text, false, _)
-                                if money.get(cur).copied().unwrap_or(0) >= *most =>
-                            {
-                                stop = Some((
-                                    i + 1,
-                                    format!("the policy allows {text} {cur} per run"),
-                                ));
-                            }
-                            _ => {}
-                        }
-                        if stop.is_some() {
-                            break;
-                        }
-                    }
-                }
-                turns += 1;
-                if let Some(c) = e["data"]["money"]["currency"].as_str() {
-                    *money.entry(c.to_string()).or_default() +=
-                        e["data"]["money"]["micros"].as_i64().unwrap_or(0);
-                }
+        if e["kind"] == "metric.posted" {
+            if let Some(name) = e["data"]["metric"].as_str() {
+                figures_at.push((i + 1, name.to_string(), e["data"]["now"].clone()));
             }
-            Some("metric.posted") => {
-                if let Some(name) = e["data"]["metric"].as_str() {
-                    figures_at.push((i + 1, name.to_string(), e["data"]["now"].clone()));
-                }
-            }
-            _ => {}
         }
     }
     report.stopped = stop.clone();
@@ -638,9 +715,161 @@ fn replay(file: &File, path: &str, events: &[Value], stored: &Value) -> RunRepor
             then: p.then,
             now,
             reached,
+            task: false,
         });
     }
+    report.tasks = tasks(file, events, &stop);
     report
+}
+
+/// Each task the run began, with what its `autonomy` did then (a question
+/// before it ran, a word to those who decide once it was done) and what the
+/// program's `autonomy` would do now: the task's own, else its workflows',
+/// innermost first.
+fn tasks(file: &File, events: &[Value], stop: &Option<(usize, String)>) -> Vec<Call> {
+    let mut out = vec![];
+    let mut seen: HashSet<&str> = HashSet::new();
+    for (i, e) in events.iter().enumerate() {
+        // A task asked about before it ran, and refused, never started.
+        let before = e["kind"] == "ask.waiting"
+            && e["data"]["id"]
+                .as_str()
+                .is_some_and(|id| id.ends_with("#approve"));
+        if e["kind"] != "task.started" && !before {
+            continue;
+        }
+        let (Some(addr), Some(path)) = (e["addr"].as_str(), e["path"].as_str()) else {
+            continue;
+        };
+        if !seen.insert(addr) {
+            continue;
+        }
+        let approve = format!("{addr}#approve");
+        let asked = events.iter().find(|x| {
+            x["kind"] == "ask.waiting" && x["data"]["id"].as_str() == Some(approve.as_str())
+        });
+        let answered = events.iter().find(|x| {
+            x["kind"] == "ask.answered" && x["data"]["id"].as_str() == Some(approve.as_str())
+        });
+        let notified = events.iter().any(|x| {
+            x["kind"] == "notify.sent"
+                && x["addr"].as_str() == Some(addr)
+                && x["data"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.ends_with("\" is done"))
+        });
+        let then = match asked {
+            Some(q) => Verdict {
+                fate: Fate::Asked,
+                why: format!(
+                    "`autonomy: ask`: {} {}",
+                    list(&q["data"]["roles"]),
+                    answered
+                        .and_then(|a| a["data"]["answer"].as_str())
+                        .map(|a| format!("answered {a}"))
+                        .unwrap_or_else(|| "asked".into())
+                ),
+                unknown: None,
+            },
+            None if notified => Verdict {
+                fate: Fate::Notified,
+                why: "`autonomy: notify`".into(),
+                unknown: None,
+            },
+            None => Verdict {
+                fate: Fate::Through,
+                why: String::new(),
+                unknown: None,
+            },
+        };
+        let now = match autonomy_at(file, path) {
+            Some((level, from)) => Verdict {
+                fate: match level {
+                    Autonomy::Auto => Fate::Through,
+                    Autonomy::Notify => Fate::Notified,
+                    Autonomy::Ask => Fate::Asked,
+                },
+                why: match level {
+                    Autonomy::Auto => String::new(),
+                    l => format!("`autonomy: {}` ({from})", l.name()),
+                },
+                unknown: None,
+            },
+            None => Verdict {
+                fate: Fate::Through,
+                why: String::new(),
+                unknown: Some(format!(
+                    "the task `{path}` is not in the program as it is now"
+                )),
+            },
+        };
+        out.push(Call {
+            event: i + 1,
+            addr: addr.to_string(),
+            tool: format!("task {path}"),
+            args: None,
+            then,
+            now,
+            reached: stop.as_ref().is_none_or(|(at, _)| i + 1 < *at),
+            task: true,
+        });
+    }
+    out
+}
+
+/// The `autonomy` the program gives the task a journal's path names
+/// (`main/review/draft[2]`), and where it is said: the task's own, else that
+/// of the workflows around it, innermost first. `None`: the path names no
+/// task of the program.
+fn autonomy_at(file: &File, path: &str) -> Option<(Autonomy, String)> {
+    let name = |seg: &str| seg.split('[').next().unwrap_or(seg).to_string();
+    let segs: Vec<String> = path.split('/').map(name).collect();
+    let (last, middle) = segs.split_last()?;
+    let first = file.workflow(middle.first()?)?;
+    let mut level = (Autonomy::Auto, String::new());
+    let mut take = |b: &Body, of: &str| {
+        if let Some(a) = b.autonomy {
+            level = (a, format!("workflow `{of}`"));
+        }
+    };
+    take(&first.body, &first.name);
+    let mut steps: &[Step] = &first.body.steps;
+    for seg in &middle[1..] {
+        let w: &Workflow = match find(steps, &|s| matches!(s, Step::Workflow(w) if w.name == *seg))
+        {
+            Some(Step::Workflow(w)) => w,
+            _ => file.workflow(seg)?,
+        };
+        take(&w.body, &w.name);
+        steps = &w.body.steps;
+    }
+    let Some(Step::Task(t)) = find(steps, &|s| matches!(s, Step::Task(t) if t.name == *last))
+    else {
+        return None;
+    };
+    if let Some(a) = t.autonomy {
+        level = (a, format!("task `{}`", t.name));
+    }
+    Some(level)
+}
+
+/// The first step that `is` finds among these steps and the blocks they
+/// hold, not inside a workflow of their own.
+fn find<'f>(steps: &'f [Step], is: &dyn Fn(&Step) -> bool) -> Option<&'f Step> {
+    for s in steps {
+        if is(s) {
+            return Some(s);
+        }
+        if matches!(s, Step::Workflow(_)) {
+            continue;
+        }
+        for b in s.blocks() {
+            if let Some(found) = find(b, is) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 /// What the policy says of one call, as the engine weighs it: the gates,

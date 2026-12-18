@@ -262,10 +262,13 @@ pub fn fork(
             if rest.is_empty() { "" } else { "\n" }
         );
     }
-    let (text, _) = crate::chain::reseal(&text, signer.as_ref());
+    let (text, head) = crate::chain::reseal(&text, signer.as_ref());
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
     std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
+    if let Some(h) = head {
+        crate::chain::keep_head(to, &h, signer.as_ref())?;
+    }
     Ok(Forked {
         kept: cut,
         dropped: total - cut,

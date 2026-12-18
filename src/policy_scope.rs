@@ -250,15 +250,35 @@ impl Window {
             Window::Week => "week".into(),
             Window::Month => "month".into(),
             Window::Span(s) => s.clone(),
+            Window::Sliding(s) => format!("sliding {s}"),
         }
+    }
+
+    /// How long a sliding window is, in milliseconds: `None` for the fixed
+    /// slices of the clock.
+    pub fn sliding(&self) -> Option<u64> {
+        let Window::Sliding(s) = self else {
+            return None;
+        };
+        Some(match s.as_str() {
+            "hour" => 3_600_000,
+            "day" => 86_400_000,
+            "week" => 7 * 86_400_000,
+            d => crate::expr::duration_ms(d).unwrap_or(3_600_000).max(60_000) as u64,
+        })
     }
 
     /// The window `now` (milliseconds since 1970, UTC) falls in: where it
     /// begins and where it ends. An hour begins on the hour, a day at 00:00
     /// UTC (as `limit money ... per day` always did), a week on Monday, a
     /// month on the first; `30d` and the like are blocks of that length
-    /// counted from 1970-01-01.
+    /// counted from 1970-01-01. A sliding window is the time just before
+    /// `now`, `now` included: it begins its length earlier, and ends just
+    /// after `now`.
     pub fn bounds(&self, now: u64) -> (u64, u64) {
+        if let Some(len) = self.sliding() {
+            return ((now + 1).saturating_sub(len), now + 1);
+        }
         use chrono::{Datelike, TimeZone, Timelike};
         let when = chrono::Utc
             .timestamp_millis_opt(now as i64)
@@ -295,6 +315,7 @@ impl Window {
                 .expect("next month");
                 (midnight(first), midnight(next))
             }
+            Window::Sliding(_) => unreachable!("a sliding window was answered above"),
             Window::Span(s) => {
                 let len = crate::expr::duration_ms(s)
                     .unwrap_or(86_400_000)
@@ -433,7 +454,15 @@ pub struct Item {
     pub subject: String,
     pub add: i64,
     pub most: i64,
+    /// A sliding window: the moment of this call. Each call is kept with
+    /// its moment, and those before `start` have left the window.
+    pub now: Option<u64>,
 }
+
+/// The most calls a sliding counter keeps for one subject. Past it, the two
+/// oldest are kept as one, at the later moment: the count can only be
+/// higher than it was, never let more through.
+const SLID_MOST: usize = 20_000;
 
 /// Counts `add` for the call `call` on each counter, under its subject in
 /// the window that begins at its `start`, if it stays within its `most`.
@@ -468,6 +497,28 @@ pub fn take_all(
                 .unwrap()
                 .entry(it.id.clone())
                 .or_insert_with(|| json!({"start": it.start, "subjects": {}}));
+            if let Some(now) = it.now {
+                // A sliding window forgets each call as it leaves, not all at once.
+                if w["sliding"] != true {
+                    *w = json!({"sliding": true, "subjects": {}});
+                }
+                let calls = w["subjects"][it.subject.as_str()]["calls"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let inside: Vec<&Value> = calls
+                    .iter()
+                    .filter(|c| c[0].as_u64().is_some_and(|t| t >= it.start && t <= now))
+                    .collect();
+                let used = inside
+                    .iter()
+                    .map(|c| c[1].as_i64().unwrap_or(0))
+                    .fold(0i64, |a, b| a.saturating_add(b));
+                let again = inside.iter().any(|c| c[2] == short);
+                let ok = again || !hard || used.saturating_add(it.add) <= it.most;
+                says.push((ok, used, again));
+                continue;
+            }
             if w["start"].as_u64().unwrap_or(0) < it.start {
                 *w = json!({"start": it.start, "subjects": {}});
             }
@@ -483,6 +534,27 @@ pub fn take_all(
         if all_ok {
             for (it, (_, used, again)) in items.iter().zip(&says) {
                 if *again {
+                    continue;
+                }
+                if let Some(now) = it.now {
+                    let subjects = all[it.id.as_str()]["subjects"]
+                        .as_object_mut()
+                        .expect("subjects");
+                    let s = subjects
+                        .entry(it.subject.clone())
+                        .or_insert_with(|| json!({"calls": []}));
+                    if !s["calls"].is_array() {
+                        s["calls"] = json!([]);
+                    }
+                    let calls = s["calls"].as_array_mut().expect("calls");
+                    calls.retain(|c| c[0].as_u64().is_some_and(|t| t >= it.start));
+                    calls.push(json!([now, it.add, short]));
+                    while calls.len() > SLID_MOST {
+                        let first = calls.remove(0);
+                        let add = first[1].as_i64().unwrap_or(0);
+                        let next = &mut calls[0];
+                        next[1] = json!(next[1].as_i64().unwrap_or(0).saturating_add(add));
+                    }
                     continue;
                 }
                 let subjects = all[it.id.as_str()]["subjects"]
@@ -519,12 +591,13 @@ pub fn take_all(
         .unwrap_or_default())
 }
 
-/// As `take_all`, for one counter.
+/// As `take_all`, for one counter, over the window `w` as it stands at `at`.
 #[allow(clippy::too_many_arguments)]
 pub fn take(
     board: &dyn Board,
     id: &str,
-    start: u64,
+    w: &Window,
+    at: u64,
     subject: &str,
     call: &str,
     add: i64,
@@ -533,10 +606,11 @@ pub fn take(
 ) -> Result<Taken, String> {
     let item = Item {
         id: id.to_string(),
-        start,
+        start: w.bounds(at).0,
         subject: subject.to_string(),
         add,
         most,
+        now: w.sliding().map(|_| at),
     };
     take_all(board, &[item], call, hard)?
         .into_iter()
@@ -544,11 +618,23 @@ pub fn take(
         .ok_or_else(|| "the board did not answer".to_string())
 }
 
-/// What a counter stands at, for the window that begins at `start`.
-pub fn used(board: &dyn Board, id: &str, start: u64, subject: &str) -> i64 {
+/// What a counter stands at, over the window `w` as it stands at `at`.
+pub fn used(board: &dyn Board, id: &str, w: &Window, at: u64, subject: &str) -> i64 {
+    let start = w.bounds(at).0;
+    let sliding = w.sliding().is_some();
     board
         .keep(&mut |doc| {
             let w = &doc["windows"][id];
+            if sliding {
+                let sum: i64 = w["subjects"][subject]["calls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c[0].as_u64().is_some_and(|t| t >= start && t <= at))
+                    .map(|c| c[1].as_i64().unwrap_or(0))
+                    .fold(0i64, |a, b| a.saturating_add(b));
+                return Ok(json!(sum));
+            }
             if w["start"].as_u64() != Some(start) {
                 return Ok(json!(0));
             }
@@ -567,8 +653,21 @@ pub fn used(board: &dyn Board, id: &str, start: u64, subject: &str) -> i64 {
 pub const HOURS: &str = "business_hours(";
 
 /// `business_hours("Europe/Berlin")` or `("Europe/Berlin", "08:00",
-/// "18:00")`, as the name it is read under.
-pub fn hours_name(parts: &[String]) -> Result<String, String> {
+/// "18:00")`, with the days it is shut if any (`holidays: ["2026-12-24",
+/// "12-25"]`), as the name it is read under.
+pub fn hours_name(parts: &[String], holidays: &[String]) -> Result<String, String> {
+    for h in holidays {
+        if holiday(h).is_none() {
+            return Err(format!(
+                "`{h}` is not a day: a date (\"2026-12-24\") or a day of every year (\"12-25\")"
+            ));
+        }
+    }
+    let shut = if holidays.is_empty() {
+        String::new()
+    } else {
+        format!(",{}", holidays.join(";"))
+    };
     let (zone, from, to) = match parts {
         [z] => (z, "09:00", "17:00"),
         [z, a, b] => (z, a.as_str(), b.as_str()),
@@ -586,7 +685,7 @@ pub fn hours_name(parts: &[String]) -> Result<String, String> {
     }
     let (a, b) = (minutes(from), minutes(to));
     match (a, b) {
-        (Some(a), Some(b)) if a < b => Ok(format!("{HOURS}{zone},{from},{to})")),
+        (Some(a), Some(b)) if a < b => Ok(format!("{HOURS}{zone},{from},{to}{shut})")),
         (Some(_), Some(_)) => Err("it opens before it closes: \"09:00\", \"17:00\"".into()),
         _ => Err(format!(
             "`{from}` and `{to}` are times of the day: \"09:00\""
@@ -600,9 +699,29 @@ fn minutes(t: &str) -> Option<u32> {
     (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
-/// Whether the name `business_hours(zone,from,to)` is true at `at`
-/// (milliseconds since 1970): a weekday there, from the opening time up to
-/// but not including the closing time. Holidays are not known.
+/// A day it is shut: `(Some(year), month, day)` for one date, `(None, month,
+/// day)` for that day every year.
+fn holiday(h: &str) -> Option<(Option<i32>, u32, u32)> {
+    let parts: Vec<&str> = h.split('-').collect();
+    let (year, m, d) = match parts.as_slice() {
+        [y, m, d] if y.len() == 4 => (Some(y.parse().ok()?), *m, *d),
+        [m, d] => (None, *m, *d),
+        _ => return None,
+    };
+    if m.len() != 2 || d.len() != 2 {
+        return None;
+    }
+    let (m, d): (u32, u32) = (m.parse().ok()?, d.parse().ok()?);
+    // A day of every year is checked against a leap year, so 02-29 is one.
+    chrono::NaiveDate::from_ymd_opt(year.unwrap_or(2024), m, d)?;
+    Some((year, m, d))
+}
+
+/// Whether the name `business_hours(zone,from,to[,holidays])` is true at
+/// `at` (milliseconds since 1970): a weekday there that is not one of its
+/// holidays, from the opening time up to but not including the closing
+/// time. The holidays are the days written: no calendar of a country's is
+/// known.
 pub fn open_at(name: &str, at: u64) -> Option<bool> {
     use chrono::{Datelike, TimeZone, Timelike};
     let inner = name.strip_prefix(HOURS)?.strip_suffix(')')?;
@@ -612,7 +731,12 @@ pub fn open_at(name: &str, at: u64) -> Option<bool> {
     let local = zone.timestamp_millis_opt(at as i64).single()?;
     let now = local.hour() * 60 + local.minute();
     let weekday = local.weekday().num_days_from_monday() < 5;
-    Some(weekday && now >= from && now < to)
+    let shut = it.next().is_some_and(|days| {
+        days.split(';').filter_map(holiday).any(|(y, m, d)| {
+            y.is_none_or(|y| y == local.year()) && m == local.month() && d == local.day()
+        })
+    });
+    Some(weekday && !shut && now >= from && now < to)
 }
 
 /// The names of `business_hours(...)` an expression reads.

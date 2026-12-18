@@ -441,8 +441,10 @@ package <name> from "<folder>"
 **Meaning.** Another program's folder, read with this one under a name: its
 files are modules under it (`support::tasks::classify` is its
 `tasks/classify.leash`), and only what it declares `public` is reached. It is
-declared in the program's `main.leash`. A package from git needs `at`;
-`leash fetch` clones it, turns `at` into a full commit, puts its files in
+declared in the program's `main.leash`. A package from git needs `at`: a
+tag, a branch, a full commit, or a range (`^1.2`, `~1.2`, `>=1.2.0, <2`) that
+takes the highest version tag in it. `leash fetch` fetches that one commit (no
+history), keeps its files for the whole machine too (`LEASH_PACKAGES`), puts its files in
 `.leash/packages/<name>-<commit>/` and writes `packages.lock` (address, `at`,
 commit, sha256 of the files). `leash check`, `test`, `run` and the rest read
 the lock and those files and never the network: a package not fetched,
@@ -4953,7 +4955,8 @@ A changed policy can be put to the journals of runs that already happened
 before it is adopted: `leash policy check new/ --against runs/` says which of
 their calls it would now refuse, ask a person about, notify or let through,
 against what happened, calling no model and no tool (`--format json` for a
-pipeline). See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
+pipeline); each task is put to the `autonomy` it would have now, and `limit
+money … per day` is replayed over the runs given. See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
 `sign journals with KEY` signs every journal line, and `leash audit <program>
 <journal> --verify` shows the first line edited, removed or added ([SPEC §11, A
 journal that shows when it was edited](https://github.com/nooticr/leash/blob/main/SPEC.md#a-journal-that-shows-when-it-was-edited)).
@@ -5235,7 +5238,9 @@ policy {
 }
 ```
 
-`<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`.
+`<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`;
+`sliding hour`, `sliding day`, `sliding week` or `sliding <duration>` for the
+time just before each call.
 
 **Meaning.** A limit over a fixed slice of time, counted for every run of the
 program together, and, with `per name(input)`, for each value of one input
@@ -5249,9 +5254,11 @@ of the call (`per customer(to)`). Without `per` it is for the run, as ever;
 | `limit total shop.refund.cents to 50000 per 30d per customer(customer_id)` | at most 500.00 refunded to one customer in 30 days |
 | `limit money "300.00" USD per month for support` | what `support` (and the agents that start from it) spends; each needs a `price` |
 | `limit turns 200 per hour` | model turns an hour |
+| `limit tool_call mail.send to 40 per sliding hour` | at most 40 in any sixty minutes: a burst at 09:59 and 10:00 is one window |
 
 An hour begins on the hour, a day at 00:00 UTC, a week on Monday, a month on
-the first; `30d` blocks are counted from 1970-01-01. The counters live on the
+the first; `30d` blocks are counted from 1970-01-01; a sliding window keeps each call
+with its moment and lets it go as it leaves. The counters live on the
 board, changed in one transaction. The moment is read from the clock once per
 call and written on the journal with the decision (`limit.window`); a call
 weighed again, and a run played again, read that line and neither the clock nor
@@ -5303,7 +5310,7 @@ main(order: Text = "A-17") {
 ```leash,fragment
 policy {
   approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, else <role> after <duration>] [timeout <duration> [skip "<why>" | fail]]
-  gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"]) }
+  gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"][, holidays: ["<YYYY-MM-DD | MM-DD>", ...]]) }
 }
 ```
 
@@ -5315,7 +5322,7 @@ policy {
 | `quorum 2 of [finance, owner]` | two different people, each of one of those roles, must say yes; the engine asks one question for each |
 | `else admin after 4h` | a question nobody answered in 4 hours may be answered by `admin` too; the journal says so once (`ask.escalated`). An `ask` step takes it as well: `ask ... else admin after 4h` |
 | `timeout 24h skip "why"` | unanswered in time, an agent's call is not made and the agent goes on (`approval.skipped`, with the reason); `fail` (the default) is a no. A `call` step cannot be skipped |
-| `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. No holidays |
+| `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. `holidays: ["2026-04-06", "12-25"]` shuts it on those days, a date or a day of every year; no country's calendar is known |
 
 A person is named with `--who NAME` when a run is started
 (`leash run --as clerk --who ana`) and when a question is answered (`leash
@@ -5635,16 +5642,18 @@ test "a parcel is packed and said to be shipped" {
 ### use member
 
 ```text
-use <member> { <public signal or type>, ... }
+use <member> { <public signal, type, rubric or fn>, ... }
 ```
 
-**Meaning.** Brings a public signal or type of another member of the workspace
-in, as that member declares it, with the types it is made of: the two sides of
+**Meaning.** Brings a public signal, type, rubric or `fn` of another member of
+the workspace in, as that member declares it, with the types it is made of
+(and, for an `fn`, the fns it calls, each of which must be public): the two sides of
 a signal hold the same declaration, so their types agree by construction. The
 names stay plain (`order_paid`, `Payment`). Taking a name that is not public,
 one that is not there, a member that is not one, or a name this program
 declares itself is refused. Two members may use each other. A type that takes
-types does not cross yet. What is taken is part of the member's plan.
+types crosses as written (`Page<T>`), and each member makes its own
+`Page<Order>`. What is taken is part of the member's plan.
 
 **Example.** (`examples/org/employees/shipping/main.leash`)
 
@@ -5884,6 +5893,7 @@ memory <name>: <record type> by <field> {
   keep <duration>
   redact <emails | phones | cards | ibans | ssns>, … after <duration>
   erase on request
+  recall by <agent>                                    // an agent that `does: embedding`
 }
 ```
 
@@ -5904,6 +5914,10 @@ personal data out of what is kept; `erase on request` lets `leash memory
 <program> erase customer c-42` write a tombstone and take the subject out of
 finished journals. `leash memory <program> [list M | show M KEY | erase M KEY]`
 shows what is kept.
+
+`recall by` lets a task read the subjects nearest a text in meaning: `reads:
+[cases similar(problem) top 3]` binds `cases`, a `List` of the three nearest,
+recorded as `memory.recalled`. A task that recalls may not write that memory.
 
 **Example.**
 
@@ -5959,7 +5973,7 @@ test "a customer is remembered" {
 ```leash,fragment
 knowledge <name> {
   from:  "<path or glob, from this file's folder>"     // files of the program
-  index: bm25
+  index: bm25 | meaning by <agent>                     // shared words, or meaning (an agent that `does: embedding`)
   lock                                                 // knowledge.lock pins each file by its hash
 }
 knowledge <name> { from tool <set>.<tool> }            // asked of a tool; untrusted
@@ -5977,7 +5991,10 @@ Files are part of the program: the plan's fingerprint covers each one, a kept
 version holds them, and `knowledge.lock` (`leash knowledge <program> lock`)
 pins them. A file is cut at its Markdown headings; a passage's id is the
 file's name and the heading's slug (`returns.md#refunds`). Ranking is BM25, in
-pure Rust: the same words and files give the same passages. The passages
+pure Rust: the same words and files give the same passages. With `index:
+meaning by embedder`, the passages are ranked by the cosine of their vectors
+and the question's, as the agent turns them into numbers over OpenAI's
+`/embeddings`; `leash test` plays the agent with a stand-in that hashes words. The passages
 found are on the journal (`knowledge.retrieved`: ids, hashes, scores, text),
 and a run played again does not search again.
 
@@ -6030,6 +6047,7 @@ test "an answer cites what it was given" {
 ```leash,fragment
 session <name> by <key> {
   window <N> turns
+  summarized                                           // what leaves the window waits for a summary
   keep <duration>
   redact <kinds> after <duration>
   erase on request
@@ -6044,6 +6062,11 @@ r.text }` to add one, once every `ensure` has passed. The turns are text that
 someone outside wrote and a model made from it: a task that reads a session is
 a task that reads untrusted text. Versions, `keep`, `redact`, `erase on
 request` and `leash memory <program>` are as for a [memory](#memory).
+
+With `summarized`, the turns that leave the window are kept beside it (at most
+1000, and within what a conversation may weigh) until a task reads them with
+`reads: [chat(t) leaving]` and passes its checks; that task must write a
+memory, may not add a turn, and the turns it read are let go with its write.
 
 **Example.**
 
@@ -7201,7 +7224,7 @@ no program, `leash run` uses the current directory.
 | `leash rules <program> set <rule> <level> [for <scope>] [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, for every call or one tool, set, agent or workflow, within the bounds in the code |
 | `leash rules <program> reset <rule> [for <scope>] --as ROLE` | gives a rule (or one scope of it) back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
-| `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); exits 1 on the first line edited, removed or added (`--verify`: also on a journal not chained, or signed and not checked), 2 for a run not ended |
+| `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--head HASH] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs, and the head kept beside it in `.heads/`, or the one given with `--head`); exits 1 on the first line edited, removed or added, or on a journal cut back behind its head (`--verify`: also on a journal not chained, or signed and not checked), 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
@@ -7226,7 +7249,7 @@ no program, `leash run` uses the current directory.
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
-| `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag and branch looked up again |
+| `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag, branch and range looked up again |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
 | `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |

@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+- **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of
+  the last line it wrote in `.heads/<file>.head` beside it, signed where journals are signed.
+  `leash audit` holds the journal to it (`head: CUT SHORT`, exit 1) and fails a kept head a signed
+  journal's key did not sign; `--head HASH` holds it to one written down elsewhere. `prune` and
+  `fork` keep the new head; a journal deleted by retention takes its head with it. The audit's
+  text has a new `head:` line, and its JSON a `head` object.
+- **Packages: ranges, one commit fetched, one cache for the machine.** `package support from
+  "..." at "^1.2"` (or `~1.2`, `>=1.2.0, <2`) takes the highest version tag in the range, and the
+  lock holds that commit until `leash fetch --update yes`. `leash fetch` asks the server which
+  commit `at` names and fetches that commit alone (a server that refuses is cloned whole), and
+  keeps its files in `~/.cache/leash/packages/<commit>/` (`LEASH_PACKAGES`), where another
+  program on the same commit copies them, held to its lock, with no network.
+- **Types that take types and `fn`s cross between members.** `use money { Page, shown }` brings
+  a member's `public type Page<T>` (each member makes its own `Page<Order>`) and a `public fn`
+  with the types it names and the fns it calls; a called fn that is not public is refused where
+  the fn is taken. Methods and rules still stay with their member.
+- **A session keeps what leaves its window for a summary.** `session chat by ticket { window 20
+  turns  summarized }` keeps the turns that leave the window (`"leaving"` beside `"turns"` in
+  what is kept) until a task reads them as `reads: [chat(t) leaving]`, writes what it made of
+  them to a memory and passes its checks; they are then let go, held to the version read. The
+  engine decides neither when nor how to summarize. At most 1000 turns wait.
+- **A tool server is told whose call it is.** Every MCP `tools/call` carries `_meta.leash`:
+  `{"run", "addr", "agent"}`, the run's id, the step's address and the agent that made the call
+  (left out for a `call` step), with an idempotency key or without one. A server that charges
+  its calls to whoever's run made them reads it there.
+- **Knowledge found by meaning.** `index: meaning by embedder` ranks a source's passages by the
+  cosine of their vectors and the question's, from an agent that `does: embedding` (a new kind:
+  `hub::embedding::nomic_embed_v1_5`, served by `llama-server --embeddings`, or any server that
+  answers OpenAI's `/embeddings`). `knowledge.retrieved` says `"index": "meaning"` and `by`; a run
+  played again asks no model. `leash test` plays the agent with a stand-in that hashes words, so a
+  test needs no model and does not measure how well one finds.
+- **A memory recalled by meaning.** `memory cases: Case by id { recall by embedder }` and
+  `reads: [cases similar(problem) top 3]` give a task the three subjects nearest a text, as a
+  `List<Case>`. New journal event `memory.recalled` (`memory`, `query`, `top`, `by`, and each
+  subject's `key`, `version`, `score`, `value`). A task that recalls a memory may not write it.
+- **Sliding windows.** `limit tool_call mail.send to 40 per sliding hour` (`sliding day`,
+  `sliding week`, `sliding 30m`) counts, at each call, what was counted in the time just before
+  it, so a burst across the clock's hour is never twice the limit. The board keeps each call with
+  its moment; a refusal says `N since <start>`. Fixed windows are as they were; `per sliding
+  month` is refused (a month is not one length). A tenant's quota reads it the same way.
+- **`business_hours` knows holidays it is given**: `business_hours("Europe/Berlin", "09:00",
+  "17:00", holidays: ["2026-04-06", "12-25"])`, each a date or a day of every year. No country's
+  calendar is built in.
+- **`leash policy check` replays `limit money … per day` and `autonomy`.** The day's money is
+  counted over every run given, by the moment of each turn, so the run whose turn comes after
+  the day is spent is said to stop there. Each task is put to the `autonomy` the program gives it
+  now (`asked`, `notified`, `let through`) against what its journal shows; a line `N task(s)
+  replayed` and, in JSON, each run's `tasks`. A changed task makes the command exit 1.
 - `tool.returned` keeps a call's whole answer in `whole` (20 000 characters at most, secrets
   masked like the rest of the journal), for a host that shows what a run did: nooticr-server
   draws a call's card in the employee's thread from it. `result` is still the answer cut to a
@@ -20,8 +68,10 @@
   as the run's `pending` lists it). One for an asking that is not the one waiting is refused
   (409); the same answer again to an asking already answered so is told `again`. A host that
   sends an answer late (a retry after a lost response, a decision taken in its own app) can
-  never answer a later asking of the same question with it. (On the owner's and a tenant's
-  route; an exposed route's answer does not read `n` yet.)
+  never answer a later asking of the same question with it. An exposed workflow's caller does
+  the same: its run's `asks` carry `n`, its `POST <path>/runs/{id}/answers` reads it, the event
+  `ask` carries it as `asking` (the socket's `n` numbers events), and the socket's `answer`
+  takes it as `asking`.
 - A run's status (`GET /runs/{id}`) and each row of `GET /runs` say when it began and, once it
   ended, when (`started_at`, `ended_at`, in milliseconds): a host that shows Leash's runs beside
   its own (nooticr-server's runs page) need not read each journal.

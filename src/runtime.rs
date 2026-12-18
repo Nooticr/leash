@@ -3666,7 +3666,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     };
                     let result = match own {
                         Some(own) => own,
-                        None => self.host.tool_keyed(&full, &args, &key),
+                        None => self.tool_from(a.as_str(), None, &full, &args, &key),
                     };
                     // What the tool's own declaration says of its failures,
                     // and the kind the failure is of.
@@ -5355,6 +5355,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- tasks ----
 
+    /// A tool called by the host, told first which run, step and agent the
+    /// call is for.
+    pub(super) fn tool_from(
+        &mut self,
+        a: &str,
+        agent: Option<&str>,
+        full: &str,
+        args: &Value,
+        key: &str,
+    ) -> Result<Value, String> {
+        let run = self.run_id.clone();
+        self.host.called_from(&run, a, agent);
+        self.host.tool_keyed(full, args, key)
+    }
+
     fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
         if t.kept.is_empty() {
             return self.task_run(t, addr, path, idx);
@@ -6918,7 +6933,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"tool": full, "args": sent, "key": key, "again": true}),
                 );
                 let began = Instant::now();
-                let again = self.host.tool_keyed(&full, sent, key);
+                let again = self.tool_from(a, Some(&agent.name), &full, sent, key);
                 // Its time is the workflow's time, as for any call.
                 let spent = began.elapsed().as_millis() as i64;
                 self.charge(0, spent);
@@ -8146,7 +8161,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Err(Stop::Cancelled) => return Err(Fault::Cancelled),
                         }
                     }
-                    (None, None) => self.host.tool_keyed(&full, &call.args, &key),
+                    (None, None) => self.tool_from(a, Some(&agent.name), &full, &call.args, &key),
                 };
                 // What the tool's own declaration says of its failures:
                 // `fails 409 as ok` makes what the service said the answer.

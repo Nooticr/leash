@@ -810,6 +810,7 @@ leash audit desk runs/refund.jsonl
 3 of 3 planned step(s) played
 no call to a tool that acts
 chain: intact, 11 line(s) chained; head 5ee56b2abe8f4e0a338fffe626d24117222304d0e5bde218bfc507565643c554
+head: the head the engine kept beside it (5ee56b2abe8f) is its last line
 ```
 
 Three steps were planned on the path the run took (the sort, the question,

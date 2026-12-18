@@ -15,7 +15,7 @@
 //!                                  sees it; `?wait=20` holds until it moves
 //!   GET  /sdr/runs/{id}/events     the same, as it happens (server-sent
 //!                                  events; `Last-Event-ID` picks up)
-//!   POST /sdr/runs/{id}/answers    {ask, answer, value?}: what the run
+//!   POST /sdr/runs/{id}/answers    {ask, answer, value?, n?}: what the run
 //!                                  asked of its caller
 //!   GET  /sdr/socket               all of it over one WebSocket
 //!
@@ -186,6 +186,7 @@ fn run_schema(output: Value) -> Value {
                 "type": "object", "required": ["ask", "message", "choices"],
                 "properties": {
                     "ask": {"type": "string"},
+                    "n": {"type": "integer", "description": "Which asking of the question this is: a question asked again (an answer it refused, a loop) counts up"},
                     "message": {"type": "string"},
                     "choices": {"type": "array", "items": {"type": "string"}},
                     "context": {},
@@ -262,9 +263,10 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
                     "parameters": [id],
                     "requestBody": {"required": true, "content": {"application/json": {"schema": {
                         "type": "object", "required": ["ask", "answer"], "properties": {
-                            "ask": {"type": "string"}, "answer": {"type": "string"}, "value": {}}}}}},
+                            "ask": {"type": "string"}, "answer": {"type": "string"}, "value": {},
+                            "n": {"type": "integer", "description": "The asking this answers, as `asks` lists it: an answer for another is refused (409)"}}}}}},
                     "responses": {"200": {"description": "Recorded", "content": {"application/json": {"schema": {"type": "object"}}}},
-                        "400": error.clone(), "401": error.clone(), "404": error}},
+                        "400": error.clone(), "401": error.clone(), "404": error.clone(), "409": error}},
             },
         },
         "components": {
@@ -302,7 +304,7 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
                 .as_array()
                 .is_some_and(|r| r.iter().any(|x| x == role));
             if mine {
-                json!({"type": "ask", "ask": d["id"], "message": d["message"], "choices": d["choices"], "context": d["context"]})
+                json!({"type": "ask", "ask": d["id"], "asking": d["n"].as_u64().unwrap_or(0), "message": d["message"], "choices": d["choices"], "context": d["context"]})
             } else {
                 json!({"type": "waiting"})
             }
@@ -335,7 +337,7 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
         .into_iter()
         .flatten()
         .filter(|a| a["roles"].as_array().is_some_and(|r| r.iter().any(|x| x == role)))
-        .map(|a| json!({"ask": a["id"], "message": a["message"], "choices": a["choices"], "context": a["context"]}))
+        .map(|a| json!({"ask": a["id"], "n": a["n"].as_u64().unwrap_or(0), "message": a["message"], "choices": a["choices"], "context": a["context"]}))
         .collect();
     let said: Vec<Value> = std::fs::read_to_string(journal)
         .unwrap_or_default()

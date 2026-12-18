@@ -350,23 +350,35 @@ test "a refund" {
   add, as a module's private name is. A skill a package declares
   (`skill refunds from "skills/refunds"`) is read from the package's own
   folder.
-- **From git, `at` a tag, a branch or a full commit.** Any address `git`
-  clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`) is
-  fetched; `at` is required, so that every machine reads the same code. A
+- **From git, `at` a tag, a branch, a full commit or a range.** Any address
+  `git` clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`)
+  is fetched; `at` is required, so that every machine reads the same code. A
+  range is read as Cargo reads one: `^1.2` (from 1.2.0, below 2.0.0; `^0.3`
+  below 0.4.0), `~1.2` (below 1.3.0), or bounds `>=1.2.0, <2` (`>`, `<`, `<=`,
+  `=`), and takes the highest tag of the server that is a version in it
+  (`v1.4.0` or `1.4.0`; a pre-release such as `1.5.0-rc1` is none). The lock
+  holds the commit it took: the range moves only with `--update yes`. Two
+  declarations of one package that take two commits are refused, as two tags
+  are. A
   `from` that is a folder (`"../shared/lib"`, from the folder of the file
   that declares it) is read as it is, every time, and is not locked: it is
   for working on a package. Packages are declared in the program's
   `main.leash`; a `package` line elsewhere is refused.
 - **`leash fetch [program]`** is the only command that goes to the network
-  for packages. It clones each package with the `git` command (its
-  arguments given directly, no shell), turns `at` into a full commit, puts
-  the files of that commit in `.leash/packages/<name>-<commit>/` in the
-  program's folder (the files only: no `.git`, no symbolic link), and writes
-  `packages.lock` beside `main.leash`: for each package its address, its
-  `at`, the commit and a sha256 of its files. A package whose lock line still
-  says what the program declares stays at its commit; `--update yes` looks
-  each tag and branch up again. The lock is committed with the program;
-  `.leash/` is not (`leash fetch` writes it again from the lock).
+  for packages. It asks the server, with the `git` command (its arguments
+  given directly, no shell), which commit `at` names, fetches that one commit
+  and not the history before it (a server that will not give a commit by its
+  hash is cloned whole), puts its files in `.leash/packages/<name>-<commit>/`
+  in the program's folder (the files only: no `.git`, no symbolic link), and
+  writes `packages.lock` beside `main.leash`: for each package its address,
+  its `at`, the commit and a sha256 of its files. A package whose lock line
+  still says what the program declares stays at its commit; `--update yes`
+  looks each tag, branch and range up again. The lock is committed with the
+  program; `.leash/` is not (`leash fetch` writes it again from the lock).
+  The files of each commit fetched are also kept for the whole machine
+  (`LEASH_PACKAGES`, or `~/.cache/leash/packages/<commit>/`): another program
+  that needs that commit copies them from there, held to its lock's sha256,
+  and a program whose lock names it needs no network at all.
 - **Every other command reads the lock and the cache, never the network.**
   `leash check`, `test`, `run`, `serve` and the rest refuse a package that is
   not fetched, one declared otherwise than the lock says (another address,
@@ -441,7 +453,10 @@ agent writer {
 
 An agent answers in words unless it says otherwise: `does: speech_to_text`,
 `text_to_speech` or `text_to_image` is a model that hears, speaks or draws
-(§3, "Models that hear, speak and draw").
+(§3, "Models that hear, speak and draw"), and `does: embedding` one that
+turns a text into numbers standing for what it means, which performs no task
+and is named by a knowledge source (`index: meaning by it`) or a memory
+(`recall by it`) (§3, Knowledge; §8, `memory`).
 
 Any agent plugs in through one of these doors:
 
@@ -2344,6 +2359,7 @@ the catalogue, with the size of each and the repository it comes from:
 | `hub::speech_to_text::…` | writes down what a recording says | whisper.cpp's `whisper-server` | `whisper_tiny` (78 MB), `whisper_base`, `whisper_small`, each also `_en` |
 | `hub::text_to_speech::…` | reads a text aloud | llama.cpp's `llama-server` | `tiny_voca` (26 MB), `kokoro`, `soprano` |
 | `hub::text_to_image::…` | draws what a text describes | stable-diffusion.cpp's `sd-server` | `sdxs` (683 MB), `sd_turbo`, `sd_1_5` |
+| `hub::embedding::…` | turns a text into numbers that stand for what it means | llama.cpp's `llama-server --embeddings --pooling mean` | `nomic_embed_v1_5` (84 MB) |
 
 A name the catalogue does not have is refused by the compiler, with the
 names it has for that kind; an editor offers them after `hub::` and after
@@ -2781,7 +2797,7 @@ asked.
 ```
 knowledge policies {
   from:  "kb/policies/*.md"          // files of the program, from the folder of this file
-  index: bm25                         // the one index there is: passages ranked by shared words
+  index: bm25                         // passages ranked by shared words; or `meaning by embedder`
   lock                                // knowledge.lock pins each file by its hash
 }
 
@@ -2822,8 +2838,36 @@ each passage (lower case, plural taken off, the words every text has left
 out, a heading counting twice), in pure Rust: the same words and the same
 files give the same passages in the same order, equal scores keeping the
 order of the files; a passage that shares no word with the question is not an
-answer, and fewer than four may be found. An embedding index is not built;
-`index:` takes `bm25`.
+answer, and fewer than four may be found.
+
+**Or by meaning.** `index: meaning by embedder` ranks the passages by how
+near each is in meaning to the question, as an agent that `does: embedding`
+says:
+
+```
+agent embedder { provider: local  model: hub::embedding::nomic_embed_v1_5 }
+knowledge policies { from: "kb/policies/*.md"  index: meaning by embedder }
+```
+
+The agent is asked over OpenAI's `/embeddings` (what `llama-server
+--embeddings` serves for a `local` agent, and OpenAI, Ollama and the servers
+that copy them serve for an `openai` one with a `url`): every passage and the
+question are each turned into a vector, and a passage's score is the cosine
+of its vector and the question's. Every passage is an answer, the nearest
+first (equal scores keep the order of the files): a question that shares no
+word with a passage ("cash credited when?", a passage on refunds) can find
+it. The vectors of the passages are kept by the process, by server, model and
+text, so a source is embedded once and not once a task; the question is asked
+each time. What the task was given goes on the journal as before
+(`knowledge.retrieved`, with `index: meaning` and `by`), so a run played
+again asks no model. In `leash test` no model is asked: a stand-in takes the
+embedding agent's place that hashes each word into one of 256 places, which
+finds the passages that share words, as BM25 does, and not those that mean
+the same: a test checks what the program does with what is found, not how
+well a model finds it. The model is a program's choice like any other (§1,
+`models.lock` pins a `hub::` one); some ask for words before a text
+(`search_query: `), which the engine does not add. A source from a tool has
+no `index`: the tool finds its own passages.
 
 **What the task is given.** The passages are written into what the agent
 reads (`Reference passages from policies. Cite one by its id:`, then each id
@@ -6024,8 +6068,12 @@ differently, or a run would have been stopped by a limit; 0 when none would.
 - *Limits on the whole run.* `limit turns` and `limit money` (per run) say
   where the run would have stopped: before which model turn, and which later
   calls would never have been made (they are marked, and left out of the
-  counts of changes). `limit money … per day` counts every run of a day
-  together and is not replayed; the report says so.
+  counts of changes). `limit money … per day` is replayed over every run
+  given, by the moment of each model turn (`ts`), each day (UTC) on its own:
+  the run whose turn comes once the day's money is spent would have stopped
+  there, whichever journal it is in, and a run that stopped spends nothing
+  after. What runs outside those given spent on the same days is not known,
+  and the report says so.
 - *The rules' settings.* A rule's setting lives on the board (§8, *Rules the
   owner can adjust*). If the folder holds `board.json` its settings are read
   and held to the bounds of the program as it is now, and the report says so;
@@ -6039,9 +6087,19 @@ differently, or a run would have been stopped by a limit; 0 when none would.
 - *Arguments on record.* A call a policy refused before the call was made has
   its arguments in the `gate.blocked` line from this version on; in an older
   journal it is listed, but a rule or a total that needs its arguments cannot
-  be settled for it, and is said so. Calls to `check` tools of an `ensure` and
-  `autonomy` of workflows and tasks are not part of the policy and are not
-  replayed.
+  be settled for it, and is said so. Calls to `check` tools of an `ensure` are
+  not part of the policy and are not replayed.
+- *`autonomy`.* Each task a run began (and each one asked about and refused
+  before it began) is put to the `autonomy` the program gives it now, the
+  task's own or else its workflows', innermost first, against what the
+  journal shows: a question `Approve "…" before it runs` (`asked`), a word to
+  those who decide once it was done (`notified`), or neither (`let
+  through`). A task is found by the path the journal names (`main/review/draft`);
+  one the program no longer has is listed apart, as one the journal cannot
+  settle. Tasks are counted on a line of their own (`3 task(s) replayed: …`),
+  and in `--format json` under each run's `tasks`, `{event, addr, task, then,
+  now, reached, changed}`. A task whose autonomy would change makes the
+  command exit 1, as a call does.
 - *Runs on other versions.* A journal from an earlier version of the program is
   put to the program given, whatever plan it was played on: the point is to ask
   what the policy as it is now would have done.
@@ -6134,8 +6192,21 @@ policy {
   same for every run and every process: an hour begins on the hour, a day at
   00:00 UTC (as `limit money ... per day` has always done), a week on Monday,
   a month on the first, and `30d` blocks are counted from 1970-01-01 UTC. Its
-  counter starts again when the window changes. Without `per`, the limit is
-  for the run, as before.
+  counter starts again when the window changes, so a burst across a boundary
+  (40 calls at 09:59, 40 at 10:00) can be twice the limit. Without `per`, the
+  limit is for the run, as before.
+- *A sliding window.* `per sliding hour`, `per sliding day`, `per sliding
+  week` or `per sliding 30m` (a duration of a minute or more; a month is not
+  one length, and is refused) counts, at each call, what was counted in the
+  time just before it: `limit tool_call mail.send to 40 per sliding hour`
+  never lets 41 calls through in any sixty minutes. The board keeps each
+  counted call with its moment and forgets it as it leaves the window (20 000
+  a subject at most: past that the two oldest are kept as one, at the later
+  moment, which can only count more). `limit.window` writes `start` as the
+  beginning of the hour before the call and `ends` just after it, and a
+  refusal says `N since <start>`. A tenant's `quota { runs N per sliding day }`
+  is read the same way. A sliding window is a counter of its own: changing
+  `per hour` to `per sliding hour` starts it empty.
 - *The key.* `per customer(to)` keeps a count for each value the expression
   gives, read from the call's inputs as a `require` reads them (`to`,
   `order.customer`, `email.lower`); `customer` is a name for the reader of the
@@ -6148,8 +6219,9 @@ policy {
   support` block holds the same line without the `for`). Every agent
   concerned must have a `price` in that currency. `per run` is still the
   default, and `limit money "20.00" USD per day` with no agent is the one
-  limit for the program's day, as before. A judge's turn is paid for in a
-  run's money, and is not counted against a window.
+  limit for the program's day, as before (a fixed day: written `per sliding
+  day`, it is a limit over a window like the others). A judge's turn is paid
+  for in a run's money, and is not counted against a window.
 - *Counted on the board.* The counters live on the board beside the journals
   (§8, *What outlives a run*), in a section of their own, and are changed in
   one transaction: two runs on one board cannot both take the last call. The
@@ -6226,8 +6298,13 @@ policy {
   09:00 up to 17:00; `business_hours("Europe/Berlin", "08:00", "18:00")` says
   the hours. It reads the moment the engine took for this very call, written on
   the journal as `clock.read` and read back when the call is weighed again:
-  the answer is the same whenever and wherever the run is played again. It
-  knows no holidays. It is only for the policy's gates.
+  the answer is the same whenever and wherever the run is played again. The
+  days it is shut are written after the hours: `business_hours("Europe/Berlin",
+  "09:00", "17:00", holidays: ["2026-04-06", "12-25", "12-26"])`, each a date or
+  a day of every year (`MM-DD`), in that zone. No country's calendar is known
+  to the engine: a holiday that moves (Easter Monday) is written for each year,
+  and a date that is not one (`"2026-02-30"`, `"25 December"`) is refused. It
+  is only for the policy's gates.
 
 ### Data in flight: `mask`, `deny`, `allow`
 
@@ -6475,7 +6552,12 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   is not public, not there, or a member that is not one is refused with the
   members' own names (`did you mean`). Two members may `use` each other (care
   hears finance's `refund_issued`, finance hears care's `refund_requested`). A
-  type that takes types does not cross yet. Taken names are part of the
+  type that takes types crosses as it is written (`public type Page<T>`), and
+  each member that uses it makes its own `Page<Order>`, as of one it declared;
+  a public type made of `Page<Order>` is public when `Page` and `Order` are. A
+  `public fn` crosses with the types it names and the fns it calls, each of
+  which must be public in its member (a private helper would become a name of
+  every program that uses it); methods (`impl`) and rules do not cross. Taken names are part of the
   member's plan: a run goes on under the interfaces it began with, which a kept
   version holds in its own folder (`.members/`), so that it is read back
   without the workspace.
@@ -7170,11 +7252,41 @@ held before the run; an `expect` reads each memory as the list of what it
 holds of its subjects (`expect customer.first.visits == 4`), and `expect event
 memory.written in reply` reads the journal.
 
+**Recalled by meaning.** A memory that says `recall by embedder` (an agent
+that `does: embedding`) may also be read for the subjects nearest a text:
+
+```
+memory cases: Case by id { recall by embedder }
+
+task advise(problem: Text) -> fix: Text {
+  reads: [cases similar(problem) top 3]       // `cases`: a List<Case>, the nearest first
+  goal:  "Fix {problem}. Fixed before: {cases}"
+  ensure fix.words >= 2
+}
+```
+
+`similar(q)` takes a text; `top` (1 to 50, 3 if unsaid) says how many. As
+the task begins, every subject the memory holds (not erased) is turned into a
+vector from its record as a model reads it, the text too, and the nearest
+are given to the task as a list, as for a knowledge source (§3, *Or by
+meaning*: OpenAI's `/embeddings`, the vectors kept by the process, a
+stand-in in `leash test`). What was found goes on the journal as
+`memory.recalled`: the memory, the text, `top`, the agent, and each subject's
+key, version, score and value; a run played again reads it there. A recall
+only reads: a task that recalls a memory may not `remembers` it (a write is
+held to the one subject the task read for its key), and the text it is
+compared with may be untrusted, since it chooses nothing that is written.
+An erasure takes the subject's value out of a finished run's
+`memory.recalled` too. Every subject is compared at each recall: a memory of
+many thousands of subjects is a knowledge source behind a tool, not a
+memory.
+
 What cannot be done, on purpose: no step reads a memory except through a
 task that names it, so that every read and write is on the task's line and
 its version; a model cannot write a memory (it proposes a value of the
 record's type, and the program's own expressions say which field it fills);
-and a subject cannot be read for a key the task has not said.
+and a subject cannot be read for a key the task has not said, except as one
+of the nearest to a text a task recalls.
 
 ### What is said in a conversation: `session`
 
@@ -7214,10 +7326,16 @@ for a memory. In a test, a session is given as the list of its turns
 (`given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello" }]`), and
 `expect chat.first.len == 2` reads the turns of its first conversation.
 
-What is not done: a conversation that grows past its window loses its oldest
-turns; a task that summarizes them first (a declared task that reads the
-turns about to leave and writes a memory) is how a program keeps what matters
-longer, and the engine does not do it for it.
+A conversation that grows past its window loses its oldest turns, unless the
+session says `summarized`: then the turns that leave wait beside the window
+(`"leaving"` in what is kept) for a task that reads them as `chat(t)
+leaving`, a `List<ChatTurn>` oldest first. That task must write a memory
+(`remembers: notes(t) { summary: r }`), what it made of them, and may not add
+a turn; once its checks pass, its writes are made and the turns it read are let
+go, held to the version it read (`memory.written` of the session, `leaving`
+empty). The engine asks no model of its own to summarize: the program runs
+the task where it wants. At most 1000 turns wait, and no more than a
+conversation may weigh (64 KB with its window); past that the oldest go.
 
 ### What a business learns from what is refused: `lessons`
 
@@ -8583,7 +8701,11 @@ been refused for, the same program finished on all of them.
 Every tool call an agent makes carries a key that names it: this run, this
 step, this tool, these arguments. Replayed after a crash or tried again, it is
 the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
-writes can do the thing once. The order in which the arguments are written
+writes can do the thing once. Every `tools/call` to an MCP server, with a key
+or without, also says whose call it is: `_meta.leash` is `{"run": <the run's
+id>, "addr": <the step's address>, "agent": <the agent that made it>}`, the
+agent left out for a `call` step, so a server that charges or audits its calls
+can put each to the run that made it. The order in which the arguments are written
 does not change the key; the same call made again within one attempt is
 another call, with a key of its own. A call that failed, or whose answer was
 lost, may have done its work: asked again, it carries the same key. A tool
@@ -8955,9 +9077,24 @@ not follow the line before it, because a line was removed, inserted or moved
 there; one with no hash among lines that have). With `--verify` it is held
 to it more strictly: a journal with no chain at all fails too, and so does a
 signed one whose signatures cannot be checked. `--format json` gives the same as data. The head, the hash of the last
-line, is printed on an intact journal: written down elsewhere (a ticket, a
-timestamping service), it is what shows a journal cut short at its end, which a
-chain cannot show alone.
+line, is printed on an intact journal.
+
+- *The head kept.* A chain cannot show a journal cut short at its end: what is
+  left is a chain that holds. So when a process lets a journal go (a run that
+  ends, waits or crashes past its last whole line, an answer added), the
+  engine keeps the hash of the last line it wrote in `.heads/<file>.head`
+  beside it, signed with the journal's key where journals are signed.
+  `leash audit` holds the journal to it: a journal that has no line with that
+  hash was cut back behind it, or written again, and fails (`head: CUT
+  SHORT`); one that goes on past it is fine (another process wrote since). A
+  kept head that is not signed by the key of a signed journal is not the
+  engine's, and fails too. `leash prune` and `leash fork`, which write a
+  journal again on purpose, keep the new head, and a journal the retention
+  rules delete takes its head with it. `--head HASH` holds the journal to a
+  head written down elsewhere (a ticket, a timestamping service) instead.
+  What the kept head cannot show is a head file deleted with the lines, or
+  put back to an older head of the same journal: for that, the head must
+  leave the machine, and `--head` is how it comes back.
 
 - *Signing.* With `sign journals with JOURNAL_KEY` in the policy (§8), each
   line also carries `sig`, an Ed25519 signature of its hash, made with the
@@ -9086,8 +9223,9 @@ POST /runs                      {workflow, inputs, context, as, key?}   -> {id, 
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
                                 goes on after the Nth event
-POST /runs/{id}/answers         {ask, answer, value, as, always, when}   (`always`: §8, Rules the owner can adjust);
-                                the same answer sent again is 200 `again: true`, another one 409
+POST /runs/{id}/answers         {ask, answer, value, as, always, when, n}   (`always`: §8, Rules the owner can adjust);
+                                the same answer sent again is 200 `again: true`, another one 409; `n`: the
+                                asking it answers, as `pending` lists it (one not waiting is 409)
 GET  /rules                     the policy's rules: the code, what is set now, the history
 POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
@@ -9285,7 +9423,7 @@ GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
 POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
 GET  /sdr/runs/{id}              the run, as its caller sees it             ?wait=20
 GET  /sdr/runs/{id}/events       the same as it happens (server-sent events)
-POST /sdr/runs/{id}/answers      {"ask", "answer", "value"}  what the run asked its caller
+POST /sdr/runs/{id}/answers      {"ask", "answer", "value", "n"}  what the run asked its caller
 POST /sdr/runs/{id}/cancel       {"reason"}  stops the run                  ?wait=20
 DELETE /sdr/runs/{id}            the same
 GET  /sdr/socket                 all of it on one WebSocket
@@ -9350,7 +9488,15 @@ ends when the run does.
 **Answering.** When the workflow asks its caller's role (`ask client -> …`),
 the run is `waiting` and the question is in `asks`. The caller answers with
 `{"ask": <its id>, "answer": <one of its choices>, "value": …}`. It can
-answer only what was put to its role, on its own runs.
+answer only what was put to its role, on its own runs. Each item of `asks`
+says which asking of its question it is (`n`, from 0: a question asked again,
+for an answer it refused or a turn of a loop, counts up), and an answer may
+say it back (`"n": 1`), as on the owner's route: one for an asking that is not
+the one waiting is a `409`, and the same answer again to an asking already
+answered so is `{"recorded": true, "again": true}`. A caller that sends an
+answer late (a retry after a lost response) never answers a later asking with
+it. The event `ask` carries the same number as `asking` (on the socket, `n`
+numbers the events), and the socket's `answer` takes it as `asking`.
 
 **Stopping.** The caller that holds a run's id may stop it (§11), as the
 endpoint's role: `POST …/cancel` with an optional `{"reason": "…"}`, or
@@ -9370,7 +9516,7 @@ on its own are not the caller's to stop.
 ->  {"type": "start", "inputs": {…}, "key": "…"}   key: as Idempotency-Key
 <-  {"type": "started", "run": "…", "new": true}
 <-  {"type": "said" | "step" | "ask" | "answered" | "waiting" | "done" | "failed" | "cancelled", "run": "…", "n": 3, …}
-->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve"}
+->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve", "asking": 0}
 ->  {"type": "cancel", "run": "…", "reason": "…"}   <-  {"type": "cancelling", "run": "…"}, then its events to `cancelled`
 ->  {"type": "watch", "run": "…", "after": 3}      follow a run begun earlier
 ->  {"type": "ping"}                               <-  {"type": "pong"}
@@ -10048,36 +10194,42 @@ prints the command if it is not; `leash deploy` never stores credentials.
 
 ## 14. What this version does not do yet
 
-- **Workspaces** (§8): a type that takes types (`Page<Order>`) does not cross
-  from one member to another, and neither does an `fn`, a method or a rule: what
-  members share is the shape of data and the signals that carry it. `leash
+- **Workspaces** (§8): a method (`impl`) or a rule does not cross from one
+  member to another: what members share is the shape of data, the signals that
+  carry it, rubrics, and `fn`s. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it
-  starts: a changed member is served after a restart, and the runs of the old
-  one go on under the version they began on. A member started alone, outside
+  starts, as `leash serve <program>` reads its program: a changed member is
+  served after a restart, and the runs of the old one go on under the version
+  they began on. Each member's server holds loops (schedules, its inbox, its
+  tenants) over its folder of runs that cannot yet be handed to a newer one in
+  the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
-- **Packages** (§1) come from git or from a folder: there is no registry,
-  no range of versions (`at` is one tag, branch or commit, and two versions
-  of one package are refused, not reconciled), and the fetched copies are
-  kept in each program's folder, not in a cache shared by the machine. A
-  package brings no tools, state or knowledge, takes nothing from a
-  workspace, and begins no workflow on its own. `leash fetch` asks `git`
-  for the whole history of each package (a shallow fetch is not tried).
-- **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
-  short at its end, nor one rewritten whole and, if it is not signed, chained
-  again (§11): write the head down elsewhere, or sign. `leash policy check`
-  does not replay `limit money … per day`, nor the `autonomy` of workflows and
-  tasks, and a gate that reads what a journal does not hold is left unsettled
-  (§8). `eval live` scores finished runs with one yes or no per criterion; no
+- **Packages** (§1) come from git or from a folder: there is no registry. A
+  range of versions takes the highest tag in it on its own: two declarations
+  of one package whose ranges take two commits are refused, not reconciled
+  to a version both would take. A package brings no tools, state or
+  knowledge, takes nothing from a workspace, and begins no workflow on its
+  own. The machine's cache of packages is trusted as the engine wrote it
+  where no lock names the commit (`~/.cache/leash`, as the servers it builds
+  are).
+- **Assurance.** The journal's chain shows an edit, and the head kept beside it
+  a journal cut back; neither shows a journal cut back together with its kept
+  head (deleted, or put back to an older one), nor one rewritten whole and, if
+  it is not signed, chained again (§11): send the head elsewhere and give it
+  back with `--head`, or sign. `leash policy check`
+  replays `limit money … per day` over the runs it is given only, and a gate
+  that reads what a journal does not hold is left unsettled (§8). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored (§9).
 - **Policy for agents, windows and people** (§8). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
   prove who they are; that is what stands in front of `leash serve`. A
-  window is a fixed slice of time, not a sliding one, so a burst across a
-  boundary can be twice the limit; a judge's turn is paid for in a run's
-  money and is not counted in a window; `business_hours` knows no holidays
-  and is for the policy's gates only. The compiler follows an agent to
+  window is a fixed slice of time unless it says `sliding`, and a fixed one
+  lets a burst across a boundary be twice the limit; a judge's turn is paid
+  for in a run's money and is not counted in a window; `business_hours`
+  knows the holidays it is given, no country's calendar, and is for the
+  policy's gates only. The compiler follows an agent to
   where it is named, handed, chosen or escalated to; an agent behind an
   expression it cannot see through is every agent of the program. A line of
   a `policy for` that asks a person (`approve`) does not stand in for the
@@ -10087,15 +10239,18 @@ prints the command if it is not; `leash deploy` never stores credentials.
   the count is not given back.
 
 - **Memory, knowledge and sessions** (§3, §8) are the first form of each.
-  A memory is read for a key, not searched: there is no recall by meaning
-  (`recall customer similar(q)`), and the one index of a knowledge source is
-  BM25, which finds passages that share words with the question: an
-  embedding index (a pinned local model in `models.lock`) is not built. A
-  knowledge source is read when the program is, whole: very large corpora
-  belong behind a tool (`from tool`), not in the program's folder. A session
-  keeps the last `window` turns and lets the oldest go: summarizing them
-  first is a task the program declares, which the engine does not make for
-  it. Erasing a memory takes the subject out of the journals of finished
+  A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
+  every subject or passage with the question each time, in the process: no
+  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
+  and `mask` and `deny ... to model` do not read what is sent to an embedding
+  model. The one embedding model of the catalogue was served for real once
+  (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
+  passage of three that answers a question sharing none of its words); how
+  well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
+  large corpora belong behind a tool (`from tool`), not in the program's
+  folder. A session that
+  is `summarized` keeps what leaves its window until a task the program runs
+  summarizes it; the engine decides neither when nor how. Erasing a memory takes the subject out of the journals of finished
   runs under `--runs`, not out of copies of them made elsewhere, and not out
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every
@@ -10104,7 +10259,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   find what looks like an email, a phone number, a card, an IBAN or a social
   security number; a name, a street or a customer number they have no shape
   for pass, and a labelled field (`pii`) is followed by the compiler only
-  where a value's type is known. A turn is held to what the policy says of the
+  where a value's type is known. Names and addresses are left out on purpose:
+  no pattern tells a name from an ordinary word ("Rose", "Mark"), an
+  address's form changes with each country, and a model that found them would
+  be a judgment that differs from run to run, and would read the very text
+  `mask` keeps from models. Label the fields that hold them (`pii`) instead. A turn is held to what the policy says of the
   agent that makes it, not of a model behind it that another program chose;
   `mask` and `deny ... to model` read what the engine sends, not a `remote`
   agent's own tools or what a provider logs. `egress` holds the requests the

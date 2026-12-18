@@ -218,7 +218,13 @@ fn a_model_is_offered_by_what_it_does() {
     let kinds = offered(&dir, "model: \"claude-haiku-5-5\"", "model: hub::§");
     assert_eq!(
         kinds,
-        ["text", "speech_to_text", "text_to_speech", "text_to_image"]
+        [
+            "text",
+            "speech_to_text",
+            "text_to_speech",
+            "text_to_image",
+            "embedding"
+        ]
     );
     let texts = offered(&dir, "model: \"claude-haiku-5-5\"", "model: hub::text::§");
     has(&texts, &["qwen_0_5b", "smollm_360m", "gemma_1b"]);
@@ -251,7 +257,13 @@ fn a_model_is_offered_by_what_it_does() {
     );
     assert_eq!(
         offered(&dir, "model: \"claude-haiku-5-5\"", "does: §"),
-        ["text", "speech_to_text", "text_to_speech", "text_to_image"]
+        [
+            "text",
+            "speech_to_text",
+            "text_to_speech",
+            "text_to_image",
+            "embedding"
+        ]
     );
     has(
         &offered(&dir, "provider: anthropic", "provider: §"),

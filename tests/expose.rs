@@ -70,6 +70,17 @@ workflow answer(goal: Text, company: Text = "Nord", mood: Text = "calm") -> Text
   return said
 }
 
+type Said = "sent" | "not_yet"
+
+workflow said() -> Text {
+  expose "/said" as visitor { open: yes }
+  access { decide: [owner] }
+  ask visitor -> s: Said { label: "Sent?" }
+  let out = "{s}"
+  ensure out.exists
+  return out
+}
+
 workflow staff(word: Text = "x") -> Text {
   expose "/staff" as owner { key: EXPOSE_TEST_KEY }
   access { decide: [owner] }
@@ -299,7 +310,7 @@ fn an_endpoint_answers_over_http() {
             .map(|e| e["path"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(paths(&index), ["/quote"]);
+    assert_eq!(paths(&index), ["/quote", "/said"]);
     let bearer = [("authorization", "Bearer s3cret")];
     let (_, index, _) = call(
         "GET",
@@ -307,7 +318,7 @@ fn an_endpoint_answers_over_http() {
         &bearer,
         None,
     );
-    assert_eq!(paths(&index), ["/quote", "/desk/answer", "/staff"]);
+    assert_eq!(paths(&index), ["/quote", "/desk/answer", "/said", "/staff"]);
     // The card says what it takes and answers.
     let (code, card, _) = call("GET", &format!("{base}/quote"), &[], None);
     assert_eq!(code, 200);
@@ -917,4 +928,52 @@ main() {{
         &with("provider: telepathy", ""),
         "unknown provider `telepathy` (anthropic, openai, local, http or remote)",
     );
+}
+
+/// A caller's answer says which asking it answers (`n`, as `asks` lists it), as the owner's
+/// does: an answer late for its asking never answers the question asked again after it.
+#[test]
+fn an_exposed_answer_names_its_asking() {
+    let base = server();
+    let (code, run, _) = call("POST", &format!("{base}/said?wait=5"), &[], Some(json!({})));
+    assert_eq!(code, 201, "{run}");
+    let id = run["id"].as_str().unwrap().to_string();
+    assert_eq!(run["asks"][0]["n"], 0, "{run}");
+    let q = run["asks"][0]["ask"].as_str().unwrap().to_string();
+    let answer = |n: u64, v: &str| {
+        call(
+            "POST",
+            &format!("{base}/said/runs/{id}/answers"),
+            &[],
+            Some(json!({"ask": q, "n": n, "answer": "provide", "value": v})),
+        )
+    };
+    // An asking that is not open is refused, and nothing is recorded.
+    let (code, v, _) = answer(1, "sent");
+    assert_eq!(code, 409, "{v}");
+    // Outside the options: recorded, and asked again as asking 1.
+    let (code, v, _) = answer(0, "maybe");
+    assert_eq!(code, 200, "{v}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, v, _) = call("GET", &format!("{base}/said/runs/{id}"), &[], None);
+        if v["asks"][0]["n"] == 1 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never asked again: {v}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (code, v, _) = answer(0, "maybe");
+    assert_eq!((code, v["again"].clone()), (200, json!(true)), "{v}");
+    let (code, v, _) = answer(0, "sent");
+    assert_eq!(code, 409, "{v}");
+    let (_, still, _) = call("GET", &format!("{base}/said/runs/{id}"), &[], None);
+    assert_eq!(still["asks"][0]["n"], 1, "{still}");
+    let (code, v, _) = answer(1, "sent");
+    assert_eq!(code, 200, "{v}");
+    let (_, done, _) = call("GET", &format!("{base}/said/runs/{id}?wait=5"), &[], None);
+    assert_eq!(done["result"], "sent", "{done}");
 }

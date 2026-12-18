@@ -798,6 +798,137 @@ fn a_session_gives_a_task_the_turns_so_far_and_keeps_a_bounded_window() {
     assert_eq!(d.held("support_chat", "t-2")["version"], 0);
 }
 
+const SUMMARIZED: &str = r#"
+agent care { provider: http url: "http://agent.invalid" }
+use roles { owner }
+
+session support_chat by ticket { window 2 turns  summarized }
+type Notes { ticket: Text, summary: Text untrusted }
+memory notes: Notes by ticket
+
+type Message { ticket: Text, text: Text untrusted }
+
+workflow say(m: Message) -> Text {
+  agent: care
+  on fail { retry 0 then notify owner "x" then abort }
+  task answer -> r: Text {
+    goal: "Continue: {support_chat}. Now: {m.text}"
+    reads:     [support_chat(m.ticket)]
+    remembers: support_chat(m.ticket) { user: m.text, assistant: r }
+    ensure r.words >= 2
+  }
+  return r
+}
+
+workflow recap(m: Message) -> Text {
+  agent: care
+  on fail { retry 0 then notify owner "x" then abort }
+  task fold -> r: Text {
+    goal: "So far: {notes.summary}. Add: {support_chat}"
+    reads:     [support_chat(m.ticket) leaving, notes(m.ticket)]
+    remembers: notes(m.ticket) { summary: r }
+    ensure r.words >= 2
+  }
+  return r
+}
+"#;
+
+#[test]
+fn a_summarized_session_keeps_what_leaves_its_window_for_the_task_that_summarizes_it() {
+    let d = Desk::with("summarized", SUMMARIZED);
+    let care = answering("Hello there");
+    for said in ["one", "two", "three", "four"] {
+        let (out, _) = chat(&d, &care, "t-1", said);
+        assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    }
+    // The window holds two; the two before them wait beside it.
+    let held = d.held("support_chat", "t-1")["value"].clone();
+    assert_eq!(held["turns"][0]["user"], "three");
+    let leaving: Vec<&str> = held["leaving"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["user"].as_str().unwrap())
+        .collect();
+    assert_eq!(leaving, ["one", "two"]);
+    // The task that summarizes is given them, and only them.
+    let recap = |d: &Desk, care: &Care| {
+        let j = d.journal();
+        let out = Engine::new(&d.program, care.clone())
+            .journal(&j)
+            .board(d.board())
+            .run(
+                Some("recap"),
+                &json!({"m": {"ticket": "t-1", "text": ""}}),
+                &json!({}),
+                "owner",
+            )
+            .unwrap()
+            .outcome;
+        (out, j)
+    };
+    let (out, j) = recap(&d, &care);
+    assert_eq!(done(out), "Hello there");
+    let told = care.prompts.lock().unwrap().last().unwrap().clone();
+    assert!(
+        told.contains("\"user\": \"one\"") && told.contains("\"user\": \"two\""),
+        "{told}"
+    );
+    assert!(!told.contains("\"user\": \"three\""), "{told}");
+    // What it made of them is kept; they are let go, and the window is as it was.
+    assert_eq!(d.held("notes", "t-1")["value"]["summary"], "Hello there");
+    let held = d.held("support_chat", "t-1")["value"].clone();
+    assert_eq!(held["leaving"], json!([]));
+    assert_eq!(held["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(events(&j, "memory.written").len(), 2);
+    // Played again from its journal: no model, no store.
+    let mut quiet = Care::new("unused");
+    quiet.refuse = true;
+    let again = Engine::new(&d.program, quiet)
+        .journal(&j)
+        .board(d.board())
+        .run(
+            Some("recap"),
+            &json!({"m": {"ticket": "t-1", "text": ""}}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap()
+        .outcome;
+    assert_eq!(done(again), "Hello there");
+    // Nothing waits: the next summary is given nothing until a turn leaves.
+    let (_, j) = recap(&d, &care);
+    let read = events(&j, "memory.read");
+    assert_eq!(read[0]["data"]["value"]["leaving"], json!([]));
+    chat(&d, &care, "t-1", "five");
+    let held = d.held("support_chat", "t-1")["value"].clone();
+    assert_eq!(held["leaving"][0]["user"], "three");
+    assert_eq!(held["leaving"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn what_reading_the_turns_that_leave_is_refused_for() {
+    refused(
+        &SUMMARIZED.replace("window 2 turns  summarized", "window 2 turns"),
+        "say `summarized` in its braces",
+    );
+    refused(
+        &SUMMARIZED.replace("remembers: notes(m.ticket) { summary: r }", ""),
+        "keeps nothing of them",
+    );
+    refused(
+        &SUMMARIZED.replace(
+            "remembers: notes(m.ticket) { summary: r }",
+            "remembers: notes(m.ticket) { summary: r }\n    remembers: support_chat(m.ticket) { user: r, assistant: r }",
+        ),
+        "does not also take part in it",
+    );
+    refused(
+        "lessons copy { window 5 summarized }",
+        "`summarized` is for a session",
+    );
+}
+
 #[test]
 fn a_session_is_held_to_a_version_and_erased_like_a_memory() {
     let d = Desk::with("session-erase", CHAT);
@@ -907,4 +1038,73 @@ fn the_key_of_a_subject_is_not_text_an_outsider_wrote() {
     // The customer's own id is the program's.
     Program::parse(&wf("task t -> r: Reply { goal: \"x {ticket.text}\" reads: [customer(ticket.customer_id)] ensure r.text.words > 1 }"))
         .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}
+
+/// A memory that says `recall by` gives a task the subjects nearest a text, as a list, on the
+/// journal (`memory.recalled`); `leash test` plays it with the stand-in that hashes words.
+#[test]
+fn a_memory_is_recalled_by_meaning() {
+    let src = r#"
+use roles { owner }
+agent desk { provider: http url: "http://agent.invalid" }
+agent embedder { provider: local model: hub::embedding::nomic_embed_v1_5 }
+
+type Case { id: Text, problem: Text, fix: Text }
+
+memory cases: Case by id { recall by embedder }
+
+workflow help(problem: Text) -> Text {
+  agent: desk
+  access { run: [owner]  decide: [owner] }
+  on fail { retry 1 then notify owner "x" then abort }
+  task advise -> fix: Text {
+    reads: [cases similar(problem) top 1]
+    goal: "Fix {problem}. Fixed before: {cases}"
+    ensure fix.words >= 2
+    ensure cases.len == 1
+    ensure cases.all(c => c.id == "c-2")
+  }
+  return fix
+}
+
+test "the case that was like it" {
+  given cases("c-1") = Case { id: "c-1", problem: "the invoice total is wrong", fix: "recompute the taxes" }
+  given cases("c-2") = Case { id: "c-2", problem: "the printer jams on thick paper", fix: "use the manual tray" }
+  run help(problem: "my printer jams every time on thick card") as owner
+  task advise returns "Use the manual tray."
+  expect done
+  expect event memory.recalled in advise
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    assert_eq!(reports.len(), 1);
+    assert!(
+        reports[0].failures.is_empty(),
+        "{}",
+        reports[0].failures.join("\n")
+    );
+    // What the compiler refuses.
+    let without = src.replace(" { recall by embedder }", "");
+    let errs = Program::parse(&without).err().unwrap_or_default();
+    assert!(
+        errs.iter().any(|e| e.contains("`recall by <agent>`")),
+        "{errs:?}"
+    );
+    let writes = src.replace(
+        "    ensure fix.words >= 2\n",
+        "    remembers: cases(problem) { fix }\n    ensure fix.words >= 2\n",
+    );
+    let errs = Program::parse(&writes).err().unwrap_or_default();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("recalls `cases` by meaning")),
+        "{errs:?}"
+    );
+    let not_embedding = src.replace("{ recall by embedder }", "{ recall by desk }");
+    let errs = Program::parse(&not_embedding).err().unwrap_or_default();
+    assert!(
+        errs.iter().any(|e| e.contains("turns texts into numbers")),
+        "{errs:?}"
+    );
 }

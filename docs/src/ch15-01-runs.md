@@ -273,6 +273,8 @@ not is played. In detail:
 - **A tool call** carries a key made of the run, the step, the tool and the
   arguments. Played again, it is the same key (sent to an MCP server as
   `_meta.idempotencyKey`), so a tool that writes can do the thing once.
+  An MCP server is also told which run, step and agent made each call, in
+  `_meta.leash`, so it can charge the call to the run that made it.
 
 A `budget` holds across pauses and crashes, since what a run spent is
 counted from its journal.
@@ -357,6 +359,7 @@ On the run while it waited:
   not played yet: 1.3 say
 no call to a tool that acts
 chain: intact, 4 line(s) chained; head 77c4e4a29955b11f1392ee7743750c534735a7828fc2772325f7751c0c551039
+head: the head the engine kept beside it (77c4e4a29955) is its last line
 ```
 
 And once it was done:
@@ -365,6 +368,7 @@ And once it was done:
 4 of 4 planned step(s) played
 no call to a tool that acts
 chain: intact, 9 line(s) chained; head 67673deffae4a6b6447ca78209a151379105e0b0bbf8eb536f163b4ec26b1f34
+head: the head the engine kept beside it (67673deffae4) is its last line
 ```
 
 The audit says three things:
@@ -409,9 +413,21 @@ inserted or moved), one with no hash among lines that have. `--verify`
 holds the journal to more: a journal with no chain at all (one written
 before chaining) fails it too, and so does a signed one whose signatures
 cannot be checked. `--format json`
-gives the same as data. Write the head down elsewhere (a ticket, a
-timestamping service): it is what shows a journal cut short at its end,
-which a chain alone cannot show.
+gives the same as data.
+
+A chain cannot show a journal cut short at its end: what is left still holds.
+So each time a process lets a journal go, the engine keeps the hash of the
+last line it wrote beside it, in `.heads/<file>.head` (signed, where journals
+are signed), and `leash audit` holds the journal to it:
+
+```text
+head: CUT SHORT: no line of the journal has the head the engine kept beside it (67673deffae4): lines were taken from its end, or it was written again
+```
+
+A journal that goes on past its kept head is fine: an answer was added since.
+Someone who can cut the journal can also delete the head file, or put back an
+older one; against that, write the head down elsewhere (a ticket, a
+timestamping service) and give it back with `--head HASH`.
 
 ### Signing journals
 
@@ -460,6 +476,7 @@ public key, and `--verify` checks every signature:
 4 of 4 planned step(s) played
 no call to a tool that acts
 chain: intact, 9 line(s) chained; head ea4fa05c2fdeedab4af26d83a2853cd182f3f1aa879ab27f17c3e914b0541e99
+head: the head the engine kept beside it (ea4fa05c2fde) is its last line
 signatures: 9 of 9 verified (ed25519, key b2a942ff4c98718bed76e255987f6d59b1a72d3b2cd2510003e6170ac63a9ffb)
 ```
 

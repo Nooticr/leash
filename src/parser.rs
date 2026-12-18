@@ -6588,15 +6588,29 @@ impl<'s> Parser<'s> {
     /// "08:00", "18:00")`: true on a weekday between them, there, by the
     /// clock the run's journal holds. Read as a name the engine gives a value
     /// to at each call a gate weighs (see `crate::policy_scope::hours_name`).
+    /// `holidays: ["2026-12-24", "12-25"]` after the hours: days it is shut, one date
+    /// or the same day every year.
     fn business_hours(&mut self, line: usize) -> PResult<Expr> {
         self.expect_sym("(")?;
         let mut parts = vec![];
+        let mut holidays = vec![];
         while !self.is_sym(")") {
-            parts.push(self.string()?);
+            if matches!(self.peek(), Tok::Ident(w) if w == "holidays") {
+                self.bump();
+                self.expect_sym(":")?;
+                self.expect_sym("[")?;
+                while !self.is_sym("]") {
+                    holidays.push(self.string()?);
+                    self.eat_sym(",");
+                }
+                self.expect_sym("]")?;
+            } else {
+                parts.push(self.string()?);
+            }
             self.eat_sym(",");
         }
         self.expect_sym(")")?;
-        match crate::policy_scope::hours_name(&parts) {
+        match crate::policy_scope::hours_name(&parts, &holidays) {
             Ok(name) => Ok(Expr::Var(name)),
             Err(m) => Err(format!("line {line}: `business_hours`: {m}")),
         }
@@ -6641,6 +6655,34 @@ impl<'s> Parser<'s> {
                             return Err(format!("line {line}: a limit has one window"));
                         }
                     }
+                    // `per sliding hour`: the hour before each call, not the
+                    // clock's hour.
+                    Tok::Ident(w)
+                        if w == "sliding"
+                            && matches!(self.peek_n(1), Tok::Dur(_) | Tok::Ident(_)) =>
+                    {
+                        self.bump();
+                        let len = match self.peek().clone() {
+                            Tok::Dur(d) => {
+                                if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 60_000) {
+                                    return Err(format!(
+                                        "line {line}: a window is a minute or more: `per sliding hour`, `per sliding 30m`"
+                                    ));
+                                }
+                                d
+                            }
+                            Tok::Ident(w) if matches!(w.as_str(), "hour" | "day" | "week") => w,
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: a sliding window is an `hour`, a `day`, a `week` or a duration (`per sliding 30d`): months are not one length"
+                                ))
+                            }
+                        };
+                        self.bump();
+                        if window.replace(Window::Sliding(len)).is_some() {
+                            return Err(format!("line {line}: a limit has one window"));
+                        }
+                    }
                     Tok::Ident(w) if w == "run" => {
                         self.bump();
                         run = true;
@@ -6661,7 +6703,7 @@ impl<'s> Parser<'s> {
                     }
                     _ => {
                         return Err(format!(
-                            "line {line}: `per` takes a window (`hour`, `day`, `week`, `month`, `30d`), `run`, or a key of the call: `per customer(to)`"
+                            "line {line}: `per` takes a window (`hour`, `day`, `week`, `month`, `30d`, `sliding hour`), `run`, or a key of the call: `per customer(to)`"
                         ))
                     }
                 }
