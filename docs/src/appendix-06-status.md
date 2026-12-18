@@ -63,17 +63,17 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
   short at its end, nor one rewritten whole and, if it is not signed, chained
   again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): write the head down elsewhere, or sign. `leash policy check`
-  does not replay `limit money … per day`, nor the `autonomy` of workflows and
-  tasks, and a gate that reads what a journal does not hold is left unsettled
-  ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
+  replays `limit money … per day` over the runs it is given only, and a gate
+  that reads what a journal does not hold is left unsettled ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
 - **Policy for agents, windows and people** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
   prove who they are; that is what stands in front of `leash serve`. A
-  window is a fixed slice of time, not a sliding one, so a burst across a
-  boundary can be twice the limit; a judge's turn is paid for in a run's
-  money and is not counted in a window; `business_hours` knows no holidays
-  and is for the policy's gates only. The compiler follows an agent to
+  window is a fixed slice of time unless it says `sliding`, and a fixed one
+  lets a burst across a boundary be twice the limit; a judge's turn is paid
+  for in a run's money and is not counted in a window; `business_hours`
+  knows the holidays it is given, no country's calendar, and is for the
+  policy's gates only. The compiler follows an agent to
   where it is named, handed, chosen or escalated to; an agent behind an
   expression it cannot see through is every agent of the program. A line of
   a `policy for` that asks a person (`approve`) does not stand in for the

@@ -163,8 +163,9 @@ answered (`leash run --as clerk --who ana`, `leash answer ... --as finance
 --who dana`). Without a name, the person is the role.
 
 A gate may read the clock, through `business_hours`, true on a weekday from
-09:00 to 17:00 in a time zone (or the hours given). Listing 9-9 puts these
-together, with a limit:
+09:00 to 17:00 in a time zone (or the hours given), except on the days you
+list as `holidays: ["2026-12-24", "12-25"]` (a date, or the same day every
+year). Listing 9-9 puts these together, with a limit:
 
 *Listing 9-9: two people, neither the starter, in office hours, and 500.00
 a run at most (main.leash)*
@@ -533,6 +534,7 @@ A limit caps what a run, or every run together, may do:
 | `limit tool_call shop.* to 20` | calls per run; the one too many is refused |
 | `limit total shop.refund.cents to 50000` | the sum of one `Int` input over a run's calls |
 | `limit tool_call mail.send to 3 per day per customer(to)` | per window, and per value of one input |
+| `limit tool_call mail.send to 40 per sliding hour` | in any sixty minutes, not per clock hour |
 | `limit turns 300`, `limit tokens input 200000` | model turns, tokens per run |
 | `limit money "2.00" USD`, `limit money "20.00" USD per day` | money per run, per day for all runs; every agent needs a `price` |
 
@@ -658,8 +660,10 @@ A change to the policy is a change to what agents may do, and it can be
 tried before it is adopted. Every call a run made is in its journal, so
 `leash policy check new/ --against runs/` puts a new policy to the journals
 of real runs and says which calls it would now refuse, ask about, notify or
-let through, against what happened, calling no model and no tool. It exits
-1 when any call would be treated differently, which makes it a check for a
+let through, against what happened, calling no model and no tool. It puts
+each task to the `autonomy` the new program gives it too, and replays a
+`limit money … per day` over the runs it is given, day by day. It exits
+1 when any call or task would be treated differently, which makes it a check for a
 review or a pipeline. See [Runs and journals](ch15-01-runs.md).
 
 The Reference lists every line under [policy](appendix-01-reference.md#policy),

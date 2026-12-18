@@ -1397,3 +1397,166 @@ fn a_signed_program_signs_the_judges_journals_too() {
         assert!(v.intact() && v.signatures_checked(), "{:?}", v.broken);
     }
 }
+
+/// A journal written by hand, as the engine writes one: what a replay reads.
+fn hand_journal(path: &str, id: &str, events: &[(&str, &str, &str, u64, Value)]) {
+    let mut out = format!(
+        "{}\n",
+        json!({"ts": events.first().map(|e| e.3).unwrap_or(0), "plan": "p", "addr": "1", "path": "main",
+            "kind": "run.started", "data": {"workflow": "main", "inputs": {}, "context": {}, "by": "owner", "id": id}})
+    );
+    for (kind, addr, path, ts, data) in events {
+        out.push_str(&format!(
+            "{}\n",
+            json!({"ts": ts, "plan": "p", "addr": addr, "path": path, "kind": kind, "data": data})
+        ));
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+const DAY_PROGRAM: &str = r#"
+use roles { owner }
+
+agent writer {
+  provider: http
+  url: "http://agent.invalid"
+  price { input: "1.00" output: "1.00" currency: USD }
+}
+
+policy {
+  limit money "1.00" USD per day
+}
+
+workflow main() -> Text {
+  agent: writer
+  access { run: [owner]  decide: [owner] }
+  note: Text = task draft {
+    goal: "Write a note"
+    autonomy: ask
+    ensure note.words <= 50
+  }
+  return note
+}
+"#;
+
+/// `limit money … per day` is replayed over every run given, day by day: the run whose turn
+/// comes after the day's money is spent would have stopped there, whichever journal it is in.
+/// And a task's `autonomy` is put to what the run did: asked then, or let through.
+#[test]
+fn a_day_of_money_and_the_autonomy_of_tasks_are_replayed() {
+    let at = place("daily");
+    let new = at.write(DAY_PROGRAM);
+    let day = 1_772_442_000_000u64; // 2026-03-02T09:00:00Z
+    let turn = |ts: u64, micros: i64| {
+        (
+            "agent.turn",
+            "1.1",
+            "main/draft",
+            ts,
+            json!({"agent": "writer", "money": {"currency": "USD", "micros": micros}}),
+        )
+    };
+    let started = |ts: u64| {
+        (
+            "task.started",
+            "1.1",
+            "main/draft",
+            ts,
+            json!({"attempt": 1}),
+        )
+    };
+    // r1 spends 0.60 at 09:00, r2 0.50 at 09:10 (1.10 in all), r1 again at 09:20: over.
+    let (r1, r2, r3) = (at.journal(), at.journal(), at.journal());
+    hand_journal(
+        &r1,
+        "a",
+        &[
+            started(day),
+            turn(day, 600_000),
+            turn(day + 1_200_000, 100_000),
+        ],
+    );
+    hand_journal(
+        &r2,
+        "b",
+        &[started(day + 600_000), turn(day + 600_000, 500_000)],
+    );
+    // The next day the count begins again.
+    hand_journal(
+        &r3,
+        "c",
+        &[started(day + 86_400_000), turn(day + 86_400_000, 500_000)],
+    );
+    let r = leash::whatif::check(
+        &new.file,
+        "new",
+        &new.plan,
+        &leash::whatif::journals(&at.runs()),
+        &leash::whatif::no_settings(),
+        "code",
+    );
+    let stopped: Vec<(String, Option<usize>)> = r
+        .runs
+        .iter()
+        .map(|run| (run.id.clone(), run.stopped.as_ref().map(|(at, _)| *at)))
+        .collect();
+    assert_eq!(
+        stopped,
+        vec![
+            ("a".to_string(), Some(4)),
+            ("b".to_string(), None),
+            ("c".to_string(), None)
+        ],
+        "{}",
+        r.text()
+    );
+    assert!(
+        r.runs[0].stopped.as_ref().unwrap().1.contains("per day"),
+        "{:?}",
+        r.runs[0].stopped
+    );
+    // Each task ran without a question; now it would be asked first.
+    let tasks: Vec<(&str, &str)> = r
+        .tasks()
+        .map(|c| (c.then.fate.word(), c.now.fate.word()))
+        .collect();
+    assert_eq!(tasks, vec![("let through", "asked"); 3], "{}", r.text());
+    assert!(r.tasks().all(|c| c.now.why.contains("task `draft`")));
+    assert_eq!(r.changed(), 3);
+    let text = r.text();
+    assert!(
+        text.contains("3 task(s) replayed: 0 the same, 3 changed"),
+        "{text}"
+    );
+    assert!(text.contains("task main/draft"), "{text}");
+    assert_eq!(r.json()["runs"][0]["tasks"][0]["task"], "main/draft");
+    // A task the program no longer has is not guessed.
+    let gone = at.journal();
+    hand_journal(
+        &gone,
+        "d",
+        &[(
+            "task.started",
+            "1.1",
+            "main/old",
+            day,
+            json!({"attempt": 1}),
+        )],
+    );
+    let r = leash::whatif::check(
+        &new.file,
+        "new",
+        &new.plan,
+        &[std::path::PathBuf::from(&gone)],
+        &leash::whatif::no_settings(),
+        "code",
+    );
+    let t = r.tasks().next().unwrap();
+    assert!(
+        t.now
+            .unknown
+            .as_deref()
+            .is_some_and(|u| u.contains("main/old")),
+        "{t:?}"
+    );
+}

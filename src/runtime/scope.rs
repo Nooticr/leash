@@ -290,6 +290,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 subject: ps::subject(file, c, args),
                 add: c.adds(args),
                 most: c.most,
+                now: w.sliding().map(|_| at),
             })
             .collect();
         let counted: Result<Vec<ps::Taken>, String> = match &self.board {
@@ -308,7 +309,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         && e["data"]["limit"] == it.id.as_str()
                                 })
                                 .filter(|e| {
-                                    e["data"]["ok"] == true && e["data"]["start"] == it.start
+                                    let inside = match it.now {
+                                        // Sliding: each call by its own moment.
+                                        Some(now) => e["data"]["now"]
+                                            .as_u64()
+                                            .is_some_and(|t| t >= it.start && t <= now),
+                                        None => e["data"]["start"] == it.start,
+                                    };
+                                    e["data"]["ok"] == true && inside
                                 })
                                 .filter(|e| e["data"]["subject"] == it.subject.as_str())
                                 .filter(|e| e["data"]["key"].as_str().is_some_and(|k| k != key))
@@ -347,6 +355,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(m) => format!(
                     "the policy allows {}, and this call could not be counted ({m}): it is refused rather than let through uncounted",
                     Self::limit_said(c)
+                ),
+                None if w.sliding().is_some() => format!(
+                    "the policy allows {}: {used} since {}, and this call would make {}",
+                    Self::limit_said(c),
+                    said(it.start),
+                    used + it.add,
                 ),
                 None => format!(
                     "the policy allows {}: {used} so far, and this call would make {} (the window began {}, and ends {})",
@@ -432,11 +446,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let (start, end) = w.bounds(at);
                     let counted = match (&self.board, &c.what) {
                         (Some(b), Counting::Turns) => {
-                            ps::take(&**b, &id, start, "", turn_key, 1, c.most, true)
+                            ps::take(&**b, &id, w, at, "", turn_key, 1, c.most, true)
                                 .map(|t| (t.ok, t.used))
                         }
                         (Some(b), _) => {
-                            let used = ps::used(&**b, &id, start, "");
+                            let used = ps::used(&**b, &id, w, at, "");
                             Ok((used < c.most, used))
                         }
                         (None, _) => Ok((true, 0)),
@@ -488,11 +502,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if cur != currency {
                 continue;
             }
-            let (start, _) = w.bounds(self.clock());
             let _ = ps::take(
                 &**board,
                 &c.id(),
-                start,
+                w,
+                self.clock(),
                 "",
                 &format!("{}:{turn}", self.run_id),
                 micros,

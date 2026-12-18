@@ -4953,7 +4953,8 @@ A changed policy can be put to the journals of runs that already happened
 before it is adopted: `leash policy check new/ --against runs/` says which of
 their calls it would now refuse, ask a person about, notify or let through,
 against what happened, calling no model and no tool (`--format json` for a
-pipeline). See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
+pipeline); each task is put to the `autonomy` it would have now, and `limit
+money … per day` is replayed over the runs given. See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
 `sign journals with KEY` signs every journal line, and `leash audit <program>
 <journal> --verify` shows the first line edited, removed or added ([SPEC §11, A
 journal that shows when it was edited](https://github.com/nooticr/leash/blob/main/SPEC.md#a-journal-that-shows-when-it-was-edited)).
@@ -5235,7 +5236,9 @@ policy {
 }
 ```
 
-`<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`.
+`<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`;
+`sliding hour`, `sliding day`, `sliding week` or `sliding <duration>` for the
+time just before each call.
 
 **Meaning.** A limit over a fixed slice of time, counted for every run of the
 program together, and, with `per name(input)`, for each value of one input
@@ -5249,9 +5252,11 @@ of the call (`per customer(to)`). Without `per` it is for the run, as ever;
 | `limit total shop.refund.cents to 50000 per 30d per customer(customer_id)` | at most 500.00 refunded to one customer in 30 days |
 | `limit money "300.00" USD per month for support` | what `support` (and the agents that start from it) spends; each needs a `price` |
 | `limit turns 200 per hour` | model turns an hour |
+| `limit tool_call mail.send to 40 per sliding hour` | at most 40 in any sixty minutes: a burst at 09:59 and 10:00 is one window |
 
 An hour begins on the hour, a day at 00:00 UTC, a week on Monday, a month on
-the first; `30d` blocks are counted from 1970-01-01. The counters live on the
+the first; `30d` blocks are counted from 1970-01-01; a sliding window keeps each call
+with its moment and lets it go as it leaves. The counters live on the
 board, changed in one transaction. The moment is read from the clock once per
 call and written on the journal with the decision (`limit.window`); a call
 weighed again, and a run played again, read that line and neither the clock nor
@@ -5303,7 +5308,7 @@ main(order: Text = "A-17") {
 ```leash,fragment
 policy {
   approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [, else <role> after <duration>] [timeout <duration> [skip "<why>" | fail]]
-  gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"]) }
+  gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"][, holidays: ["<YYYY-MM-DD | MM-DD>", ...]]) }
 }
 ```
 
@@ -5315,7 +5320,7 @@ policy {
 | `quorum 2 of [finance, owner]` | two different people, each of one of those roles, must say yes; the engine asks one question for each |
 | `else admin after 4h` | a question nobody answered in 4 hours may be answered by `admin` too; the journal says so once (`ask.escalated`). An `ask` step takes it as well: `ask ... else admin after 4h` |
 | `timeout 24h skip "why"` | unanswered in time, an agent's call is not made and the agent goes on (`approval.skipped`, with the reason); `fail` (the default) is a no. A `call` step cannot be skipped |
-| `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. No holidays |
+| `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. `holidays: ["2026-04-06", "12-25"]` shuts it on those days, a date or a day of every year; no country's calendar is known |
 
 A person is named with `--who NAME` when a run is started
 (`leash run --as clerk --who ana`) and when a question is answered (`leash

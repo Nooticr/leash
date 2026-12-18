@@ -6024,8 +6024,12 @@ differently, or a run would have been stopped by a limit; 0 when none would.
 - *Limits on the whole run.* `limit turns` and `limit money` (per run) say
   where the run would have stopped: before which model turn, and which later
   calls would never have been made (they are marked, and left out of the
-  counts of changes). `limit money … per day` counts every run of a day
-  together and is not replayed; the report says so.
+  counts of changes). `limit money … per day` is replayed over every run
+  given, by the moment of each model turn (`ts`), each day (UTC) on its own:
+  the run whose turn comes once the day's money is spent would have stopped
+  there, whichever journal it is in, and a run that stopped spends nothing
+  after. What runs outside those given spent on the same days is not known,
+  and the report says so.
 - *The rules' settings.* A rule's setting lives on the board (§8, *Rules the
   owner can adjust*). If the folder holds `board.json` its settings are read
   and held to the bounds of the program as it is now, and the report says so;
@@ -6039,9 +6043,19 @@ differently, or a run would have been stopped by a limit; 0 when none would.
 - *Arguments on record.* A call a policy refused before the call was made has
   its arguments in the `gate.blocked` line from this version on; in an older
   journal it is listed, but a rule or a total that needs its arguments cannot
-  be settled for it, and is said so. Calls to `check` tools of an `ensure` and
-  `autonomy` of workflows and tasks are not part of the policy and are not
-  replayed.
+  be settled for it, and is said so. Calls to `check` tools of an `ensure` are
+  not part of the policy and are not replayed.
+- *`autonomy`.* Each task a run began (and each one asked about and refused
+  before it began) is put to the `autonomy` the program gives it now, the
+  task's own or else its workflows', innermost first, against what the
+  journal shows: a question `Approve "…" before it runs` (`asked`), a word to
+  those who decide once it was done (`notified`), or neither (`let
+  through`). A task is found by the path the journal names (`main/review/draft`);
+  one the program no longer has is listed apart, as one the journal cannot
+  settle. Tasks are counted on a line of their own (`3 task(s) replayed: …`),
+  and in `--format json` under each run's `tasks`, `{event, addr, task, then,
+  now, reached, changed}`. A task whose autonomy would change makes the
+  command exit 1, as a call does.
 - *Runs on other versions.* A journal from an earlier version of the program is
   put to the program given, whatever plan it was played on: the point is to ask
   what the policy as it is now would have done.
@@ -6134,8 +6148,21 @@ policy {
   same for every run and every process: an hour begins on the hour, a day at
   00:00 UTC (as `limit money ... per day` has always done), a week on Monday,
   a month on the first, and `30d` blocks are counted from 1970-01-01 UTC. Its
-  counter starts again when the window changes. Without `per`, the limit is
-  for the run, as before.
+  counter starts again when the window changes, so a burst across a boundary
+  (40 calls at 09:59, 40 at 10:00) can be twice the limit. Without `per`, the
+  limit is for the run, as before.
+- *A sliding window.* `per sliding hour`, `per sliding day`, `per sliding
+  week` or `per sliding 30m` (a duration of a minute or more; a month is not
+  one length, and is refused) counts, at each call, what was counted in the
+  time just before it: `limit tool_call mail.send to 40 per sliding hour`
+  never lets 41 calls through in any sixty minutes. The board keeps each
+  counted call with its moment and forgets it as it leaves the window (20 000
+  a subject at most: past that the two oldest are kept as one, at the later
+  moment, which can only count more). `limit.window` writes `start` as the
+  beginning of the hour before the call and `ends` just after it, and a
+  refusal says `N since <start>`. A tenant's `quota { runs N per sliding day }`
+  is read the same way. A sliding window is a counter of its own: changing
+  `per hour` to `per sliding hour` starts it empty.
 - *The key.* `per customer(to)` keeps a count for each value the expression
   gives, read from the call's inputs as a `require` reads them (`to`,
   `order.customer`, `email.lower`); `customer` is a name for the reader of the
@@ -6148,8 +6175,9 @@ policy {
   support` block holds the same line without the `for`). Every agent
   concerned must have a `price` in that currency. `per run` is still the
   default, and `limit money "20.00" USD per day` with no agent is the one
-  limit for the program's day, as before. A judge's turn is paid for in a
-  run's money, and is not counted against a window.
+  limit for the program's day, as before (a fixed day: written `per sliding
+  day`, it is a limit over a window like the others). A judge's turn is paid
+  for in a run's money, and is not counted against a window.
 - *Counted on the board.* The counters live on the board beside the journals
   (§8, *What outlives a run*), in a section of their own, and are changed in
   one transaction: two runs on one board cannot both take the last call. The
@@ -6226,8 +6254,13 @@ policy {
   09:00 up to 17:00; `business_hours("Europe/Berlin", "08:00", "18:00")` says
   the hours. It reads the moment the engine took for this very call, written on
   the journal as `clock.read` and read back when the call is weighed again:
-  the answer is the same whenever and wherever the run is played again. It
-  knows no holidays. It is only for the policy's gates.
+  the answer is the same whenever and wherever the run is played again. The
+  days it is shut are written after the hours: `business_hours("Europe/Berlin",
+  "09:00", "17:00", holidays: ["2026-04-06", "12-25", "12-26"])`, each a date or
+  a day of every year (`MM-DD`), in that zone. No country's calendar is known
+  to the engine: a holiday that moves (Easter Monday) is written for each year,
+  and a date that is not one (`"2026-02-30"`, `"25 December"`) is refused. It
+  is only for the policy's gates.
 
 ### Data in flight: `mask`, `deny`, `allow`
 
@@ -10076,17 +10109,17 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
   short at its end, nor one rewritten whole and, if it is not signed, chained
   again (§11): write the head down elsewhere, or sign. `leash policy check`
-  does not replay `limit money … per day`, nor the `autonomy` of workflows and
-  tasks, and a gate that reads what a journal does not hold is left unsettled
-  (§8). `eval live` scores finished runs with one yes or no per criterion; no
+  replays `limit money … per day` over the runs it is given only, and a gate
+  that reads what a journal does not hold is left unsettled (§8). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored (§9).
 - **Policy for agents, windows and people** (§8). A person is a name the
   caller gives (`--who`): the engine tells people apart by it and does not
   prove who they are; that is what stands in front of `leash serve`. A
-  window is a fixed slice of time, not a sliding one, so a burst across a
-  boundary can be twice the limit; a judge's turn is paid for in a run's
-  money and is not counted in a window; `business_hours` knows no holidays
-  and is for the policy's gates only. The compiler follows an agent to
+  window is a fixed slice of time unless it says `sliding`, and a fixed one
+  lets a burst across a boundary be twice the limit; a judge's turn is paid
+  for in a run's money and is not counted in a window; `business_hours`
+  knows the holidays it is given, no country's calendar, and is for the
+  policy's gates only. The compiler follows an agent to
   where it is named, handed, chosen or escalated to; an agent behind an
   expression it cannot see through is every agent of the program. A line of
   a `policy for` that asks a person (`approve`) does not stand in for the

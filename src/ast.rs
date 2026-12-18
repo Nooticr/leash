@@ -1568,6 +1568,11 @@ pub enum Window {
     Month,
     /// `30d`, `12h`: as written.
     Span(String),
+    /// `per sliding hour`, `per sliding 30m`: the time just before each
+    /// call, as long as `hour`, `day`, `week` or the duration written (as
+    /// written). A burst across a boundary of fixed slices can be twice the
+    /// limit; over this window it cannot.
+    Sliding(String),
 }
 
 /// What a counted limit counts.

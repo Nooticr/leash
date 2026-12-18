@@ -596,6 +596,56 @@ fn a_limit_over_an_hour_counts_every_run_and_starts_again_with_the_window() {
     assert!(matches!(c, Outcome::Done(_)), "{c:?}");
 }
 
+/// A sliding window is the hour before each call: a burst across the clock's hour is not twice
+/// the limit, and each call leaves the window an hour after it was made.
+#[test]
+fn a_sliding_window_counts_the_hour_before_each_call() {
+    let pl = place("sliding");
+    let p = accepted(&loop_program(
+        "policy { limit tool_call mail.send to 3 per sliding hour }",
+    ));
+    let at = |ms: u64, to: &str, times: i64| {
+        let j = pl.journal();
+        let run = Engine::new(&p, Caller::new(|_| ("find".into(), json!({}))))
+            .journal(&j)
+            .board(pl.board())
+            .clock_at(ms)
+            .run(
+                Some("blast"),
+                &json!({"to": to, "times": times}),
+                &ctx(),
+                "clerk",
+            )
+            .unwrap();
+        (run.outcome, j)
+    };
+    // 09:59, then 10:01: two clock hours, one sliding hour.
+    let before = MONDAY_10_BERLIN + 59 * 60_000;
+    let (a, _) = at(before, "ana@example.com", 3);
+    assert!(matches!(a, Outcome::Done(_)), "{a:?}");
+    let (b, jb) = at(before + 2 * 60_000, "bo@example.com", 1);
+    let Outcome::Failed(why) = b else {
+        panic!("a fourth call within the hour should be refused across the clock's hour")
+    };
+    assert!(
+        why.contains("3 call(s) to mail.send per sliding hour: 3 since"),
+        "{why}"
+    );
+    let w = of_kind(&jb, "limit.window");
+    assert_eq!(w[0]["start"], before + 2 * 60_000 + 1 - 3_600_000, "{w:?}");
+    // An hour and a minute after the first three, they have left.
+    let (c, _) = at(before + 61 * 60_000, "bo@example.com", 3);
+    assert!(matches!(c, Outcome::Done(_)), "{c:?}");
+    let kept = pl.windows();
+    let calls = &kept["calls mail.send per sliding hour"]["subjects"][""]["calls"];
+    assert_eq!(calls.as_array().map(Vec::len), Some(3), "{kept}");
+    // A month is not one length.
+    refused(
+        &loop_program("policy { limit tool_call mail.send to 3 per sliding month }"),
+        "months are not one length",
+    );
+}
+
 #[test]
 fn a_limit_per_key_counts_each_value_apart() {
     let pl = place("key");
@@ -992,10 +1042,39 @@ fn business_hours_is_read_from_the_clock_the_journal_holds() {
     assert!(matches!(play(&open, SUNDAY_10_BERLIN), Outcome::Done(_)));
 }
 
+/// A holiday shuts a gate that reads `business_hours` on a day it would be open.
+#[test]
+fn business_hours_knows_the_holidays_it_is_given() {
+    let pl = place("holidays");
+    let p = accepted(&refund_program(
+        "policy { gate tool_call shop.refund { require business_hours(\"Europe/Berlin\", \"09:00\", \"17:00\", holidays: [\"2026-03-02\", \"12-25\"]) } }",
+    ));
+    let play = |at: u64| {
+        Engine::new(&p, refunder())
+            .journal(&pl.journal())
+            .board(pl.board())
+            .clock_at(at)
+            .run(Some("refund"), &json!({}), &ctx(), "clerk")
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(play(MONDAY_10_BERLIN), Outcome::Failed(_)));
+    assert!(matches!(
+        play(MONDAY_10_BERLIN + 86_400_000),
+        Outcome::Done(_)
+    ));
+    refused(
+        &refund_program(
+            "policy { gate tool_call shop.refund { require business_hours(\"UTC\", holidays: [\"25 December\"]) } }",
+        ),
+        "is not a day",
+    );
+}
+
 #[test]
 fn the_hours_a_zone_is_open() {
     use leash::policy_scope::{hours_name, open_at};
-    let name = hours_name(&["Europe/Berlin".to_string()]).unwrap();
+    let name = hours_name(&["Europe/Berlin".to_string()], &[]).unwrap();
     // Monday 09:00 UTC is 10:00 in Berlin (winter time), 16:30 UTC is 17:30.
     assert_eq!(open_at(&name, MONDAY_10_BERLIN), Some(true));
     assert_eq!(
@@ -1016,9 +1095,29 @@ fn the_hours_a_zone_is_open() {
         "09:00 is open"
     );
     assert_eq!(open_at(&name, summer - 2 * 3_600_000), Some(false));
-    let custom = hours_name(&["UTC".into(), "08:00".into(), "18:00".into()]).unwrap();
+    let custom = hours_name(&["UTC".into(), "08:00".into(), "18:00".into()], &[]).unwrap();
     assert_eq!(open_at(&custom, MONDAY_10_BERLIN), Some(true));
-    assert!(hours_name(&["UTC".into(), "18:00".into(), "08:00".into()]).is_err());
+    assert!(hours_name(&["UTC".into(), "18:00".into(), "08:00".into()], &[]).is_err());
+    // Holidays: one date, or a day of every year; the day before and after are open.
+    let shut = hours_name(
+        &["Europe/Berlin".to_string()],
+        &["2026-03-02".to_string(), "07-06".to_string()],
+    )
+    .unwrap();
+    assert_eq!(open_at(&shut, MONDAY_10_BERLIN), Some(false));
+    assert_eq!(open_at(&shut, MONDAY_10_BERLIN + 86_400_000), Some(true));
+    assert_eq!(open_at(&shut, summer), Some(false));
+    assert_eq!(
+        open_at(&shut, summer + 365 * 86_400_000 + 86_400_000),
+        Some(true),
+        "2027-07-07 is a Wednesday, not the holiday"
+    );
+    for bad in ["2026-02-30", "12/25", "2026-1-5", "Christmas"] {
+        assert!(
+            hours_name(&["UTC".into()], &[bad.to_string()]).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]

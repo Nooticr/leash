@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Sliding windows.** `limit tool_call mail.send to 40 per sliding hour` (`sliding day`,
+  `sliding week`, `sliding 30m`) counts, at each call, what was counted in the time just before
+  it, so a burst across the clock's hour is never twice the limit. The board keeps each call with
+  its moment; a refusal says `N since <start>`. Fixed windows are as they were; `per sliding
+  month` is refused (a month is not one length). A tenant's quota reads it the same way.
+- **`business_hours` knows holidays it is given**: `business_hours("Europe/Berlin", "09:00",
+  "17:00", holidays: ["2026-04-06", "12-25"])`, each a date or a day of every year. No country's
+  calendar is built in.
+- **`leash policy check` replays `limit money … per day` and `autonomy`.** The day's money is
+  counted over every run given, by the moment of each turn, so the run whose turn comes after
+  the day is spent is said to stop there. Each task is put to the `autonomy` the program gives it
+  now (`asked`, `notified`, `let through`) against what its journal shows; a line `N task(s)
+  replayed` and, in JSON, each run's `tasks`. A changed task makes the command exit 1.
 - `tool.returned` keeps a call's whole answer in `whole` (20 000 characters at most, secrets
   masked like the rest of the journal), for a host that shows what a run did: nooticr-server
   draws a call's card in the employee's thread from it. `result` is still the answer cut to a
