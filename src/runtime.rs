@@ -3691,6 +3691,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(m) => (false, m.clone()),
                     };
                     let mut returned = json!({"tool": full, "ok": ok, "result": shown, "ms": ms});
+                    // The whole answer, for a host that shows what the run did (a tool's
+                    // card is drawn from its data, which `result` cuts to a line).
+                    if let Ok(v) = &result {
+                        returned["whole"] = json!(whole_answer(v));
+                    }
                     // What a tool that does its thing once answered is kept
                     // whole: a run cut before its step was done reads it back.
                     if let (Ok(v), true) = (&result, self.file.is_once(&full)) {
@@ -8268,8 +8273,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     None if in_doubt => {
                         json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms, "doubt": true})
                     }
+                    None if !is_error => {
+                        json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms,
+                            "whole": whole_answer(&Value::from(content.clone()))})
+                    }
                     None => {
-                        json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms})
+                        json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms})
                     }
                 };
                 if !tool_files.files.is_empty() {
@@ -11244,3 +11253,16 @@ fn checked_only(v: &Value) -> Option<String> {
         _ => "(a value the checks below read: not shown here)".to_string(),
     })
 }
+
+/// What a tool answered, whole up to [`WHOLE_CHARS`], as `tool.returned` keeps it in `whole`:
+/// a host draws a call's card from it, where `result` is cut to a line.
+fn whole_answer(v: &Value) -> String {
+    let text = match v {
+        Value::String(t) => t.clone(),
+        other => other.to_string(),
+    };
+    text.chars().take(WHOLE_CHARS).collect()
+}
+
+/// The longest answer `whole` keeps: as much as a once-tool's `answer`.
+const WHOLE_CHARS: usize = 20_000;

@@ -624,6 +624,25 @@ fn a_tool_can_take_a_409_for_an_answer() {
 }
 
 #[test]
+fn a_tools_whole_answer_is_kept_for_a_host_to_show() {
+    // Failed before `whole`: past 400 characters the journal kept only the cut `result`, so a
+    // host (nooticr-server's thread) drew a tool's card from a line that is not its data.
+    let long: String = "x".repeat(900);
+    let body = format!("{{\"pages\": 3, \"text\": \"{long}\"}}");
+    let (crm, _) = service(move |_, _| said(200, &body));
+    let (m, _) = model(vec![call("add", json!({"id": 1})), submit("ok")]);
+    let src = program(&m, &crm, "", PLAIN);
+    let r = play(&src, "whole-answer.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    let returned = r.kinds("tool.returned")[0];
+    assert!(returned["data"]["result"].as_str().unwrap().chars().count() <= 401);
+    let whole: serde_json::Value =
+        serde_json::from_str(returned["data"]["whole"].as_str().unwrap()).unwrap();
+    assert_eq!(whole["pages"], 3);
+    assert_eq!(whole["text"].as_str().unwrap().len(), 900);
+}
+
+#[test]
 fn a_tool_can_say_which_kind_a_status_or_some_words_are() {
     // 409 is a validation failure by default; here it is a quota one, and a
     // 200 is never read as failing.
