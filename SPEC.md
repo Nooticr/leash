@@ -9086,8 +9086,9 @@ POST /runs                      {workflow, inputs, context, as, key?}   -> {id, 
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events); `Last-Event-ID: N` (or `?after=N`)
                                 goes on after the Nth event
-POST /runs/{id}/answers         {ask, answer, value, as, always, when}   (`always`: §8, Rules the owner can adjust);
-                                the same answer sent again is 200 `again: true`, another one 409
+POST /runs/{id}/answers         {ask, answer, value, as, always, when, n}   (`always`: §8, Rules the owner can adjust);
+                                the same answer sent again is 200 `again: true`, another one 409; `n`: the
+                                asking it answers, as `pending` lists it (one not waiting is 409)
 GET  /rules                     the policy's rules: the code, what is set now, the history
 POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
@@ -9285,7 +9286,7 @@ GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
 POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
 GET  /sdr/runs/{id}              the run, as its caller sees it             ?wait=20
 GET  /sdr/runs/{id}/events       the same as it happens (server-sent events)
-POST /sdr/runs/{id}/answers      {"ask", "answer", "value"}  what the run asked its caller
+POST /sdr/runs/{id}/answers      {"ask", "answer", "value", "n"}  what the run asked its caller
 POST /sdr/runs/{id}/cancel       {"reason"}  stops the run                  ?wait=20
 DELETE /sdr/runs/{id}            the same
 GET  /sdr/socket                 all of it on one WebSocket
@@ -9350,7 +9351,15 @@ ends when the run does.
 **Answering.** When the workflow asks its caller's role (`ask client -> …`),
 the run is `waiting` and the question is in `asks`. The caller answers with
 `{"ask": <its id>, "answer": <one of its choices>, "value": …}`. It can
-answer only what was put to its role, on its own runs.
+answer only what was put to its role, on its own runs. Each item of `asks`
+says which asking of its question it is (`n`, from 0: a question asked again,
+for an answer it refused or a turn of a loop, counts up), and an answer may
+say it back (`"n": 1`), as on the owner's route: one for an asking that is not
+the one waiting is a `409`, and the same answer again to an asking already
+answered so is `{"recorded": true, "again": true}`. A caller that sends an
+answer late (a retry after a lost response) never answers a later asking with
+it. The event `ask` carries the same number as `asking` (on the socket, `n`
+numbers the events), and the socket's `answer` takes it as `asking`.
 
 **Stopping.** The caller that holds a run's id may stop it (§11), as the
 endpoint's role: `POST …/cancel` with an optional `{"reason": "…"}`, or
@@ -9370,7 +9379,7 @@ on its own are not the caller's to stop.
 ->  {"type": "start", "inputs": {…}, "key": "…"}   key: as Idempotency-Key
 <-  {"type": "started", "run": "…", "new": true}
 <-  {"type": "said" | "step" | "ask" | "answered" | "waiting" | "done" | "failed" | "cancelled", "run": "…", "n": 3, …}
-->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve"}
+->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve", "asking": 0}
 ->  {"type": "cancel", "run": "…", "reason": "…"}   <-  {"type": "cancelling", "run": "…"}, then its events to `cancelled`
 ->  {"type": "watch", "run": "…", "after": 3}      follow a run begun earlier
 ->  {"type": "ping"}                               <-  {"type": "pong"}

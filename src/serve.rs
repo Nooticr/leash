@@ -4451,6 +4451,18 @@ fn exposed(
         ("POST", ["runs", id, "answers"]) => match exposed_run(server, e, id) {
             Some(path) => {
                 let b = &req.body;
+                // `n` is read here as on the owner's route: an answer late for its asking
+                // never answers the next one.
+                if let Some(n) = b["n"].as_u64() {
+                    let (ask, answer) = (
+                        b["ask"].as_str().unwrap_or(""),
+                        b["answer"].as_str().unwrap_or(""),
+                    );
+                    if let Some((code, body)) = asking_mismatch(&path, ask, n, answer, &b["value"])
+                    {
+                        return respond_with(stream, code, &body, &headers);
+                    }
+                }
                 match answer_exposed(server, &path, id, e, b) {
                     Ok(()) => respond_with(stream, 200, &json!({"recorded": true}), &headers),
                     Err(m) => {
@@ -4775,7 +4787,21 @@ fn socket(
                 "answer" => {
                     let id = m["run"].as_str().unwrap_or("");
                     let done = match exposed_run(server, e, id) {
-                        Some(path) => answer_exposed(server, &path, id, e, &m),
+                        // `asking`, not `n`: on this line `n` numbers the events.
+                        Some(path) => match m["asking"].as_u64().and_then(|n| {
+                            let (ask, answer) = (
+                                m["ask"].as_str().unwrap_or(""),
+                                m["answer"].as_str().unwrap_or(""),
+                            );
+                            asking_mismatch(&path, ask, n, answer, &m["value"])
+                        }) {
+                            // The same answer again to its asking: already recorded.
+                            Some((200, _)) => Ok(()),
+                            Some((_, body)) => {
+                                Err(body["error"].as_str().unwrap_or("").to_string())
+                            }
+                            None => answer_exposed(server, &path, id, e, &m),
+                        },
                         None => Err("no such run".to_string()),
                     };
                     if let Err(why) = done {

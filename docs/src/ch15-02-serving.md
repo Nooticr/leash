@@ -519,6 +519,13 @@ workflow of every Leash program is called the same way: the contract is
 named `leash.endpoint/1`, and the [reference](appendix-01-reference.md#expose)
 has its every route and field.
 
+A caller answers what a run asked its role at `POST /refunds/runs/{id}/answers`, as
+the owner does at `/runs/{id}/answers`. Each question in the run's `asks` says which
+asking of it this is (`"n": 0`, counting up each time the question is asked again),
+and an answer that says it back (`{"ask": "1.2", "n": 0, "answer": "approve"}`) can
+only ever answer that asking: sent late, after the run has asked again, it is a 409,
+or `{"recorded":true,"again":true}` when it is the answer already recorded.
+
 The next section, [Versions and migration](ch15-03-versions.md), is what
 happens to the runs in the `runs` folder when you serve a new version of the
 program.
