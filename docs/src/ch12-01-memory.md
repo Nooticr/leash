@@ -470,7 +470,8 @@ session <name> by <key> {
   conversations are named by a key, a text or a number. The key is given
   where the task reads it: `chat(ticket.id)`.
 - `window 10 turns` is how many turns a task is given, and how many are
-  kept: a conversation that grows past its window loses its oldest turns.
+  kept: a conversation that grows past its window loses its oldest turns,
+  unless the session is `summarized` (below).
 - `keep`, `redact` and `erase on request` work as for a memory, and so does
   `leash memory`.
 
@@ -485,6 +486,40 @@ Both sides of a turn are untrusted: what a customer wrote, and what a model
 made after reading it. A task that reads a session is a task that reads
 untrusted text, and is not offered a tool that acts without a person's
 approval ([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
+### Summarizing what leaves the window
+
+A long conversation forgets how it began. Say `summarized` and the turns that
+leave the window are not let go: they wait beside it for a task that reads
+them with `leaving` and keeps what it made of them in a memory.
+
+```leash,fragment
+session chat by ticket { window 10 turns  summarized }
+
+type Notes { ticket: Text, summary: Text untrusted }
+memory notes: Notes by ticket
+
+task fold -> r: Text {
+  goal:      "So far: {notes.summary}. Add what was said since: {chat}"
+  reads:     [chat(ticket.id) leaving, notes(ticket.id)]
+  remembers: notes(ticket.id) { summary: r }
+  ensure r.words >= 5
+}
+```
+
+`chat(ticket.id) leaving` gives the task the turns that left the window since
+the last summary, oldest first, as a list of `ChatTurn`. Once `fold` has
+passed its checks, its summary is written and those turns are let go, in one
+step held to the version read: a turn that left meanwhile waits for the next
+summary. The task that answers reads `notes(ticket.id)` beside
+`chat(ticket.id)`.
+
+The engine does not decide when to summarize, and asks no model on its own:
+the program runs `fold` where it wants, after each reply or once a day. The
+compiler refuses a task that reads the leaving turns and writes no memory,
+since what it read would be lost, and one that also adds a turn to the
+conversation. The turns waiting are bounded: past 1000, or past what one
+conversation may weigh, the oldest go anyway.
 
 ### Testing what is remembered
 

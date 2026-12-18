@@ -621,6 +621,20 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         ),
                     },
                 ));
+            } else if r.leaving && !f.session(&r.name).is_some_and(|s| s.summarized) {
+                out.push((
+                    r.line,
+                    match f.session(&r.name) {
+                        Some(s) if !s.lessons => format!(
+                            "task `{}`: `reads: {}({}) leaving`: session `{}` lets the turns that leave its window go; say `summarized` in its braces to keep them for this task",
+                            t.name, r.name, r.src, r.name
+                        ),
+                        _ => format!(
+                            "task `{}`: `reads: {}({}) leaving`: only a session that is `summarized` keeps the turns that leave its window",
+                            t.name, r.name, r.src
+                        ),
+                    },
+                ));
             } else if read.iter().any(|(n, _)| *n == r.name) {
                 out.push((
                     r.line,
@@ -629,6 +643,19 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         t.name, r.name
                     ),
                 ));
+            } else if r.leaving {
+                // The turns it summarizes are let go once it has passed its
+                // checks: what it made of them must be kept somewhere.
+                if !k.remembers.iter().any(|w| f.memory(&w.name).is_some()) {
+                    out.push((
+                        r.line,
+                        format!(
+                            "task `{}` reads the turns leaving `{}` and keeps nothing of them: they are let go once it is done, so write what it made of them to a memory (`remembers: notes({}) {{ summary: ... }}`)",
+                            t.name, r.name, r.src
+                        ),
+                    ));
+                }
+                read.push((&r.name, "\u{0}leaving"));
             } else if r.similar.is_none() {
                 read.push((&r.name, &r.src));
             } else {
@@ -684,6 +711,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 continue;
             }
             match read.iter().find(|(n, _)| *n == r.name) {
+                Some((_, "\u{0}leaving")) => out.push((
+                    r.line,
+                    format!(
+                        "task `{}` reads the turns leaving `{}` and adds one: a task that summarizes a conversation does not also take part in it",
+                        t.name, r.name
+                    ),
+                )),
                 Some((_, "\u{0}similar")) => out.push((
                     r.line,
                     format!(

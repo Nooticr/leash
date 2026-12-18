@@ -2252,6 +2252,9 @@ pub struct KeptRef {
     pub src: String,
     /// `similar(q) top N`: the N subjects nearest `q`, as a list.
     pub similar: Option<usize>,
+    /// `chat(t) leaving`: the turns that left a `summarized` session's
+    /// window and wait for this task to summarize them.
+    pub leaving: bool,
     pub line: usize,
 }
 
@@ -2371,6 +2374,10 @@ pub struct SessionDecl {
     pub keep: Option<String>,
     pub redact: Vec<(Vec<String>, String)>,
     pub erasable: bool,
+    /// `summarized`: the turns that leave the window are kept, beside it,
+    /// until a task that reads them (`chat(t) leaving`) has passed its
+    /// checks, instead of being let go.
+    pub summarized: bool,
     /// Declared as `lessons NAME { ... }`: its turns are examples of what
     /// was refused, kept by the engine for the task that learns from them,
     /// keyed by the task's name.

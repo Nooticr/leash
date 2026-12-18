@@ -92,10 +92,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   passage of three that answers a question sharing none of its words); how
   well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
   large corpora belong behind a tool (`from tool`), not in the program's
-  folder. A session
-  keeps the last `window` turns and lets the oldest go: summarizing them
-  first is a task the program declares, which the engine does not make for
-  it. Erasing a memory takes the subject out of the journals of finished
+  folder. A session that
+  is `summarized` keeps what leaves its window until a task the program runs
+  summarizes it; the engine decides neither when nor how. Erasing a memory takes the subject out of the journals of finished
   runs under `--runs`, not out of copies of them made elsewhere, and not out
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every

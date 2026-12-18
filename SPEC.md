@@ -7309,10 +7309,16 @@ for a memory. In a test, a session is given as the list of its turns
 (`given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello" }]`), and
 `expect chat.first.len == 2` reads the turns of its first conversation.
 
-What is not done: a conversation that grows past its window loses its oldest
-turns; a task that summarizes them first (a declared task that reads the
-turns about to leave and writes a memory) is how a program keeps what matters
-longer, and the engine does not do it for it.
+A conversation that grows past its window loses its oldest turns, unless the
+session says `summarized`: then the turns that leave wait beside the window
+(`"leaving"` in what is kept) for a task that reads them as `chat(t)
+leaving`, a `List<ChatTurn>` oldest first. That task must write a memory
+(`remembers: notes(t) { summary: r }`), what it made of them, and may not add
+a turn; once its checks pass, its writes are made and the turns it read are let
+go, held to the version it read (`memory.written` of the session, `leaving`
+empty). The engine asks no model of its own to summarize: the program runs
+the task where it wants. At most 1000 turns wait, and no more than a
+conversation may weigh (64 KB with its window); past that the oldest go.
 
 ### What a business learns from what is refused: `lessons`
 
@@ -10204,10 +10210,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   passage of three that answers a question sharing none of its words); how
   well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
   large corpora belong behind a tool (`from tool`), not in the program's
-  folder. A session
-  keeps the last `window` turns and lets the oldest go: summarizing them
-  first is a task the program declares, which the engine does not make for
-  it. Erasing a memory takes the subject out of the journals of finished
+  folder. A session that
+  is `summarized` keeps what leaves its window until a task the program runs
+  summarizes it; the engine decides neither when nor how. Erasing a memory takes the subject out of the journals of finished
   runs under `--runs`, not out of copies of them made elsewhere, and not out
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every

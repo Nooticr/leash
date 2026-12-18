@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A session keeps what leaves its window for a summary.** `session chat by ticket { window 20
+  turns  summarized }` keeps the turns that leave the window (`"leaving"` beside `"turns"` in
+  what is kept) until a task reads them as `reads: [chat(t) leaving]`, writes what it made of
+  them to a memory and passes its checks; they are then let go, held to the version read. The
+  engine decides neither when nor how to summarize. At most 1000 turns wait.
 - **A tool server is told whose call it is.** Every MCP `tools/call` carries `_meta.leash`:
   `{"run", "addr", "agent"}`, the run's id, the step's address and the agent that made the call
   (left out for a `call` step), with an idempotency key or without one. A server that charges

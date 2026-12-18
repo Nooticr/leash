@@ -6043,6 +6043,7 @@ test "an answer cites what it was given" {
 ```leash,fragment
 session <name> by <key> {
   window <N> turns
+  summarized                                           // what leaves the window waits for a summary
   keep <duration>
   redact <kinds> after <duration>
   erase on request
@@ -6057,6 +6058,11 @@ r.text }` to add one, once every `ensure` has passed. The turns are text that
 someone outside wrote and a model made from it: a task that reads a session is
 a task that reads untrusted text. Versions, `keep`, `redact`, `erase on
 request` and `leash memory <program>` are as for a [memory](#memory).
+
+With `summarized`, the turns that leave the window are kept beside it (at most
+1000, and within what a conversation may weigh) until a task reads them with
+`reads: [chat(t) leaving]` and passes its checks; that task must write a
+memory, may not add a turn, and the turns it read are let go with its write.
 
 **Example.**
 

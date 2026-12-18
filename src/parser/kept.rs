@@ -33,7 +33,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             let by = self.ident()?;
-            let (keep, redact, erasable, window, recall) = self.kept_body(line, &name, false)?;
+            let (keep, redact, erasable, window, recall, _) = self.kept_body(line, &name, false)?;
             debug_assert!(window.is_none());
             f.memories.push(MemoryDecl {
                 name,
@@ -49,7 +49,13 @@ impl<'s> Parser<'s> {
             // `lessons copy_lessons { window 5  keep 90d }`: a session the
             // engine writes, one turn for each result refused.
             let name = self.ident()?;
-            let (keep, redact, erasable, window, _) = self.kept_body(line, &name, true)?;
+            let (keep, redact, erasable, window, _, summarized) =
+                self.kept_body(line, &name, true)?;
+            if summarized {
+                return Err(format!(
+                    "line {line}: `summarized` is for a session: a lessons store keeps examples, and lets the oldest go"
+                ));
+            }
             f.sessions.push(SessionDecl {
                 name,
                 by: "task".into(),
@@ -57,6 +63,7 @@ impl<'s> Parser<'s> {
                 keep,
                 redact,
                 erasable,
+                summarized: false,
                 lessons: true,
                 line,
             });
@@ -64,7 +71,8 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             self.expect_kw("by")?;
             let by = self.ident()?;
-            let (keep, redact, erasable, window, _) = self.kept_body(line, &name, true)?;
+            let (keep, redact, erasable, window, _, summarized) =
+                self.kept_body(line, &name, true)?;
             f.sessions.push(SessionDecl {
                 name,
                 by,
@@ -72,6 +80,7 @@ impl<'s> Parser<'s> {
                 keep,
                 redact,
                 erasable,
+                summarized,
                 lessons: false,
                 line,
             });
@@ -140,11 +149,12 @@ impl<'s> Parser<'s> {
         bool,
         Option<usize>,
         Option<String>,
+        bool,
     )> {
         let (mut keep, mut redact, mut erasable, mut window) = (None, vec![], false, None);
-        let mut recall = None;
+        let (mut recall, mut summarized) = (None, false);
         if !self.eat_sym("{") {
-            return Ok((keep, redact, erasable, window, recall));
+            return Ok((keep, redact, erasable, window, recall, summarized));
         }
         while !self.is_sym("}") {
             let l = self.line();
@@ -202,12 +212,17 @@ impl<'s> Parser<'s> {
                 }
                 self.eat_kw("turns");
                 window = Some(n as usize);
+            } else if session && matches!(self.peek(), Tok::Ident(w) if w == "summarized") {
+                // The turns that leave the window wait for a task to
+                // summarize them (`reads: [chat(t) leaving]`).
+                self.bump();
+                summarized = true;
             } else {
                 return Err(format!(
                     "line {l}: {} `{name}` takes {}, found {}",
                     if session { "session" } else { "memory" },
                     if session {
-                        "`window 20 turns`, `keep 30d`, `redact emails after 7d` and `erase on request`"
+                        "`window 20 turns`, `summarized`, `keep 30d`, `redact emails after 7d` and `erase on request`"
                     } else {
                         "`keep 365d`, `redact emails after 30d`, `erase on request` and `recall by <agent>`"
                     },
@@ -218,7 +233,7 @@ impl<'s> Parser<'s> {
         }
         let _ = line;
         self.expect_sym("}")?;
-        Ok((keep, redact, erasable, window, recall))
+        Ok((keep, redact, erasable, window, recall, summarized))
     }
 
     /// `reads: [ticket, customer(c.id)]`: names of values, and memories or
@@ -233,11 +248,18 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let (key, src) = self.expr_src()?;
                 self.expect_sym(")")?;
+                // `chat(t) leaving`: the turns that left the window and wait
+                // to be summarized.
+                let leaving = matches!(self.peek(), Tok::Ident(w) if w == "leaving");
+                if leaving {
+                    self.bump();
+                }
                 kept.reads.push(KeptRef {
                     name,
                     key,
                     src,
                     similar: None,
+                    leaving,
                     line,
                 });
             } else if matches!(self.peek(), Tok::Ident(w) if w == "similar")
@@ -264,6 +286,7 @@ impl<'s> Parser<'s> {
                     key,
                     src,
                     similar: Some(top),
+                    leaving: false,
                     line,
                 });
             } else {
@@ -333,6 +356,7 @@ impl<'s> Parser<'s> {
             key,
             src: format!("\"{task}\""),
             similar: None,
+            leaving: false,
             line,
         });
         kept.learns = Some(Learns { store, last, line });

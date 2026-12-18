@@ -15,6 +15,10 @@ use crate::memory::Mop;
 
 type Saved = Vec<(String, Option<Value>)>;
 
+/// The most turns a `summarized` session keeps waiting beside its window: a
+/// program that never summarizes does not grow a conversation without end.
+const LEAVING_MOST: usize = 1000;
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// Reads what the task says it reads, and finds what it says it knows;
     /// each is put where the task's goal and checks read it by name. What
@@ -125,8 +129,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .lock()
             .unwrap()
             .insert(slot, (version, stored.clone()));
-        // What the task is given: the record, or the turns.
+        // What the task is given: the record, or the turns, or the turns
+        // that left the window and wait to be summarized.
         let given = match session {
+            Some(_) if r.leaving => {
+                Value::Array(stored["leaving"].as_array().cloned().unwrap_or_default())
+            }
             Some(s) => {
                 let turns = stored["turns"].as_array().cloned().unwrap_or_default();
                 let from = turns.len().saturating_sub(s.window);
@@ -530,9 +538,58 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut turns = stored["turns"].as_array().cloned().unwrap_or_default();
                 turns.push(json!({"user": user, "assistant": assistant}));
                 let from = turns.len().saturating_sub(s.window);
-                ("session", json!({"turns": turns[from..].to_vec()}))
+                if s.summarized {
+                    // What leaves the window waits beside it for the task
+                    // that summarizes it, up to a bound past which the
+                    // oldest go anyway.
+                    let mut leaving = stored["leaving"].as_array().cloned().unwrap_or_default();
+                    leaving.extend_from_slice(&turns[..from]);
+                    let mut gone = leaving.len().saturating_sub(LEAVING_MOST);
+                    let kept = turns[from..].to_vec();
+                    // Nor past what a conversation may weigh, which the
+                    // window's own turns are given first.
+                    let mut weight = json!({"turns": kept}).to_string().len()
+                        + leaving[gone..]
+                            .iter()
+                            .map(|t| t.to_string().len() + 1)
+                            .sum::<usize>()
+                        + 12;
+                    while weight > crate::memory::LIMIT && gone < leaving.len() {
+                        weight -= leaving[gone].to_string().len() + 1;
+                        gone += 1;
+                    }
+                    (
+                        "session",
+                        json!({"turns": kept, "leaving": leaving[gone..].to_vec()}),
+                    )
+                } else {
+                    ("session", json!({"turns": turns[from..].to_vec()}))
+                }
             };
             out.push(json!({"memory": r.name, "key": key, "kind": kind, "expect": version, "value": value}));
+        }
+        // The turns a task summarized are let go once it has passed its
+        // checks: held to the version it read, so a turn that left the
+        // window meanwhile is not let go unread.
+        for r in t.kept.reads.iter().filter(|r| r.leaving) {
+            let shown = format!("`reads: {}({}) leaving`", r.name, r.src);
+            let key_v = self.eval(&r.key).map_err(|m| format!("{shown}: {m}"))?;
+            let key = crate::memory::key_of(&key_v).map_err(|m| format!("{shown}: {m}"))?;
+            let slot = format!("{}\u{0}{key}", r.name);
+            let (version, stored) = self
+                .kept_seen
+                .lock()
+                .unwrap()
+                .get(&slot)
+                .cloned()
+                .ok_or_else(|| format!("{shown}: the task has not read it"))?;
+            if stored["leaving"].as_array().is_none_or(|l| l.is_empty()) {
+                continue;
+            }
+            out.push(
+                json!({"memory": r.name, "key": key, "kind": "session", "expect": version,
+                "value": {"turns": stored["turns"], "leaving": []}}),
+            );
         }
         Ok(out)
     }
