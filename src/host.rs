@@ -286,6 +286,10 @@ pub trait Host: Send {
     /// called: a host whose tools take a key per tenant (`key: X per tenant`)
     /// reads that tenant's.
     fn act_for(&mut self, _tenant: &str, _folder: Option<&std::path::Path>) {}
+    /// The run, step and agent the next tool call is made for, said just
+    /// before it: a tool server that bills or audits its calls reads which
+    /// run made one (`_meta.leash` on an MCP `tools/call`).
+    fn called_from(&mut self, _run: &str, _addr: &str, _agent: Option<&str>) {}
     /// A test says time instead of spending it: the engine's own waits
     /// between two tries of a busy service return at once.
     fn no_sleep(&mut self) {}

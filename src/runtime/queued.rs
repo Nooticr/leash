@@ -435,7 +435,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 };
                 let result = match own {
                     Some(own) => own,
-                    None => self.host.tool_keyed(&full, &args, &key),
+                    None => {
+                        let agent = spec["agent"].as_str().map(String::from);
+                        self.tool_from(a, agent.as_deref(), &full, &args, &key)
+                    }
                 };
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);

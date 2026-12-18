@@ -4972,6 +4972,130 @@ workflow main() -> Text {{
     );
 }
 
+/// A tool server that keeps the `params` of every `tools/call` it is sent.
+fn mcp_server_keeping_params() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/mcp",
+        listener.local_addr().unwrap().port()
+    );
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let req: Value = serde_json::from_slice(&body).unwrap();
+            let v = match req["method"].as_str().unwrap_or("") {
+                "initialize" => {
+                    json!({"jsonrpc": "2.0", "id": req["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "t", "version": "0"}}})
+                }
+                "tools/call" => {
+                    sink.lock().unwrap().push(req["params"].clone());
+                    json!({"jsonrpc": "2.0", "id": req["id"], "result": {
+                        "content": [{"type": "text", "text": "the page text"}], "isError": false}})
+                }
+                _ => Value::Null,
+            };
+            let text = if v.is_null() {
+                String::new()
+            } else {
+                v.to_string()
+            };
+            let status = if v.is_null() {
+                "202 Accepted"
+            } else {
+                "200 OK"
+            };
+            let mut out = &stream;
+            write!(out, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
+        }
+    });
+    (url, seen)
+}
+
+#[test]
+fn a_tool_server_is_told_which_run_and_step_made_each_call() {
+    // A server that charges its calls to whoever's run made them (a
+    // business's employee) reads it in `_meta.leash`, key or no key.
+    let (mcp, seen) = mcp_server_keeping_params();
+    let (model, _) = model_server(vec![
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "fetch_page", "arguments": "{\"url\": \"b\"}"}}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}}),
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+        {"id": "c2", "type": "function", "function": {"name": "submit", "arguments": "{\"note\": \"a note\"}"}}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}}),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{model}" model: "tiny" }}
+tools web {{ url: "{mcp}" use: [fetch_page] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  call fetch_page(url: "a") -> page: Text
+  task t -> note: Text {{ goal: "g {{page}}" tools: [fetch_page] ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let journal = scratch("mcp-meta.jsonl");
+    let r = Engine::live(&p)
+        .journal(&journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let first: Value = serde_json::from_str(
+        std::fs::read_to_string(&journal)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let run = first["data"]["id"]
+        .as_str()
+        .expect("the run's id")
+        .to_string();
+    let calls = seen.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for c in &calls {
+        assert_eq!(c["_meta"]["leash"]["run"], run.as_str(), "{c}");
+        assert!(
+            c["_meta"]["leash"]["addr"]
+                .as_str()
+                .is_some_and(|a| !a.is_empty()),
+            "{c}"
+        );
+    }
+    // The step's own call names no agent; the agent's does.
+    assert!(
+        calls[0]["_meta"]["leash"].get("agent").is_none(),
+        "{}",
+        calls[0]
+    );
+    assert_eq!(calls[1]["_meta"]["leash"]["agent"], "small", "{}", calls[1]);
+    assert_ne!(
+        calls[0]["_meta"]["leash"]["addr"],
+        calls[1]["_meta"]["leash"]["addr"]
+    );
+}
+
 #[test]
 fn a_tool_server_that_never_answers_does_not_hold_the_run() {
     // Found on a real server: it took a call and said nothing, and the run

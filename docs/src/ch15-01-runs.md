@@ -273,6 +273,8 @@ not is played. In detail:
 - **A tool call** carries a key made of the run, the step, the tool and the
   arguments. Played again, it is the same key (sent to an MCP server as
   `_meta.idempotencyKey`), so a tool that writes can do the thing once.
+  An MCP server is also told which run, step and agent made each call, in
+  `_meta.leash`, so it can charge the call to the run that made it.
 
 A `budget` holds across pauses and crashes, since what a run spent is
 counted from its journal.

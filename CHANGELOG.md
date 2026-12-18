@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A tool server is told whose call it is.** Every MCP `tools/call` carries `_meta.leash`:
+  `{"run", "addr", "agent"}`, the run's id, the step's address and the agent that made the call
+  (left out for a `call` step), with an idempotency key or without one. A server that charges
+  its calls to whoever's run made them reads it there.
 - **Knowledge found by meaning.** `index: meaning by embedder` ranks a source's passages by the
   cosine of their vectors and the question's, from an agent that `does: embedding` (a new kind:
   `hub::embedding::nomic_embed_v1_5`, served by `llama-server --embeddings`, or any server that

@@ -8678,7 +8678,11 @@ been refused for, the same program finished on all of them.
 Every tool call an agent makes carries a key that names it: this run, this
 step, this tool, these arguments. Replayed after a crash or tried again, it is
 the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
-writes can do the thing once. The order in which the arguments are written
+writes can do the thing once. Every `tools/call` to an MCP server, with a key
+or without, also says whose call it is: `_meta.leash` is `{"run": <the run's
+id>, "addr": <the step's address>, "agent": <the agent that made it>}`, the
+agent left out for a `call` step, so a server that charges or audits its calls
+can put each to the run that made it. The order in which the arguments are written
 does not change the key; the same call made again within one attempt is
 another call, with a key of its own. A call that failed, or whose answer was
 lost, may have done its work: asked again, it carries the same key. A tool

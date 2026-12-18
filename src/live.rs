@@ -51,6 +51,9 @@ pub struct LiveHost {
     /// The processes this run started (`start_process`), shared by every
     /// fork, and stopped when the last of them is let go: when the run ends.
     procs: std::sync::Arc<crate::process::Processes>,
+    /// The run, step and agent the next tool call is for (`called_from`),
+    /// sent with an MCP call as `_meta.leash`.
+    from: Value,
 }
 
 /// The longest the engine itself waits between two tries of a busy service.
@@ -212,6 +215,7 @@ impl LiveHost {
             e
         };
         LiveHost {
+            from: json!({}),
             tools: file
                 .tools
                 .iter()
@@ -2191,6 +2195,12 @@ impl Host for LiveHost {
         Some(Box::new(self.clone()))
     }
 
+    fn called_from(&mut self, run: &str, addr: &str, agent: Option<&str>) {
+        self.from = json!({"run": run, "addr": addr});
+        if let Some(agent) = agent {
+            self.from["agent"] = json!(agent);
+        }
+    }
     fn act_for(&mut self, tenant: &str, folder: Option<&std::path::Path>) {
         if tenant != self.tenant {
             // A session greeted with another tenant's key is not this one's.
@@ -2496,10 +2506,13 @@ impl Host for LiveHost {
             .get(set)
             .map(|e| e.remote_name(name).to_string())
             .unwrap_or_else(|| name.to_string());
-        let mut params = json!({"name": remote, "arguments": args});
+        // Where MCP carries what is about the call and not part of it: the
+        // run and step that made it, so that a server which charges or
+        // audits its calls knows whose they are, and the key that makes a
+        // second sending of it the same call.
+        let mut params = json!({"name": remote, "arguments": args, "_meta": {"leash": self.from}});
         if !key.is_empty() {
-            // Where MCP carries what is about the call and not part of it.
-            params["_meta"] = json!({"idempotencyKey": key});
+            params["_meta"]["idempotencyKey"] = json!(key);
         }
         let r = self.rpc(set, "tools/call", params)?;
         let text: Vec<&str> = r["content"]
