@@ -179,6 +179,17 @@ pub(crate) fn reading<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
     )
 }
 
+/// Runs `f` with nothing recorded for an editor, and what was being
+/// recorded (and the workflow it was recorded of) left as it was.
+pub(crate) fn unrecorded<T>(f: impl FnOnce() -> T) -> T {
+    let kept = READS.with(|r| r.borrow_mut().take());
+    let item = ITEM.with(|i| i.get());
+    let out = f();
+    ITEM.with(|i| i.set(item));
+    READS.with(|r| *r.borrow_mut() = kept);
+    out
+}
+
 fn recording() -> bool {
     READS.with(|r| r.borrow().is_some())
 }

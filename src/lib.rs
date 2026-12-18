@@ -512,6 +512,21 @@ pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// `f`, run for a program read on the side (another member of a workspace,
+/// read or checked for what it gives), with what the program being read
+/// keeps on the thread as it was: its trace, the fields its checker read for
+/// an editor, whether its files read as Leash, and the queues and rules its
+/// files declare. Without it, a member's reads land in the editor data of
+/// the program that takes from it, by that member's file numbers.
+pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
+    let syntax = SYNTAX.with(|s| s.get());
+    let elsewhere = parser::elsewhere_take();
+    let out = untraced(|| types::unrecorded(f));
+    parser::declared_elsewhere(elsewhere.0, elsewhere.1);
+    SYNTAX.with(|s| s.set(syntax));
+    out
+}
+
 /// The text an editor holds for a file, when it holds one.
 pub(crate) fn overlaid(p: &Path) -> Option<String> {
     let key = p.canonicalize().unwrap_or(p.to_path_buf());

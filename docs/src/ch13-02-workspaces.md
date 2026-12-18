@@ -183,7 +183,10 @@ the same reason as before. A type that answers to a trait (`impl Describe for
 Price`) brings the trait, which must be public too. A method on a type the
 member does not declare, such as `impl Text { fn shout(self) ... }`, comes with
 the code that calls it on a `Text`, even when the member has it from another
-member in turn. A type has one method of a
+member in turn. Members may use each other, through any number of others: a
+ring is read together until nothing more comes. A member with an error of its
+own still gives what it makes public; it is told of its error, not the members
+that take from it. A type has one method of a
 name: if `care` wrote its own `label` for `Price`, or took two members that each
 give `Text` a method `shout`, it would be refused, with both named.
 

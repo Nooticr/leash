@@ -184,6 +184,8 @@ pub fn membership(path: &str) -> Result<Option<(String, String)>, String> {
 
 /// Where the members a program may `use` are.
 struct Where {
+    /// Which workspace: its file, or a kept version's folder of members.
+    key: PathBuf,
     workspace: String,
     me: Option<String>,
     dirs: BTreeMap<String, PathBuf>,
@@ -203,6 +205,7 @@ fn locate_members(root: &Path) -> Result<Option<Where>, String> {
             }
         }
         return Ok(Some(Where {
+            key: canonical(&vendored),
             workspace: "the workspace".into(),
             me: None,
             dirs,
@@ -212,6 +215,7 @@ fn locate_members(root: &Path) -> Result<Option<Where>, String> {
         return Ok(None);
     };
     Ok(Some(Where {
+        key: canonical(&layout.file),
         workspace: layout.decl.name.clone(),
         me: Some(me),
         dirs: layout
@@ -336,29 +340,90 @@ fn fn_calls(d: &FnDecl, out: &mut Vec<(String, Option<Type>)>) {
 
 /// A member read as its own files say it, with its `use`s not yet brought in.
 struct Raw {
-    file: File,
+    file: std::rc::Rc<File>,
+}
+
+/// What one reading of a workspace keeps of its members, from the first
+/// program it reads to the last: each member's files as they say it, what
+/// each takes from the others, and each as its checker leaves it. Without
+/// it, each member that takes from another read that member again, checked
+/// it again, and worked out again what it takes, so that a workspace of n
+/// members was read about n² times.
+#[derive(Default)]
+struct Session {
+    /// How many readings are open: the outermost one forgets it all.
+    depth: usize,
+    /// By a member's folder.
+    raw: HashMap<PathBuf, Result<std::rc::Rc<File>, String>>,
+    /// By the workspace (its file, or a kept version's folder) and the member.
+    gathered: HashMap<(PathBuf, String), std::rc::Rc<Gathered>>,
+    /// By a member's folder.
+    checked: HashMap<PathBuf, Result<std::rc::Rc<File>, String>>,
+    /// The folders whose `use`s are being brought in.
+    checking: Vec<PathBuf>,
+}
+
+thread_local! {
+    static SESSION: std::cell::RefCell<Session> = std::cell::RefCell::new(Session::default());
+}
+
+/// While a workspace, or a program in one, is read: what is read of its
+/// members is kept until the outermost reading is done.
+pub(crate) struct Sitting(Option<PathBuf>);
+
+impl Sitting {
+    pub(crate) fn new() -> Self {
+        Self::of(None)
+    }
+
+    /// The reading of the program in `dir`, whose `use`s are brought in.
+    fn of(dir: Option<PathBuf>) -> Self {
+        SESSION.with(|s| {
+            let mut s = s.borrow_mut();
+            s.depth += 1;
+            if let Some(d) = &dir {
+                s.checking.push(d.clone());
+            }
+        });
+        Sitting(dir)
+    }
+}
+
+impl Drop for Sitting {
+    fn drop(&mut self) {
+        SESSION.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(d) = &self.0 {
+                if let Some(at) = s.checking.iter().rposition(|x| x == d) {
+                    s.checking.remove(at);
+                }
+            }
+            s.depth -= 1;
+            if s.depth == 0 {
+                *s = Session::default();
+            }
+        });
+    }
+}
+
+fn canonical(dir: &Path) -> PathBuf {
+    dir.canonicalize().unwrap_or(dir.to_path_buf())
 }
 
 struct Reader<'a> {
     at: &'a Where,
     cache: HashMap<String, Result<Raw, String>>,
-    /// What each member takes from the others, as `bring_in` would bring it
-    /// into that member: its names by the member that declares each, and
-    /// the `impl`s that came with them.
-    gathered: HashMap<String, std::rc::Rc<Gathered>>,
-    /// The members whose takings are being worked out, outermost first.
-    busy: Vec<String>,
-    /// In a ring of members that use each other, what each member of the
-    /// ring was last found to take: the ring is worked out again, from its
-    /// first member, until nothing more comes, so that what each takes does
-    /// not depend on which member of it was read first.
-    partial: HashMap<String, std::rc::Rc<Gathered>>,
-    /// The outermost place in `busy` met again while working one out.
-    low: usize,
+    /// The members of the rings being worked out, each with what the last
+    /// round found it takes (none before the first round).
+    ring: HashMap<String, Option<std::rc::Rc<Gathered>>>,
+    /// The members each member uses, through the members it uses.
+    reach: HashMap<String, std::rc::Rc<HashSet<String>>>,
+    /// What each member was found to take, here and in the session.
+    done: HashMap<String, std::rc::Rc<Gathered>>,
 }
 
 /// What a program takes from the other members.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Gathered {
     /// name -> (member that declares it, the declaration, the line of the `use`)
     taken: BTreeMap<String, (String, Item, usize)>,
@@ -386,7 +451,8 @@ impl Gathered {
 
 /// How many times a ring of members is worked out again at most. Each round
 /// takes more or stops, and what a ring can take is finite; this bounds a
-/// mistake in that reasoning, not a real workspace.
+/// mistake in that reasoning, not a real workspace, and reaching it is an
+/// error rather than an answer.
 const RING_ROUNDS: usize = 64;
 
 impl<'a> Reader<'a> {
@@ -394,10 +460,9 @@ impl<'a> Reader<'a> {
         Reader {
             at,
             cache: HashMap::new(),
-            gathered: HashMap::new(),
-            busy: vec![],
-            partial: HashMap::new(),
-            low: usize::MAX,
+            ring: HashMap::new(),
+            reach: HashMap::new(),
+            done: HashMap::new(),
         }
     }
 
@@ -406,14 +471,24 @@ impl<'a> Reader<'a> {
             let loaded = match self.at.dirs.get(member) {
                 None => Err(format!("no member `{member}`")),
                 Some(dir) => {
-                    crate::untraced(|| crate::merge_with(&dir.to_string_lossy(), false, false))
-                        .map(|m| Raw { file: m.file })
-                        .map_err(|errs| {
-                            format!(
-                                "member `{member}` cannot be read: {}",
-                                errs.first().cloned().unwrap_or_default()
-                            )
+                    let dir = canonical(dir);
+                    let kept = SESSION.with(|s| s.borrow().raw.get(&dir).cloned());
+                    let read = kept.unwrap_or_else(|| {
+                        let read = crate::aside(|| {
+                            crate::merge_with(&dir.to_string_lossy(), false, false)
                         })
+                        .map(|m| std::rc::Rc::new(m.file))
+                        .map_err(|errs| errs.first().cloned().unwrap_or_default());
+                        SESSION.with(|s| {
+                            let mut s = s.borrow_mut();
+                            if s.depth > 0 {
+                                s.raw.insert(dir, read.clone());
+                            }
+                        });
+                        read
+                    });
+                    read.map(|file| Raw { file })
+                        .map_err(|e| format!("member `{member}` cannot be read: {e}"))
                 }
             };
             self.cache.insert(member.to_string(), loaded);
@@ -421,56 +496,120 @@ impl<'a> Reader<'a> {
         self.cache[member].as_ref().map_err(Clone::clone)
     }
 
-    /// What `member` takes from the others. While it is being worked out (a
-    /// ring), what the ring's last round found, if there was one.
-    fn gathered(&mut self, member: &str) -> Option<std::rc::Rc<Gathered>> {
-        if let Some(g) = self.gathered.get(member) {
-            return Some(g.clone());
+    /// The members `member` uses, and those they use, and so on.
+    fn reach(&mut self, member: &str) -> std::rc::Rc<HashSet<String>> {
+        if let Some(r) = self.reach.get(member) {
+            return r.clone();
         }
-        if let Some(at) = self.busy.iter().position(|b| b == member) {
-            self.low = self.low.min(at);
-            return self.partial.get(member).cloned();
+        let mut seen = HashSet::new();
+        let mut todo = vec![member.to_string()];
+        while let Some(m) = todo.pop() {
+            let uses: Vec<String> = match self.raw(&m) {
+                Ok(raw) => raw.file.uses.iter().map(|u| u.member.clone()).collect(),
+                Err(_) => continue,
+            };
+            for u in uses {
+                if self.at.dirs.contains_key(&u) && seen.insert(u.clone()) {
+                    todo.push(u);
+                }
+            }
         }
-        let file = self.raw(member).ok()?.file.clone();
-        Some(self.gathered_with(member, &file))
+        let r = std::rc::Rc::new(seen);
+        self.reach.insert(member.to_string(), r.clone());
+        r
     }
 
-    /// What `member`, whose program is `file`, takes from the others; in a
-    /// ring whose first member it is, worked out until a round finds what
-    /// the one before it found.
-    fn gathered_with(&mut self, member: &str, file: &File) -> std::rc::Rc<Gathered> {
-        let depth = self.busy.len();
-        self.busy.push(member.to_string());
-        let outer = self.low;
+    /// Whether two members use each other, by way of others or not.
+    fn one_ring(&mut self, a: &str, b: &str) -> bool {
+        a == b || (self.reach(a).contains(b) && self.reach(b).contains(a))
+    }
+
+    /// What `member` takes from the others. While its ring is being worked
+    /// out, what the ring's last round found, if there was one.
+    fn gathered(&mut self, member: &str) -> Option<std::rc::Rc<Gathered>> {
+        let key = (self.at.key.clone(), member.to_string());
+        if let Some(g) = self.done.get(member) {
+            return Some(g.clone());
+        }
+        if let Some(g) = SESSION.with(|s| s.borrow().gathered.get(&key).cloned()) {
+            return Some(g);
+        }
+        if let Some(p) = self.ring.get(member) {
+            return p.clone();
+        }
+        let file = self.raw(member).ok()?.file.clone();
+        if !self.reach(member).contains(member) {
+            // No ring through it: what it uses is worked out first.
+            let g = std::rc::Rc::new(gather(self, Some(member), &file));
+            self.keep(member, g.clone());
+            return Some(g);
+        }
+        // A ring of members that use each other: every member of it worked
+        // out again, each round from what the round before found of all of
+        // them, until a round finds of each what the one before did. What
+        // each takes then does not depend on which member was read first.
+        let mut ring: Vec<String> = self.reach(member).iter().cloned().collect();
+        ring.retain(|m| self.reach(m).contains(member));
+        ring.sort();
+        let files: Vec<(String, std::rc::Rc<File>)> = ring
+            .iter()
+            .filter_map(|m| self.raw(m).ok().map(|r| (m.clone(), r.file.clone())))
+            .collect();
+        for (m, _) in &files {
+            self.ring.insert(m.clone(), None);
+        }
         let mut rounds = 0;
-        let g = loop {
-            self.low = usize::MAX;
-            let g = std::rc::Rc::new(gather(self, Some(member), file));
-            let low = self.low;
-            if low > depth {
-                // No ring through it: final.
-                self.low = outer;
-                self.gathered.insert(member.to_string(), g.clone());
-                break g;
-            }
-            if low < depth {
-                // In a ring that begins further out: that member works it out
-                // again, and this one with it.
-                self.low = outer.min(low);
-                self.partial.insert(member.to_string(), g.clone());
-                break g;
-            }
+        let mut found = loop {
             rounds += 1;
-            let settled = self.partial.get(member).is_some_and(|p| p.same(&g));
-            self.partial.insert(member.to_string(), g.clone());
-            if settled || rounds >= RING_ROUNDS {
-                self.low = outer;
-                self.gathered.insert(member.to_string(), g.clone());
-                break g;
+            let now: Vec<(String, Gathered)> = files
+                .iter()
+                .map(|(m, f)| (m.clone(), gather(self, Some(m), f)))
+                .collect();
+            let settled = now
+                .iter()
+                .all(|(m, g)| matches!(self.ring.get(m), Some(Some(p)) if p.same(g)));
+            if settled {
+                break now;
+            }
+            if rounds >= RING_ROUNDS {
+                let names: Vec<&str> = files.iter().map(|(m, _)| m.as_str()).collect();
+                let mut now = now;
+                for ((_, g), (_, f)) in now.iter_mut().zip(&files) {
+                    g.errs.push(format!(
+                        "line {}: the members {} use each other, and what they take from each other did not settle in {RING_ROUNDS} rounds: write what each takes without the ring, or report this as a fault of Leash",
+                        f.uses.first().map_or(1, |u| u.line),
+                        names.join(", ")
+                    ));
+                }
+                break now;
+            }
+            for (m, g) in now {
+                self.ring.insert(m, Some(std::rc::Rc::new(g)));
             }
         };
-        self.busy.pop();
-        g
+        for (m, _) in &files {
+            self.ring.remove(m);
+        }
+        let mut out = None;
+        for (m, g) in found.drain(..) {
+            let g = std::rc::Rc::new(g);
+            if m == member {
+                out = Some(g.clone());
+            }
+            self.keep(&m, g);
+        }
+        out
+    }
+
+    fn keep(&mut self, member: &str, g: std::rc::Rc<Gathered>) {
+        self.done.insert(member.to_string(), g.clone());
+        SESSION.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.depth > 0 {
+                s.gathered
+                    .insert((self.at.key.clone(), member.to_string()), g);
+            }
+        });
     }
 
     /// The `impl`s `member` has: its own, and those that came to it with
@@ -616,73 +755,20 @@ fn gives(decl: &ImplDecl, traits: &[&TraitDecl]) -> Vec<String> {
     out
 }
 
-/// What the checker settled of a member's code: the methods each `fn`,
-/// rule and method of it calls, followed through what those call.
-enum Calls {
-    /// By the name a method goes by (`Text.shout`).
-    Known(Vec<String>),
-    /// Not known here: the member is being checked further out (a ring of
-    /// members), or the checker wrote nothing for that code.
-    Unknown,
-    /// The member's own program does not check.
-    Broken(String),
-}
-
-thread_local! {
-    /// The members being checked, so that a ring does not check itself
-    /// without end.
-    static CHECKING: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(vec![]) };
-    /// The members checked while the outermost program is read, kept until
-    /// it is.
-    static CHECKED: std::cell::RefCell<HashMap<PathBuf, Result<std::rc::Rc<File>, String>>> =
-        std::cell::RefCell::new(HashMap::new());
-    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// While a program's `use`s are brought in: its folder is being checked,
-/// and what is checked on the way is kept until the outermost one is done.
-struct Bringing(Option<PathBuf>);
-
-impl Bringing {
-    fn new(dir: Option<PathBuf>) -> Self {
-        DEPTH.with(|d| d.set(d.get() + 1));
-        if let Some(d) = &dir {
-            CHECKING.with(|c| c.borrow_mut().push(d.clone()));
-        }
-        Bringing(dir)
-    }
-}
-
-impl Drop for Bringing {
-    fn drop(&mut self) {
-        if let Some(d) = &self.0 {
-            CHECKING.with(|c| {
-                let mut c = c.borrow_mut();
-                if let Some(at) = c.iter().rposition(|x| x == d) {
-                    c.remove(at);
-                }
-            });
-        }
-        DEPTH.with(|d| {
-            d.set(d.get() - 1);
-            if d.get() == 0 {
-                CHECKED.with(|c| c.borrow_mut().clear());
-            }
-        });
-    }
-}
-
 /// A member's program as the checker leaves it, with each method call
-/// settled; none while it is being checked further out.
+/// settled; none while its own `use`s are being brought in further out.
+/// Asked only of a member outside the ring of the one asking (`gather`
+/// reads a ring by names alone), so what it answers does not depend on
+/// which program was read first.
 fn checked(dir: &Path) -> Option<Result<std::rc::Rc<File>, String>> {
-    let dir = dir.canonicalize().unwrap_or(dir.to_path_buf());
-    if let Some(done) = CHECKED.with(|c| c.borrow().get(&dir).cloned()) {
+    let dir = canonical(dir);
+    if let Some(done) = SESSION.with(|s| s.borrow().checked.get(&dir).cloned()) {
         return Some(done);
     }
-    if CHECKING.with(|c| c.borrow().contains(&dir)) {
+    if SESSION.with(|s| s.borrow().checking.contains(&dir)) {
         return None;
     }
-    let done = crate::untraced(|| {
+    let done = crate::aside(|| {
         let mut m = crate::merge(&dir.to_string_lossy(), false)?;
         let errs = crate::verify(&mut m.file);
         if errs.is_empty() {
@@ -693,19 +779,22 @@ fn checked(dir: &Path) -> Option<Result<std::rc::Rc<File>, String>> {
     })
     .map(std::rc::Rc::new)
     .map_err(|errs: Vec<String>| errs.first().cloned().unwrap_or_default());
-    CHECKED.with(|c| c.borrow_mut().insert(dir, done.clone()));
+    SESSION.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.depth > 0 {
+            s.checked.insert(dir, done.clone());
+        }
+    });
     Some(done)
 }
 
 /// The methods the code named `wanted` of a member calls, as its checker
-/// settled them. An `fn` that takes types is followed through each type
-/// its member writes it out for.
-fn calls_of(dir: &Path, wanted: &[String]) -> Calls {
-    let file = match checked(dir) {
-        None => return Calls::Unknown,
-        Some(Err(e)) => return Calls::Broken(e),
-        Some(Ok(f)) => f,
-    };
+/// settled them, by the name each goes by (`Text.shout`). An `fn` that takes
+/// types is followed through each type its member writes it out for. None
+/// when the checker cannot say: the member does not check, or the code is
+/// written out for no type there.
+fn calls_of(dir: &Path, wanted: &[String]) -> Option<Vec<String>> {
+    let file = checked(dir)?.ok()?;
     let fns: HashMap<&str, &FnDecl> = file.fns.iter().map(|d| (d.name.as_str(), d)).collect();
     let rules: HashMap<&str, &RuleDecl> = file.rules.iter().map(|r| (r.name.as_str(), r)).collect();
     let mut todo: Vec<String> = vec![];
@@ -720,13 +809,13 @@ fn calls_of(dir: &Path, wanted: &[String]) -> Calls {
             // Written out for no type: what it calls is settled only where
             // it is used.
             if written.is_empty() {
-                return Calls::Unknown;
+                return None;
             }
             todo.extend(written);
         } else if fns.contains_key(w.as_str()) || rules.contains_key(w.as_str()) {
             todo.push(w.clone());
         } else {
-            return Calls::Unknown;
+            return None;
         }
     }
     let mut seen = HashSet::new();
@@ -758,7 +847,7 @@ fn calls_of(dir: &Path, wanted: &[String]) -> Calls {
     }
     out.sort();
     out.dedup();
-    Calls::Known(out)
+    Some(out)
 }
 
 /// What `use` brings in: the names a program takes from other members, each
@@ -787,15 +876,19 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                 .collect());
         }
     };
-    let _bringing = Bringing::new(
+    let _sitting = Sitting::of(
         at.me
             .as_ref()
             .and_then(|m| at.dirs.get(m))
-            .map(|d| d.canonicalize().unwrap_or(d.clone())),
+            .map(|d| canonical(d)),
     );
     let mut reader = Reader::new(&at);
+    // A member takes what the session finds it takes, from its files as they
+    // say it, which are this program's: the same answer, worked out once.
     let found = match at.me.clone() {
-        Some(me) => reader.gathered_with(&me, file),
+        Some(me) => reader
+            .gathered(&me)
+            .unwrap_or_else(|| std::rc::Rc::new(gather(&mut reader, Some(&me), file))),
         None => std::rc::Rc::new(gather(&mut reader, None, file)),
     };
     let Gathered {
@@ -803,12 +896,7 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
         impls,
         applied,
         mut errs,
-    } = std::rc::Rc::try_unwrap(found).unwrap_or_else(|rc| Gathered {
-        taken: rc.taken.clone(),
-        impls: rc.impls.clone(),
-        applied: rc.applied.clone(),
-        errs: rc.errs.clone(),
-    });
+    } = std::rc::Rc::try_unwrap(found).unwrap_or_else(|rc| (*rc).clone());
     if !errs.is_empty() {
         errs.sort();
         errs.dedup();
@@ -1127,76 +1215,86 @@ fn gather(reader: &mut Reader, me: Option<&str>, file: &File) -> Gathered {
             }
         };
         for (owner, wanted, calls, named, line) in &code {
-            let settled = match reader.at.dirs.get(owner).filter(|_| !wanted.is_empty()) {
-                Some(dir) => calls_of(dir, wanted),
-                None => Calls::Unknown,
+            let asked: HashSet<String> = named
+                .iter()
+                .flat_map(|n| match taken.get(n) {
+                    Some((_, Item::Trait(t), _)) => vec![t.name.clone()],
+                    Some((_, Item::Fn(d), _)) => d
+                        .generics
+                        .iter()
+                        .flat_map(|g| g.bounds.iter().cloned())
+                        .collect(),
+                    _ => vec![],
+                })
+                .collect();
+            // The checker is asked only of code that calls methods of the
+            // program's own or asks for a trait: which `impl`s it needs
+            // depends on what it settles. Code that only calls fns needs
+            // none, and a member that does not check for a reason of its own
+            // takes nothing from the code that does not.
+            let needs = calls
+                .iter()
+                .any(|(m, _)| !crate::generic::language_method(m))
+                || !asked.is_empty();
+            if !needs {
+                continue;
+            }
+            // In a ring, what a member's checker settles depends on what the
+            // ring takes, which is what is being worked out: a ring is read
+            // by the calls as written.
+            let in_ring = me.is_some_and(|me| reader.one_ring(me, owner));
+            let settled = match reader.at.dirs.get(owner) {
+                Some(dir) if !wanted.is_empty() && !in_ring => calls_of(dir, wanted),
+                _ => None,
             };
-            match settled {
-                Calls::Broken(e) => errs.push(format!(
-                    "line {line}: what this program takes from `{owner}` calls methods, and `{owner}` does not check, so which ones is not known: {e}"
-                )),
-                Calls::Known(methods) => {
-                    let homes = reader.homes(owner);
-                    for m in methods {
-                        let Some((o, k)) = homes.get(&m).cloned() else {
-                            continue;
-                        };
-                        if pushed.contains(&(o.clone(), k)) {
-                            continue;
-                        }
-                        let Ok(raw) = reader.raw(&o) else { continue };
-                        let Some(i) = raw.file.impls.get(k).cloned() else {
-                            continue;
-                        };
-                        if here(reader, &o, &i) {
-                            offer(&mut pushed, &mut more, o, k, *line);
-                        }
+            if let Some(methods) = settled {
+                let homes = reader.homes(owner);
+                for m in methods {
+                    let Some((o, k)) = homes.get(&m).cloned() else {
+                        continue;
+                    };
+                    if pushed.contains(&(o.clone(), k)) {
+                        continue;
+                    }
+                    let Ok(raw) = reader.raw(&o) else { continue };
+                    let Some(i) = raw.file.impls.get(k).cloned() else {
+                        continue;
+                    };
+                    if here(reader, &o, &i) {
+                        offer(&mut pushed, &mut more, o, k, *line);
                     }
                 }
-                // Where the checker cannot say (the member is checked further
-                // out, in a ring), the calls as written: a method of that
-                // name, of the type an input says when it says one, and the
-                // traits the code asks for.
-                Calls::Unknown => {
-                    let asked: HashSet<String> = named
-                        .iter()
-                        .flat_map(|n| match taken.get(n) {
-                            Some((_, Item::Trait(t), _)) => vec![t.name.clone()],
-                            Some((_, Item::Fn(d), _)) => d
-                                .generics
-                                .iter()
-                                .flat_map(|g| g.bounds.iter().cloned())
-                                .collect(),
-                            _ => vec![],
-                        })
-                        .collect();
-                    let applied_there = reader
-                        .raw(owner)
-                        .map(|r| r.file.applied.clone())
-                        .unwrap_or_default();
-                    let traits = reader.traits_of(owner);
-                    for (o, k, i) in reader.impls_of(owner) {
-                        if pushed.contains(&(o.clone(), k)) || !here(reader, &o, &i) {
-                            continue;
-                        }
-                        // A trait's method that the `impl` leaves to the
-                        // trait is called by its name all the same.
-                        let mut names = i.methods.clone();
-                        if let Some(t) = traits.iter().find(|t| Some(&t.name) == i.by_trait.as_ref()) {
-                            names.extend(t.methods.iter().map(|m| m.name.clone()));
-                        }
-                        let called = calls.iter().any(|(m, on)| {
-                            names.contains(m)
-                                && on
-                                    .as_ref()
-                                    .and_then(|t| looked_up_as(t, &applied_there))
-                                    .is_none_or(|of| of == i.of)
-                        });
-                        let answers = i.by_trait.as_ref().is_some_and(|t| asked.contains(t));
-                        if called || answers {
-                            offer(&mut pushed, &mut more, o, k, *line);
-                        }
-                    }
+                continue;
+            }
+            // Where the checker cannot say (a ring, a member that does not
+            // check, an `fn` that takes types written out for none), the
+            // calls as written: a method of that name, of the type an input
+            // says when it says one, and the traits the code asks for.
+            let applied_there = reader
+                .raw(owner)
+                .map(|r| r.file.applied.clone())
+                .unwrap_or_default();
+            let traits = reader.traits_of(owner);
+            for (o, k, i) in reader.impls_of(owner) {
+                if pushed.contains(&(o.clone(), k)) || !here(reader, &o, &i) {
+                    continue;
+                }
+                // A trait's method that the `impl` leaves to the
+                // trait is called by its name all the same.
+                let mut names = i.methods.clone();
+                if let Some(t) = traits.iter().find(|t| Some(&t.name) == i.by_trait.as_ref()) {
+                    names.extend(t.methods.iter().map(|m| m.name.clone()));
+                }
+                let called = calls.iter().any(|(m, on)| {
+                    names.contains(m)
+                        && on
+                            .as_ref()
+                            .and_then(|t| looked_up_as(t, &applied_there))
+                            .is_none_or(|of| of == i.of)
+                });
+                let answers = i.by_trait.as_ref().is_some_and(|t| asked.contains(t));
+                if called || answers {
+                    offer(&mut pushed, &mut more, o, k, *line);
                 }
             }
         }
@@ -1438,6 +1536,7 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
         .canonicalize()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
     let at = locate_members(&root)?.ok_or("the program is not in a workspace any more")?;
+    let _sitting = Sitting::new();
     let mut reader = Reader::new(&at);
     let mut todo: Vec<String> = program.file.uses.iter().map(|u| u.member.clone()).collect();
     let mut done: HashSet<String> = HashSet::new();
@@ -1757,6 +1856,8 @@ pub fn load(path: &str) -> Result<Workspace, Vec<String>> {
     if !layout.problems.is_empty() {
         return Err(layout.problems);
     }
+    // Each member is read once for all the members that take from it.
+    let _sitting = Sitting::new();
     let mut errs = vec![];
     let mut members = vec![];
     for m in &layout.members {

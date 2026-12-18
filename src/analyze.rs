@@ -506,6 +506,8 @@ fn read_workspace(path: &str) -> Report {
         remark(&mut report, &mut traced, e);
     }
     let mut clean = layout.problems.is_empty();
+    // Each member is read once for all the members that take from it.
+    let _sitting = crate::workspace::Sitting::new();
     for m in &layout.members {
         if !m.dir.join("main.leash").is_file() {
             continue;

@@ -1082,41 +1082,55 @@ fn tree_of(name: &str, files: Vec<(String, String)>) -> PathBuf {
     )
 }
 
-/// Loads a workspace and runs every member's tests on a thread of its own,
-/// within a minute: members that use each other must not be read without
-/// end. Gives how many tests ran and each failure, or what was refused.
-fn within_a_minute(d: &Path) -> Result<(usize, Vec<String>), Vec<String>> {
-    let path = s(d);
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let out = leash::workspace::load(&path).map(|ws| {
-            let mut ran = 0;
-            let mut failed = vec![];
-            for m in &ws.members {
-                for r in m.program.test() {
-                    ran += 1;
-                    if !r.failures.is_empty() {
-                        failed.push(format!("{}: {}: {:?}", m.name, r.name, r.failures));
-                    }
-                }
-            }
-            (ran, failed)
-        });
-        let _ = tx.send(out);
-    });
-    rx.recv_timeout(Duration::from_secs(60))
-        .expect("the workspace was still being read after a minute")
+/// `leash` run on `args` in a process of its own, killed when it has not
+/// finished within `secs`: members that use each other must not be read
+/// without end, and a reading that hangs must not go on burning a core after
+/// the test has failed. Gives its exit code and what it printed.
+fn leash_within(secs: u64, args: &[&str]) -> (i32, String) {
+    let out = std::env::temp_dir().join(format!(
+        "leash-workspace-{}-out-{}",
+        std::process::id(),
+        args.join("_")
+            .replace(['/', ' '], "_")
+            .chars()
+            .rev()
+            .take(60)
+            .collect::<String>()
+    ));
+    let file = std::fs::File::create(&out).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(args)
+        .stderr(file.try_clone().unwrap())
+        .stdout(file)
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let code = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status.code().unwrap_or(-1);
+        }
+        if start.elapsed() > Duration::from_secs(secs) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("`leash {}` was still running after {secs}s", args.join(" "));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let printed = std::fs::read_to_string(&out).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    (code, printed)
 }
 
+/// A workspace whose members use each other: its tests run, all of them
+/// pass, and it is read within a minute.
 fn ring_passes(name: &str, files: &[(&str, &str)], tests: usize) {
     let d = tree(name, files);
-    match within_a_minute(&d) {
-        Ok((ran, failed)) => {
-            assert_eq!(ran, tests, "{name}: {ran} test(s) ran");
-            assert!(failed.is_empty(), "{name}: {failed:?}");
-        }
-        Err(errs) => panic!("{name}: {}", errs.join("\n")),
-    }
+    let (code, printed) = leash_within(60, &["test", &s(&d)]);
+    assert_eq!(code, 0, "{name}:\n{printed}");
+    assert!(
+        printed.contains(&format!("\n{tests} test(s) in ")) && printed.contains(", 0 failed"),
+        "{name}: not {tests} test(s) passing:\n{printed}"
+    );
 }
 
 #[test]
@@ -2244,4 +2258,150 @@ fn leash_emit_tells_every_member_that_hears_it_and_each_keeps_its_own_folder() {
         err.contains("no member of workspace pair hears a signal `nope`"),
         "{err}"
     );
+}
+
+/// Five members in a ring, each with ten fns that call the next member's and
+/// a method of its own: read in time. Each member of a ring used to be worked
+/// out again for every member that asked for it, and each asking checked the
+/// member again, so that this workspace was still being read after ten
+/// minutes.
+#[test]
+fn a_ring_of_five_members_of_ten_fns_each_is_read_in_time() {
+    let (n, k) = (5, 10);
+    let mut files = vec![(
+        "workspace.leash".to_string(),
+        format!(
+            "workspace w {{ members: [{}] }}\n",
+            (0..n)
+                .map(|i| format!("\"r{i}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    )];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let mut lines = vec![
+            format!(
+                "use r{j} {{ {} }}",
+                (0..k)
+                    .map(|x| format!("g{j}_{x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            format!("impl Text {{ fn m{i}(self) -> Text = self.upper }}"),
+        ];
+        for x in 0..k {
+            lines.push(if x < k - 1 {
+                format!(
+                    "public fn g{i}_{x}(t: Text) -> Text = \"{{t.m{i}()}}{{g{j}_{}(t)}}\"",
+                    x + 1
+                )
+            } else {
+                format!("public fn g{i}_{x}(t: Text) -> Text = t.m{i}()")
+            });
+        }
+        if i == 0 {
+            lines.push("use roles { owner }".into());
+            lines.push("workflow w(t: Text) -> Text { return g0_0(t) }".into());
+            lines.push(format!(
+                "test \"round\" {{ run w(t: \"hi\") as owner  expect result == \"{}\" }}",
+                "HI".repeat(k)
+            ));
+        }
+        files.push((format!("r{i}/main.leash"), lines.join("\n") + "\n"));
+    }
+    let d = tree_of("ring-of-five", files);
+    let start = std::time::Instant::now();
+    let (code, printed) = leash_within(60, &["test", &s(&d)]);
+    assert_eq!(code, 0, "{printed}");
+    assert!(
+        printed.contains("\n1 test(s) in 5 member(s), 0 failed"),
+        "{printed}"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "read in {:?}",
+        start.elapsed()
+    );
+}
+
+/// Three members in a ring, each taking from the next: each carries the
+/// methods the code it takes calls, from the member that wrote them, and
+/// what comes back round to the member that wrote it is its own.
+#[test]
+fn a_ring_of_three_members_carries_each_ones_methods() {
+    ring_passes(
+        "ring-of-three",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b", "c"] }"#),
+            (
+                "a/main.leash",
+                "use b { two }\nuse roles { owner }\nimpl Text { fn ax(self) -> Text = \"{self}a\" }\npublic fn one(t: Text) -> Text = t.ax()\nworkflow w(t: Text) -> Text { return two(t) }\ntest \"a\" { run w(t: \"hi\") as owner  expect result == \"hiac\" }\n",
+            ),
+            ("b/main.leash", "use c { three }\npublic fn two(t: Text) -> Text = three(t)\n"),
+            (
+                "c/main.leash",
+                "use a { one }\nuse roles { owner }\nimpl Text { fn cx(self) -> Text = \"{self}c\" }\npublic fn three(t: Text) -> Text = one(t).cx()\nworkflow v(t: Text) -> Text { return three(t) }\ntest \"c\" { run v(t: \"hi\") as owner  expect result == \"hiac\" }\n",
+            ),
+        ],
+        2,
+    );
+}
+
+/// A member with an error of its own that has nothing to do with what is
+/// taken from it: the member that takes is not refused for it. Code that
+/// calls only fns needs nothing of the member's checker; code that calls a
+/// method is read by the calls as written when the member does not check.
+#[test]
+fn a_member_that_does_not_check_still_gives_what_it_makes_public() {
+    let d = tree(
+        "broken-giver",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["util", "user"] }"#),
+            (
+                "util/main.leash",
+                "impl Text { fn yell(self) -> Text = \"{self.upper}!\" }\npublic fn helper(s: Text) -> Text = s.upper\npublic fn up(s: Text) -> Text = helper(s)\npublic fn loud(s: Text) -> Text = s.yell()\nworkflow broken() -> Int { return \"x\" }\n",
+            ),
+            (
+                "user/main.leash",
+                "use util { up, loud }\nuse roles { owner }\nworkflow w(t: Text) -> Text { return \"{up(t)} {loud(t)}\" }\ntest \"both\" { run w(t: \"hi\") as owner  expect result == \"HI HI!\" }\n",
+            ),
+        ],
+    );
+    let user = Program::load(&s(&d.join("user"))).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let results = user.test();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].failures.is_empty(), "{:?}", results[0].failures);
+    // The workspace is refused for util's own error, said of util, and
+    // for nothing of user's.
+    let errs = refused(&d, "util/main.leash:5");
+    assert!(
+        errs.iter().all(|e| !e.contains("user/main.leash")),
+        "{}",
+        errs.join("\n")
+    );
+}
+
+/// What an editor is told of a name in one member is what that member's
+/// checker read: another member checked on the way (for the methods its code
+/// calls) leaves nothing of its own reads behind, though its workflow binds
+/// a name of the same spelling on the same line of its own first file.
+#[test]
+fn an_editor_reads_nothing_of_a_member_checked_on_the_way() {
+    let d = tree(
+        "editor-aside",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["util", "user"] }"#),
+            (
+                "util/main.leash",
+                "impl Text { fn shout(self) -> Text = self.upper }\npublic fn up(t: Text) -> Text = t.shout()\nworkflow w() -> Int {\n  let x = 1\n  return x\n}\n",
+            ),
+            (
+                "user/main.leash",
+                "use util { up }\nuse roles { owner }\nworkflow w(t: Text) -> Text {\n  let x = up(t)\n  return x\n}\n",
+            ),
+        ],
+    );
+    let said = leash::names::describe(&d.join("user/main.leash"), 3, 6);
+    assert_eq!(said.as_deref(), Some("```leash\nx: Text\n```\na `let`"));
 }

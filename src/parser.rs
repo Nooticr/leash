@@ -639,6 +639,14 @@ pub fn declared_elsewhere(
     ELSEWHERE.with(|e| *e.borrow_mut() = (queues, rules));
 }
 
+/// What `declared_elsewhere` last said, taken: put back with it.
+pub(crate) fn elsewhere_take() -> (
+    std::collections::HashSet<String>,
+    std::collections::HashSet<String>,
+) {
+    ELSEWHERE.with(|e| std::mem::take(&mut *e.borrow_mut()))
+}
+
 /// The queues (`queue name:`) and rules (`rule name(`) a file declares.
 pub fn queues_and_rules(src: &str) -> (Vec<String>, Vec<String>) {
     let Ok(toks) = lex(src) else {

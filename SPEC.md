@@ -6573,13 +6573,21 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   with its trait when that is taken. So a method the code does not call does
   not come, and is never refused for what it calls. An `impl` a member has
   through its own `use` travels the same way, from the member that writes it,
-  and so does one another member writes for this program's own type. A member
-  whose code is taken and whose own program does not check refuses the program
-  that takes it, since which methods its code calls is not known. Members that
-  use each other are read together, until nothing more comes, so what each
-  takes does not depend on which is read first; inside such a ring, where the
-  checker cannot be asked, a call's method is found by its name, and by the
-  type an input says. What a method calls, the defaults of its inputs included, must be
+  and so does one another member writes for this program's own type. The
+  checker of the member that wrote the code is asked only of code that calls
+  methods other than the language's or asks for a trait; where it cannot say
+  (that member does not check, for a reason of its own, or the code is a
+  generic `fn` written out for no type there), a call's method is found by its
+  name, and by the type an input says, and the program that takes the code is
+  not refused for the other member's error. Members that use each other (a
+  ring, through any number of members) are read together, every member of the
+  ring in each round, until a round finds of every one of them what the round
+  before did, so what each takes does not depend on which is read first; a
+  ring that does not settle within 64 rounds is an error, said in each of its
+  members. Inside a ring the checker is not asked: a call's method is found by
+  its name and the type an input says. A workspace is read once for all its
+  members: each member's files, what it takes and its checked program are
+  kept while the workspace (or one program of it) is read. What a method calls, the defaults of its inputs included, must be
   public, as for an `fn`. A type has one method of a name wherever its methods
   come from, the ones a trait writes out included: a program that writes a
   `label` for `Order` when `Order` comes with one, or takes two members that
