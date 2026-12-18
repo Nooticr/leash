@@ -1082,6 +1082,279 @@ fn tree_of(name: &str, files: Vec<(String, String)>) -> PathBuf {
     )
 }
 
+/// Loads a workspace and runs every member's tests on a thread of its own,
+/// within a minute: members that use each other must not be read without
+/// end. Gives how many tests ran and each failure, or what was refused.
+fn within_a_minute(d: &Path) -> Result<(usize, Vec<String>), Vec<String>> {
+    let path = s(d);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let out = leash::workspace::load(&path).map(|ws| {
+            let mut ran = 0;
+            let mut failed = vec![];
+            for m in &ws.members {
+                for r in m.program.test() {
+                    ran += 1;
+                    if !r.failures.is_empty() {
+                        failed.push(format!("{}: {}: {:?}", m.name, r.name, r.failures));
+                    }
+                }
+            }
+            (ran, failed)
+        });
+        let _ = tx.send(out);
+    });
+    rx.recv_timeout(Duration::from_secs(60))
+        .expect("the workspace was still being read after a minute")
+}
+
+fn ring_passes(name: &str, files: &[(&str, &str)], tests: usize) {
+    let d = tree(name, files);
+    match within_a_minute(&d) {
+        Ok((ran, failed)) => {
+            assert_eq!(ran, tests, "{name}: {ran} test(s) ran");
+            assert!(failed.is_empty(), "{name}: {failed:?}");
+        }
+        Err(errs) => panic!("{name}: {}", errs.join("\n")),
+    }
+}
+
+#[test]
+fn members_that_use_each_other_carry_the_impls_each_wrote() {
+    // A method on `Text`, written by the member that reads the program.
+    ring_passes(
+        "ring-inherent",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b"] }"#),
+            (
+                "a/main.leash",
+                "use b { greet }\nuse roles { owner }\nimpl Text { fn shout(self) -> Text = self.upper }\npublic fn loud(t: Text) -> Text = t.shout()\nworkflow w(t: Text) -> Text { return greet(t) }\ntest \"ring\" { run w(t: \"hi\") as owner  expect result == \"HI HI\" }\n",
+            ),
+            (
+                "b/main.leash",
+                "use a { loud }\npublic fn greet(t: Text) -> Text = \"{loud(t)} {t.shout()}\"\n",
+            ),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn members_that_use_each_other_carry_a_trait_impl_back_to_the_one_that_wrote_it() {
+    // `b` declares the trait and has `a`'s answer for `Text` with `loud`;
+    // `a`, taking the trait back, finds its own answer there.
+    ring_passes(
+        "ring-trait",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b"] }"#),
+            (
+                "a/main.leash",
+                "use b { Describe, greet }\nuse roles { owner }\nimpl Describe for Text { fn describe(self) -> Text = \"text {self}\" }\npublic fn loud(t: Text) -> Text = t.describe()\nworkflow w(t: Text) -> Text { return greet(t) }\ntest \"ring\" { run w(t: \"hi\") as owner  expect result == \"text hi!\" }\n",
+            ),
+            (
+                "b/main.leash",
+                "public trait Describe { fn describe(self) -> Text }\nuse a { loud }\npublic fn greet(t: Text) -> Text = \"{loud(t)}!\"\n",
+            ),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn members_that_use_each_other_carry_an_impl_of_a_type_from_a_third() {
+    ring_passes(
+        "ring-third",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b", "c"] }"#),
+            ("c/main.leash", "public type Coin { n: Int }\n"),
+            (
+                "a/main.leash",
+                "use c { Coin }\nuse b { greet }\nuse roles { owner }\nimpl Coin { fn label(self) -> Text = \"coin {self.n}\" }\npublic fn loud(x: Coin) -> Text = x.label()\nworkflow w(n: Int) -> Text { return greet(Coin { n: n }) }\ntest \"ring\" { run w(n: 2) as owner  expect result == \"coin 2 coin 2\" }\n",
+            ),
+            (
+                "b/main.leash",
+                "use c { Coin }\nuse a { loud }\npublic fn greet(x: Coin) -> Text = \"{loud(x)} {x.label()}\"\n",
+            ),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn an_impl_another_member_writes_for_this_programs_type_comes() {
+    ring_passes(
+        "ring-own-type",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b"] }"#),
+            (
+                "a/main.leash",
+                "use b { tag }\nuse roles { owner }\npublic type Order { id: Text }\nworkflow w(id: Text) -> Text { return tag(Order { id: id }) }\ntest \"ring\" { run w(id: \"o-1\") as owner  expect result == \"O-1\" }\n",
+            ),
+            (
+                "b/main.leash",
+                "use a { Order }\nimpl Order { fn shout(self) -> Text = self.id.upper }\npublic fn tag(o: Order) -> Text = o.shout()\n",
+            ),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn a_ring_reads_a_name_from_the_member_that_gave_it() {
+    // `a` has `D` from `d`, by way of `E`; `c` has a `D` of its own. What `b`
+    // makes of `Pa` is `d`'s `D`, whichever member is read first.
+    ring_passes(
+        "ring-order",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b", "c", "d"] }"#),
+            ("d/main.leash", "public type D { n: Int }\npublic type E { d: D }\n"),
+            ("c/main.leash", "type D { other: Text }\npublic type Cx { t: Text }\n"),
+            (
+                "a/main.leash",
+                "use d { E }\nuse c { Cx }\nuse b { Pb }\nuse roles { owner }\npublic type Pa { d: D }\nworkflow w(n: Int) -> Int { return n }\ntest \"n\" { run w(n: 3) as owner  expect result == 3 }\nworkflow v(p: Pb) -> Int { return p.d.n }\n",
+            ),
+            ("b/main.leash", "use a { Pa }\npublic type Pb { p: Pa, d: D }\n"),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn an_impl_comes_for_the_type_its_member_means_not_one_spelt_the_same() {
+    let d = tree(
+        "same-spelling",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["coins", "mint", "money", "user"] }"#,
+            ),
+            ("coins/main.leash", "public type Coin { n: Int }\n"),
+            ("mint/main.leash", "public type Coin { n: Int }\n"),
+            (
+                "money/main.leash",
+                "use coins { Coin }\npublic trait Describe { fn describe(self) -> Text }\nimpl Describe for Coin { fn describe(self) -> Text = \"coins\" }\n",
+            ),
+            (
+                "user/main.leash",
+                "use money { Describe }\nuse mint { Coin }\nuse roles { owner }\nimpl Describe for Coin { fn describe(self) -> Text = \"mint\" }\nworkflow w(n: Int) -> Text { return Coin { n: n }.describe() }\ntest \"mint\" { run w(n: 1) as owner  expect result == \"mint\" }\n",
+            ),
+        ],
+    );
+    let ws = passes(&d, "user", 1);
+    let user = &ws.member("user").unwrap().program.file;
+    assert!(user
+        .borrowed
+        .iter()
+        .any(|b| b.name == "Coin" && b.member == "mint"));
+}
+
+#[test]
+fn only_the_methods_the_code_is_checked_to_call_come_with_it() {
+    // `up(s).label()` is a `Text`'s `label`: `Order`'s, which calls a
+    // private fn, stays where it is.
+    let d = tree(
+        "checked-calls",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["shop", "util", "user"] }"#),
+            ("shop/main.leash", "public type Order { id: Text }\n"),
+            (
+                "util/main.leash",
+                "use shop { Order }\nfn stamp(t: Text) -> Text = \"#{t}\"\nimpl Order { fn label(self) -> Text = stamp(self.id) }\nimpl Text { fn label(self) -> Text = self.upper }\npublic fn up(s: Text) -> Text = s.trim\npublic fn tag(s: Text) -> Text = up(s).label()\n",
+            ),
+            (
+                "user/main.leash",
+                "use shop { Order }\nuse util { tag }\nuse roles { owner }\nworkflow w(s: Text) -> Text { return tag(s) }\ntest \"tag\" { run w(s: \" hi \") as owner  expect result == \"HI\" }\n",
+            ),
+        ],
+    );
+    let ws = passes(&d, "user", 1);
+    assert!(!ws
+        .member("user")
+        .unwrap()
+        .program
+        .file
+        .fns
+        .iter()
+        .any(|d| d.name == "Order.label"));
+}
+
+#[test]
+fn a_bound_fn_given_text_brings_the_answer_of_text_alone() {
+    let d = tree(
+        "checked-bound",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["t", "shop", "b", "user"] }"#),
+            ("t/main.leash", "public trait Describe { fn describe(self) -> Text }\npublic fn show<T: Describe>(x: T) -> Text = x.describe()\n"),
+            ("shop/main.leash", "public type Order { id: Text }\n"),
+            (
+                "b/main.leash",
+                "use t { show, Describe }\nuse shop { Order }\nfn secret(o: Order) -> Text = o.id\nimpl Describe for Order { fn describe(self) -> Text = secret(self) }\nimpl Describe for Text { fn describe(self) -> Text = \"text {self}\" }\npublic fn g(x: Text) -> Text = show(x)\n",
+            ),
+            (
+                "user/main.leash",
+                "use b { g }\nuse shop { Order }\nuse roles { owner }\nworkflow w(s: Text) -> Text { return g(s) }\ntest \"g\" { run w(s: \"hi\") as owner  expect result == \"text hi\" }\n",
+            ),
+        ],
+    );
+    passes(&d, "user", 1);
+}
+
+#[test]
+fn a_method_that_asks_for_a_trait_brings_the_answer_of_what_it_is_given() {
+    let d = tree(
+        "checked-method-bound",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["t", "b", "user"] }"#),
+            (
+                "t/main.leash",
+                "public trait Describe { fn describe(self) -> Text }\npublic type Box { n: Int }\nimpl Box { fn show<T: Describe>(self, x: T) -> Text = \"{self.n} {x.describe()}\" }\n",
+            ),
+            (
+                "b/main.leash",
+                "use t { Box, Describe }\nimpl Describe for Text { fn describe(self) -> Text = \"text {self}\" }\npublic fn g(s: Text) -> Text = Box { n: 1 }.show(s)\n",
+            ),
+            (
+                "user/main.leash",
+                "use b { g }\nuse roles { owner }\nworkflow w(s: Text) -> Text { return g(s) }\ntest \"g\" { run w(s: \"hi\") as owner  expect result == \"1 text hi\" }\n",
+            ),
+        ],
+    );
+    passes(&d, "user", 1);
+}
+
+#[test]
+fn two_traits_that_write_out_one_method_for_one_type_are_named() {
+    let one = tree(
+        "two-defaults",
+        &[(
+            "main.leash",
+            "type Order { id: Text }\ntrait A { fn d(self) -> Text = \"a\" }\ntrait B { fn d(self) -> Text = \"b\" }\nimpl A for Order {}\nimpl B for Order {}\nworkflow w(o: Order) -> Text { return o.id }\n",
+        )],
+    );
+    let errs = match Program::load(&s(&one)) {
+        Ok(_) => panic!("two traits wrote out one method for `Order`"),
+        Err(e) => e,
+    };
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`Order` answers to `A` and to `B`")),
+        "{errs:?}"
+    );
+    // Taken from one member, which gives one type the same method twice.
+    let d = tree(
+        "two-defaults-member",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["t", "user"] }"#),
+            (
+                "t/main.leash",
+                "public trait A { fn d(self) -> Text = \"a\" }\npublic trait B { fn d(self) -> Text = \"b\" }\nimpl A for Text {}\nimpl B for Text {}\n",
+            ),
+            ("user/main.leash", "use t { A, B }\nworkflow w(x: Text) -> Text { return x }\n"),
+        ],
+    );
+    refused(&d, "`t` gives `Text` a method `d` twice");
+}
+
 #[test]
 fn two_members_may_use_each_other() {
     let d = tree(

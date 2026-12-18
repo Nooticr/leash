@@ -9,7 +9,9 @@
   second, or takes two members that each give one, is refused with both named; that counts the
   methods a trait writes out, and in one program a trait's method no longer replaces one the type
   has without a word (it is refused). Of `Text` or a taken type, an `impl` comes with the code that
-  calls it on that type or asks for its trait, also when its member has it through its own `use`.
+  calls it, as the checker of the code's member settles the call (never by its name alone, except
+  inside a ring of members that use each other, which is read together to a fixpoint), also when
+  its member has it through its own `use`.
   A rule of a policy and a set of house `rules` do not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
   "declares no signal, type, rubric, fn, rule or trait".
 - **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of

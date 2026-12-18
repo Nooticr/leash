@@ -379,6 +379,22 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                     of = i.of,
                     m = said.name
                 )),
+                // Two traits that each write out a method of this name, both
+                // left to them by this type.
+                None if extra.iter().any(|x| x.name == full) => {
+                    let other = extra
+                        .iter()
+                        .find(|x| x.name == full)
+                        .and_then(|x| x.method.as_ref())
+                        .and_then(|m| m.by_trait.clone())
+                        .unwrap_or_default();
+                    errs.push(format!(
+                        "line {}: `{of}` answers to `{other}` and to `{by}`, and leaves `{m}` to both, which each write out one: a type has one method of a name, so write `{m}` in one of the `impl`s",
+                        i.line,
+                        of = i.of,
+                        m = said.name
+                    ));
+                }
                 // The trait wrote it out: this type gets that one.
                 _ => {
                     wanted.name = full;

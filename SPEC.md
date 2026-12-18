@@ -4567,7 +4567,8 @@ Describe>` takes any type that answers, and inside, `x.describe()` and
   answers to it once. Two traits that say a method of the same name cannot
   both be answered by one type, and a method a trait writes out does not
   replace one the type has: an `impl Describe for Lead` that leaves
-  `describe` to the trait, beside a `describe` of `Lead`'s own, is refused.
+  `describe` to the trait, beside a `describe` of `Lead`'s own, is refused,
+  and so are two traits that each write out a `describe` both left to them.
 
 ### A type that holds itself
 
@@ -6565,11 +6566,20 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   program: a type crosses with the `impl`s its member writes for it, and an
   `impl Describe for Order` with its trait, which must be public. Of a type the
   member does not declare (`Text`, or one it takes), an `impl` comes only when
-  the type is in the program anyway: with the code that calls its methods on
-  that type, with the code that asks for its trait (`<T: Describe>`, or an
-  `fn` it calls that does), or with its trait when that is taken. An `impl` a
-  member has through its own `use` travels the same way, from the member that
-  writes it. What a method calls, the defaults of its inputs included, must be
+  that type, declared by the same member, is in the program anyway: with the
+  code that calls its methods, as the checker of the member that wrote the code
+  settles them (`up(s).label()` is a `Text`'s `label`, and a bound or a method
+  that asks for a trait is followed through the types it is given there), or
+  with its trait when that is taken. So a method the code does not call does
+  not come, and is never refused for what it calls. An `impl` a member has
+  through its own `use` travels the same way, from the member that writes it,
+  and so does one another member writes for this program's own type. A member
+  whose code is taken and whose own program does not check refuses the program
+  that takes it, since which methods its code calls is not known. Members that
+  use each other are read together, until nothing more comes, so what each
+  takes does not depend on which is read first; inside such a ring, where the
+  checker cannot be asked, a call's method is found by its name, and by the
+  type an input says. What a method calls, the defaults of its inputs included, must be
   public, as for an `fn`. A type has one method of a name wherever its methods
   come from, the ones a trait writes out included: a program that writes a
   `label` for `Order` when `Order` comes with one, or takes two members that
