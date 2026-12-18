@@ -1071,7 +1071,26 @@ impl<'a> Typer<'a> {
             } else {
                 format!(" (it is a method of {})", has.join(", "))
             };
-            self.err(line, format!("{} has no method `{m}`{hint}", article(&t)));
+            // One another member writes, found by its name and left out of
+            // what this program takes: whose it is and why it stayed.
+            let left = key_of(&t)
+                .and_then(|k| {
+                    self.f
+                        .left_out
+                        .iter()
+                        .find(|l| l.of == k && l.methods.iter().any(|x| x == m))
+                })
+                .map(|l| {
+                    format!(
+                        ": `{}` writes one, left out of what this program takes: {}",
+                        l.member, l.why
+                    )
+                })
+                .unwrap_or_default();
+            self.err(
+                line,
+                format!("{} has no method `{m}`{hint}{left}", article(&t)),
+            );
             rest(self, locals);
             return None;
         };

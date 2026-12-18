@@ -1346,7 +1346,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     // put among its own declarations, and is part of what its plan is.
     if uses && !merged.uses.is_empty() {
         let root = root.clone();
-        let taken = workspace::bring_in(&mut merged, &root)
+        let taken = workspace::bring_in(&mut merged, &root, !alone)
             .map_err(|errs| errs.iter().map(|e| locate(e, &files)).collect::<Vec<_>>())?;
         text_sources.extend(taken);
     }

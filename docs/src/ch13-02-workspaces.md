@@ -186,7 +186,12 @@ the code that calls it on a `Text`, even when the member has it from another
 member in turn. Members may use each other, through any number of others: a
 ring is read together until nothing more comes. A member with an error of its
 own still gives what it makes public; it is told of its error, not the members
-that take from it. A type has one method of a
+that take from it. In a ring, or from a member that does not check, a call is
+matched to a method by its name, and the type its input says when it says one:
+such a method is only a candidate. If it cannot cross (it calls something its
+member keeps private, or `care` already has a `label` for that type), it is
+left out without a word, and only if the code really calls it does `care` hear
+of it, at the call, with the member that wrote it and why it stayed. A type has one method of a
 name: if `care` wrote its own `label` for `Price`, or took two members that each
 give `Text` a method `shout`, it would be refused, with both named.
 
@@ -325,8 +330,10 @@ $ leash run studio/employees/writer write title="Spring menu"
 
 Run alone, the writer's signal reaches the listeners of its own program, and
 there are none: the editor is not running. What a member `use`s is still read
-from the workspace around it. A program that `use`s a member and is in no
-workspace is refused.
+from the workspace around it. A single file of a member's folder read on its
+own (`leash check studio/employees/writer/scratch.leash`) is a program of its
+own, and takes what its own `use`s say, not what the writer's `main.leash`
+takes. A program that `use`s a member and is in no workspace is refused.
 
 ### All of them: `leash serve`
 

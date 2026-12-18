@@ -2890,6 +2890,15 @@ pub struct Borrowed {
     pub signal: bool,
 }
 
+/// An `impl` another member writes that a program does not take, and why.
+#[derive(Debug, Clone)]
+pub struct LeftOut {
+    pub of: String,
+    pub methods: Vec<String>,
+    pub member: String,
+    pub why: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct TextFile {
     pub name: String,
@@ -3528,6 +3537,10 @@ pub struct File {
     pub uses: Vec<UseMember>,
     /// What those `use`s brought in, once the workspace has been read.
     pub borrowed: Vec<Borrowed>,
+    /// The `impl`s of other members found only by a call's name (in a ring of
+    /// members, or of a member that does not check) and left out, since they
+    /// could not cross: said where this program calls one of their methods.
+    pub left_out: Vec<LeftOut>,
     /// `package support from "..." at "v1.2.0"`: as the file declares them.
     pub packages: Vec<PackageDecl>,
     /// Every package the program was read with, its own and theirs.

@@ -14,7 +14,11 @@
   when that member does not check: the program that takes from it is not refused for that member's
   own error), also when its member has it through its own `use`. A workspace reads each member
   once for all the members that take from it: a ring of five members of ten fns each, which was
-  still being read after ten minutes, now reads in well under a second.
+  still being read after ten minutes, now reads in well under a second. An `impl` found only by a
+  call's name is a candidate: if it cannot cross it is left out rather than refused, and a call
+  that needed it says whose it was and why it stayed. A file of a member read alone (`leash check
+  util/scratch.leash`) takes what its own `use`s say again, with its errors in its own file. A
+  panic caught while an editor reads another member leaves that thread's state as it was.
   A rule of a policy and a set of house `rules` do not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
   "declares no signal, type, rubric, fn, rule or trait".
 - **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of

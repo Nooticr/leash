@@ -6585,7 +6585,16 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   before did, so what each takes does not depend on which is read first; a
   ring that does not settle within 64 rounds is an error, said in each of its
   members. Inside a ring the checker is not asked: a call's method is found by
-  its name and the type an input says. A workspace is read once for all its
+  its name and the type an input says. An `impl` found so, by a name and not
+  settled by a checker, is a candidate rather than a need: one that cannot
+  cross (it calls what its member keeps private, or would give a type a second
+  method of a name, the program's own or another member's) is left out without
+  a word, and if the code that crossed did call it, the program's checker says
+  so at the call, naming the member whose `impl` was left out and why. An
+  `impl` the checker settles, or one that comes with its type or its trait, is
+  refused as before. A file of a member read alone (`leash check
+  care/scratch.leash`) takes what its own `use`s say, not what the member's
+  program takes. A workspace is read once for all its
   members: each member's files, what it takes and its checked program are
   kept while the workspace (or one program of it) is read. What a method calls, the defaults of its inputs included, must be
   public, as for an `fn`. A type has one method of a name wherever its methods
