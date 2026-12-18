@@ -691,6 +691,16 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         }
         parser::declared_elsewhere(qs, rs);
     }
+    // A file found under the program's folder is named from where the entry
+    // was named, as the entry is: `shop/care/scratch.leash` beside
+    // `shop/care/main.leash`, not one by its full path and one not.
+    let shown_of = |p: &Path| -> String {
+        let shown = match (p.strip_prefix(&root), entry.parent()) {
+            (Ok(rel), Some(at)) if p.is_absolute() && !entry.is_absolute() => at.join(rel),
+            _ => p.to_path_buf(),
+        };
+        shown.to_string_lossy().to_string()
+    };
     let mut queue = vec![(entry.clone(), String::new())];
     let mut walked = false;
     loop {
@@ -716,7 +726,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             continue;
         }
         seen.push(canon.clone());
-        let shown = p.to_string_lossy().to_string();
+        let shown = shown_of(&p);
         let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
         let (module, pkg) = module_at(&canon);
         // A package's files reach no further than its own folder.
@@ -859,7 +869,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         t.is_some()
     });
     for (p, src, module, read_as, pkg) in order {
-        let shown = p.to_string_lossy().to_string();
+        let shown = shown_of(&p);
         let file_root = pkg.map(|i| mounts[i].dir.clone()).unwrap_or(root.clone());
         // The packages this file reaches: the program's, or the package's own.
         let sees: Vec<String> = match pkg {
