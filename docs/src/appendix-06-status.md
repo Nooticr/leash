@@ -109,7 +109,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   find what looks like an email, a phone number, a card, an IBAN or a social
   security number; a name, a street or a customer number they have no shape
   for pass, and a labelled field (`pii`) is followed by the compiler only
-  where a value's type is known. A turn is held to what the policy says of the
+  where a value's type is known. Names and addresses are left out on purpose:
+  no pattern tells a name from an ordinary word ("Rose", "Mark"), an
+  address's form changes with each country, and a model that found them would
+  be a judgment that differs from run to run, and would read the very text
+  `mask` keeps from models. Label the fields that hold them (`pii`) instead. A turn is held to what the policy says of the
   agent that makes it, not of a model behind it that another program chose;
   `mask` and `deny ... to model` read what the engine sends, not a `remote`
   agent's own tools or what a provider logs. `egress` holds the requests the
