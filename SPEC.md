@@ -6540,7 +6540,12 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   is not public, not there, or a member that is not one is refused with the
   members' own names (`did you mean`). Two members may `use` each other (care
   hears finance's `refund_issued`, finance hears care's `refund_requested`). A
-  type that takes types does not cross yet. Taken names are part of the
+  type that takes types crosses as it is written (`public type Page<T>`), and
+  each member that uses it makes its own `Page<Order>`, as of one it declared;
+  a public type made of `Page<Order>` is public when `Page` and `Order` are. A
+  `public fn` crosses with the types it names and the fns it calls, each of
+  which must be public in its member (a private helper would become a name of
+  every program that uses it); methods (`impl`) and rules do not cross. Taken names are part of the
   member's plan: a run goes on under the interfaces it began with, which a kept
   version holds in its own folder (`.members/`), so that it is read back
   without the workspace.
@@ -10162,14 +10167,17 @@ prints the command if it is not; `leash deploy` never stores credentials.
 
 ## 14. What this version does not do yet
 
-- **Workspaces** (§8): a type that takes types (`Page<Order>`) does not cross
-  from one member to another, and neither does an `fn`, a method or a rule: what
-  members share is the shape of data and the signals that carry it. `leash
+- **Workspaces** (§8): a method (`impl`) or a rule does not cross from one
+  member to another: what members share is the shape of data, the signals that
+  carry it, rubrics, and `fn`s. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it
-  starts: a changed member is served after a restart, and the runs of the old
-  one go on under the version they began on. A member started alone, outside
+  starts, as `leash serve <program>` reads its program: a changed member is
+  served after a restart, and the runs of the old one go on under the version
+  they began on. Each member's server holds loops (schedules, its inbox, its
+  tenants) over its folder of runs that cannot yet be handed to a newer one in
+  the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
 - **Packages** (§1) come from git or from a folder: there is no registry,
   no range of versions (`at` is one tag, branch or commit, and two versions

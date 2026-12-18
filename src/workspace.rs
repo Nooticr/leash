@@ -15,7 +15,7 @@
 //! once, and that the signals between members do not make a ring.
 
 use crate::ast::{
-    self, Borrowed, File, RubricDecl, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl,
+    self, Borrowed, Expr, File, FnDecl, RubricDecl, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl,
 };
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -226,6 +226,7 @@ enum Item {
     Type(TypeDecl),
     Signal(SignalDecl),
     Rubric(RubricDecl),
+    Fn(FnDecl),
 }
 
 impl Item {
@@ -248,6 +249,17 @@ impl Item {
             }
             Item::Signal(s) => walk(&s.ty, &mut out),
             Item::Rubric(_) => {}
+            Item::Fn(d) => {
+                d.params.iter().for_each(|p| walk(&p.ty, &mut out));
+                walk(&d.out, &mut out);
+                let mut named = vec![];
+                each_name(&d.body.value, &mut named);
+                for (_, e) in &d.body.lets {
+                    each_name(e, &mut named);
+                }
+                out.extend(named);
+                out.retain(|n| !d.generics.iter().any(|g| g.name == *n));
+            }
         }
         out
     }
@@ -306,6 +318,14 @@ impl Reader<'_> {
         }
         if let Some(r) = raw.file.rubrics.iter().find(|r| r.name == name) {
             return Ok(Some((member.to_string(), Item::Rubric(r.clone()))));
+        }
+        if let Some(d) = raw
+            .file
+            .fns
+            .iter()
+            .find(|d| d.name == name && d.method.is_none())
+        {
+            return Ok(Some((member.to_string(), Item::Fn(d.clone()))));
         }
         let next: Vec<String> = raw.file.uses.iter().map(|u| u.member.clone()).collect();
         for u in next {
@@ -391,6 +411,7 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                                 .filter(|n| {
                                     r.file.signals.iter().any(|s| &s.name == *n)
                                         || r.file.rubrics.iter().any(|t| &t.name == *n)
+                                        || r.file.fns.iter().any(|d| &d.name == *n)
                                         || r.file.types.iter().any(|t| &t.name == *n)
                                 })
                                 .cloned()
@@ -398,7 +419,7 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                         })
                         .unwrap_or_default();
                     errs.push(format!(
-                        "line {}: `use {} {{ {name} }}`: member `{}` declares no signal or type `{name}`{} (it makes public: {})",
+                        "line {}: `use {} {{ {name} }}`: member `{}` declares no signal, type, rubric or fn `{name}`{} (it makes public: {})",
                         u.line,
                         u.member,
                         u.member,
@@ -457,19 +478,62 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
             ));
             continue;
         }
-        if let Item::Type(t) = &item {
-            if !t.params.is_empty() || t.origin.is_some() || name.contains('<') {
-                errs.push(format!(
-                    "line {line}: `{name}` takes types, and a type that takes types does not cross from one member to another yet"
-                ));
-                continue;
+        // A type that takes types crosses as it is written, `Page<T>`: each
+        // program that uses it makes its own `Page<Order>` of it, as it
+        // would of one it declared.
+        let params: Vec<String> = match &item {
+            Item::Type(t) => t.params.clone(),
+            _ => vec![],
+        };
+        // An `fn` crosses with the fns it calls, which must be as open as
+        // it is: a private helper would become a name of every program that
+        // uses it.
+        if let Item::Fn(d) = &item {
+            let raw_fns: Vec<(String, bool)> = reader
+                .raw(&owner)
+                .map(|r| {
+                    r.file
+                        .fns
+                        .iter()
+                        .filter(|f| f.method.is_none())
+                        .map(|f| (f.name.clone(), r.file.public.contains(&f.name)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for n in item.refs() {
+                if let Some((_, false)) = raw_fns.iter().find(|(f, _)| *f == n) {
+                    errs.push(format!(
+                        "line {line}: fn `{}` of `{owner}` calls `{n}`, which is not public there: an fn crosses with the fns it calls, so write `public` before `{n}` in `{owner}`",
+                        d.name
+                    ));
+                }
             }
         }
-        for r in item.refs() {
+        let mut refs = item.refs();
+        while let Some(r) = refs.pop() {
+            if params.contains(&r) {
+                continue;
+            }
             if r.contains('<') {
-                errs.push(format!(
-                    "line {line}: `{name}` is made of `{r}`, a type that takes types: it does not cross from one member to another yet"
-                ));
+                // `Page<Order>`, as the member that wrote it gave it its
+                // types: made here the same way, of the same declarations.
+                let given = reader
+                    .raw(&owner)
+                    .ok()
+                    .and_then(|raw| raw.file.applied.get(&r).cloned());
+                let Some((base, args)) = given else {
+                    errs.push(format!(
+                        "line {line}: `{name}` is made of `{r}`, which `{owner}` does not say how to make"
+                    ));
+                    continue;
+                };
+                let mut names = vec![];
+                for a in &args {
+                    collect_names(a, &mut names);
+                }
+                file.applied.entry(r).or_insert((base.clone(), args));
+                queue.push((owner.clone(), base, line));
+                refs.extend(names);
             } else {
                 queue.push((owner.clone(), r, line));
             }
@@ -517,6 +581,18 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                 plan.push(format!("use {owner}::{name} {said:?}"));
                 r.line = line;
                 file.rubrics.push(r);
+                file.borrowed.push(Borrowed {
+                    name,
+                    member: owner,
+                    signal: false,
+                });
+            }
+            Item::Fn(mut d) => {
+                let mut said = d.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                d.line = line;
+                file.fns.push(d);
                 file.borrowed.push(Borrowed {
                     name,
                     member: owner,
@@ -992,6 +1068,7 @@ impl Workspace {
                 }
                 let mut t = vec![];
                 collect_names(&s.ty, &mut t);
+                made_of(f, &mut t);
                 for n in t {
                     if f.type_decl(&n).is_some()
                         && !f.public.contains(&n)
@@ -1019,8 +1096,10 @@ impl Workspace {
                 {
                     collect_names(ty, &mut refs);
                 }
+                made_of(f, &mut refs);
                 for n in refs {
                     if n != t.name
+                        && !t.params.contains(&n)
                         && f.type_decl(&n).is_some()
                         && !f.public.contains(&n)
                         && !f.borrowed.iter().any(|b| b.name == n)
@@ -1167,6 +1246,36 @@ impl Workspace {
             .iter()
             .map(|m| (m.name.clone(), m.program.test()))
             .collect()
+    }
+}
+
+/// The names an expression calls or builds: the fns, rules and agents it
+/// names and the records it makes. Those a member declares come with an fn
+/// of it that crosses; the rest are the language's or the parameters'.
+fn each_name(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Rule(n, _) | Expr::Struct(n, _) => out.push(n.clone()),
+        Expr::Agent(r) => out.push(r.name.clone()),
+        _ => {}
+    }
+    for (inner, _) in e.inner() {
+        each_name(inner, out);
+    }
+}
+
+/// `Page<Order>` in a list of names becomes `Page` and `Order`: a type made
+/// from one that takes types is public when what it is made of is.
+fn made_of(f: &File, names: &mut Vec<String>) {
+    let mut i = 0;
+    while i < names.len() {
+        match f.type_decl(&names[i]).and_then(|d| d.origin.clone()) {
+            Some((base, args)) => {
+                names.remove(i);
+                names.push(base);
+                args.iter().for_each(|a| collect_names(a, names));
+            }
+            None => i += 1,
+        }
     }
 }
 

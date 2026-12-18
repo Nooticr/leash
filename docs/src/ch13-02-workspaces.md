@@ -142,6 +142,27 @@ What `use` brings in is the writer's own declaration, not a copy. The two
 sides of a signal hold the same type because they hold the same declaration,
 so they cannot drift apart. Two members may `use` each other.
 
+A member can share a type that takes types and the functions that work on its
+shapes, so that the whole organisation formats a price one way:
+
+```leash,fragment
+// money/main.leash: a member with no workflow, a library
+public type Page<T> { items: List<T>, next: Text? }
+public type Price { cents: Int, currency: Text }
+public fn units(cents: Int) -> Text = "{cents / 100}.{cents % 100}"
+public fn shown(p: Price) -> Text = "{units(p.cents)} {p.currency}"
+
+// care/main.leash
+use money { Page, shown }
+workflow quote(p: Page<Price>) -> Text { return shown(p.items.first ?? Price { cents: 0, currency: "EUR" }) }
+```
+
+`Page` crosses as it is written, and each member makes its own `Page<Price>`
+of it. `shown` crosses with what it is made of: `Price`, and `units`, which it
+calls. A function that calls one its member keeps private is refused where it
+is taken, since the helper would become a name of every program that uses it.
+Methods (`impl`) and rules stay with their member.
+
 ```bash
 $ leash check studio
 ok: workspace studio: 2 member(s), 1 signal(s), 1 between members
@@ -174,7 +195,7 @@ studio/employees/writer/main.leash:6:15: member `writer`: public signal `draft_r
 A `use` of a name the other member does not make public, or does not have:
 
 ```text
-studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal or type `Note` (it makes public: Draft, draft_ready)
+studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric or fn `Note` (it makes public: Draft, draft_ready)
 ```
 
 A signal a member hears that no member says, and that `outside` does not

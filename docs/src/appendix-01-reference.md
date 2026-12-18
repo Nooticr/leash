@@ -5640,16 +5640,18 @@ test "a parcel is packed and said to be shipped" {
 ### use member
 
 ```text
-use <member> { <public signal or type>, ... }
+use <member> { <public signal, type, rubric or fn>, ... }
 ```
 
-**Meaning.** Brings a public signal or type of another member of the workspace
-in, as that member declares it, with the types it is made of: the two sides of
+**Meaning.** Brings a public signal, type, rubric or `fn` of another member of
+the workspace in, as that member declares it, with the types it is made of
+(and, for an `fn`, the fns it calls, each of which must be public): the two sides of
 a signal hold the same declaration, so their types agree by construction. The
 names stay plain (`order_paid`, `Payment`). Taking a name that is not public,
 one that is not there, a member that is not one, or a name this program
 declares itself is refused. Two members may use each other. A type that takes
-types does not cross yet. What is taken is part of the member's plan.
+types crosses as written (`Page<T>`), and each member makes its own
+`Page<Order>`. What is taken is part of the member's plan.
 
 **Example.** (`examples/org/employees/shipping/main.leash`)
 

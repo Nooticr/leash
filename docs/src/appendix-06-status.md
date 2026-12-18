@@ -44,14 +44,17 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 
 ### 14. What this version does not do yet
 
-- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a type that takes types (`Page<Order>`) does not cross
-  from one member to another, and neither does an `fn`, a method or a rule: what
-  members share is the shape of data and the signals that carry it. `leash
+- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a method (`impl`) or a rule does not cross from one
+  member to another: what members share is the shape of data, the signals that
+  carry it, rubrics, and `fn`s. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it
-  starts: a changed member is served after a restart, and the runs of the old
-  one go on under the version they began on. A member started alone, outside
+  starts, as `leash serve <program>` reads its program: a changed member is
+  served after a restart, and the runs of the old one go on under the version
+  they began on. Each member's server holds loops (schedules, its inbox, its
+  tenants) over its folder of runs that cannot yet be handed to a newer one in
+  the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry,
   no range of versions (`at` is one tag, branch or commit, and two versions

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Types that take types and `fn`s cross between members.** `use money { Page, shown }` brings
+  a member's `public type Page<T>` (each member makes its own `Page<Order>`) and a `public fn`
+  with the types it names and the fns it calls; a called fn that is not public is refused where
+  the fn is taken. Methods and rules still stay with their member.
 - **A session keeps what leaves its window for a summary.** `session chat by ticket { window 20
   turns  summarized }` keeps the turns that leave the window (`"leaving"` beside `"turns"` in
   what is kept) until a task reads them as `reads: [chat(t) leaving]`, writes what it made of
