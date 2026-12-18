@@ -895,6 +895,11 @@ impl LiveHost {
         let root = self.file.root.clone();
         let value = match kind {
             Kind::Text => unreachable!("an agent that answers in words is asked in words"),
+            Kind::Embedding => {
+                return Err(
+                    "it turns texts into numbers for a knowledge source or a memory: it performs no task".into(),
+                )
+            }
             Kind::SpeechToText => {
                 if *wanted != crate::ast::Type::Text {
                     return Err(format!(
@@ -2166,6 +2171,11 @@ impl LiveHost {
     }
 }
 
+/// What each text was turned into, by the server, the model and the text's
+/// hash (`LiveHost::embed`).
+type Embedded = std::collections::HashMap<(String, String, String), Vec<f32>>;
+static EMBEDDED: std::sync::OnceLock<std::sync::Mutex<Embedded>> = std::sync::OnceLock::new();
+
 impl Host for LiveHost {
     fn live(&self) -> bool {
         true
@@ -2223,6 +2233,114 @@ impl Host for LiveHost {
 
     fn stream_to(&mut self, sink: crate::host::Sink) {
         self.stream = Some(sink);
+    }
+
+    /// OpenAI's `/embeddings`, which `llama-server --embeddings`, Ollama
+    /// and OpenAI itself answer: the texts in, one vector each out, in order.
+    fn embed(&mut self, a: &AgentDecl, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        let (base, key) = match a.provider.as_str() {
+            "local" => (self.servers.start(a, self.file.pin_root())?, None),
+            "openai" => (
+                a.url
+                    .clone()
+                    .unwrap_or_else(|| "https://api.openai.com/v1".into()),
+                key_of(&a.key, "OPENAI_API_KEY"),
+            ),
+            other => {
+                return Err(format!(
+                    "agent `{}` turns texts into numbers, which a `local` or an `openai` agent does, not `{other}`",
+                    a.name
+                ))
+            }
+        };
+        let base = base.trim_end_matches('/').to_string();
+        let url = format!("{base}/embeddings");
+        let model = a.model.clone();
+        // A source is embedded once a process, not once a task: each text by
+        // the server, the model and its hash.
+        let slot = |t: &String| {
+            (
+                url.clone(),
+                model.clone(),
+                crate::knowledge::sha(t.as_bytes()),
+            )
+        };
+        let cache = EMBEDDED.get_or_init(Default::default);
+        let todo: Vec<String> = {
+            let held = cache.lock().unwrap_or_else(|e| e.into_inner());
+            let mut todo: Vec<String> = texts
+                .iter()
+                .filter(|t| !held.contains_key(&slot(t)))
+                .cloned()
+                .collect();
+            todo.dedup();
+            todo
+        };
+        if todo.is_empty() {
+            let held = cache.lock().unwrap_or_else(|e| e.into_inner());
+            return Ok(texts.iter().map(|t| held[&slot(t)].clone()).collect());
+        }
+        let texts_all = texts;
+        let texts = &todo[..];
+        let mut req = self
+            .agent_for(&base)
+            .post(&url)
+            .timeout(std::time::Duration::from_secs(600));
+        if let Some(k) = &key {
+            req = req.set("authorization", &format!("Bearer {k}"));
+        }
+        let body = json!({"model": model, "input": texts});
+        let answer: Value = match req.send_json(body) {
+            Ok(r) => r
+                .into_json()
+                .map_err(|e| format!("agent `{}`: {e}", a.name))?,
+            Err(ureq::Error::Status(code, r)) => {
+                let text: String = r
+                    .into_string()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(300)
+                    .collect();
+                return Err(crate::redact::text(&format!(
+                    "agent `{}`: HTTP {code} from {url}: {text}",
+                    a.name
+                )));
+            }
+            Err(e) => return Err(crate::redact::text(&unreachable(&url, &e))),
+        };
+        // Each vector by its `index`, in case a server answers out of order.
+        let mut out: Vec<Option<Vec<f32>>> = vec![None; texts.len()];
+        for (n, d) in answer["data"].as_array().into_iter().flatten().enumerate() {
+            let at = d["index"].as_u64().map(|i| i as usize).unwrap_or(n);
+            let v: Vec<f32> = d["embedding"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_f64().map(|f| f as f32))
+                .collect();
+            if let Some(slot) = out.get_mut(at) {
+                *slot = Some(v);
+            }
+        }
+        let made: Vec<Vec<f32>> = out
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| {
+                v.filter(|v| !v.is_empty()).ok_or_else(|| {
+                    format!(
+                        "agent `{}` gave no vector for text {} of {}",
+                        a.name,
+                        i + 1,
+                        texts.len()
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let mut held = cache.lock().unwrap_or_else(|e| e.into_inner());
+        for (t, v) in texts.iter().zip(made) {
+            held.insert(slot(t), v);
+        }
+        Ok(texts_all.iter().map(|t| held[&slot(t)].clone()).collect())
     }
 
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {

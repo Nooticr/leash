@@ -51,6 +51,8 @@ fn program(kind: Kind, path: &str) -> String {
   return spoken
 }"#
         }
+        // An embedding model does no task: `meant` asks it for a source.
+        Kind::Embedding => "",
         Kind::TextToImage => {
             r#"workflow main(line: Text) -> Image {
   agent: it
@@ -62,6 +64,40 @@ fn program(kind: Kind, path: &str) -> String {
         }
     };
     head + body
+}
+
+/// An embedding model, asked which of three passages answers a question
+/// that shares none of their words: the refund passage, or it failed.
+fn meant(dir: &Path, path: &str) -> Result<String, String> {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir.join("kb")).unwrap();
+    std::fs::write(
+        dir.join("kb/policies.md"),
+        "# Refunds\n\nA refund is paid back to the card used, within five working days.\n\n\
+         # Shipping\n\nParcels leave the warehouse the day after the order.\n\n\
+         # Opening hours\n\nThe shop is open from nine to six, Monday to Saturday.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        format!(
+            "agent it {{ provider: local model: {path} }}\n\
+             knowledge kb {{ from: \"kb/*.md\" index: meaning by it }}\n"
+        ),
+    )
+    .unwrap();
+    let p = Program::load(dir.to_str().unwrap()).map_err(|e| e.join("\n"))?;
+    let k = p.file.knowledge.first().ok_or("no knowledge source")?;
+    let agent = p.file.agents.first().ok_or("no agent")?;
+    let mut host = leash::live::LiveHost::new(&p.file);
+    let hits = leash::knowledge::search_meaning(k, "When do I get my cash back?", 1, &mut |t| {
+        leash::host::Host::embed(&mut host, agent, t)
+    })?;
+    let top = hits.first().ok_or("no passage")?;
+    if !top.chunk.text.contains("refund") {
+        return Err(format!("found {:?} first", top.chunk.text));
+    }
+    Ok(format!("found the refund passage ({:.2})", top.score))
 }
 
 /// One program, one run: what it handed in, or why it did not.
@@ -154,6 +190,7 @@ fn every_model_of_the_catalogue_runs() {
                         .map_err(|why| format!("said {file}, which was not heard back: {why}"))?;
                     Ok(format!("{file} (heard back: {said})"))
                 }),
+            Kind::Embedding => meant(&dir, &path),
             // A picture of a few bytes is not one.
             Kind::TextToImage => play(&dir, &program(m.kind, &path), json!({ "line": "" }))
                 .and_then(|file| {

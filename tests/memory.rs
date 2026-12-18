@@ -908,3 +908,72 @@ fn the_key_of_a_subject_is_not_text_an_outsider_wrote() {
     Program::parse(&wf("task t -> r: Reply { goal: \"x {ticket.text}\" reads: [customer(ticket.customer_id)] ensure r.text.words > 1 }"))
         .unwrap_or_else(|e| panic!("{}", e.join("\n")));
 }
+
+/// A memory that says `recall by` gives a task the subjects nearest a text, as a list, on the
+/// journal (`memory.recalled`); `leash test` plays it with the stand-in that hashes words.
+#[test]
+fn a_memory_is_recalled_by_meaning() {
+    let src = r#"
+use roles { owner }
+agent desk { provider: http url: "http://agent.invalid" }
+agent embedder { provider: local model: hub::embedding::nomic_embed_v1_5 }
+
+type Case { id: Text, problem: Text, fix: Text }
+
+memory cases: Case by id { recall by embedder }
+
+workflow help(problem: Text) -> Text {
+  agent: desk
+  access { run: [owner]  decide: [owner] }
+  on fail { retry 1 then notify owner "x" then abort }
+  task advise -> fix: Text {
+    reads: [cases similar(problem) top 1]
+    goal: "Fix {problem}. Fixed before: {cases}"
+    ensure fix.words >= 2
+    ensure cases.len == 1
+    ensure cases.all(c => c.id == "c-2")
+  }
+  return fix
+}
+
+test "the case that was like it" {
+  given cases("c-1") = Case { id: "c-1", problem: "the invoice total is wrong", fix: "recompute the taxes" }
+  given cases("c-2") = Case { id: "c-2", problem: "the printer jams on thick paper", fix: "use the manual tray" }
+  run help(problem: "my printer jams every time on thick card") as owner
+  task advise returns "Use the manual tray."
+  expect done
+  expect event memory.recalled in advise
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    assert_eq!(reports.len(), 1);
+    assert!(
+        reports[0].failures.is_empty(),
+        "{}",
+        reports[0].failures.join("\n")
+    );
+    // What the compiler refuses.
+    let without = src.replace(" { recall by embedder }", "");
+    let errs = Program::parse(&without).err().unwrap_or_default();
+    assert!(
+        errs.iter().any(|e| e.contains("`recall by <agent>`")),
+        "{errs:?}"
+    );
+    let writes = src.replace(
+        "    ensure fix.words >= 2\n",
+        "    remembers: cases(problem) { fix }\n    ensure fix.words >= 2\n",
+    );
+    let errs = Program::parse(&writes).err().unwrap_or_default();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("recalls `cases` by meaning")),
+        "{errs:?}"
+    );
+    let not_embedding = src.replace("{ recall by embedder }", "{ recall by desk }");
+    let errs = Program::parse(&not_embedding).err().unwrap_or_default();
+    assert!(
+        errs.iter().any(|e| e.contains("turns texts into numbers")),
+        "{errs:?}"
+    );
+}

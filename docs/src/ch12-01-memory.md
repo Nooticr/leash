@@ -346,6 +346,36 @@ main.leash:3:8: memory `customer` names its subjects by `customer_id`, and `Prof
 A task that is open (`explore`) may not `remembers`: remember what the picked
 candidate says, in a task after it.
 
+## Recalling by meaning
+
+A memory is read for a key: the customer whose ticket this is. Sometimes the
+task needs the subjects that are *like* this one instead: the cases solved
+before that look like the problem in front of it. A memory that says `recall
+by` an agent that `does: embedding` can be read that way:
+
+```leash,fragment
+agent embedder { provider: local  model: hub::embedding::nomic_embed_v1_5 }
+
+type Case { id: Text, problem: Text, fix: Text }
+
+memory cases: Case by id { recall by embedder }
+
+task advise(problem: Text) -> fix: Text {
+  reads: [cases similar(problem) top 3]
+  goal:  "Fix {problem}. Fixed before: {cases}"
+  ensure fix.words >= 2
+}
+```
+
+`cases similar(problem) top 3` gives the task `cases`, a `List<Case>` of the
+three subjects nearest the problem in meaning, the nearest first. What was
+found goes on the journal as `memory.recalled`, with each subject's key,
+version and score, so a run played again recalls nothing. A recall only
+reads: the task may not `remembers: cases(...)`, since a write is held to the
+one subject a task read for its key. In `leash test`, `given cases("c-1") =
+Case { ... }` fills the memory, and the stand-in that hashes words plays the
+embedding agent.
+
 ## Sessions: what was said in a conversation
 
 A ticket goes back and forth. The customer's second message ("And my

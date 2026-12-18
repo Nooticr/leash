@@ -294,6 +294,14 @@ pub trait Host: Send {
     fn hold_long_waits(&mut self, _on: bool) {}
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
+    /// What an agent that `does: embedding` makes of each text, in order: the
+    /// vectors `index: meaning` and `recall` compare.
+    fn embed(&mut self, agent: &AgentDecl, _texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        Err(format!(
+            "agent `{}` cannot be asked what a text means here",
+            agent.name
+        ))
+    }
     /// Ask the models for their answers as they come, and hand each piece to
     /// `sink`. A host that cannot stream ignores it: its turns come whole.
     fn stream_to(&mut self, _sink: Sink) {}

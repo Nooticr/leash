@@ -2240,13 +2240,18 @@ impl TaskKept {
     }
 }
 
-/// One memory or session read for one key: `customer(c.id)`.
+/// One memory or session read for one key: `customer(c.id)`; or the
+/// subjects of a memory nearest in meaning to a text: `customer similar(q)
+/// top 3`.
 #[derive(Debug, Clone)]
 pub struct KeptRef {
     pub name: String,
+    /// The key, or for `similar`, the text the subjects are compared with.
     pub key: Expr,
     /// The key as written.
     pub src: String,
+    /// `similar(q) top N`: the N subjects nearest `q`, as a list.
+    pub similar: Option<usize>,
     pub line: usize,
 }
 
@@ -2290,6 +2295,9 @@ pub struct MemoryDecl {
     pub redact: Vec<(Vec<String>, String)>,
     /// `erase on request`: `leash memory ... erase` may forget a subject.
     pub erasable: bool,
+    /// `recall by embedder`: subjects may be recalled by what they mean
+    /// (`reads: [customer similar(q) top 3]`), compared by this agent.
+    pub recall: Option<String>,
     pub line: usize,
 }
 
@@ -2398,8 +2406,11 @@ pub struct KnowledgeDecl {
     pub from: Vec<String>,
     /// `from tool crm.search_articles`: asked for passages, and untrusted.
     pub tool: Option<String>,
-    /// `index: bm25`.
+    /// `index: bm25`, or `index: meaning by embedder`.
     pub index: String,
+    /// `index: meaning by embedder`: the agent (`does: embedding`) that turns
+    /// each passage and each question into numbers to compare.
+    pub embedder: Option<String>,
     /// `lock`: a `knowledge.lock` pins every file by its hash.
     pub lock: bool,
     /// The files it was read from, as the program holds them.

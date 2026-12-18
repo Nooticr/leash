@@ -43,6 +43,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn kept_read(&mut self, t: &Task, r: &KeptRef, i: u32, a: &str, p: &str) -> R<Value> {
+        if let Some(top) = r.similar {
+            return self.kept_recall(t, r, top, i, a, p);
+        }
         let shown = format!("task `{}`: `reads: {}({})`", t.name, r.name, r.src);
         let key_v = self.ev(&r.key)?;
         let key =
@@ -142,6 +145,94 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(given)
     }
 
+    /// The subjects of a memory nearest a text in meaning (`reads: [customer
+    /// similar(q) top 3]`), found once and on the journal (`memory.recalled`,
+    /// each with its key, version, score and value). A run played again
+    /// reads them there and asks no model and no store.
+    fn kept_recall(
+        &mut self,
+        t: &Task,
+        r: &KeptRef,
+        top: usize,
+        i: u32,
+        a: &str,
+        p: &str,
+    ) -> R<Value> {
+        let shown = format!("task `{}`: `reads: {} similar({})`", t.name, r.name, r.src);
+        let file: &'a File = self.file;
+        let ty = crate::memory::read_type(file, &r.name).expect("checked at compile time");
+        let subjects: Vec<Value> =
+            if let Some(ev) = self.journal.recorded(a, "memory.recalled", i) {
+                ev["data"]["subjects"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                let query: String = expr::text(&self.ev(&r.key)?).chars().take(2000).collect();
+                let by = file
+                    .memory(&r.name)
+                    .and_then(|m| m.recall.as_deref())
+                    .and_then(|n| file.agent(n))
+                    .expect("checked at compile time");
+                let board = self.board.clone().ok_or_else(|| {
+                    Stop::Failed(format!("{shown}: this run has nowhere to keep it"))
+                })?;
+                let all = crate::board::kept(
+                    &*board,
+                    "",
+                    &crate::keep::Op::Memory(Mop::List {
+                        memory: r.name.clone(),
+                    }),
+                    self.clock(),
+                )
+                .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                let held: Vec<&Value> = all
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s["erased"] != true && !s["value"].is_null())
+                    .collect();
+                // A subject is compared by its record as a model would read it.
+                let texts: Vec<String> = held.iter().map(|s| expr::text(&s["value"])).collect();
+                let host = &mut *self.host;
+                let found =
+                    crate::knowledge::nearest(&query, &texts, top, &mut |xs| host.embed(by, xs))
+                        .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                let subjects: Vec<Value> = found
+                    .iter()
+                    .map(|(n, score)| {
+                        let s = held[*n];
+                        json!({"key": s["key"], "version": s["version"],
+                            "score": (score * 1000.0).round() / 1000.0, "value": s["value"]})
+                    })
+                    .collect();
+                self.emit(
+                    a,
+                    p,
+                    "memory.recalled",
+                    i,
+                    json!({"memory": r.name, "query": query, "top": top, "by": by.name,
+                        "subjects": subjects}),
+                );
+                subjects
+            };
+        // What an erasure took out of a finished run is not given back.
+        let values: Vec<Value> = subjects
+            .iter()
+            .map(|s| s["value"].clone())
+            .filter(|v| *v != json!({"erased": true}))
+            .collect();
+        for v in &values {
+            conform(v, &ty, file).map_err(|m| {
+                Stop::Failed(format!(
+                    "{shown}: a subject kept is not a {} as the program now declares it ({m})",
+                    expr::type_name(&ty)
+                ))
+            })?;
+        }
+        Ok(Value::Array(values))
+    }
+
     /// The passages a source gives for one task, found once and on the
     /// journal. Answers their ids, as the task reads them.
     fn kept_know(&mut self, t: &'a Task, k: &'a Knows, j: u32, a: &str, p: &str) -> R<Value> {
@@ -161,12 +252,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let query: String = query.chars().take(2000).collect();
             let mut data = json!({"source": k.source, "index": decl.index, "query": query, "top": k.top,
                 "untrusted": untrusted});
-            let hits: Vec<Value> = match &decl.tool {
-                None => crate::knowledge::search(decl, &query, k.top)
+            let hits: Vec<Value> = match (&decl.tool, &decl.embedder) {
+                (None, None) => crate::knowledge::search(decl, &query, k.top)
                     .iter()
                     .map(|h| h.json())
                     .collect(),
-                Some(tool) => {
+                // `index: meaning by <agent>`: compared by what they mean.
+                (None, Some(by)) => {
+                    let agent = self.file.agent(by).expect("checked at compile time");
+                    data["by"] = json!(by);
+                    let host = &mut *self.host;
+                    match crate::knowledge::search_meaning(decl, &query, k.top, &mut |xs| {
+                        host.embed(agent, xs)
+                    }) {
+                        Ok(hits) => hits.iter().map(|h| h.json()).collect(),
+                        Err(m) => {
+                            return self
+                                .task_failed(
+                                    a,
+                                    p,
+                                    &format!("task `{}`: `knows: [{}]`: {m}", t.name, k.source),
+                                )
+                                .map(|_| Value::Null)
+                        }
+                    }
+                }
+                (Some(tool), _) => {
                     data["tool"] = json!(tool);
                     self.know_from_tool(t, k, tool, &query, j, a, p)?
                 }

@@ -4593,6 +4593,12 @@ impl<'a> Typer<'a> {
         };
         let wrong = match kind {
             Kind::Text => None,
+            // It performs no task: it is named by a knowledge source or a
+            // memory (`index: meaning by it`, `recall by it`).
+            Kind::Embedding => Some(format!(
+                "{who}: it performs no task; it is named by a knowledge source (`index: meaning by {}`) or a memory (`recall by {}`)",
+                agent.name, agent.name
+            )),
             Kind::TextToSpeech => hands_in(&Type::Audio, "a recording"),
             Kind::TextToImage => hands_in(&Type::Image, "a picture"),
             Kind::SpeechToText => hands_in(&Type::Text, "a text"),
@@ -4685,6 +4691,19 @@ impl<'a> Typer<'a> {
         let mut names = HashMap::new();
         for r in &t.kept.reads {
             let got = self.expr(&r.key, scopes, &mut vec![], r.line);
+            if r.similar.is_some() {
+                // What the subjects are compared with: a text.
+                self.fits(
+                    &got,
+                    &Type::Text,
+                    r.line,
+                    &format!("`{} similar({})`", r.name, r.src),
+                );
+                if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
+                    names.insert(r.name.clone(), Some(Type::List(Box::new(ty))));
+                }
+                continue;
+            }
             if let Some(g) = &got {
                 if !matches!(g.solid(), Type::Text | Type::Int) {
                     self.err(

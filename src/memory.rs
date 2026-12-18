@@ -434,6 +434,24 @@ fn blank_why(ty: &Type, f: &File, depth: usize) -> Option<String> {
 
 /// What the compiler refuses of memories, sessions, and what tasks say of
 /// them: each with its line.
+/// What is wrong with naming `by` where texts are compared by meaning
+/// (`index: meaning by`, `recall by`): it is an agent that `does:
+/// embedding`, served by the engine or a server that speaks OpenAI's API.
+pub fn embedder_problem(f: &File, by: &str) -> Option<String> {
+    let Some(a) = f.agent(by) else {
+        return Some(format!(
+            "no agent of that name{}",
+            crate::check::near(by, f.agents.iter().map(|a| a.name.as_str()))
+        ));
+    };
+    (a.does != Some(crate::catalogue::Kind::Embedding)).then(|| {
+        format!(
+            "`{by}` {}: name an agent that turns texts into numbers (`model: hub::embedding::nomic_embed_v1_5`, or `does: embedding`)",
+            a.does.unwrap_or(crate::catalogue::Kind::Text).says()
+        )
+    })
+}
+
 pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = vec![];
     let mut names: Vec<(&str, usize, &str)> = vec![];
@@ -526,6 +544,16 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             )),
         }
     }
+    for m in &f.memories {
+        if let Some(by) = &m.recall {
+            if let Some(why) = embedder_problem(f, by) {
+                out.push((
+                    m.line,
+                    format!("memory `{}`: `recall by {by}`: {why}", m.name),
+                ));
+            }
+        }
+    }
     for s in &f.sessions {
         for (k, _) in &s.redact {
             kinds_ok(k, s.line, &mut out);
@@ -579,6 +607,20 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         )
                     ),
                 ));
+            } else if r.similar.is_some() && f.memory(&r.name).is_none_or(|m| m.recall.is_none()) {
+                out.push((
+                    r.line,
+                    match f.memory(&r.name) {
+                        Some(_) => format!(
+                            "task `{}`: `reads: {} similar(...)`: memory `{}` says what compares its subjects by meaning: `recall by <agent>` in its braces, an agent that `does: embedding`",
+                            t.name, r.name, r.name
+                        ),
+                        None => format!(
+                            "task `{}`: `reads: {} similar(...)`: a session is read for its key; only a memory is recalled by meaning",
+                            t.name, r.name
+                        ),
+                    },
+                ));
             } else if read.iter().any(|(n, _)| *n == r.name) {
                 out.push((
                     r.line,
@@ -587,8 +629,11 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         t.name, r.name
                     ),
                 ));
-            } else {
+            } else if r.similar.is_none() {
                 read.push((&r.name, &r.src));
+            } else {
+                // Recalled, not read for a key: nothing to write back to.
+                read.push((&r.name, "\u{0}similar"));
             }
         }
         if let Some(l) = &k.learns {
@@ -639,6 +684,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 continue;
             }
             match read.iter().find(|(n, _)| *n == r.name) {
+                Some((_, "\u{0}similar")) => out.push((
+                    r.line,
+                    format!(
+                        "task `{}` recalls `{}` by meaning and writes `{}({})`: a write is held to the one subject the task read for its key, and a recall reads several",
+                        t.name, r.name, r.name, r.src
+                    ),
+                )),
                 None => out.push((
                     r.line,
                     format!(
@@ -859,8 +911,8 @@ fn is_subject(d: &Value, memory: &str, key: &str) -> bool {
 }
 
 /// What the journals of finished runs hold of a subject, taken out: the
-/// value on a `memory.read` or a `memory.written`, and on what a task
-/// proposed to write. The events stay, their order and addresses too.
+/// value on a `memory.read`, a `memory.written` or a `memory.recalled`, and
+/// on what a task proposed to write. The events stay, their order and addresses too.
 fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
     fn journals(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -892,6 +944,15 @@ fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
                     {
                         ev["data"]["value"] = gone.clone();
                         touched = true;
+                    }
+                    // A recall names its memory once, and each subject it found.
+                    Some("memory.recalled") if ev["data"]["memory"] == memory => {
+                        if let Some(list) = ev["data"]["subjects"].as_array_mut() {
+                            for s in list.iter_mut().filter(|s| s["key"] == key) {
+                                s["value"] = gone.clone();
+                                touched = true;
+                            }
+                        }
                     }
                     Some("task.done") => {
                         if let Some(list) = ev["data"]["remembers"].as_array_mut() {

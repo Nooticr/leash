@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Knowledge found by meaning.** `index: meaning by embedder` ranks a source's passages by the
+  cosine of their vectors and the question's, from an agent that `does: embedding` (a new kind:
+  `hub::embedding::nomic_embed_v1_5`, served by `llama-server --embeddings`, or any server that
+  answers OpenAI's `/embeddings`). `knowledge.retrieved` says `"index": "meaning"` and `by`; a run
+  played again asks no model. `leash test` plays the agent with a stand-in that hashes words, so a
+  test needs no model and does not measure how well one finds.
+- **A memory recalled by meaning.** `memory cases: Case by id { recall by embedder }` and
+  `reads: [cases similar(problem) top 3]` give a task the three subjects nearest a text, as a
+  `List<Case>`. New journal event `memory.recalled` (`memory`, `query`, `top`, `by`, and each
+  subject's `key`, `version`, `score`, `value`). A task that recalls a memory may not write it.
 - **Sliding windows.** `limit tool_call mail.send to 40 per sliding hour` (`sliding day`,
   `sliding week`, `sliding 30m`) counts, at each call, what was counted in the time just before
   it, so a burst across the clock's hour is never twice the limit. The board keeps each call with

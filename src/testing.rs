@@ -294,6 +294,15 @@ impl Host for TestHost<'_> {
         }))
     }
 
+    /// No model is asked in a test: the stand-in that hashes words takes the
+    /// place of every embedding model (`knowledge::stand_in`).
+    fn embed(&mut self, _: &AgentDecl, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| crate::knowledge::stand_in(t))
+            .collect())
+    }
+
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         let answered = self.scripted(req);
         let messages = req

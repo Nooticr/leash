@@ -20,13 +20,17 @@ pub enum Kind {
     TextToSpeech,
     /// Draws what a text describes.
     TextToImage,
+    /// Turns a text into numbers that stand for what it means: what
+    /// `index: meaning` and `recall` compare. It performs no task.
+    Embedding,
 }
 
-pub const KINDS: [Kind; 4] = [
+pub const KINDS: [Kind; 5] = [
     Kind::Text,
     Kind::SpeechToText,
     Kind::TextToSpeech,
     Kind::TextToImage,
+    Kind::Embedding,
 ];
 
 impl Kind {
@@ -37,6 +41,7 @@ impl Kind {
             Kind::SpeechToText => "speech_to_text",
             Kind::TextToSpeech => "text_to_speech",
             Kind::TextToImage => "text_to_image",
+            Kind::Embedding => "embedding",
         }
     }
 
@@ -51,6 +56,7 @@ impl Kind {
             Kind::SpeechToText => "writes down what a recording says",
             Kind::TextToSpeech => "reads a text aloud",
             Kind::TextToImage => "draws what a text describes",
+            Kind::Embedding => "turns a text into numbers that stand for what it means",
         }
     }
 
@@ -68,6 +74,12 @@ impl Kind {
             (Kind::TextToSpeech, false) => "llama-server -m {model} --port {port}",
             (Kind::TextToSpeech, true) => "llama-server -m {model} -mm {with} --port {port}",
             (Kind::TextToImage, _) => "sd-server -m {model} --listen-port {port}",
+            (Kind::Embedding, false) => {
+                "llama-server -m {model} --port {port} --embeddings --pooling mean"
+            }
+            (Kind::Embedding, true) => {
+                "llama-server -m {model} -mm {with} --port {port} --embeddings --pooling mean"
+            }
         }
     }
 
@@ -75,7 +87,7 @@ impl Kind {
     /// from: for whoever does not have it yet.
     pub fn server(self) -> (&'static str, &'static str) {
         match self {
-            Kind::Text | Kind::TextToSpeech => ("llama-server", "llama.cpp"),
+            Kind::Text | Kind::TextToSpeech | Kind::Embedding => ("llama-server", "llama.cpp"),
             Kind::SpeechToText => ("whisper-server", "whisper.cpp"),
             Kind::TextToImage => ("sd-server", "stable-diffusion.cpp"),
         }
@@ -186,7 +198,7 @@ const ONE_STEP: &str = "sd-server -m {model} --listen-port {port} --steps 1 --cf
 /// The catalogue. Every repository and file was read on the hub when the
 /// entry was written; `tests/models.rs` holds each pattern to one file of
 /// the listing it was read from.
-pub const MODELS: [Model; 30] = [
+pub const MODELS: [Model; 31] = [
     text(
         "qwen_0_5b",
         "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
@@ -397,6 +409,16 @@ pub const MODELS: [Model; 30] = [
         "Stable Diffusion 1.5: twenty steps a picture, slow without a graphics card",
         None,
     ),
+    Model {
+        kind: Kind::Embedding,
+        name: "nomic_embed_v1_5",
+        repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
+        file: "Q4_K_M",
+        with: None,
+        size: 84,
+        about: "Nomic Embed v1.5: a passage or a question as 768 numbers, for `index: meaning`",
+        serve: None,
+    },
 ];
 
 /// The names of a kind, for a refusal that lists what there is.

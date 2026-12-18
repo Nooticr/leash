@@ -33,7 +33,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             let by = self.ident()?;
-            let (keep, redact, erasable, window) = self.kept_body(line, &name, false)?;
+            let (keep, redact, erasable, window, recall) = self.kept_body(line, &name, false)?;
             debug_assert!(window.is_none());
             f.memories.push(MemoryDecl {
                 name,
@@ -42,13 +42,14 @@ impl<'s> Parser<'s> {
                 keep,
                 redact,
                 erasable,
+                recall,
                 line,
             });
         } else if self.eat_kw("lessons") {
             // `lessons copy_lessons { window 5  keep 90d }`: a session the
             // engine writes, one turn for each result refused.
             let name = self.ident()?;
-            let (keep, redact, erasable, window) = self.kept_body(line, &name, true)?;
+            let (keep, redact, erasable, window, _) = self.kept_body(line, &name, true)?;
             f.sessions.push(SessionDecl {
                 name,
                 by: "task".into(),
@@ -63,7 +64,7 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             self.expect_kw("by")?;
             let by = self.ident()?;
-            let (keep, redact, erasable, window) = self.kept_body(line, &name, true)?;
+            let (keep, redact, erasable, window, _) = self.kept_body(line, &name, true)?;
             f.sessions.push(SessionDecl {
                 name,
                 by,
@@ -104,11 +105,15 @@ impl<'s> Parser<'s> {
                     }
                 } else if self.setting("index")? {
                     k.index = self.ident()?;
+                    // `index: meaning by embedder`
+                    if self.eat_kw("by") {
+                        k.embedder = Some(self.ident()?);
+                    }
                 } else if self.eat_kw("lock") {
                     k.lock = true;
                 } else {
                     return Err(format!(
-                        "line {l}: knowledge `{name}` takes `from: \"kb/*.md\"` (or `from tool name`), `index: bm25` and `lock`, found {}",
+                        "line {l}: knowledge `{name}` takes `from: \"kb/*.md\"` (or `from tool name`), `index: bm25` (or `index: meaning by <agent>`) and `lock`, found {}",
                         super::describe(self.peek())
                     ));
                 }
@@ -134,10 +139,12 @@ impl<'s> Parser<'s> {
         Vec<(Vec<String>, String)>,
         bool,
         Option<usize>,
+        Option<String>,
     )> {
         let (mut keep, mut redact, mut erasable, mut window) = (None, vec![], false, None);
+        let mut recall = None;
         if !self.eat_sym("{") {
-            return Ok((keep, redact, erasable, window));
+            return Ok((keep, redact, erasable, window, recall));
         }
         while !self.is_sym("}") {
             let l = self.line();
@@ -180,6 +187,11 @@ impl<'s> Parser<'s> {
                 self.expect_kw("on")?;
                 self.expect_kw("request")?;
                 erasable = true;
+            } else if !session && matches!(self.peek(), Tok::Ident(w) if w == "recall") {
+                // `recall by embedder`: subjects found by what they mean.
+                self.bump();
+                self.expect_kw("by")?;
+                recall = Some(self.ident()?);
             } else if session && self.is_kw("window") {
                 self.bump();
                 let n = self.int()?;
@@ -197,7 +209,7 @@ impl<'s> Parser<'s> {
                     if session {
                         "`window 20 turns`, `keep 30d`, `redact emails after 7d` and `erase on request`"
                     } else {
-                        "`keep 365d`, `redact emails after 30d` and `erase on request`"
+                        "`keep 365d`, `redact emails after 30d`, `erase on request` and `recall by <agent>`"
                     },
                     super::describe(self.peek())
                 ));
@@ -206,7 +218,7 @@ impl<'s> Parser<'s> {
         }
         let _ = line;
         self.expect_sym("}")?;
-        Ok((keep, redact, erasable, window))
+        Ok((keep, redact, erasable, window, recall))
     }
 
     /// `reads: [ticket, customer(c.id)]`: names of values, and memories or
@@ -225,6 +237,33 @@ impl<'s> Parser<'s> {
                     name,
                     key,
                     src,
+                    similar: None,
+                    line,
+                });
+            } else if matches!(self.peek(), Tok::Ident(w) if w == "similar")
+                && matches!(self.peek_n(1), Tok::Sym("("))
+            {
+                // `customer similar(q) top 3`: the subjects nearest `q`.
+                self.bump();
+                self.bump();
+                let (key, src) = self.expr_src()?;
+                self.expect_sym(")")?;
+                let top = if self.eat_kw("top") {
+                    let n = self.int()?;
+                    if !(1..=50).contains(&n) {
+                        return Err(format!(
+                            "line {line}: `top` takes a number of subjects from 1 to 50: `{name} similar(q) top 3`"
+                        ));
+                    }
+                    n as usize
+                } else {
+                    3
+                };
+                kept.reads.push(KeptRef {
+                    name,
+                    key,
+                    src,
+                    similar: Some(top),
                     line,
                 });
             } else {
@@ -293,6 +332,7 @@ impl<'s> Parser<'s> {
             name: store.clone(),
             key,
             src: format!("\"{task}\""),
+            similar: None,
             line,
         });
         kept.learns = Some(Learns { store, last, line });

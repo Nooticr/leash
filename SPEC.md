@@ -441,7 +441,10 @@ agent writer {
 
 An agent answers in words unless it says otherwise: `does: speech_to_text`,
 `text_to_speech` or `text_to_image` is a model that hears, speaks or draws
-(§3, "Models that hear, speak and draw").
+(§3, "Models that hear, speak and draw"), and `does: embedding` one that
+turns a text into numbers standing for what it means, which performs no task
+and is named by a knowledge source (`index: meaning by it`) or a memory
+(`recall by it`) (§3, Knowledge; §8, `memory`).
 
 Any agent plugs in through one of these doors:
 
@@ -2344,6 +2347,7 @@ the catalogue, with the size of each and the repository it comes from:
 | `hub::speech_to_text::…` | writes down what a recording says | whisper.cpp's `whisper-server` | `whisper_tiny` (78 MB), `whisper_base`, `whisper_small`, each also `_en` |
 | `hub::text_to_speech::…` | reads a text aloud | llama.cpp's `llama-server` | `tiny_voca` (26 MB), `kokoro`, `soprano` |
 | `hub::text_to_image::…` | draws what a text describes | stable-diffusion.cpp's `sd-server` | `sdxs` (683 MB), `sd_turbo`, `sd_1_5` |
+| `hub::embedding::…` | turns a text into numbers that stand for what it means | llama.cpp's `llama-server --embeddings --pooling mean` | `nomic_embed_v1_5` (84 MB) |
 
 A name the catalogue does not have is refused by the compiler, with the
 names it has for that kind; an editor offers them after `hub::` and after
@@ -2781,7 +2785,7 @@ asked.
 ```
 knowledge policies {
   from:  "kb/policies/*.md"          // files of the program, from the folder of this file
-  index: bm25                         // the one index there is: passages ranked by shared words
+  index: bm25                         // passages ranked by shared words; or `meaning by embedder`
   lock                                // knowledge.lock pins each file by its hash
 }
 
@@ -2822,8 +2826,36 @@ each passage (lower case, plural taken off, the words every text has left
 out, a heading counting twice), in pure Rust: the same words and the same
 files give the same passages in the same order, equal scores keeping the
 order of the files; a passage that shares no word with the question is not an
-answer, and fewer than four may be found. An embedding index is not built;
-`index:` takes `bm25`.
+answer, and fewer than four may be found.
+
+**Or by meaning.** `index: meaning by embedder` ranks the passages by how
+near each is in meaning to the question, as an agent that `does: embedding`
+says:
+
+```
+agent embedder { provider: local  model: hub::embedding::nomic_embed_v1_5 }
+knowledge policies { from: "kb/policies/*.md"  index: meaning by embedder }
+```
+
+The agent is asked over OpenAI's `/embeddings` (what `llama-server
+--embeddings` serves for a `local` agent, and OpenAI, Ollama and the servers
+that copy them serve for an `openai` one with a `url`): every passage and the
+question are each turned into a vector, and a passage's score is the cosine
+of its vector and the question's. Every passage is an answer, the nearest
+first (equal scores keep the order of the files): a question that shares no
+word with a passage ("cash credited when?", a passage on refunds) can find
+it. The vectors of the passages are kept by the process, by server, model and
+text, so a source is embedded once and not once a task; the question is asked
+each time. What the task was given goes on the journal as before
+(`knowledge.retrieved`, with `index: meaning` and `by`), so a run played
+again asks no model. In `leash test` no model is asked: a stand-in takes the
+embedding agent's place that hashes each word into one of 256 places, which
+finds the passages that share words, as BM25 does, and not those that mean
+the same: a test checks what the program does with what is found, not how
+well a model finds it. The model is a program's choice like any other (§1,
+`models.lock` pins a `hub::` one); some ask for words before a text
+(`search_query: `), which the engine does not add. A source from a tool has
+no `index`: the tool finds its own passages.
 
 **What the task is given.** The passages are written into what the agent
 reads (`Reference passages from policies. Cite one by its id:`, then each id
@@ -7203,11 +7235,41 @@ held before the run; an `expect` reads each memory as the list of what it
 holds of its subjects (`expect customer.first.visits == 4`), and `expect event
 memory.written in reply` reads the journal.
 
+**Recalled by meaning.** A memory that says `recall by embedder` (an agent
+that `does: embedding`) may also be read for the subjects nearest a text:
+
+```
+memory cases: Case by id { recall by embedder }
+
+task advise(problem: Text) -> fix: Text {
+  reads: [cases similar(problem) top 3]       // `cases`: a List<Case>, the nearest first
+  goal:  "Fix {problem}. Fixed before: {cases}"
+  ensure fix.words >= 2
+}
+```
+
+`similar(q)` takes a text; `top` (1 to 50, 3 if unsaid) says how many. As
+the task begins, every subject the memory holds (not erased) is turned into a
+vector from its record as a model reads it, the text too, and the nearest
+are given to the task as a list, as for a knowledge source (§3, *Or by
+meaning*: OpenAI's `/embeddings`, the vectors kept by the process, a
+stand-in in `leash test`). What was found goes on the journal as
+`memory.recalled`: the memory, the text, `top`, the agent, and each subject's
+key, version, score and value; a run played again reads it there. A recall
+only reads: a task that recalls a memory may not `remembers` it (a write is
+held to the one subject the task read for its key), and the text it is
+compared with may be untrusted, since it chooses nothing that is written.
+An erasure takes the subject's value out of a finished run's
+`memory.recalled` too. Every subject is compared at each recall: a memory of
+many thousands of subjects is a knowledge source behind a tool, not a
+memory.
+
 What cannot be done, on purpose: no step reads a memory except through a
 task that names it, so that every read and write is on the task's line and
 its version; a model cannot write a memory (it proposes a value of the
 record's type, and the program's own expressions say which field it fills);
-and a subject cannot be read for a key the task has not said.
+and a subject cannot be read for a key the task has not said, except as one
+of the nearest to a text a task recalls.
 
 ### What is said in a conversation: `session`
 
@@ -10129,12 +10191,15 @@ prints the command if it is not; `leash deploy` never stores credentials.
   the count is not given back.
 
 - **Memory, knowledge and sessions** (§3, §8) are the first form of each.
-  A memory is read for a key, not searched: there is no recall by meaning
-  (`recall customer similar(q)`), and the one index of a knowledge source is
-  BM25, which finds passages that share words with the question: an
-  embedding index (a pinned local model in `models.lock`) is not built. A
-  knowledge source is read when the program is, whole: very large corpora
-  belong behind a tool (`from tool`), not in the program's folder. A session
+  A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
+  every subject or passage with the question each time, in the process: no
+  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
+  and `mask` and `deny ... to model` do not read what is sent to an embedding
+  model. The one embedding model of the catalogue was run against a stand-in
+  of its server's API, not served for real here: how well it recalls is not
+  measured. A knowledge source is read when the program is, whole: very
+  large corpora belong behind a tool (`from tool`), not in the program's
+  folder. A session
   keeps the last `window` turns and lets the oldest go: summarizing them
   first is a task the program declares, which the engine does not make for
   it. Erasing a memory takes the subject out of the journals of finished

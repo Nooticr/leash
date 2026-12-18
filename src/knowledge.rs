@@ -484,6 +484,118 @@ pub fn search(k: &KnowledgeDecl, query: &str, top: usize) -> Vec<Hit> {
     index_of(k).search(query, top)
 }
 
+// ---- by meaning ----
+
+/// Turns texts into vectors, one for each, in order: an agent that `does:
+/// embedding`, as the host asks it.
+pub type Embed<'e> = dyn FnMut(&[String]) -> Result<Vec<Vec<f32>>, String> + 'e;
+
+/// The most texts sent to an embedding model at once.
+const BATCH: usize = 32;
+
+/// How alike two vectors point: 1 the same way, 0 unrelated.
+pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
+    let (mut dot, mut na, mut nb) = (0f64, 0f64, 0f64);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (*x as f64, *y as f64);
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    if na == 0.0 || nb == 0.0 || a.len() != b.len() {
+        return 0.0;
+    }
+    dot / (na.sqrt() * nb.sqrt())
+}
+
+/// The vectors of `texts`, asked of `embed` in batches. Whoever embeds
+/// keeps what it made, if it likes (`LiveHost` does, by model and text): a
+/// stand-in and a server do not give the same numbers.
+pub fn vectors(texts: &[String], embed: &mut Embed) -> Result<Vec<Vec<f32>>, String> {
+    let mut out = Vec::with_capacity(texts.len());
+    for part in texts.chunks(BATCH) {
+        let got = embed(part)?;
+        if got.len() != part.len() || got.iter().any(|v| v.is_empty()) {
+            return Err(format!(
+                "the embedding model gave {} vector(s) for {} text(s)",
+                got.len(),
+                part.len()
+            ));
+        }
+        out.extend(got);
+    }
+    Ok(out)
+}
+
+/// The `top` of `texts` nearest `query` in meaning, as (place, score), best
+/// first; equal scores keep the order given. Every text is an answer: the
+/// score says how near.
+pub fn nearest(
+    query: &str,
+    texts: &[String],
+    top: usize,
+    embed: &mut Embed,
+) -> Result<Vec<(usize, f64)>, String> {
+    if texts.is_empty() {
+        return Ok(vec![]);
+    }
+    let all = vectors(texts, embed)?;
+    // The question is not kept: it is asked once.
+    let q = embed(&[query.to_string()])?
+        .into_iter()
+        .next()
+        .ok_or("the embedding model gave no vector for the question")?;
+    let mut scored: Vec<(usize, f64)> = all
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (i, cosine(&q, v)))
+        .collect();
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
+    scored.truncate(top);
+    Ok(scored)
+}
+
+/// The passages of a source nearest `query` in meaning (`index: meaning by
+/// <agent>`).
+pub fn search_meaning(
+    k: &KnowledgeDecl,
+    query: &str,
+    top: usize,
+    embed: &mut Embed,
+) -> Result<Vec<Hit>, String> {
+    let chunks = chunks_of(k);
+    let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
+    Ok(nearest(query, &texts, top, embed)?
+        .into_iter()
+        .map(|(i, score)| Hit {
+            chunk: chunks[i].clone(),
+            score,
+        })
+        .collect())
+}
+
+/// What stands in for an embedding model where none is asked (`leash test`):
+/// each word of the text, hashed into one of 256 places, the vector made of
+/// unit length. It finds the passages that share words, as BM25 does, not
+/// those that mean the same: a test checks what the program does with what
+/// is recalled, not how well a model recalls.
+pub fn stand_in(text: &str) -> Vec<f32> {
+    let mut v = vec![0f32; 256];
+    for t in tokens(text) {
+        let h = Sha256::digest(t.as_bytes());
+        v[h[0] as usize] += 1.0;
+    }
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if n > 0.0 {
+        v.iter_mut().for_each(|x| *x /= n);
+    }
+    v
+}
+
 // ---- what a tool answers ----
 
 fn text_of(v: &Value) -> Option<String> {
@@ -638,14 +750,40 @@ pub fn lock_problems(f: &File, root: &Path) -> Vec<String> {
 
 /// What the compiler refuses of a `knowledge` declaration.
 pub fn check_decl(f: &File, k: &KnowledgeDecl, out: &mut Vec<(usize, String)>) {
-    if k.index != "bm25" {
-        out.push((
+    match (k.index.as_str(), &k.embedder) {
+        ("bm25", None) => {}
+        ("meaning", Some(by)) => {
+            if let Some(why) = crate::memory::embedder_problem(f, by) {
+                out.push((
+                    k.line,
+                    format!("knowledge `{}`: `index: meaning by {by}`: {why}", k.name),
+                ));
+            }
+            if k.tool.is_some() {
+                out.push((
+                    k.line,
+                    format!("knowledge `{}` is from a tool, which finds its own passages: `index` is for files of the program", k.name),
+                ));
+            }
+        }
+        ("meaning", None) => out.push((
             k.line,
             format!(
-                "knowledge `{}`: `index: {}` is not an index this engine has: `bm25` (passages ranked by the words they share with the question; an embedding index is not built yet)",
+                "knowledge `{}`: `index: meaning` says which agent compares meanings: `index: meaning by embedder`, an agent that `does: embedding`",
+                k.name
+            ),
+        )),
+        (_, Some(by)) => out.push((
+            k.line,
+            format!("knowledge `{}`: `index: {} by {by}`: only `index: meaning` is compared by an agent", k.name, k.index),
+        )),
+        _ => out.push((
+            k.line,
+            format!(
+                "knowledge `{}`: `index: {}` is not an index this engine has: `bm25` (passages ranked by the words they share with the question) or `meaning by <agent>` (by what they mean, compared by an agent that `does: embedding`)",
                 k.name, k.index
             ),
-        ));
+        )),
     }
     match (&k.tool, k.from.is_empty()) {
         (Some(_), false) => out.push((

@@ -5889,6 +5889,7 @@ memory <name>: <record type> by <field> {
   keep <duration>
   redact <emails | phones | cards | ibans | ssns>, … after <duration>
   erase on request
+  recall by <agent>                                    // an agent that `does: embedding`
 }
 ```
 
@@ -5909,6 +5910,10 @@ personal data out of what is kept; `erase on request` lets `leash memory
 <program> erase customer c-42` write a tombstone and take the subject out of
 finished journals. `leash memory <program> [list M | show M KEY | erase M KEY]`
 shows what is kept.
+
+`recall by` lets a task read the subjects nearest a text in meaning: `reads:
+[cases similar(problem) top 3]` binds `cases`, a `List` of the three nearest,
+recorded as `memory.recalled`. A task that recalls may not write that memory.
 
 **Example.**
 
@@ -5964,7 +5969,7 @@ test "a customer is remembered" {
 ```leash,fragment
 knowledge <name> {
   from:  "<path or glob, from this file's folder>"     // files of the program
-  index: bm25
+  index: bm25 | meaning by <agent>                     // shared words, or meaning (an agent that `does: embedding`)
   lock                                                 // knowledge.lock pins each file by its hash
 }
 knowledge <name> { from tool <set>.<tool> }            // asked of a tool; untrusted
@@ -5982,7 +5987,10 @@ Files are part of the program: the plan's fingerprint covers each one, a kept
 version holds them, and `knowledge.lock` (`leash knowledge <program> lock`)
 pins them. A file is cut at its Markdown headings; a passage's id is the
 file's name and the heading's slug (`returns.md#refunds`). Ranking is BM25, in
-pure Rust: the same words and files give the same passages. The passages
+pure Rust: the same words and files give the same passages. With `index:
+meaning by embedder`, the passages are ranked by the cosine of their vectors
+and the question's, as the agent turns them into numbers over OpenAI's
+`/embeddings`; `leash test` plays the agent with a stand-in that hashes words. The passages
 found are on the journal (`knowledge.retrieved`: ids, hashes, scores, text),
 and a run played again does not search again.
 

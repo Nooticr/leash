@@ -83,12 +83,15 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   the count is not given back.
 
 - **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
-  A memory is read for a key, not searched: there is no recall by meaning
-  (`recall customer similar(q)`), and the one index of a knowledge source is
-  BM25, which finds passages that share words with the question: an
-  embedding index (a pinned local model in `models.lock`) is not built. A
-  knowledge source is read when the program is, whole: very large corpora
-  belong behind a tool (`from tool`), not in the program's folder. A session
+  A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
+  every subject or passage with the question each time, in the process: no
+  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
+  and `mask` and `deny ... to model` do not read what is sent to an embedding
+  model. The one embedding model of the catalogue was run against a stand-in
+  of its server's API, not served for real here: how well it recalls is not
+  measured. A knowledge source is read when the program is, whole: very
+  large corpora belong behind a tool (`from tool`), not in the program's
+  folder. A session
   keeps the last `window` turns and lets the oldest go: summarizing them
   first is a task the program declares, which the engine does not make for
   it. Erasing a memory takes the subject out of the journals of finished

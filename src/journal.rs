@@ -1488,6 +1488,19 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["key"]),
             d["version"]
         ),
+        "memory.recalled" => format!(
+            "{}: {} subject(s) nearest \"{}\" ({})",
+            s(&d["memory"]),
+            d["subjects"].as_array().map(|c| c.len()).unwrap_or(0),
+            short(&d["query"], 40),
+            d["subjects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x["key"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         "knowledge.retrieved" => format!(
             "{}: {} passage(s) for \"{}\"",
             s(&d["source"]),
