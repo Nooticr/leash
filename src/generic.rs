@@ -257,8 +257,12 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             }
         }
     }
-    let mut written: BTreeMap<(String, String), usize> = BTreeMap::new();
+    // A type has one method of a name in each member's `impl`s: another
+    // member's go by names of their own (`scoped_name`), and which one a
+    // call reaches is said by `File::scoping`.
+    let mut written: BTreeMap<(String, String, Option<String>), usize> = BTreeMap::new();
     let mut extra: Vec<FnDecl> = vec![];
+    let mut defaults: Vec<(String, String, String, Option<String>)> = vec![];
     for i in &file.impls {
         let declared = file
             .types
@@ -301,7 +305,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                     i.line
                 ));
             }
-            if let Some(first) = written.insert((i.of.clone(), m.clone()), i.line) {
+            if let Some(first) = written.insert((i.of.clone(), m.clone(), i.from.clone()), i.line) {
                 errs.push(format!(
                     "line {}: `{}` already has a method `{m}` (line {})",
                     i.line,
@@ -318,7 +322,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
         if file
             .impls
             .iter()
-            .filter(|x| x.of == i.of && x.by_trait.as_ref() == Some(by))
+            .filter(|x| x.of == i.of && x.by_trait.as_ref() == Some(by) && x.from == i.from)
             .count()
             > 1
         {
@@ -344,7 +348,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 p.ty = p.ty.with(&me, &mut file.applied);
             }
             wanted.out = wanted.out.with(&me, &mut file.applied);
-            let full = method_name(&i.of, &said.name);
+            let full = scoped_name(&i.of, &said.name, i.from.as_deref());
             match file.fns.iter().find(|x| x.name == full) {
                 Some(has) if i.methods.contains(&said.name) => {
                     let shape = |d: &FnDecl| {
@@ -397,6 +401,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 }
                 // The trait wrote it out: this type gets that one.
                 _ => {
+                    defaults.push((full.clone(), by.clone(), i.of.clone(), i.from.clone()));
                     wanted.name = full;
                     wanted.generics = i.generics.clone();
                     wanted.method = Some(Method {
@@ -425,6 +430,16 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
     }
     file.fns.retain(|d| !extra.iter().any(|x| x.name == d.name));
     file.fns.extend(extra);
+    // A method a trait writes out is the code of the member that declares
+    // the trait, and calls the methods of the `impl` it is put in.
+    if !file.scoping.is_empty() {
+        for (name, by, of, from) in defaults {
+            if let Some(o) = file.scoping.traits.get(&by).cloned() {
+                file.scoping.origin.insert(name.clone(), o);
+            }
+            file.scoping.defaults.insert(name, (by, of, from));
+        }
+    }
 }
 
 /// Every expression of the program, those inside it first.

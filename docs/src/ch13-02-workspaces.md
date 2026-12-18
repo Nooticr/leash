@@ -180,25 +180,27 @@ workflow quote(p: Price) -> Text { return if cheap(p) { p.label() } else { "ask 
 
 `Price` comes with `label`, and `label` with `units`, which must be public for
 the same reason as before. A type that answers to a trait (`impl Describe for
-Price`) brings the trait, which must be public too. A method on a type the
-member does not declare, such as `impl Text { fn shout(self) ... }`, comes with
-the code that calls it on a `Text`, even when the member has it from another
-member in turn. Members may use each other, through any number of others: a
-ring is read together until nothing more comes. A member with an error of its
-own still gives what it makes public; it is told of its error, not the members
-that take from it. In a ring, or from a member that does not check, a call is
-matched to a method by its name, and the type its input says when it says one:
-such a method is only a candidate, and what it calls comes only if it is kept.
-If it cannot cross (it, or what it calls, uses something its member keeps
-private, or a name `care` declares too), it is left out, and only if the code
-really calls it does `care` hear of it, at the call, with the member that wrote
-it and why it stayed. A type has one method of a name: if `care` wrote its own
-`label` for `Price`, or took two members that each give `Text` a method
-`shout`, it would be refused, with both named, and the same goes for a
-candidate. A candidate never gives way to another method of the same name
-without a word, since the code that called it would then reach that other one:
-a ring, or a member that does not check, refuses what a checker would refuse,
-and never runs something else in its place.
+Price`) brings the trait, which must be public too. Each member's code calls
+the methods its own program would give it: those its member writes, and those
+that come with a type or a trait. A method on a type the member does not
+declare, such as `impl Text { fn shout(self) ... }`, goes with the code of its
+member that calls it, and only that code calls it: `care`'s own code does
+not, and if `care` writes a `shout` for `Text` too, or takes code from another
+member that gives `Text` one, each piece of code still calls its own member's.
+To let the others call a method on `Text`, put it in a public trait. The
+methods that go with code are found by the names it calls, on whatever value:
+those of the code's member are candidates, and what each calls comes only if
+it is kept. If one cannot cross (it, or what it calls, uses something its
+member keeps private, or a name `care` declares too), it is left out, and only
+if the code really calls it does `care` hear of it, at the call, with the
+member that wrote it and why it stayed. No checker is asked, so members may
+use each other, through any number of others, and a member with an error of
+its own still gives what it makes public: what each call reaches is the same
+either way. A ring is read together until nothing more comes. `care`'s own
+`label` for `Price` is the one `care`'s code calls, and `money`'s code still
+calls `money`'s; two members that each give `Price` a `label` with the type or
+a trait are refused, with both named, and a type answers to a trait once in a
+program.
 
 A rule of a policy (`rule refunds for payments.refund { ... }`) does not
 cross. It speaks of its member's tools and roles, and what the owner sets of it

@@ -4902,6 +4902,7 @@ impl<'s> Parser<'s> {
                 by_trait,
                 methods: names,
                 line,
+                from: None,
             },
             fns,
         ))

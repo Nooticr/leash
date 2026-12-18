@@ -5655,8 +5655,11 @@ names stay plain (`order_paid`, `Payment`). Taking a name that is not public,
 one that is not there, a member that is not one, or a name this program
 declares itself is refused. Two members may use each other. A type that takes
 types crosses as written (`Page<T>`), and each member makes its own
-`Page<Order>`. A type has one method of a name, wherever its methods come
-from: a second is refused, naming both. A rule of a policy does not cross.
+`Page<Order>`. Each member's code calls the methods its own program has: a
+method a member writes for a type it does not declare goes with that member's
+code and is called by it alone (share one as a public trait). Two members
+that each give a type a method of one name with the type or a trait are
+refused, naming both. A rule of a policy does not cross.
 What is taken is part of the member's plan.
 
 **Example.** (`examples/org/employees/shipping/main.leash`)

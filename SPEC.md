@@ -6564,53 +6564,50 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   crosses the same way, with the rules and fns it asks, and so does a `public
   trait`. A method goes wherever its type goes, between members as within a
   program: a type crosses with the `impl`s its member writes for it, and an
-  `impl Describe for Order` with its trait, which must be public. Of a type the
-  member does not declare (`Text`, or one it takes), an `impl` comes only when
-  that type, declared by the same member, is in the program anyway: with the
-  code that calls its methods, as the checker of the member that wrote the code
-  settles them (`up(s).label()` is a `Text`'s `label`, and a bound or a method
-  that asks for a trait is followed through the types it is given there), or
-  with its trait when that is taken. So a method the code does not call does
-  not come, and is never refused for what it calls. An `impl` a member has
-  through its own `use` travels the same way, from the member that writes it,
-  and so does one another member writes for this program's own type. The
-  checker of the member that wrote the code is asked only of code that calls
-  methods other than the language's or asks for a trait; where it cannot say
-  (that member does not check, for a reason of its own, or the code is a
-  generic `fn` written out for no type there), a call's method is found by its
-  name, and by the type an input says, and the program that takes the code is
-  not refused for the other member's error. Members that use each other (a
-  ring, through any number of members) are read together, every member of the
-  ring in each round, until a round finds of every one of them what the round
+  `impl Describe for Order` with its trait, which must be public; a trait
+  crosses with the `impl`s of it that its member writes. Each member's code
+  calls the methods its own program would give it: those its member writes,
+  and those that come with a type or a trait it has. So an `impl` a member
+  writes for a type it does not declare (`impl Text { fn shout(self) ... }`,
+  or one for a type it takes) goes with that member's code when the code
+  crosses, and only that code calls it: not the program that takes the code,
+  nor a third member's code, and a method of the same type and name that the
+  program writes, or another member gives, never takes its place. A method
+  shared for the others to call is put in a public trait. The `impl`s that go
+  with code are found by the names of the methods the code calls, whatever
+  value it calls them on: each `impl` of the code's member that gives a method
+  of such a name (or answers to a trait the program has, which a bound of the
+  code may ask for) is a candidate, and what it calls and names comes only if
+  it is kept. It is kept when it and all it brings cross; one that cannot (it,
+  or what it brings, calls what its member keeps private, or declares a name
+  the program already has) is left out, with what it would have brought, and
+  only a call that needed it is told so, at the call, naming the member whose
+  `impl` it was and why it stayed. No member's checker is asked, so what a
+  program takes, and the method each call reaches, are the same whether its
+  members use each other or not and whether they check or not: a member with
+  an error of its own still gives what it makes public, and the program that
+  takes from it is not refused for that member's error. A type has one method
+  of a name for each member's code: the program's own method of a name is the
+  one its own code calls, even when the type comes with one of that name; two
+  members that each give a type a method of one name with the type or a trait,
+  or a member that gives one twice, are refused, naming them; and a type
+  answers to a trait once in a program, since the code that asks for the trait
+  could not tell two `impl`s apart. Members that use each other (a ring,
+  through any number of members) are read together, every member of the ring
+  in each round, until a round finds of every one of them what the round
   before did, so what each takes does not depend on which is read first; a
   ring that does not settle within 64 rounds is an error, said in each of its
-  members. Inside a ring the checker is not asked: a call's method is found by
-  its name and the type an input says. An `impl` found so, by a name and not
-  settled by a checker, is a candidate rather than a need, and what it calls
-  and names comes only if it is kept. It is kept when it and all it brings
-  cross; one that cannot (it, or what it brings, calls what its member keeps
-  private, or declares a name the program already has) is left out, with what
-  it would have brought. It is left out without a word only when no other
-  method of its type and name is there to take its place: if the code that
-  crossed did call it, the program's checker says so at the call, naming the
-  member whose `impl` was left out and why. When another one is there (the
-  program's own, or another member's), the program is refused as if a checker
-  had said the code calls the candidate, naming both: a ring, or a member that
-  does not check, never makes a call reach another method than it would
-  otherwise, and what is decided does not depend on the members' names. An
-  `impl` the checker settles, or one that comes with its type or its trait, is
-  refused as before. A file of a member read alone (`leash test
+  members. A file of a member read alone (`leash test
   care/scratch.leash`, or an editor's file that is not the member's
   `main.leash`) takes what its own `use`s say, not what the member's program
   takes, and the names of its own member that come back to it round a ring
-  are taken from that member's files. (`leash check care/scratch.leash`
+  are taken from that member's files; the methods of its member's other
+  files that come back with them are that member's, called by that member's
+  code. (`leash check care/scratch.leash`
   checks the member's whole program, as for any program.) A workspace is read once for all its
-  members: each member's files, what it takes and its checked program are
+  members: each member's files and what it takes are
   kept while the workspace (or one program of it) is read. What a method calls, the defaults of its inputs included, must be
-  public, as for an `fn`. A type has one method of a name wherever its methods
-  come from, the ones a trait writes out included: a program that writes a
-  `label` for `Order` when `Order` comes with one, or takes two members that
-  each give `Text` a `shout`, is refused, naming them. A set of house `rules`
+  public, as for an `fn`. A set of house `rules`
   does not cross either. A rule of a policy (`rule refunds for payments.refund`) does not
   cross: it speaks of its member's tools, its bounds name its member's roles,
   and what is set of it is on its member's board. Taken names are part of the

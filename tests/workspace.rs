@@ -548,7 +548,7 @@ test "an order and a page" {
         "Int.describe",
     ] {
         assert!(
-            user.file.fns.iter().any(|d| d.name == m),
+            user.file.fns.iter().any(|d| is_method(d, m)),
             "{m} did not come"
         );
     }
@@ -690,7 +690,8 @@ impl Describe for Order { fn describe(self) -> Text = self.id }
         &d,
         "`impl Describe for Order` of `shapes` answers to `Describe`, which is not public there",
     );
-    // This program writes a method its type already comes with.
+    // This program writes a method its type already comes with: its own
+    // code calls its own.
     let d = tree(
         "method-twice",
         &[
@@ -701,22 +702,23 @@ impl Describe for Order { fn describe(self) -> Text = self.id }
             ),
             (
                 "user/main.leash",
-                "use shapes { Order }\nimpl Order { fn label(self) -> Text = \"mine\" }\nworkflow w(o: Order) -> Text { return o.label() }\n",
+                "use shapes { Order }\nuse roles { owner }\nimpl Order { fn label(self) -> Text = \"mine\" }\nworkflow w(o: Order) -> Text { return o.label() }\n",
             ),
         ],
     );
-    refused(
-        &d,
-        "`shapes` gives `Order` a method `label`, which comes with what this program takes from it, and this program writes another `label` for `Order`",
+    assert_eq!(
+        answer(&d.join("user"), "w", json!({"o": {"id": "x"}})),
+        Answer::Gave("mine".into())
     );
     // A member that writes a method for a type it takes, which the type
-    // already comes with, is refused as this program would be.
+    // already comes with: its code calls its own, and the code of the
+    // member that declares the type calls that member's.
     let d = tree(
         "method-on-taken",
         &[
             (
                 "workspace.leash",
-                r#"workspace w { members: ["a", "b"] }"#,
+                r#"workspace w { members: ["a", "b", "c"] }"#,
             ),
             (
                 "a/main.leash",
@@ -726,17 +728,18 @@ impl Describe for Order { fn describe(self) -> Text = self.id }
                 "b/main.leash",
                 "use a { Order }\nimpl Order { fn tag(self) -> Text = \"b:{self.id}\" }\npublic fn tagged(o: Order) -> Text = o.tag()\n",
             ),
+            (
+                "c/main.leash",
+                "use a { Order }\nuse b { tagged }\nuse roles { owner }\nworkflow w(o: Order) -> Text { return tagged(o) + \" \" + o.tag() }\n",
+            ),
         ],
     );
-    let errs = refused(&d, "`a` gives `Order` a method `tag`");
-    assert!(
-        errs.iter()
-            .filter(|e| e.contains("a method `tag`"))
-            .all(|e| e.contains("/b/main.leash:")),
-        "{errs:?}"
+    assert_eq!(
+        answer(&d.join("c"), "w", json!({"o": {"id": "x"}})),
+        Answer::Gave("b:x a:x".into())
     );
-    // Two members each give one type the same method: each is fine alone,
-    // and a program that takes both is refused.
+    // Two members each give one type the same method: each one's code calls
+    // its own.
     let d = tree(
         "method-two-members",
         &[
@@ -754,12 +757,14 @@ impl Describe for Order { fn describe(self) -> Text = self.id }
             ),
             (
                 "c/main.leash",
-                "use a { loud }\nuse b { cry }\nworkflow w(t: Text) -> Text { return \"{loud(t)} {cry(t)}\" }\n",
+                "use a { loud }\nuse b { cry }\nuse roles { owner }\nworkflow w(t: Text) -> Text { return \"{loud(t)} {cry(t)}\" }\n",
             ),
         ],
     );
-    let errs = refused(&d, "`a` and `b` each give `Text` a method `shout`");
-    assert!(errs.iter().all(|e| e.contains("/c/main.leash")), "{errs:?}");
+    assert_eq!(
+        answer(&d.join("c"), "w", json!({"t": "hi"})),
+        Answer::Gave("HI hi!".into())
+    );
     // A rule of a member's policy is not something another member can name.
     let d = tree(
         "policy-rule",
@@ -808,36 +813,57 @@ fn passes(d: &Path, member: &str, n: usize) -> leash::workspace::Workspace {
 }
 
 #[test]
-fn an_impl_a_member_has_by_its_own_use_goes_with_its_code() {
-    let files = |mine: &str| {
+fn an_impl_goes_with_the_code_of_its_member_and_no_other_code_reaches_it() {
+    let files = |house: &str, mine: &str| {
         let c = format!(
-            "use house {{ f }}\nuse roles {{ owner }}\n{mine}\nworkflow w(t: Text) -> Text {{ return f(t) }}\ntest \"loud\" {{ run w(t: \"hi\") as owner  expect result == \"HI!\" }}\n"
+            "use house {{ f }}\nuse roles {{ owner }}\n{mine}\nworkflow w(t: Text) -> Text {{ return f(t) + \"/\" + t.shout() }}\n"
         );
         vec![
             ("workspace.leash".to_string(), r#"workspace w { members: ["money", "house", "c"] }"#.to_string()),
             ("money/main.leash".to_string(), "impl Text { fn shout(self) -> Text = self.upper }\npublic fn loud(t: Text) -> Text = t.shout()\n".to_string()),
-            ("house/main.leash".to_string(), "use money { loud }\npublic fn f(t: Text) -> Text = \"{t.shout()}!\"\n".to_string()),
+            ("house/main.leash".to_string(), format!("use money {{ loud }}\n{house}\n")),
             ("c/main.leash".to_string(), c),
         ]
     };
-    let d = tree_of("through-use", files(""));
-    let ws = passes(&d, "c", 1);
-    assert!(ws
-        .member("c")
-        .unwrap()
-        .program
-        .file
-        .fns
-        .iter()
-        .any(|d| d.name == "Text.shout"));
-    // `f` does not run another `shout` than the one it was written with.
+    // `loud` crosses to `c` by way of `house` with the `shout` of `money`
+    // it calls, and `c`'s own `shout` is `c`'s own.
     let d = tree_of(
-        "through-use-mine",
-        files("impl Text { fn shout(self) -> Text = \"mine\" }"),
+        "through-use",
+        files(
+            "public fn f(t: Text) -> Text = \"{loud(t)}!\"",
+            "impl Text { fn shout(self) -> Text = \"mine\" }",
+        ),
     );
-    let errs = refused(&d, "`money` gives `Text` a method `shout`");
+    assert_eq!(
+        answer(&d.join("c"), "w", json!({"t": "hi"})),
+        Answer::Gave("HI!/mine".into())
+    );
+    // Without one of its own, `c` has no `shout`: the one of `money` came
+    // for the code of `money`.
+    let d = tree_of(
+        "through-use-none",
+        files("public fn f(t: Text) -> Text = \"{loud(t)}!\"", ""),
+    );
+    let errs = refused(&d, "a Text has no method `shout`");
     assert!(
-        errs.iter().all(|e| e.contains("/c/main.leash:")),
+        errs.iter().any(|e| e.contains("/c/main.leash:")
+            && e.contains(
+                "`money` writes one, which comes only for the code of `money` that calls it"
+            )),
+        "{errs:?}"
+    );
+    // Nor does `house`'s own code reach it: a method on a type its member
+    // does not declare is shared as a trait.
+    let d = tree_of(
+        "through-use-house",
+        files(
+            "public fn f(t: Text) -> Text = \"{t.shout()}!\"",
+            "impl Text { fn shout(self) -> Text = \"mine\" }",
+        ),
+    );
+    let errs = refused(&d, "a Text has no method `shout`");
+    assert!(
+        errs.iter().any(|e| e.contains("/house/main.leash:")),
         "{errs:?}"
     );
 }
@@ -861,7 +887,10 @@ fn a_trait_impl_a_bound_asks_for_goes_with_the_code_that_asks() {
         "bound-mine",
         files("impl Describe for Text { fn describe(self) -> Text = \"mine\" }"),
     );
-    refused(&d, "`b` gives `Text` a method `describe`");
+    refused(
+        &d,
+        "this program and `b` each make `Text` answer to `Describe`, and this program has both",
+    );
 }
 
 #[test]
@@ -920,7 +949,7 @@ test "mine" { run w(c: Coin { other: "shell" }) as owner  expect result == "5 ce
     let ws = passes(&d, "user", 1);
     let user = &ws.member("user").unwrap().program.file;
     assert!(
-        !user.fns.iter().any(|d| d.name == "Coin.label"),
+        !user.fns.iter().any(|d| is_method(d, "Coin.label")),
         "Coin's label came"
     );
 }
@@ -975,7 +1004,7 @@ fn two_members_that_give_one_trait_to_one_type_are_named() {
             ("c/main.leash", "use a { fa }\nuse b { fb }\nworkflow w(x: Text) -> Text { return \"{fa(x)}{fb(x)}\" }\n"),
         ],
     );
-    let errs = refused(&d, "`a` and `b` each give `Text` a method `describe`");
+    let errs = refused(&d, "`a` and `b` each make `Text` answer to `Describe`");
     assert!(
         errs.iter().all(|e| e.contains("/c/main.leash:")),
         "{errs:?}"
@@ -1146,7 +1175,7 @@ fn members_that_use_each_other_carry_the_impls_each_wrote() {
             ),
             (
                 "b/main.leash",
-                "use a { loud }\npublic fn greet(t: Text) -> Text = \"{loud(t)} {t.shout()}\"\n",
+                "use a { loud }\npublic fn greet(t: Text) -> Text = \"{loud(t)} {loud(t)}\"\n",
             ),
         ],
         1,
@@ -1187,7 +1216,7 @@ fn members_that_use_each_other_carry_an_impl_of_a_type_from_a_third() {
             ),
             (
                 "b/main.leash",
-                "use c { Coin }\nuse a { loud }\npublic fn greet(x: Coin) -> Text = \"{loud(x)} {x.label()}\"\n",
+                "use c { Coin }\nuse a { loud }\npublic fn greet(x: Coin) -> Text = \"{loud(x)} {loud(x)}\"\n",
             ),
         ],
         1,
@@ -1289,7 +1318,7 @@ fn only_the_methods_the_code_is_checked_to_call_come_with_it() {
         .file
         .fns
         .iter()
-        .any(|d| d.name == "Order.label"));
+        .any(|d| is_method(d, "Order.label")));
 }
 
 #[test]
@@ -2429,7 +2458,16 @@ fn has_fn(ws: &leash::workspace::Workspace, member: &str, name: &str) -> bool {
         .file
         .fns
         .iter()
-        .any(|d| d.name == name)
+        .any(|d| is_method(d, name))
+}
+
+/// Whether `d` is the method `Type.name` (or the `fn` of that name),
+/// whichever member's it is: another member's goes by a name of its own.
+fn is_method(d: &leash::ast::FnDecl, key: &str) -> bool {
+    d.name == key
+        || d.method
+            .as_ref()
+            .is_some_and(|m| format!("{}.{}", m.of, m.name) == key)
 }
 
 /// In a ring, a call is matched to a method by its name, so `up(s).label()`
@@ -2458,14 +2496,14 @@ fn of_a_member_that_does_not_check_a_method_matched_by_name_that_cannot_cross_is
     let results = user.test();
     assert_eq!(results.len(), 1);
     assert!(results[0].failures.is_empty(), "{:?}", results[0].failures);
-    assert!(!user.file.fns.iter().any(|d| d.name == "Order.label"));
+    assert!(!user.file.fns.iter().any(|d| is_method(d, "Order.label")));
 }
 
-/// A method matched by its name alone that would collide with one the
-/// program writes for the same type is refused, not left out: left out, the
-/// code that called it would run the program's own in its place.
+/// A method matched by its name alone, of a type the program writes one of
+/// the same name for: `util`'s code calls `util`'s, and the program's code
+/// its own.
 #[test]
-fn in_a_ring_a_method_matched_by_name_alone_that_the_program_writes_too_is_refused() {
+fn in_a_ring_a_method_matched_by_name_alone_and_the_programs_own_each_serve_their_code() {
     let d = tree(
         "ring-own-method",
         &[
@@ -2481,10 +2519,7 @@ fn in_a_ring_a_method_matched_by_name_alone_that_the_program_writes_too_is_refus
             ),
         ],
     );
-    refused(
-        &d,
-        "`util` gives `Order` a method `label`, which comes with what this program takes from it, and this program writes another `label` for `Order`",
-    );
+    passes(&d, "user", 1);
 }
 
 /// When the code that crossed did need a method that was left out, the
@@ -2637,49 +2672,39 @@ fn two_shouts(y: &str, z: &str, rest: &str) -> Vec<(String, String)> {
     ]
 }
 
-/// In a ring, two members' methods of one type and name, each found by its
-/// name alone, are refused as they are when each member's checker says its
-/// code calls its own: the second was left out, and `z`'s fn ran `y`'s
-/// `shout`. Whatever the members are called.
+/// Two members that each give `Text` a `shout`, each with code that calls
+/// it: in a ring, each one's code calls its own, as with no ring, whatever
+/// the members are called. (Once, the second was left out, and `z`'s fn
+/// ran `y`'s `shout`.)
 #[test]
-fn in_a_ring_two_members_methods_of_one_name_found_by_name_are_refused() {
+fn two_members_methods_of_one_name_each_serve_their_own_code() {
     for (y, z) in [("y", "z"), ("zz", "aa")] {
         let d = tree_of(
             &format!("ring-two-shouts-{y}"),
             two_shouts(y, z, "use p { one }\n"),
         );
-        let (first, second) = if y < z { (y, z) } else { (z, y) };
-        refused(
-            &d,
-            &format!("`{first}` and `{second}` each give `Text` a method `shout`"),
-        );
+        passes(&d, "p", 1);
     }
-    // Checked, and no ring: the same refusal.
     let d = tree_of("checked-two-shouts", two_shouts("y", "z", ""));
-    refused(&d, "`y` and `z` each give `Text` a method `shout`");
+    passes(&d, "p", 1);
 }
 
 /// The same of members that do not check, for an error of their own.
 #[test]
-fn of_members_that_do_not_check_two_methods_of_one_name_found_by_name_are_refused() {
+fn of_members_that_do_not_check_two_methods_of_one_name_each_serve_their_own_code() {
     let d = tree_of(
         "broken-two-shouts",
         two_shouts("y", "z", "workflow broken(n: Int) -> Text { return n }\n"),
     );
-    let errs = Program::load(&s(&d.join("p")))
-        .err()
-        .expect("p takes two `shout`s for `Text`");
-    let said = errs.join("\n");
-    assert!(
-        said.contains("`y` and `z` each give `Text` a method `shout`"),
-        "{said}"
-    );
+    let p = Program::load(&s(&d.join("p"))).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let results = p.test();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].failures.is_empty(), "{:?}", results[0].failures);
 }
 
 /// `a` and `b` use each other; `a`'s `loud` calls `t.shout()`, and `a` gives
-/// `Text` a `shout`. When `b` writes its own `shout` for `Text`, `b` is
-/// refused as it is with no ring, not left to run its own `shout` for `a`'s
-/// code; when it does not, `loud` runs `a`'s.
+/// `Text` a `shout`. Whether `b` writes its own `shout` for `Text` or not,
+/// `loud` runs `a`'s, as with no ring.
 #[test]
 fn in_a_ring_a_method_found_by_name_never_gives_way_to_the_programs_own() {
     let files = |mine: &str| {
@@ -2699,10 +2724,7 @@ fn in_a_ring_a_method_found_by_name_never_gives_way_to_the_programs_own() {
         "ring-own-shout",
         files("impl Text { fn shout(self) -> Text = \"B:{self}\" }\n"),
     );
-    refused(
-        &d,
-        "`a` gives `Text` a method `shout`, which comes with what this program takes from it, and this program writes another `shout` for `Text`",
-    );
+    passes(&d, "b", 1);
     let d = tree_of("ring-their-shout", files(""));
     passes(&d, "b", 1);
 }
@@ -2774,7 +2796,10 @@ fn a_candidate_brings_nothing_unless_it_is_kept() {
             "{name}: {:?}",
             results[0].failures
         );
-        assert!(!b.file.fns.iter().any(|d| d.name == "Text.shout"), "{name}");
+        assert!(
+            !b.file.fns.iter().any(|d| is_method(d, "Text.shout")),
+            "{name}"
+        );
     }
 }
 
@@ -2901,4 +2926,520 @@ fn a_method_left_out_is_told_by_its_type_and_with_its_trait() {
             && said.contains("`util` writes one, left out"),
         "{said}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Which method a crossed call reaches: the same with a ring or without
+
+/// What a program answers: the value its workflow gave, or that it was
+/// refused, or that its run failed.
+#[derive(Debug, Clone, PartialEq)]
+enum Answer {
+    Gave(String),
+    Refused(String),
+    Failed(String),
+}
+
+impl Answer {
+    fn refused(&self) -> bool {
+        matches!(self, Answer::Refused(_))
+    }
+    fn same(&self, other: &Answer) -> bool {
+        match (self, other) {
+            (Answer::Refused(_), Answer::Refused(_)) => true,
+            (a, b) => a == b,
+        }
+    }
+}
+
+/// Reads the program at `path` and runs its workflow `w` with `input`.
+fn answer(path: &Path, w: &str, input: Value) -> Answer {
+    let program = match Program::load(&s(path)) {
+        Ok(p) => p,
+        Err(e) => return Answer::Refused(e.join("\n")),
+    };
+    match Engine::new(&program, Nothing).run(Some(w), &input, &json!({}), "owner") {
+        Ok(run) => match run.outcome {
+            Outcome::Done(Value::String(v)) => Answer::Gave(v),
+            Outcome::Done(v) => Answer::Gave(v.to_string()),
+            other => Answer::Failed(format!("{other:?}")),
+        },
+        Err(e) => Answer::Failed(e),
+    }
+}
+
+/// A shape of workspace: the libraries the taker `b` uses, each a member of
+/// its own, and `b`'s own program, whose workflow `w(t: Text)` is run with
+/// `t: "x"`. `want` is what the checked reading, with no ring, answers:
+/// `None` when it refuses.
+struct Shape {
+    name: &'static str,
+    libs: &'static [(&'static str, &'static str)],
+    b: &'static str,
+    want: Option<&'static str>,
+}
+
+/// The ways one shape is read: as written (every member checks, no ring),
+/// with each library using `b` back (a ring), with each library carrying
+/// an error of its own (a member that does not check), both, and each of
+/// those with `b`'s program read as one file of `b` alone.
+const VARIANTS: [(&str, bool, bool, bool); 8] = [
+    ("checked", false, false, false),
+    ("ring", true, false, false),
+    ("not checking", false, true, false),
+    ("ring, not checking", true, true, false),
+    ("alone", false, false, true),
+    ("alone, ring", true, false, true),
+    ("alone, not checking", false, true, true),
+    ("alone, ring, not checking", true, true, true),
+];
+
+fn read_shape(shape: &Shape, variant: (&str, bool, bool, bool)) -> Answer {
+    let (label, ring, broken, alone) = variant;
+    let mut files: Vec<(String, String)> = vec![];
+    let mut members: Vec<String> = shape.libs.iter().map(|(m, _)| m.to_string()).collect();
+    members.push("b".into());
+    let list: Vec<String> = members.iter().map(|m| format!("\"{m}\"")).collect();
+    files.push((
+        "workspace.leash".into(),
+        format!("workspace w {{ members: [{}] }}\n", list.join(", ")),
+    ));
+    for (m, text) in shape.libs {
+        let mut t = String::new();
+        if ring {
+            t.push_str("use b { bb }\n");
+        }
+        t.push_str(text);
+        if broken {
+            t.push_str(&format!(
+                "\nworkflow broken_{m}(n: Int) -> Text {{ return n }}\n"
+            ));
+        }
+        files.push((format!("{m}/main.leash"), t));
+    }
+    let own = format!("use roles {{ owner }}\n{}\n", shape.b);
+    if alone {
+        files.push(("b/main.leash".into(), "public fn bb() -> Int = 1\n".into()));
+        files.push(("b/scratch.leash".into(), own));
+    } else {
+        files.push((
+            "b/main.leash".into(),
+            format!("{own}public fn bb() -> Int = 1\n"),
+        ));
+    }
+    let name = format!("diff-{}-{}", shape.name, label.replace([',', ' '], "-"));
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let d = tree(&name, &refs);
+    let taker = if alone {
+        d.join("b/scratch.leash")
+    } else {
+        d.join("b")
+    };
+    answer(&taker, "w", json!({"t": "x"}))
+}
+
+const SHAPES: &[Shape] = &[
+    // An Optional narrowed by `!= none`: the type the input says is `Text?`.
+    Shape {
+        name: "narrowed",
+        libs: &[(
+            "a",
+            "impl Text { fn shout(self) -> Text = \"A:\" + self }\npublic fn loud(t: Text?) -> Text = if t != none { t.shout() } else { \"\" }\n",
+        )],
+        b: "use a { loud }\nimpl Text { fn shout(self) -> Text = \"B:\" + self }\nworkflow w(t: Text) -> Text { return loud(t) + \"/\" + t.shout() }",
+        want: Some("A:x/B:x"),
+    },
+    Shape {
+        name: "narrowed-alone",
+        libs: &[(
+            "a",
+            "impl Text { fn shout(self) -> Text = \"A:\" + self }\npublic fn loud(t: Text?) -> Text = if t != none { t.shout() } else { \"\" }\n",
+        )],
+        b: "use a { loud }\nworkflow w(t: Text) -> Text { return loud(t) }",
+        want: Some("A:x"),
+    },
+    // A lambda's input, whose type nothing writes.
+    Shape {
+        name: "lambda",
+        libs: &[(
+            "a",
+            "impl Text { fn shout(self) -> Text = \"A\" + self }\npublic fn fa(ts: List<Text>) -> Text = ts.map(x => x.shout()).join(\",\")\n",
+        )],
+        b: "use a { fa }\nimpl Text { fn shout(self) -> Text = \"B\" + self }\nworkflow w(t: Text) -> Text { return fa([t, t]) + t.shout() }",
+        want: Some("Ax,AxBx"),
+    },
+    // A method that calls another of the same member.
+    Shape {
+        name: "chained",
+        libs: &[(
+            "a",
+            "impl Text { fn s1(self) -> Text = self.s2() }\nimpl Text { fn s2(self) -> Text = \"A\" + self }\npublic fn fa(t: Text) -> Text = t.s1()\n",
+        )],
+        b: "use a { fa }\nimpl Text { fn s2(self) -> Text = \"B\" + self }\nworkflow w(t: Text) -> Text { return fa(t) + t.s2() }",
+        want: Some("AxBx"),
+    },
+    // Two members that each give `Text` a `shout`, and `Coin` its own.
+    Shape {
+        name: "two-types",
+        libs: &[
+            (
+                "a",
+                "public type Coin { n: Int }\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\nfn priv(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = priv(self) }\npublic fn fa(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\n",
+            ),
+            (
+                "c",
+                "use a { Coin }\nfn priv2(t: Text) -> Text = t + \"?\"\nimpl Text { fn shout(self) -> Text = priv2(self) }\npublic fn fc(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\";\")\n",
+            ),
+        ],
+        b: "use a { fa, Coin }\nuse c { fc }\nworkflow w(t: Text) -> Text { return fa([Coin { n: t.len }]) + fc([Coin { n: t.len }]) }",
+        want: Some("coin 1coin 1"),
+    },
+    Shape {
+        name: "two-libs",
+        libs: &[
+            (
+                "y",
+                "impl Text { fn shout(self) -> Text = \"Y:{self}\" }\npublic fn yell(t: Text) -> Text = t.shout()\n",
+            ),
+            (
+                "z",
+                "impl Text { fn shout(self) -> Text = \"Z:{self}\" }\npublic fn zell(t: Text) -> Text = t.shout()\n",
+            ),
+        ],
+        b: "use y { yell }\nuse z { zell }\nworkflow w(t: Text) -> Text { return \"{yell(t)} {zell(t)}\" }",
+        want: Some("Y:x Z:x"),
+    },
+    // A trait's method written out, calling one the type answers with.
+    Shape {
+        name: "trait-default",
+        libs: &[(
+            "a",
+            "public trait Describe {\n  fn tag(self) -> Text\n  fn describe(self) -> Text = \"<\" + self.tag() + \">\"\n}\nimpl Text { fn tag(self) -> Text = \"A-text\" }\n",
+        )],
+        b: "use a { Describe }\ntype Lead { n: Int }\nimpl Describe for Lead { fn tag(self) -> Text = \"lead\" }\nimpl Text { fn tag(self) -> Text = \"B-text\" }\nworkflow w(t: Text) -> Text { return Lead { n: 1 }.describe() + t.tag() }",
+        want: Some("<lead>B-text"),
+    },
+    // A method of another member that nothing of it calls here.
+    Shape {
+        name: "never-taken",
+        libs: &[(
+            "a",
+            "public trait Describe {\n  fn tag(self) -> Text\n  fn describe(self) -> Text = \"<\" + self.tag() + \">\"\n}\nimpl Text { fn tag(self) -> Text = \"A-text\" }\n",
+        )],
+        b: "use a { Describe }\ntype Lead { n: Int }\nimpl Describe for Lead { fn tag(self) -> Text = \"lead\" }\nworkflow w(t: Text) -> Text { return t.tag() }",
+        want: None,
+    },
+    // An `fn` that takes a type, given this program's.
+    Shape {
+        name: "generic",
+        libs: &[(
+            "a",
+            "public trait Nick { fn nick(self) -> Text }\npublic fn show<T: Nick>(x: T) -> Text = \"[\" + x.nick() + \"]\"\nimpl Text { fn hello(self) -> Text = \"A\" }\npublic fn hi(t: Text) -> Text = t.hello()\n",
+        )],
+        b: "use a { show, Nick, hi }\ntype Lead { n: Int }\nimpl Nick for Lead { fn nick(self) -> Text = \"lead\" }\nimpl Text { fn hello(self) -> Text = \"B\" }\nworkflow w(t: Text) -> Text { return show(Lead { n: 1 }) + hi(t) + t.hello() }",
+        want: Some("[lead]AB"),
+    },
+    Shape {
+        name: "generic-text",
+        libs: &[(
+            "a",
+            "public trait Nick { fn nick(self) -> Text }\npublic fn show<T: Nick>(x: T) -> Text = \"[\" + x.nick() + \"]\"\n",
+        )],
+        b: "use a { show, Nick }\nimpl Nick for Text { fn nick(self) -> Text = \"T\" + self }\nworkflow w(t: Text) -> Text { return show(t) }",
+        want: Some("[Tx]"),
+    },
+    // A trait's `impl` for `Text`, by the member that declares the trait.
+    Shape {
+        name: "trait-text",
+        libs: &[(
+            "a",
+            "public trait Dd { fn dd(self) -> Text }\nimpl Dd for Text { fn dd(self) -> Text = \"A\" + self }\npublic fn fa(t: Text) -> Text = t.dd()\n",
+        )],
+        b: "use a { fa }\nimpl Text { fn dd(self) -> Text = \"B\" + self }\nworkflow w(t: Text) -> Text { return fa(t) + t.dd() }",
+        want: Some("AxBx"),
+    },
+    // A type of another member, and this program's own method of a name
+    // its member gives it too.
+    Shape {
+        name: "foreign-type",
+        libs: &[(
+            "a",
+            "public type Price { cents: Int }\nimpl Price { fn label(self) -> Text = \"A{self.cents}\" }\npublic fn shown(p: Price) -> Text = p.label()\n",
+        )],
+        b: "use a { Price, shown }\nimpl Price { fn label(self) -> Text = \"B{self.cents}\" }\nworkflow w(t: Text) -> Text { return shown(Price { cents: t.len }) + Price { cents: t.len }.label() }",
+        want: Some("A1B1"),
+    },
+    Shape {
+        name: "foreign-type-method",
+        libs: &[(
+            "a",
+            "public type Price { cents: Int }\nimpl Price { fn label(self) -> Text = \"A{self.cents}\" }\n",
+        )],
+        b: "use a { Price }\nworkflow w(t: Text) -> Text { return Price { cents: t.len }.label() }",
+        want: Some("A1"),
+    },
+    // An `impl` for a type that takes types, by a member that does not
+    // declare it.
+    Shape {
+        name: "generic-type",
+        libs: &[
+            ("p", "public type Page<T> { items: List<T> }\n"),
+            (
+                "q",
+                "use p { Page }\nimpl<T> Page<T> { fn size(self) -> Int = self.items.len }\npublic fn f(pg: Page<Int>) -> Int = pg.size()\n",
+            ),
+        ],
+        b: "use q { f }\nuse p { Page }\nworkflow w(t: Text) -> Text { return \"{f(Page { items: [1, 2] })}\" }",
+        want: Some("2"),
+    },
+    // What a method calls is private: it cannot cross.
+    Shape {
+        name: "private",
+        libs: &[(
+            "a",
+            "fn priv(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = priv(self) }\npublic fn loud(t: Text) -> Text = t.shout()\n",
+        )],
+        b: "use a { loud }\nworkflow w(t: Text) -> Text { return loud(t) }",
+        want: None,
+    },
+    // A rule.
+    Shape {
+        name: "rule",
+        libs: &[(
+            "a",
+            "public fn h(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = h(self) }\npublic rule loudish(t: Text) = t.shout().len > 2\n",
+        )],
+        b: "use a { loudish }\nimpl Text { fn shout(self) -> Text = \"BBBB\" + self }\nworkflow w(t: Text) -> Text { return if loudish(t) { \"loud\" } else { \"quiet\" } }",
+        want: Some("quiet"),
+    },
+];
+
+/// The differential: a ring, a member that does not check, or a file read
+/// alone never gives a program another answer than the checked reading with
+/// no ring gives. It may refuse where that one does not; it never runs
+/// something else.
+#[test]
+fn a_ring_or_a_member_that_does_not_check_never_changes_what_a_call_reaches() {
+    let mut wrong = vec![];
+    for shape in SHAPES {
+        let base = read_shape(shape, VARIANTS[0]);
+        match (&base, shape.want) {
+            (Answer::Gave(v), Some(w)) if v == w => {}
+            (Answer::Refused(_), None) => {}
+            _ => wrong.push(format!(
+                "{}: checked, no ring: {base:?}, and it should be {:?}",
+                shape.name, shape.want
+            )),
+        }
+        for variant in &VARIANTS[1..] {
+            let got = read_shape(shape, *variant);
+            if !(got.refused() || got.same(&base)) {
+                wrong.push(format!(
+                    "{}: {}: {got:?}, where checked with no ring: {base:?}",
+                    shape.name, variant.0
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// The workspaces two reviews found a crossed call reaching the wrong method
+/// in, or refused for no reason: each with what it must answer. A program
+/// that may be refused is marked; none may answer anything else.
+type Probe = (&'static str, &'static [(&'static str, &'static str)]);
+const PROBES: &[Probe] = &[
+        ("t1", &[
+            ("a/main.leash", "public trait Describe {\n  fn tag(self) -> Text\n  fn describe(self) -> Text = \"<\" + self.tag() + \">\"\n}\nimpl Text { fn tag(self) -> Text = \"A-text\" }\n"),
+            ("b/main.leash", "use a { Describe }\nuse roles { owner }\ntype Lead { n: Int }\nimpl Describe for Lead { fn tag(self) -> Text = \"lead\" }\nimpl Text { fn tag(self) -> Text = \"B-text\" }\nworkflow w(t: Text) -> Text { return Lead { n: 1 }.describe() + t.tag() }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"<lead>B-text\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("t2", &[
+            ("a/main.leash", "public trait Describe {\n  fn tag(self) -> Text\n  fn describe(self) -> Text = \"<\" + self.tag() + \">\"\n}\nimpl Text { fn tag(self) -> Text = \"A-text\" }\n"),
+            ("b/main.leash", "use a { Describe }\nuse roles { owner }\ntype Lead { n: Int }\nimpl Describe for Lead { fn tag(self) -> Text = \"lead\" }\nworkflow w(t: Text) -> Text { return t.tag() }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"A-text\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("t3", &[
+            ("a/main.leash", "use c { cc }\nfn priv(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = priv(self) }\npublic fn loud(t: Text) -> Text = t.shout()\n"),
+            ("b/main.leash", "use a { loud }\nuse roles { owner }\npublic fn bb() -> Int = 1\nworkflow w(t: Text) -> Text { return loud(t) }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"x!\" }\n"),
+            ("c/main.leash", "use b { bb }\npublic fn cc() -> Int = bb()\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\", \"c\"] }\n"),
+        ]),
+        ("t4", &[
+            ("a/main.leash", "use b { bb }\npublic type Coin { n: Int }\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\nfn priv(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = priv(self) }\npublic fn fa(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\n"),
+            ("b/main.leash", "use a { fa, Coin }\nuse c { fc }\nuse roles { owner }\npublic fn bb() -> Int = 1\nworkflow w(n: Int) -> Text { return fa([Coin { n: n }]) + fc([Coin { n: n }]) }\ntest \"b\" { run w(n: 2) as owner  expect result == \"coin 2coin 2\" }\n"),
+            ("c/main.leash", "use b { bb }\nuse a { Coin }\nfn priv2(t: Text) -> Text = t + \"?\"\nimpl Text { fn shout(self) -> Text = priv2(self) }\npublic fn fc(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\";\")\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\", \"c\"] }\n"),
+        ]),
+        ("t4n", &[
+            ("a/main.leash", "public type Coin { n: Int }\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\nfn priv(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = priv(self) }\npublic fn fa(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\n"),
+            ("b/main.leash", "use a { fa, Coin }\nuse c { fc }\nuse roles { owner }\npublic fn bb() -> Int = 1\nworkflow w(n: Int) -> Text { return fa([Coin { n: n }]) + fc([Coin { n: n }]) }\ntest \"b\" { run w(n: 2) as owner  expect result == \"coin 2coin 2\" }\n"),
+            ("c/main.leash", "use a { Coin }\nfn priv2(t: Text) -> Text = t + \"?\"\nimpl Text { fn shout(self) -> Text = priv2(self) }\npublic fn fc(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\";\")\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\", \"c\"] }\n"),
+        ]),
+        ("t5", &[
+            ("a/main.leash", "use b { bb }\npublic fn h(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = h(self) }\npublic rule loudish(t: Text) = t.shout().len > 2\n"),
+            ("b/main.leash", "use a { loudish }\nuse roles { owner }\npublic fn bb() -> Int = 1\nworkflow w(t: Text) -> Bool { return loudish(t) }\ntest \"b\" { run w(t: \"xy\") as owner  expect result == true }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("t6", &[
+            ("a/main.leash", "public fn h(t: Text) -> Text = t + \"!\"\nimpl Text { fn shout(self) -> Text = h(self) }\nimpl Text { fn whisper(self) -> Text = self.lower }\npublic fn fa(ts: List<Text>) -> Text = ts.map(t => t.shout()).join(\",\")\npublic fn fw(t: Text) -> Text = if t.len > 100 { t.whisper() } else { t }\n"),
+            ("b/main.leash", "use a { fa, fw }\nuse roles { owner }\nworkflow w(t: Text) -> Text { return fa([t, t]) + fw(t) }\ntest \"b\" { run w(t: \"X\") as owner  expect result == \"X!,X!X\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("t7", &[
+            ("money/main.leash", "use util { fmt }\npublic fn price(n: Int) -> Text = fmt(n)\n"),
+            ("util/main.leash", "use money { price }\nuse roles { owner }\nimpl Text { fn shout(self) -> Text = \"M\" + self }\npublic fn fmt(n: Int) -> Text = \"{n}\".shout()\nworkflow w(n: Int) -> Text { return price(n) }\ntest \"u\" { run w(n: 2) as owner  expect result == \"M2\" }\n"),
+            ("util/scratch.leash", "use money { price }\nuse roles { owner }\nimpl Text { fn shout(self) -> Text = \"S\" + self }\nworkflow s(n: Int) -> Text { return price(n) }\ntest \"s\" { run s(n: 3) as owner  expect result == \"S3\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"util\", \"money\"] }\n"),
+        ]),
+        ("t8", &[
+            ("k/main.leash", "use m { mm }\nimpl Text { fn shout(self) -> Text = \"K\" + self }\npublic fn fk(t: Text) -> Text = t.shout()\n"),
+            ("m/main.leash", "use k { fk }\nuse n { fn1 }\nuse roles { owner }\npublic fn mm() -> Int = 1\nworkflow w(t: Text) -> Text { return fk(t) + fn1(t) }\ntest \"m\" { run w(t: \"x\") as owner  expect result == \"KxNx\" }\n"),
+            ("n/main.leash", "impl Text { fn shout(self) -> Text = \"N\" + self }\npublic fn fn1(t: Text) -> Text = t.shout()\n"),
+            ("workspace.leash", "workspace w { members: [\"k\", \"m\", \"n\"] }\n"),
+        ]),
+        ("t9", &[
+            ("a/main.leash", "use b { bb }\nimpl Text { fn shout(self) -> Text = \"A:\" + self }\npublic fn loud(t: Text?) -> Text = if t != none { t.shout() } else { \"\" }\n"),
+            ("b/main.leash", "use a { loud }\nuse roles { owner }\npublic fn bb() -> Int = 1\nimpl Text { fn shout(self) -> Text = \"B:\" + self }\nworkflow w(t: Text) -> Text { return loud(t) }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"B:x\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("t9b", &[
+            ("a/main.leash", "use b { bb }\nimpl Text { fn shout(self) -> Text = \"A:\" + self }\npublic fn loud(t: Text?) -> Text = if t != none { t.shout() } else { \"\" }\n"),
+            ("b/main.leash", "use a { loud }\nuse roles { owner }\npublic fn bb() -> Int = 1\nworkflow w(t: Text) -> Text { return loud(t) }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"A:x\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("t9n", &[
+            ("a/main.leash", "impl Text { fn shout(self) -> Text = \"A:\" + self }\npublic fn loud(t: Text?) -> Text = if t != none { t.shout() } else { \"\" }\n"),
+            ("b/main.leash", "use a { loud }\nuse roles { owner }\npublic fn bb() -> Int = 1\nimpl Text { fn shout(self) -> Text = \"B:\" + self }\nworkflow w(t: Text) -> Text { return loud(t) }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"B:x\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("r1", &[
+            ("a/main.leash", "public type Price { cents: Int }\nimpl Price { fn label(self) -> Text = \"A{self.cents}\" }\n"),
+            ("b/main.leash", "use a { Price }\nuse roles { owner }\nimpl Price { fn label(self) -> Text = \"B{self.cents}\" }\nworkflow w(n: Int) -> Text { return Price { cents: n }.label() }\ntest \"b\" { run w(n: 2) as owner  expect result == \"B2\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("p1", &[
+            ("a/main.leash", "use b { greet }\nuse roles { owner }\npublic type Coin { n: Int }\npublic fn helper(t: Text) -> Text = t.upper\nimpl Text { fn shout(self) -> Text = helper(self) }\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\npublic fn loud(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\nworkflow w(n: Int) -> Text { return greet(n) }\ntest \"ring\" { run w(n: 2) as owner  expect result == \"coin 2\" }\n"),
+            ("b/main.leash", "use a { loud, Coin }\nuse roles { owner }\nfn helper(n: Int) -> Int = n + 1\npublic fn greet(n: Int) -> Text = loud([Coin { n: n }])\nworkflow v(n: Int) -> Int { return helper(n) }\ntest \"b\" { run v(n: 2) as owner  expect result == 3 }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("p1c", &[
+            ("a/main.leash", "use b { greet }\nuse roles { owner }\npublic type Coin { n: Int }\npublic fn helper(t: Text) -> Text = t.upper\n\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\npublic fn loud(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\nworkflow w(n: Int) -> Text { return greet(n) }\ntest \"ring\" { run w(n: 2) as owner  expect result == \"coin 2\" }\n"),
+            ("b/main.leash", "use a { loud, Coin }\nuse roles { owner }\nfn helper(n: Int) -> Int = n + 1\npublic fn greet(n: Int) -> Text = loud([Coin { n: n }])\nworkflow v(n: Int) -> Int { return helper(n) }\ntest \"b\" { run v(n: 2) as owner  expect result == 3 }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("p2", &[
+            ("a/main.leash", "use roles { owner }\npublic type Coin { n: Int }\npublic fn helper(t: Text) -> Text = t.upper\nimpl Text { fn shout(self) -> Text = helper(self) }\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\npublic fn loud(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\nworkflow broken(n: Int) -> Text { return n }\n"),
+            ("b/main.leash", "use a { loud, Coin }\nuse roles { owner }\nfn helper(n: Int) -> Int = n + 1\nworkflow v(n: Int) -> Text { return \"{helper(n)} {loud([Coin { n: n }])}\" }\ntest \"b\" { run v(n: 2) as owner  expect result == \"3 coin 2\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("p3", &[
+            ("a/main.leash", "use roles { owner }\npublic type Coin { n: Int }\nfn secret(t: Text) -> Text = t.upper\npublic fn helper(t: Text) -> Text = secret(t)\nimpl Text { fn shout(self) -> Text = helper(self) }\nimpl Coin { fn shout(self) -> Text = \"coin {self.n}\" }\npublic fn loud(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\nworkflow broken(n: Int) -> Text { return n }\n"),
+            ("b/main.leash", "use a { loud, Coin }\nuse roles { owner }\nfn hh(n: Int) -> Int = n + 1\nworkflow v(n: Int) -> Text { return \"{hh(n)} {loud([Coin { n: n }])}\" }\ntest \"b\" { run v(n: 2) as owner  expect result == \"3 coin 2\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("p4", &[
+            ("p/main.leash", "use y { yell }\nuse z { zell }\nuse roles { owner }\nworkflow v(t: Text) -> Text { return \"{yell(t)} {zell(t)}\" }\ntest \"p\" { run v(t: \"hi\") as owner  expect result == \"Y:hi Z:hi\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"y\", \"z\", \"p\"] }\n"),
+            ("y/main.leash", "use roles { owner }\nimpl Text { fn shout(self) -> Text = \"Y:{self}\" }\npublic fn yell(t: Text) -> Text = t.shout()\nworkflow broken(n: Int) -> Text { return n }\n"),
+            ("z/main.leash", "use roles { owner }\nimpl Text { fn shout(self) -> Text = \"Z:{self}\" }\npublic fn zell(t: Text) -> Text = t.shout()\nworkflow broken(n: Int) -> Text { return n }\n"),
+        ]),
+        ("p5", &[
+            ("money/main.leash", "use util { fmt }\npublic fn price(n: Int) -> Text = fmt(n)\n"),
+            ("util/main.leash", "use money { price }\nuse roles { owner }\npublic fn fmt(n: Int) -> Text = \"${n}\"\nworkflow w(n: Int) -> Text { return price(n) }\ntest \"u\" { run w(n: 2) as owner  expect result == \"$2\" }\n"),
+            ("util/scratch.leash", "use money { price }\nuse roles { owner }\nworkflow s(n: Int) -> Text { return price(n) }\ntest \"s\" { run s(n: 3) as owner  expect result == \"$3\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"util\", \"money\"] }\n"),
+        ]),
+        ("p6", &[
+            ("p/main.leash", "use y { yell }\nuse z { zell }\nuse roles { owner }\npublic fn one() -> Int = 1\nworkflow v(t: Text) -> Text { return \"{yell(t)} {zell(t)}\" }\ntest \"p\" { run v(t: \"hi\") as owner  expect result == \"Y:hi Z:hi\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"y\", \"z\", \"p\"] }\n"),
+            ("y/main.leash", "use p { one }\nimpl Text { fn shout(self) -> Text = \"Y:{self}\" }\npublic fn yell(t: Text) -> Text = t.shout()\n"),
+            ("z/main.leash", "use p { one }\nimpl Text { fn shout(self) -> Text = \"Z:{self}\" }\npublic fn zell(t: Text) -> Text = t.shout()\n"),
+        ]),
+        ("p7", &[
+            ("money/main.leash", "public fn fmt(n: Int) -> Text = \"${n}\"\npublic type Price { c: Int }\nimpl Price { fn label(self) -> Text = fmt(self.c) }\n"),
+            ("util/main.leash", "use money { fmt }\nfn x() -> Text = fmt(1)\n"),
+            ("util/scratch.leash", "\n\nuse money { Pryce }\nuse roles { owner }\nworkflow s(n: Int) -> Text { return Price { c: n }.label() }\ntest \"s\" { run s(n: 3) as owner  expect result == \"$3\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"util\", \"money\"] }\n"),
+        ]),
+        ("p8", &[
+            ("a/main.leash", "public type Page<T> { items: List<T> }\n"),
+            ("b/main.leash", "use a { Page }\nimpl<T> Page<T> { fn size(self) -> Int = self.items.len }\npublic fn f(p: Page<Int>) -> Int = p.size()\n"),
+            ("c/main.leash", "use b { f }\nuse roles { owner }\nworkflow w(n: Int) -> Int { return f(Page { items: [n, n] }) }\ntest \"c\" { run w(n: 2) as owner  expect result == 2 }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\", \"c\"] }\n"),
+        ]),
+        ("p9", &[
+            ("a/main.leash", "impl Text { fn shout(self) -> Text = \"A:{self}\" }\npublic fn loud(t: Text) -> Text = t.shout()\n"),
+            ("b/main.leash", "use a { loud }\nuse roles { owner }\nimpl Text { fn shout(self) -> Text = \"B:{self}\" }\npublic fn x() -> Int = 1\nworkflow w(t: Text) -> Text { return loud(t) }\ntest \"b\" { run w(t: \"hi\") as owner  expect result == \"A:hi\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("ro", &[
+            ("a/main.leash", "use b { tag }\nuse roles { owner }\npublic type Order { id: Text }\nworkflow w(id: Text) -> Text { return tag(Order { id: id }) }\ntest \"ring\" { run w(id: \"o-1\") as owner  expect result == \"O-1\" }\n"),
+            ("b/main.leash", "use a { Order }\nimpl Order { fn shout(self) -> Text = self.id.upper }\npublic fn tag(o: Order) -> Text = o.shout()\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+];
+
+#[test]
+fn the_reviewed_workspaces_answer_what_their_members_wrote() {
+    // (probe, program, workflow, input, the answers it may give, whether it
+    // may be refused)
+    #[allow(clippy::type_complexity)]
+    let cases: &[(&str, &str, &str, &str, &[&str], bool)] = &[
+        ("t1", "b", "w", r#"{"t":"x"}"#, &["<lead>B-text"], false),
+        ("t2", "b", "w", r#"{"t":"x"}"#, &[], true),
+        ("t3", "b", "w", r#"{"t":"x"}"#, &[], true),
+        ("t4", "b", "w", r#"{"n":2}"#, &["coin 2coin 2"], false),
+        ("t4n", "b", "w", r#"{"n":2}"#, &["coin 2coin 2"], false),
+        ("t5", "b", "w", r#"{"t":"xy"}"#, &["true"], false),
+        ("t6", "b", "w", r#"{"t":"X"}"#, &["X!,X!X"], false),
+        ("t7", "util/scratch.leash", "s", r#"{"n":3}"#, &["M3"], true),
+        ("t8", "m", "w", r#"{"t":"x"}"#, &["KxNx"], false),
+        ("t9", "b", "w", r#"{"t":"x"}"#, &["A:x"], false),
+        ("t9b", "b", "w", r#"{"t":"x"}"#, &["A:x"], false),
+        ("t9n", "b", "w", r#"{"t":"x"}"#, &["A:x"], false),
+        ("r1", "b", "w", r#"{"n":2}"#, &["B2"], false),
+        ("p1", "a", "w", r#"{"n":2}"#, &["coin 2"], false),
+        ("p1", "b", "v", r#"{"n":2}"#, &["3"], false),
+        ("p1c", "a", "w", r#"{"n":2}"#, &["coin 2"], false),
+        ("p2", "b", "v", r#"{"n":2}"#, &["3 coin 2"], false),
+        ("p3", "b", "v", r#"{"n":2}"#, &["3 coin 2"], false),
+        ("p4", "p", "v", r#"{"t":"hi"}"#, &["Y:hi Z:hi"], false),
+        (
+            "p5",
+            "util/scratch.leash",
+            "s",
+            r#"{"n":3}"#,
+            &["$3"],
+            false,
+        ),
+        ("p5", "util", "w", r#"{"n":2}"#, &["$2"], false),
+        ("p6", "p", "v", r#"{"t":"hi"}"#, &["Y:hi Z:hi"], false),
+        ("p7", "util/scratch.leash", "s", r#"{"n":3}"#, &[], true),
+        ("p8", "c", "w", r#"{"n":2}"#, &["2"], false),
+        ("p9", "b", "w", r#"{"t":"hi"}"#, &["A:hi"], false),
+        ("ro", "a", "w", r#"{"id":"o-1"}"#, &["O-1"], false),
+    ];
+    let mut wrong = vec![];
+    for (name, at, w, input, may, refuse) in cases {
+        let files = PROBES.iter().find(|(n, _)| n == name).expect("a probe").1;
+        let d = tree(&format!("probe-{name}"), files);
+        let got = answer(&d.join(at), w, serde_json::from_str(input).unwrap());
+        let fine = match &got {
+            Answer::Gave(v) => may.contains(&v.as_str()),
+            Answer::Refused(_) => *refuse,
+            Answer::Failed(_) => false,
+        };
+        if !fine {
+            wrong.push(format!(
+                "{name} ({at}): {got:?}, and it may give {may:?}{}",
+                if *refuse { " or be refused" } else { "" }
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }

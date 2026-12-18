@@ -3,32 +3,32 @@
 ## Unreleased
 
 - **Methods, rules and traits cross between members.** A type a member takes comes with the
-  `impl`s its member writes for it (a method goes wherever its type goes), and `use house { signed,
-  Describe }` takes a `public rule` or a `public trait`; what a method or a rule calls, and a trait
-  a type answers to, must be public. A type has one method of a name: a program that writes a
-  second, or takes two members that each give one, is refused with both named; that counts the
-  methods a trait writes out, and in one program a trait's method no longer replaces one the type
-  has without a word (it is refused). Of `Text` or a taken type, an `impl` comes with the code that
-  calls it, as the checker of the code's member settles the call (by its name and an input's type
-  only inside a ring of members that use each other, which is read together to a fixpoint, or
-  when that member does not check: the program that takes from it is not refused for that member's
-  own error), also when its member has it through its own `use`. A workspace reads each member
-  once for all the members that take from it: a ring of five members of ten fns each, which was
-  still being read after ten minutes, now reads in well under a second. An `impl` found only by a
-  call's name is a candidate: what it calls comes only if it is kept; if it, or what it calls,
-  cannot cross, it is left out rather than refused, and a call that needed it says whose it was
-  and why it stayed (by the value's type, the methods its trait writes out included). A candidate
-  that another method of its type and name would replace is refused instead, as a checker would
-  refuse it: in a ring, two members that each give `Text` a `shout` no longer run one member's
-  `shout` for the other's code. A file of a member read alone (`leash test
-  util/scratch.leash`, or by an editor; `leash check` on a file checks its whole program) takes what
-  its own `use`s say again, with its errors in its own file, and the names of its own member that
-  come back round a ring with them. A
-  kept version of a member in a ring reads back as that member (`.members/.member`), not as a
-  program that declares its own names twice. A
-  panic caught while an editor reads another member leaves that thread's state as it was.
-  A rule of a policy and a set of house `rules` do not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
-  "declares no signal, type, rubric, fn, rule or trait".
+  `impl`s its member writes for it or for a trait it declares (a method goes wherever its type
+  goes), and `use house { signed, Describe }` takes a `public rule` or a `public trait`; what a
+  method or a rule calls, and a trait a type answers to, must be public. A method call reaches the
+  method its author's member would reach, whatever crossed and however it was read: each member's
+  code calls its own methods and the ones that come with a type or a trait, and an `impl` a member
+  writes for `Text` or for another member's type comes only for that member's code (share one with
+  a public trait). A program's own method of a name comes before one that comes with a type; two
+  that come with a type from two members, or a type made to answer to one trait twice, are
+  refused with both named. Which `impl`s cross is found from the names the code calls, with no
+  checker asked: a ring of members that use each other, or a member that does not check, gives
+  the same program as checked members with no ring (`tests/workspace.rs` holds every shape to
+  that), and an `impl` that, or what it calls, cannot cross is left out rather than refused, with
+  a call that needed it saying whose it was and why it stayed. A ring is read together to a
+  fixpoint, each member once for all the members that take from it: a ring of five members of ten
+  fns each, which was still being read after ten minutes, now reads in well under a second, and a
+  ring whose methods call each other in a chain of 400 in 0.6 s. A file of a member read alone
+  (`leash test util/scratch.leash`, or by an editor; `leash check` on a file checks its whole
+  program) takes what its own `use`s say again, with its errors in its own file. A kept version
+  of a member in a ring reads back as that member (`.members/.member`), not as a program that
+  declares its own names twice. A panic caught while an editor reads another member leaves that
+  thread's state as it was. A rule of a policy and a set of house `rules` do not cross, and SPEC
+  §14 says why. The refusal of a name a member does not have now reads "declares no signal, type,
+  rubric, fn, rule or trait". Nothing a released Leash ran is refused: methods did not cross
+  before. Two things read differently: an error in a file below a program's folder names it the
+  way the program was named (`t7/util/scratch.leash:3:6`, not an absolute path beside a relative
+  one), and a crossed method's fn is named `Type.method@member` in a trace.
 - **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of
   the last line it wrote in `.heads/<file>.head` beside it, signed where journals are signed.
   `leash audit` holds the journal to it (`head: CUT SHORT`, exit 1) and fails a kept head a signed

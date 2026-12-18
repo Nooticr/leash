@@ -2774,11 +2774,63 @@ pub struct ImplDecl {
     /// The methods it writes, by the name each is called by.
     pub methods: Vec<String>,
     pub line: usize,
+    /// Another member's `impl`, taken: the member that writes it. Its
+    /// methods go by names of their own (`scoped_name`), so that they never
+    /// stand in for a method of the same name the program has from
+    /// elsewhere: a call reaches one only through `File::scoping`.
+    pub from: Option<String>,
 }
 
 /// The name an `fn` that is a method goes by: `Lead.label`.
 pub fn method_name(of: &str, name: &str) -> String {
     format!("{of}.{name}")
+}
+
+/// The name a method of an `impl` goes by: `Lead.label` for the program's
+/// own, `Lead.label@money` for one the member `money` writes.
+pub fn scoped_name(of: &str, name: &str, from: Option<&str>) -> String {
+    match from {
+        Some(m) => format!("{of}.{name}@{m}"),
+        None => method_name(of, name),
+    }
+}
+
+/// Where a method called by its key (`Text.shout`) goes, for the code of
+/// one member: the `fn` it is, or why the one it would be was left out.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reach {
+    Fn(String),
+    /// The member that writes it, and why it did not come.
+    Left(String, String),
+}
+
+/// Which method a call reaches, by the member that wrote the code: each
+/// member's code calls the methods its own program would give it, so that a
+/// method another member writes, of the same type and name, never takes the
+/// place of the one the code was written against. Empty for a program that
+/// takes nothing from another member.
+#[derive(Debug, Clone, Default)]
+pub struct Scoping {
+    /// The member each `fn` and rule that crossed was written by. The rest
+    /// is the program's own.
+    pub origin: std::collections::HashMap<String, String>,
+    /// The member each trait that crossed was declared by.
+    pub traits: std::collections::HashMap<String, String>,
+    /// The methods any code reaches: those that come with their type or
+    /// their trait, by the member that declares it.
+    pub common: std::collections::HashMap<String, Reach>,
+    /// The methods each member's code reaches before those: its own (`""`:
+    /// the program's).
+    pub own: std::collections::HashMap<String, std::collections::HashMap<String, Reach>>,
+    /// A method a trait writes out, put in an `impl` that leaves it to the
+    /// trait: the trait, the type, and the member whose `impl` it is.
+    pub defaults: std::collections::HashMap<String, (String, String, Option<String>)>,
+}
+
+impl Scoping {
+    pub fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.common.is_empty()
+    }
 }
 
 /// `.label#7`: a method called on a value whose type says which `label`
@@ -3541,6 +3593,8 @@ pub struct File {
     /// members, or of a member that does not check) and left out, since they
     /// could not cross: said where this program calls one of their methods.
     pub left_out: Vec<LeftOut>,
+    /// Which method each member's code reaches (see `Scoping`).
+    pub scoping: Scoping,
     /// `package support from "..." at "v1.2.0"`: as the file declares them.
     pub packages: Vec<PackageDecl>,
     /// Every package the program was read with, its own and theirs.
