@@ -6557,7 +6557,19 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   a public type made of `Page<Order>` is public when `Page` and `Order` are. A
   `public fn` crosses with the types it names and the fns it calls, each of
   which must be public in its member (a private helper would become a name of
-  every program that uses it); methods (`impl`) and rules do not cross. Taken names are part of the
+  every program that uses it). A `public rule` (a condition with a name, §5)
+  crosses the same way, with the rules and fns it asks, and so does a `public
+  trait`. A method goes wherever its type goes, between members as within a
+  program: a type crosses with the `impl`s its member writes for it, and an
+  `impl Describe for Order` with its trait, which must be public; of a type the
+  member does not declare (`Text`, or one it takes), an `impl` comes with the
+  code that calls its methods, or with its trait. What a method calls must be
+  public, as for an `fn`. A type has one method of a name wherever its methods
+  come from: a program that writes a `label` for `Order` when `Order` comes
+  with one, or takes two members that each give `Text` a `shout`, is refused,
+  naming them. A rule of a policy (`rule refunds for payments.refund`) does not
+  cross: it speaks of its member's tools, its bounds name its member's roles,
+  and what is set of it is on its member's board. Taken names are part of the
   member's plan: a run goes on under the interfaces it began with, which a kept
   version holds in its own folder (`.members/`), so that it is read back
   without the workspace.
@@ -10194,9 +10206,15 @@ prints the command if it is not; `leash deploy` never stores credentials.
 
 ## 14. What this version does not do yet
 
-- **Workspaces** (§8): a method (`impl`) or a rule does not cross from one
-  member to another: what members share is the shape of data, the signals that
-  carry it, rubrics, and `fn`s. `leash
+- **Workspaces** (§8): a rule of a policy (`rule refunds for
+  payments.refund`) does not cross from one member to another, and will not:
+  it speaks of the calls to its member's tools, its bounds name its member's
+  roles, and what its people set of it is kept on its member's board, so in
+  another program it would hold tools that are not there, or one setting would
+  govern two boards. Each member writes its own. Nor does a set of house
+  `rules`, which may `check` its member's tools. What members share is the
+  shape of data, the signals that carry it, rubrics, `fn`s, rules that are
+  conditions, traits, and the methods of the types they share. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it

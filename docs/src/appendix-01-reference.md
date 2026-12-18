@@ -5642,18 +5642,22 @@ test "a parcel is packed and said to be shipped" {
 ### use member
 
 ```text
-use <member> { <public signal, type, rubric or fn>, ... }
+use <member> { <public signal, type, rubric, fn, rule or trait>, ... }
 ```
 
-**Meaning.** Brings a public signal, type, rubric or `fn` of another member of
-the workspace in, as that member declares it, with the types it is made of
-(and, for an `fn`, the fns it calls, each of which must be public): the two sides of
+**Meaning.** Brings a public signal, type, rubric, `fn`, rule or trait of
+another member of the workspace in, as that member declares it, with the types
+it is made of (and, for an `fn` or a rule, the fns and rules it calls, each of
+which must be public). A type comes with the methods its member writes for it,
+and with the traits they answer to, which must be public: the two sides of
 a signal hold the same declaration, so their types agree by construction. The
 names stay plain (`order_paid`, `Payment`). Taking a name that is not public,
 one that is not there, a member that is not one, or a name this program
 declares itself is refused. Two members may use each other. A type that takes
 types crosses as written (`Page<T>`), and each member makes its own
-`Page<Order>`. What is taken is part of the member's plan.
+`Page<Order>`. A type has one method of a name, wherever its methods come
+from: a second is refused, naming both. A rule of a policy does not cross.
+What is taken is part of the member's plan.
 
 **Example.** (`examples/org/employees/shipping/main.leash`)
 

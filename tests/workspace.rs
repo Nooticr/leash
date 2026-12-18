@@ -251,7 +251,7 @@ fn a_name_the_member_does_not_have_is_refused_with_the_nearest() {
     );
     let errs = refused(
         &d,
-        "member `a` declares no signal, type, rubric or fn `sad`",
+        "member `a` declares no signal, type, rubric, fn, rule or trait `sad`",
     );
     assert!(
         errs.iter().any(|e| e.contains("did you mean `said`")),
@@ -479,6 +479,315 @@ test "a price" {
             .collect::<Vec<_>>(),
     );
     refused(&d, "calls `units`, which is not public there");
+}
+
+#[test]
+fn a_type_crosses_with_its_methods_and_the_traits_they_answer_to() {
+    let d = tree(
+        "methods",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["shapes", "user"] }"#,
+            ),
+            (
+                "shapes/main.leash",
+                r#"
+public type Order { id: Text, cents: Int }
+public type Page<T> { items: List<T> }
+public fn units(cents: Int) -> Text = "{cents / 100}.{if cents % 100 < 10 { "0" } else { "" }}{cents % 100}"
+impl Order {
+  fn label(self) -> Text = "{self.id}: {units(self.cents)}"
+  fn big(self, than: Int = 1000) -> Bool = self.cents > than
+}
+impl<T> Page<T> {
+  fn head(self) -> T? = self.items.first
+}
+public trait Describe {
+  fn describe(self) -> Text
+  fn loud(self) -> Text = self.describe().upper
+}
+impl Describe for Order { fn describe(self) -> Text = self.label() }
+impl Describe for Int { fn describe(self) -> Text = "number {self}" }
+public fn show<T: Describe>(x: T) -> Text = "<{x.describe()}>"
+"#,
+            ),
+            (
+                "user/main.leash",
+                r##"
+use shapes { Order, Page, show }
+use roles { owner }
+type Ticket { id: Text }
+impl Describe for Ticket { fn describe(self) -> Text = "ticket {self.id}" }
+impl Order { fn tag(self) -> Text = "#{self.id}" }
+workflow sum(o: Order, p: Page<Order>) -> Text {
+  let first = p.head()?.label() ?? "nobody"
+  return "{o.label()} | {first} | {o.big()} | {show(o)} | {show(3)} | {show(Ticket { id: "t-1" })} | {o.loud()} | {o.tag()}"
+}
+test "an order and a page" {
+  run sum(o: Order { id: "o-1", cents: 1205 }, p: Page { items: [Order { id: "o-2", cents: 7 }] }) as owner
+  expect result == "o-1: 12.05 | o-2: 0.07 | true | <o-1: 12.05> | <number 3> | <ticket t-1> | O-1: 12.05 | #o-1"
+}
+"##,
+            ),
+        ],
+    );
+    let ws = leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let user = &ws.member("user").unwrap().program;
+    assert!(user.file.traits.iter().any(|t| t.name == "Describe"));
+    assert!(user
+        .file
+        .borrowed
+        .iter()
+        .any(|b| b.name == "Describe" && b.member == "shapes"));
+    for m in [
+        "Order.label",
+        "Order.big",
+        "Page.head",
+        "Order.describe",
+        "Int.describe",
+    ] {
+        assert!(
+            user.file.fns.iter().any(|d| d.name == m),
+            "{m} did not come"
+        );
+    }
+    let results = user.test();
+    assert_eq!(results.len(), 1);
+    for r in results {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+}
+
+#[test]
+fn a_rule_crosses_with_the_rules_and_fns_it_asks() {
+    let files = |helper: &str| {
+        vec![
+            (
+                "workspace.leash".to_string(),
+                r#"workspace w { members: ["house", "user"] }"#.to_string(),
+            ),
+            (
+                "house/main.leash".to_string(),
+                format!(
+                    r#"
+{helper} rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+public fn signature() -> Text = "Ana"
+public rule signed(t: Text) = t.ends_with(signature()) && brief(t, 6)
+"#
+                ),
+            ),
+            (
+                "user/main.leash".to_string(),
+                r#"
+use house { signed }
+use roles { owner }
+fn verdict(t: Text) -> Text = if signed(t) { "ok" } else { "no" }
+workflow judge(t: Text) -> Text {
+  return verdict(t)
+}
+test "signed and brief" {
+  run judge(t: "See you soon, Ana") as owner
+  expect result == "ok"
+}
+test "too loud" {
+  run judge(t: "See you soon!! Ana") as owner
+  expect result == "no"
+}
+"#
+                .to_string(),
+            ),
+        ]
+    };
+    let tree_of = |name: &str, files: Vec<(String, String)>| {
+        tree(
+            name,
+            &files
+                .iter()
+                .map(|(a, b)| (a.as_str(), b.as_str()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let d = tree_of("rules", files("public"));
+    let ws = leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let user = &ws.member("user").unwrap().program;
+    for r in ["signed", "brief"] {
+        assert!(
+            user.file.rules.iter().any(|x| x.name == r),
+            "{r} did not come"
+        );
+    }
+    let results = user.test();
+    assert_eq!(results.len(), 2);
+    for r in results {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+    // A private rule is not reached, named or asked.
+    let d = tree_of("rules-private", files(""));
+    refused(
+        &d,
+        "rule `signed` of `house` asks `brief`, which is not public there",
+    );
+    let mut named = files("");
+    named[2].1 = named[2]
+        .1
+        .replace("use house { signed }", "use house { brief }");
+    let d = tree_of("rules-named", named);
+    refused(&d, "`brief` is not public in `house`");
+}
+
+#[test]
+fn what_methods_and_rules_may_not_do_across_members_is_refused() {
+    // A method that calls what its member keeps private.
+    let d = tree(
+        "method-private",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["shapes", "user"] }"#,
+            ),
+            (
+                "shapes/main.leash",
+                r#"
+public type Order { id: Text }
+fn shout(t: Text) -> Text = t.upper
+impl Order { fn label(self) -> Text = shout(self.id) }
+"#,
+            ),
+            (
+                "user/main.leash",
+                "use shapes { Order }\nworkflow w(o: Order) -> Text { return o.id }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "method `label` of `Order` of `shapes` calls `shout`, which is not public there",
+    );
+    // A type that answers to a trait its member keeps private.
+    let d = tree(
+        "trait-private",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["shapes", "user"] }"#,
+            ),
+            (
+                "shapes/main.leash",
+                r#"
+public type Order { id: Text }
+trait Describe { fn describe(self) -> Text }
+impl Describe for Order { fn describe(self) -> Text = self.id }
+"#,
+            ),
+            (
+                "user/main.leash",
+                "use shapes { Order }\nworkflow w(o: Order) -> Text { return o.id }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "`impl Describe for Order` of `shapes` answers to `Describe`, which is not public there",
+    );
+    // This program writes a method its type already comes with.
+    let d = tree(
+        "method-twice",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["shapes", "user"] }"#),
+            (
+                "shapes/main.leash",
+                "public type Order { id: Text }\nimpl Order { fn label(self) -> Text = self.id }\n",
+            ),
+            (
+                "user/main.leash",
+                "use shapes { Order }\nimpl Order { fn label(self) -> Text = \"mine\" }\nworkflow w(o: Order) -> Text { return o.label() }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "`shapes` gives `Order` a method `label`, which comes with what this program takes from it, and this program writes another `label` for `Order`",
+    );
+    // A member that writes a method for a type it takes, which the type
+    // already comes with, is refused as this program would be.
+    let d = tree(
+        "method-on-taken",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["a", "b"] }"#,
+            ),
+            (
+                "a/main.leash",
+                "public type Order { id: Text }\nimpl Order { fn tag(self) -> Text = \"a:{self.id}\" }\n",
+            ),
+            (
+                "b/main.leash",
+                "use a { Order }\nimpl Order { fn tag(self) -> Text = \"b:{self.id}\" }\npublic fn tagged(o: Order) -> Text = o.tag()\n",
+            ),
+        ],
+    );
+    refused(&d, "`a` gives `Order` a method `tag`");
+    // Two members each give one type the same method: each is fine alone,
+    // and a program that takes both is refused.
+    let d = tree(
+        "method-two-members",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["a", "b", "c"] }"#,
+            ),
+            (
+                "a/main.leash",
+                "impl Text { fn shout(self) -> Text = self.upper }\npublic fn loud(t: Text) -> Text = t.shout()\n",
+            ),
+            (
+                "b/main.leash",
+                "impl Text { fn shout(self) -> Text = \"{self}!\" }\npublic fn cry(t: Text) -> Text = t.shout()\n",
+            ),
+            (
+                "c/main.leash",
+                "use a { loud }\nuse b { cry }\nworkflow w(t: Text) -> Text { return \"{loud(t)} {cry(t)}\" }\n",
+            ),
+        ],
+    );
+    let errs = refused(&d, "`a` and `b` each give `Text` a method `shout`");
+    assert!(errs.iter().all(|e| e.contains("/c/main.leash")), "{errs:?}");
+    // A rule of a member's policy is not something another member can name.
+    let d = tree(
+        "policy-rule",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["pay", "user"] }"#,
+            ),
+            (
+                "pay/main.leash",
+                r#"
+use roles { owner }
+api payments {
+  url: PAYMENTS_URL
+  tool refund(order: Text, cents: Int) -> Text   once post "/orders/{order}/refund"  "Refund an order."
+}
+policy {
+  rule refunds for payments.refund {
+    auto when cents <= 2000
+    ask owner otherwise
+  }
+}
+"#,
+            ),
+            (
+                "user/main.leash",
+                "use pay { refunds }\nworkflow w() -> Text { return \"x\" }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "`refunds` is a rule of the policy of `pay`, and such a rule does not cross",
+    );
 }
 
 #[test]
@@ -1052,7 +1361,7 @@ fn the_command_line_takes_a_workspace() {
     assert_eq!(code, 1);
     assert!(
         err.contains("employees/editor/main.leash:1")
-            && err.contains("declares no signal, type, rubric or fn `nothing`"),
+            && err.contains("declares no signal, type, rubric, fn, rule or trait `nothing`"),
         "{err}"
     );
 }

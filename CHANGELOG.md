@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Methods, rules and traits cross between members.** A type a member takes comes with the
+  `impl`s its member writes for it (a method goes wherever its type goes), and `use house { signed,
+  Describe }` takes a `public rule` or a `public trait`; what a method or a rule calls, and a trait
+  a type answers to, must be public. A type has one method of a name: a program that writes a
+  second, or takes two members that each give one, is refused with both named. A rule of a policy
+  does not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
+  "declares no signal, type, rubric, fn, rule or trait".
 - **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of
   the last line it wrote in `.heads/<file>.head` beside it, signed where journals are signed.
   `leash audit` holds the journal to it (`head: CUT SHORT`, exit 1) and fails a kept head a signed

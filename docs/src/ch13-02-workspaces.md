@@ -161,7 +161,32 @@ workflow quote(p: Page<Price>) -> Text { return shown(p.items.first ?? Price { c
 of it. `shown` crosses with what it is made of: `Price`, and `units`, which it
 calls. A function that calls one its member keeps private is refused where it
 is taken, since the helper would become a name of every program that uses it.
-Methods (`impl`) and rules stay with their member.
+
+A method goes wherever its type goes, from one member to another as within one
+program. A rule that is a condition is shared like a function, and a trait is
+shared by name:
+
+```leash,fragment
+// money/main.leash
+public type Price { cents: Int, currency: Text }
+public fn units(cents: Int) -> Text = "{cents / 100}.{cents % 100}"
+impl Price { fn label(self) -> Text = "{units(self.cents)} {self.currency}" }
+public rule cheap(p: Price) = p.cents < 1000
+
+// care/main.leash
+use money { Price, cheap }
+workflow quote(p: Price) -> Text { return if cheap(p) { p.label() } else { "ask us" } }
+```
+
+`Price` comes with `label`, and `label` with `units`, which must be public for
+the same reason as before. A type that answers to a trait (`impl Describe for
+Price`) brings the trait, which must be public too. A type has one method of a
+name: if `care` wrote its own `label` for `Price`, or took two members that each
+give `Text` a method `shout`, it would be refused, with both named.
+
+A rule of a policy (`rule refunds for payments.refund { ... }`) does not
+cross. It speaks of its member's tools and roles, and what the owner sets of it
+is kept on that member's board; each member writes its own.
 
 ```bash
 $ leash check studio
@@ -195,7 +220,7 @@ studio/employees/writer/main.leash:6:15: member `writer`: public signal `draft_r
 A `use` of a name the other member does not make public, or does not have:
 
 ```text
-studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric or fn `Note` (it makes public: Draft, draft_ready)
+studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric, fn, rule or trait `Note` (it makes public: Draft, draft_ready)
 ```
 
 A signal a member hears that no member says, and that `outside` does not
