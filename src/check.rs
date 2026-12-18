@@ -5764,18 +5764,23 @@ impl<'a> Checker<'a> {
                         && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) => {}
                     // A method another member writes, found by its name and
                     // left out of what this program takes: whose, and why.
+                    // Nothing here says the value's type, so each one of the
+                    // name is said (two members may each have one left out,
+                    // for two types); with a program method of the name, the
+                    // types say it, by the value's type.
                     _ if self.f.left_out.iter().any(|l| l.methods.contains(method)) => {
-                        let l = self
+                        let whose: Vec<String> = self
                             .f
                             .left_out
                             .iter()
-                            .find(|l| l.methods.contains(method))
-                            .expect("found above");
+                            .filter(|l| l.methods.contains(method))
+                            .map(|l| format!("`{}` writes one for `{}`: {}", l.member, l.of, l.why))
+                            .collect();
                         self.err(
                             line,
                             format!(
-                                "`.{method}(...)` does not exist here: `{}` writes it for `{}`, left out of what this program takes: {}",
-                                l.member, l.of, l.why
+                                "`.{method}(...)` does not exist here, left out of what this program takes: {}",
+                                whose.join("; ")
                             ),
                         )
                     }

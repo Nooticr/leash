@@ -2462,10 +2462,10 @@ fn of_a_member_that_does_not_check_a_method_matched_by_name_that_cannot_cross_is
 }
 
 /// A method matched by its name alone that would collide with one the
-/// program writes for the same type is left out: the program's own is the
-/// one it calls.
+/// program writes for the same type is refused, not left out: left out, the
+/// code that called it would run the program's own in its place.
 #[test]
-fn in_a_ring_a_method_matched_by_name_alone_gives_way_to_the_programs_own() {
+fn in_a_ring_a_method_matched_by_name_alone_that_the_program_writes_too_is_refused() {
     let d = tree(
         "ring-own-method",
         &[
@@ -2481,7 +2481,10 @@ fn in_a_ring_a_method_matched_by_name_alone_gives_way_to_the_programs_own() {
             ),
         ],
     );
-    passes(&d, "user", 1);
+    refused(
+        &d,
+        "`util` gives `Order` a method `label`, which comes with what this program takes from it, and this program writes another `label` for `Order`",
+    );
 }
 
 /// When the code that crossed did need a method that was left out, the
@@ -2607,5 +2610,252 @@ fn two_rings_that_share_a_member_are_read_as_one() {
             ),
         ],
         2,
+    );
+}
+
+/// `y` and `z` each give `Text` a `shout` and each call it in a public fn;
+/// `p` uses both fns. Each `shout` is found by its name alone when `y` and
+/// `z` are in a ring with `p`, or do not check.
+fn two_shouts(y: &str, z: &str, rest: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "workspace.leash".into(),
+            format!(r#"workspace w {{ members: ["{y}", "{z}", "p"] }}"#),
+        ),
+        (
+            format!("{y}/main.leash"),
+            format!("{rest}impl Text {{ fn shout(self) -> Text = \"Y:{{self}}\" }}\npublic fn yell(t: Text) -> Text = t.shout()\n"),
+        ),
+        (
+            format!("{z}/main.leash"),
+            format!("{rest}impl Text {{ fn shout(self) -> Text = \"Z:{{self}}\" }}\npublic fn zell(t: Text) -> Text = t.shout()\n"),
+        ),
+        (
+            "p/main.leash".into(),
+            format!("use {y} {{ yell }}\nuse {z} {{ zell }}\nuse roles {{ owner }}\npublic fn one() -> Int = 1\nworkflow v(t: Text) -> Text {{ return \"{{yell(t)}} {{zell(t)}}\" }}\ntest \"p\" {{ run v(t: \"hi\") as owner  expect result == \"Y:hi Z:hi\" }}\n"),
+        ),
+    ]
+}
+
+/// In a ring, two members' methods of one type and name, each found by its
+/// name alone, are refused as they are when each member's checker says its
+/// code calls its own: the second was left out, and `z`'s fn ran `y`'s
+/// `shout`. Whatever the members are called.
+#[test]
+fn in_a_ring_two_members_methods_of_one_name_found_by_name_are_refused() {
+    for (y, z) in [("y", "z"), ("zz", "aa")] {
+        let d = tree_of(
+            &format!("ring-two-shouts-{y}"),
+            two_shouts(y, z, "use p { one }\n"),
+        );
+        let (first, second) = if y < z { (y, z) } else { (z, y) };
+        refused(
+            &d,
+            &format!("`{first}` and `{second}` each give `Text` a method `shout`"),
+        );
+    }
+    // Checked, and no ring: the same refusal.
+    let d = tree_of("checked-two-shouts", two_shouts("y", "z", ""));
+    refused(&d, "`y` and `z` each give `Text` a method `shout`");
+}
+
+/// The same of members that do not check, for an error of their own.
+#[test]
+fn of_members_that_do_not_check_two_methods_of_one_name_found_by_name_are_refused() {
+    let d = tree_of(
+        "broken-two-shouts",
+        two_shouts("y", "z", "workflow broken(n: Int) -> Text { return n }\n"),
+    );
+    let errs = Program::load(&s(&d.join("p")))
+        .err()
+        .expect("p takes two `shout`s for `Text`");
+    let said = errs.join("\n");
+    assert!(
+        said.contains("`y` and `z` each give `Text` a method `shout`"),
+        "{said}"
+    );
+}
+
+/// `a` and `b` use each other; `a`'s `loud` calls `t.shout()`, and `a` gives
+/// `Text` a `shout`. When `b` writes its own `shout` for `Text`, `b` is
+/// refused as it is with no ring, not left to run its own `shout` for `a`'s
+/// code; when it does not, `loud` runs `a`'s.
+#[test]
+fn in_a_ring_a_method_found_by_name_never_gives_way_to_the_programs_own() {
+    let files = |mine: &str| {
+        vec![
+            ("workspace.leash".to_string(), r#"workspace w { members: ["a", "b"] }"#.to_string()),
+            (
+                "a/main.leash".to_string(),
+                "use b { x }\nimpl Text { fn shout(self) -> Text = \"A:{self}\" }\npublic fn loud(t: Text) -> Text = t.shout()\n".to_string(),
+            ),
+            (
+                "b/main.leash".to_string(),
+                format!("use a {{ loud }}\nuse roles {{ owner }}\n{mine}public fn x() -> Int = 1\nworkflow w(t: Text) -> Text {{ return loud(t) }}\ntest \"b\" {{ run w(t: \"hi\") as owner  expect result == \"A:hi\" }}\n"),
+            ),
+        ]
+    };
+    let d = tree_of(
+        "ring-own-shout",
+        files("impl Text { fn shout(self) -> Text = \"B:{self}\" }\n"),
+    );
+    refused(
+        &d,
+        "`a` gives `Text` a method `shout`, which comes with what this program takes from it, and this program writes another `shout` for `Text`",
+    );
+    let d = tree_of("ring-their-shout", files(""));
+    passes(&d, "b", 1);
+}
+
+/// A candidate brings what it calls and names only if it is kept. `a`'s
+/// `Text.shout` is found by its name (`c.shout()` says no type); it calls
+/// `a`'s `helper`, which `b` declares too, or which calls what `a` keeps
+/// private. Nothing `b` uses calls `Text.shout`: `b` is not refused for
+/// what it would have brought.
+#[test]
+fn a_candidate_brings_nothing_unless_it_is_kept() {
+    let a = |head: &str, helper: &str, tail: &str| {
+        format!("{head}use roles {{ owner }}\npublic type Coin {{ n: Int }}\n{helper}impl Text {{ fn shout(self) -> Text = helper(self) }}\nimpl Coin {{ fn shout(self) -> Text = \"coin {{self.n}}\" }}\npublic fn loud(cs: List<Coin>) -> Text = cs.map(c => c.shout()).join(\",\")\n{tail}")
+    };
+    // In a ring, `helper` declared by both.
+    let d = tree_of(
+        "candidate-ring-helper",
+        vec![
+            ("workspace.leash".into(), r#"workspace w { members: ["a", "b"] }"#.into()),
+            (
+                "a/main.leash".into(),
+                a(
+                    "use b { greet }\n",
+                    "public fn helper(t: Text) -> Text = t.upper\n",
+                    "workflow w(n: Int) -> Text { return greet(n) }\ntest \"ring\" { run w(n: 2) as owner  expect result == \"coin 2\" }\n",
+                ),
+            ),
+            (
+                "b/main.leash".into(),
+                "use a { loud, Coin }\nuse roles { owner }\nfn helper(n: Int) -> Int = n + 1\npublic fn greet(n: Int) -> Text = loud([Coin { n: n }])\nworkflow v(n: Int) -> Int { return helper(n) }\ntest \"b\" { run v(n: 2) as owner  expect result == 3 }\n".into(),
+            ),
+        ],
+    );
+    passes(&d, "a", 1);
+    passes(&d, "b", 1);
+    // `a` does not check: `helper` declared by both, or calling a private fn.
+    for (name, helper, b_helper) in [
+        (
+            "candidate-broken-helper",
+            "public fn helper(t: Text) -> Text = t.upper\n",
+            "fn helper(n: Int) -> Int = n + 1\n",
+        ),
+        (
+            "candidate-broken-secret",
+            "fn secret(t: Text) -> Text = t.upper\npublic fn helper(t: Text) -> Text = secret(t)\n",
+            "fn helper(n: Int) -> Int = n + 1\n",
+        ),
+    ] {
+        let d = tree_of(
+            name,
+            vec![
+                ("workspace.leash".into(), r#"workspace w { members: ["a", "b"] }"#.into()),
+                (
+                    "a/main.leash".into(),
+                    a("", helper, "workflow broken(n: Int) -> Text { return n }\n"),
+                ),
+                (
+                    "b/main.leash".into(),
+                    format!("use a {{ loud, Coin }}\nuse roles {{ owner }}\n{b_helper}workflow v(n: Int) -> Text {{ return \"{{helper(n)}} {{loud([Coin {{ n: n }}])}}\" }}\ntest \"b\" {{ run v(n: 2) as owner  expect result == \"3 coin 2\" }}\n"),
+                ),
+            ],
+        );
+        let b =
+            Program::load(&s(&d.join("b"))).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
+        let results = b.test();
+        assert_eq!(results.len(), 1, "{name}");
+        assert!(
+            results[0].failures.is_empty(),
+            "{name}: {:?}",
+            results[0].failures
+        );
+        assert!(!b.file.fns.iter().any(|d| d.name == "Text.shout"), "{name}");
+    }
+}
+
+/// A file of a member read alone, in a ring: what crosses to it and calls
+/// back into its own member (`price` calls `util`'s `fmt`) brings that name
+/// from the member's files.
+#[test]
+fn a_file_read_alone_takes_its_own_members_names_that_come_round_a_ring() {
+    let d = tree(
+        "alone-ring",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["util", "money"] }"#),
+            ("money/main.leash", "use util { fmt }\npublic fn price(n: Int) -> Text = fmt(n)\n"),
+            (
+                "util/main.leash",
+                "use money { price }\nuse roles { owner }\npublic fn fmt(n: Int) -> Text = \"${n}\"\nworkflow w(n: Int) -> Text { return price(n) }\ntest \"u\" { run w(n: 2) as owner  expect result == \"$2\" }\n",
+            ),
+            (
+                "util/scratch.leash",
+                "use money { price }\nuse roles { owner }\nworkflow s(n: Int) -> Text { return price(n) }\ntest \"s\" { run s(n: 3) as owner  expect result == \"$3\" }\n",
+            ),
+        ],
+    );
+    let p = Program::load(&s(&d.join("util").join("scratch.leash")))
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let results = p.test();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].failures.is_empty(), "{:?}", results[0].failures);
+    passes(&d, "util", 2);
+}
+
+/// A method left out is told at the call by the value's type where the
+/// program has a method of that name, and with every one left out of that
+/// name where it has none; the methods its trait writes out are told too.
+#[test]
+fn a_method_left_out_is_told_by_its_type_and_with_its_trait() {
+    let d = tree(
+        "left-out-types",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["shop", "util", "user"] }"#),
+            ("shop/main.leash", "public type Order { id: Text }\n"),
+            (
+                "util/main.leash",
+                "use shop { Order }\nuse user { x }\nfn stamp(t: Text) -> Text = \"#{t}\"\nimpl Order { fn label(self) -> Text = stamp(self.id) }\nimpl Text { fn label(self) -> Text = stamp(self) }\npublic trait Named { fn name(self) -> Text  fn shown(self) -> Text = \"<{self.name()}>\" }\nimpl Named for Text { fn name(self) -> Text = stamp(self) }\npublic fn tag(xs: List<Text>) -> Text = xs.map(x => x.label()).join(\",\")\npublic fn show(xs: List<Text>) -> Text = xs.map(x => x.shown()).join(\",\")\n",
+            ),
+            (
+                "user/main.leash",
+                "use shop { Order }\nuse util { tag, show }\nuse roles { owner }\npublic fn x(s: Text) -> Text = s\nworkflow w(s: Text) -> Text { return \"{tag([s])} {show([s])}\" }\n",
+            ),
+        ],
+    );
+    let errs = refused(&d, "left out of what this program takes");
+    let said = errs.join("\n");
+    let label = errs
+        .iter()
+        .find(|e| e.contains("`.label(...)`"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(
+        label.contains("`util` writes one for `Order`")
+            && label.contains("`util` writes one for `Text`"),
+        "{said}"
+    );
+    let shown = errs
+        .iter()
+        .find(|e| e.contains("`.shown(...)`"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(shown.contains("`util` writes one for `Text`"), "{said}");
+    // With a method of the name in the program, the value's type says which.
+    let user = d.join("user/main.leash");
+    std::fs::write(
+        &user,
+        "use shop { Order }\nuse util { tag }\nuse roles { owner }\ntype Box { n: Int }\nimpl Box { fn label(self) -> Text = \"box\" }\npublic fn x(s: Text) -> Text = s\nworkflow w(s: Text) -> Text { return \"{tag([s])} {Box { n: 1 }.label()}\" }\n",
+    )
+    .unwrap();
+    let errs = Program::load(&s(&d.join("user")))
+        .err()
+        .expect("Text has no label here");
+    let said = errs.join("\n");
+    assert!(
+        said.contains("a Text has no method `label`")
+            && said.contains("`util` writes one, left out"),
+        "{said}"
     );
 }

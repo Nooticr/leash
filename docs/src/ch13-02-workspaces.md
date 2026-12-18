@@ -188,12 +188,17 @@ ring is read together until nothing more comes. A member with an error of its
 own still gives what it makes public; it is told of its error, not the members
 that take from it. In a ring, or from a member that does not check, a call is
 matched to a method by its name, and the type its input says when it says one:
-such a method is only a candidate. If it cannot cross (it calls something its
-member keeps private, or `care` already has a `label` for that type), it is
-left out without a word, and only if the code really calls it does `care` hear
-of it, at the call, with the member that wrote it and why it stayed. A type has one method of a
-name: if `care` wrote its own `label` for `Price`, or took two members that each
-give `Text` a method `shout`, it would be refused, with both named.
+such a method is only a candidate, and what it calls comes only if it is kept.
+If it cannot cross (it, or what it calls, uses something its member keeps
+private, or a name `care` declares too), it is left out, and only if the code
+really calls it does `care` hear of it, at the call, with the member that wrote
+it and why it stayed. A type has one method of a name: if `care` wrote its own
+`label` for `Price`, or took two members that each give `Text` a method
+`shout`, it would be refused, with both named, and the same goes for a
+candidate. A candidate never gives way to another method of the same name
+without a word, since the code that called it would then reach that other one:
+a ring, or a member that does not check, refuses what a checker would refuse,
+and never runs something else in its place.
 
 A rule of a policy (`rule refunds for payments.refund { ... }`) does not
 cross. It speaks of its member's tools and roles, and what the owner sets of it
@@ -331,9 +336,10 @@ $ leash run studio/employees/writer write title="Spring menu"
 Run alone, the writer's signal reaches the listeners of its own program, and
 there are none: the editor is not running. What a member `use`s is still read
 from the workspace around it. A single file of a member's folder read on its
-own (`leash check studio/employees/writer/scratch.leash`) is a program of its
-own, and takes what its own `use`s say, not what the writer's `main.leash`
-takes. A program that `use`s a member and is in no workspace is refused.
+own (`leash test studio/employees/writer/scratch.leash`, or opened in an
+editor) is a program of its own, and takes what its own `use`s say, not what
+the writer's `main.leash` takes; `leash check` on that file checks the
+writer's whole program, as it does for any file of a program. A program that `use`s a member and is in no workspace is refused.
 
 ### All of them: `leash serve`
 
