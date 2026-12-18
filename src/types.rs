@@ -182,15 +182,23 @@ pub(crate) fn reading<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
 /// Runs `f` with nothing recorded for an editor, and what was being
 /// recorded (and the workflow it was recorded of) left as it was.
 pub(crate) fn unrecorded<T>(f: impl FnOnce() -> T) -> T {
-    let kept = READS.with(|r| r.borrow_mut().take());
-    let item = ITEM.with(|i| i.get());
-    let out = f();
-    ITEM.with(|i| i.set(item));
-    READS.with(|r| *r.borrow_mut() = kept);
-    out
+    // Put back on the way out, a panic included (see `crate::untraced`).
+    struct Back(Option<Vec<Read>>, usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let kept = self.0.take();
+            ITEM.with(|i| i.set(self.1));
+            READS.with(|r| *r.borrow_mut() = kept);
+        }
+    }
+    let _back = Back(
+        READS.with(|r| r.borrow_mut().take()),
+        ITEM.with(|i| i.get()),
+    );
+    f()
 }
 
-fn recording() -> bool {
+pub(crate) fn recording() -> bool {
     READS.with(|r| r.borrow().is_some())
 }
 

@@ -506,10 +506,17 @@ pub(crate) fn trace_put(files: Vec<Vec<parser::Stretch>>) {
 /// workspace, read for what it declares) leaves the trace of the program
 /// being read as it was.
 pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
-    let kept = TRACE.with(|t| t.borrow_mut().take());
-    let out = f();
-    TRACE.with(|t| *t.borrow_mut() = kept);
-    out
+    // Put back on the way out, a panic included: analyze's `pass` catches
+    // one on an editor's thread, which then answers its next request.
+    struct Back(Option<Vec<Vec<parser::Stretch>>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let kept = self.0.take();
+            TRACE.with(|t| *t.borrow_mut() = kept);
+        }
+    }
+    let _back = Back(TRACE.with(|t| t.borrow_mut().take()));
+    f()
 }
 
 /// `f`, run for a program read on the side (another member of a workspace,
@@ -519,12 +526,21 @@ pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
 /// files declare. Without it, a member's reads land in the editor data of
 /// the program that takes from it, by that member's file numbers.
 pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
-    let syntax = SYNTAX.with(|s| s.get());
-    let elsewhere = parser::elsewhere_take();
-    let out = untraced(|| types::unrecorded(f));
-    parser::declared_elsewhere(elsewhere.0, elsewhere.1);
-    SYNTAX.with(|s| s.set(syntax));
-    out
+    type Sets = (
+        std::collections::HashSet<String>,
+        std::collections::HashSet<String>,
+    );
+    // Put back on the way out, a panic included, as `untraced` does.
+    struct Back(bool, Option<Sets>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let (queues, rules) = self.1.take().unwrap_or_default();
+            parser::declared_elsewhere(queues, rules);
+            SYNTAX.with(|s| s.set(self.0));
+        }
+    }
+    let _back = Back(SYNTAX.with(|s| s.get()), Some(parser::elsewhere_take()));
+    untraced(|| types::unrecorded(f))
 }
 
 /// The text an editor holds for a file, when it holds one.
@@ -3792,4 +3808,27 @@ pub(crate) fn named_by_file(
     let (_, last) = cand.rsplit_once("::")?;
     let longer = format!("{cand}::{last}");
     declared.contains(&longer).then_some(longer)
+}
+
+#[cfg(test)]
+mod aside_tests {
+    /// A panic in a program read on the side, caught by analyze's `pass` on
+    /// an editor's thread, leaves the trace and the reads of the program
+    /// being read where they were: the next request on that thread is not
+    /// answered from a swapped-out state.
+    #[test]
+    fn a_panic_read_aside_leaves_the_thread_as_it_was() {
+        let (((), _), _) = super::traced(|| {
+            crate::types::reading(|| {
+                let caught =
+                    std::panic::catch_unwind(|| super::aside::<()>(|| panic!("on the side")));
+                assert!(caught.is_err());
+                assert!(
+                    super::TRACE.with(|t| t.borrow().is_some()),
+                    "the trace was left taken"
+                );
+                assert!(crate::types::recording(), "the reads were left taken");
+            })
+        });
+    }
 }
