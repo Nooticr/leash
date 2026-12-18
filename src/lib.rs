@@ -487,6 +487,31 @@ pub(crate) fn traced<T>(f: impl FnOnce() -> T) -> (T, Vec<Vec<parser::Stretch>>)
     )
 }
 
+/// What is traced so far, taken out (the files of the last program read, in
+/// order), when something is being traced.
+pub(crate) fn trace_take() -> Option<Vec<Vec<parser::Stretch>>> {
+    TRACE.with(|t| t.borrow_mut().as_mut().map(std::mem::take))
+}
+
+/// Puts back what is traced, when something is being traced.
+pub(crate) fn trace_put(files: Vec<Vec<parser::Stretch>>) {
+    TRACE.with(|t| {
+        if let Some(kept) = t.borrow_mut().as_mut() {
+            *kept = files;
+        }
+    });
+}
+
+/// `f` with nothing traced: a file read on the side (another member of a
+/// workspace, read for what it declares) leaves the trace of the program
+/// being read as it was.
+pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
+    let kept = TRACE.with(|t| t.borrow_mut().take());
+    let out = f();
+    TRACE.with(|t| *t.borrow_mut() = kept);
+    out
+}
+
 /// The text an editor holds for a file, when it holds one.
 pub(crate) fn overlaid(p: &Path) -> Option<String> {
     let key = p.canonicalize().unwrap_or(p.to_path_buf());

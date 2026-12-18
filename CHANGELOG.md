@@ -6,8 +6,11 @@
   `impl`s its member writes for it (a method goes wherever its type goes), and `use house { signed,
   Describe }` takes a `public rule` or a `public trait`; what a method or a rule calls, and a trait
   a type answers to, must be public. A type has one method of a name: a program that writes a
-  second, or takes two members that each give one, is refused with both named. A rule of a policy
-  does not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
+  second, or takes two members that each give one, is refused with both named; that counts the
+  methods a trait writes out, and in one program a trait's method no longer replaces one the type
+  has without a word (it is refused). Of `Text` or a taken type, an `impl` comes with the code that
+  calls it on that type or asks for its trait, also when its member has it through its own `use`.
+  A rule of a policy and a set of house `rules` do not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
   "declares no signal, type, rubric, fn, rule or trait".
 - **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of
   the last line it wrote in `.heads/<file>.head` beside it, signed where journals are signed.

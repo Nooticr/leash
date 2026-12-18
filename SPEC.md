@@ -4565,7 +4565,9 @@ Describe>` takes any type that answers, and inside, `x.describe()` and
   Bool` takes another of the same type.
 - A trait takes no type of its own and says at least one method; a type
   answers to it once. Two traits that say a method of the same name cannot
-  both be answered by one type.
+  both be answered by one type, and a method a trait writes out does not
+  replace one the type has: an `impl Describe for Lead` that leaves
+  `describe` to the trait, beside a `describe` of `Lead`'s own, is refused.
 
 ### A type that holds itself
 
@@ -6561,13 +6563,18 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   crosses the same way, with the rules and fns it asks, and so does a `public
   trait`. A method goes wherever its type goes, between members as within a
   program: a type crosses with the `impl`s its member writes for it, and an
-  `impl Describe for Order` with its trait, which must be public; of a type the
-  member does not declare (`Text`, or one it takes), an `impl` comes with the
-  code that calls its methods, or with its trait. What a method calls must be
+  `impl Describe for Order` with its trait, which must be public. Of a type the
+  member does not declare (`Text`, or one it takes), an `impl` comes only when
+  the type is in the program anyway: with the code that calls its methods on
+  that type, with the code that asks for its trait (`<T: Describe>`, or an
+  `fn` it calls that does), or with its trait when that is taken. An `impl` a
+  member has through its own `use` travels the same way, from the member that
+  writes it. What a method calls, the defaults of its inputs included, must be
   public, as for an `fn`. A type has one method of a name wherever its methods
-  come from: a program that writes a `label` for `Order` when `Order` comes
-  with one, or takes two members that each give `Text` a `shout`, is refused,
-  naming them. A rule of a policy (`rule refunds for payments.refund`) does not
+  come from, the ones a trait writes out included: a program that writes a
+  `label` for `Order` when `Order` comes with one, or takes two members that
+  each give `Text` a `shout`, is refused, naming them. A set of house `rules`
+  does not cross either. A rule of a policy (`rule refunds for payments.refund`) does not
   cross: it speaks of its member's tools, its bounds name its member's roles,
   and what is set of it is on its member's board. Taken names are part of the
   member's plan: a run goes on under the interfaces it began with, which a kept

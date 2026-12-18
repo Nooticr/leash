@@ -180,13 +180,17 @@ workflow quote(p: Price) -> Text { return if cheap(p) { p.label() } else { "ask 
 
 `Price` comes with `label`, and `label` with `units`, which must be public for
 the same reason as before. A type that answers to a trait (`impl Describe for
-Price`) brings the trait, which must be public too. A type has one method of a
+Price`) brings the trait, which must be public too. A method on a type the
+member does not declare, such as `impl Text { fn shout(self) ... }`, comes with
+the code that calls it on a `Text`, even when the member has it from another
+member in turn. A type has one method of a
 name: if `care` wrote its own `label` for `Price`, or took two members that each
 give `Text` a method `shout`, it would be refused, with both named.
 
 A rule of a policy (`rule refunds for payments.refund { ... }`) does not
 cross. It speaks of its member's tools and roles, and what the owner sets of it
-is kept on that member's board; each member writes its own.
+is kept on that member's board; each member writes its own. Nor does a set of
+house `rules`, which may `check` its member's tools.
 
 ```bash
 $ leash check studio

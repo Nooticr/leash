@@ -370,6 +370,15 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                     "line {}: `impl {by} for {}` leaves out `{}`: trait `{by}` only says it, so each type writes its own",
                     i.line, i.of, said.name
                 )),
+                // The trait would write out one the type already has: the
+                // type's own would be lost without a word.
+                Some(has) => errs.push(format!(
+                    "line {}: `{of}` has a method `{m}` of its own (line {}), and `impl {by} for {of}` leaves `{m}` to trait `{by}`, which writes out another: a type has one method of a name, so rename one of them, or write `{m}` inside `impl {by} for {of}`",
+                    i.line,
+                    has.line % crate::FILE_SPAN,
+                    of = i.of,
+                    m = said.name
+                )),
                 // The trait wrote it out: this type gets that one.
                 _ => {
                     wanted.name = full;

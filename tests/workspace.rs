@@ -728,7 +728,13 @@ impl Describe for Order { fn describe(self) -> Text = self.id }
             ),
         ],
     );
-    refused(&d, "`a` gives `Order` a method `tag`");
+    let errs = refused(&d, "`a` gives `Order` a method `tag`");
+    assert!(
+        errs.iter()
+            .filter(|e| e.contains("a method `tag`"))
+            .all(|e| e.contains("/b/main.leash:")),
+        "{errs:?}"
+    );
     // Two members each give one type the same method: each is fine alone,
     // and a program that takes both is refused.
     let d = tree(
@@ -788,6 +794,292 @@ policy {
         &d,
         "`refunds` is a rule of the policy of `pay`, and such a rule does not cross",
     );
+}
+
+/// A workspace that loads, and the member whose tests all pass, `n` of them.
+fn passes(d: &Path, member: &str, n: usize) -> leash::workspace::Workspace {
+    let ws = leash::workspace::load(&s(d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let results = ws.member(member).unwrap().program.test();
+    assert_eq!(results.len(), n, "{member} has {} test(s)", results.len());
+    for r in results {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+    ws
+}
+
+#[test]
+fn an_impl_a_member_has_by_its_own_use_goes_with_its_code() {
+    let files = |mine: &str| {
+        let c = format!(
+            "use house {{ f }}\nuse roles {{ owner }}\n{mine}\nworkflow w(t: Text) -> Text {{ return f(t) }}\ntest \"loud\" {{ run w(t: \"hi\") as owner  expect result == \"HI!\" }}\n"
+        );
+        vec![
+            ("workspace.leash".to_string(), r#"workspace w { members: ["money", "house", "c"] }"#.to_string()),
+            ("money/main.leash".to_string(), "impl Text { fn shout(self) -> Text = self.upper }\npublic fn loud(t: Text) -> Text = t.shout()\n".to_string()),
+            ("house/main.leash".to_string(), "use money { loud }\npublic fn f(t: Text) -> Text = \"{t.shout()}!\"\n".to_string()),
+            ("c/main.leash".to_string(), c),
+        ]
+    };
+    let d = tree_of("through-use", files(""));
+    let ws = passes(&d, "c", 1);
+    assert!(ws
+        .member("c")
+        .unwrap()
+        .program
+        .file
+        .fns
+        .iter()
+        .any(|d| d.name == "Text.shout"));
+    // `f` does not run another `shout` than the one it was written with.
+    let d = tree_of(
+        "through-use-mine",
+        files("impl Text { fn shout(self) -> Text = \"mine\" }"),
+    );
+    let errs = refused(&d, "`money` gives `Text` a method `shout`");
+    assert!(
+        errs.iter().all(|e| e.contains("/c/main.leash:")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_trait_impl_a_bound_asks_for_goes_with_the_code_that_asks() {
+    let files = |mine: &str| {
+        let c = format!(
+            "use b {{ g }}\nuse roles {{ owner }}\n{mine}\nworkflow w(t: Text) -> Text {{ return g(t) }}\ntest \"shown\" {{ run w(t: \"hi\") as owner  expect result == \"<text hi>\" }}\n"
+        );
+        vec![
+            ("workspace.leash".to_string(), r#"workspace w { members: ["t", "b", "c"] }"#.to_string()),
+            ("t/main.leash".to_string(), "public trait Describe { fn describe(self) -> Text }\npublic fn show<T: Describe>(x: T) -> Text = \"<{x.describe()}>\"\n".to_string()),
+            ("b/main.leash".to_string(), "use t { show, Describe }\nimpl Describe for Text { fn describe(self) -> Text = \"text {self}\" }\npublic fn g(x: Text) -> Text = show(x)\n".to_string()),
+            ("c/main.leash".to_string(), c),
+        ]
+    };
+    let d = tree_of("bound", files(""));
+    passes(&d, "c", 1);
+    let d = tree_of(
+        "bound-mine",
+        files("impl Describe for Text { fn describe(self) -> Text = \"mine\" }"),
+    );
+    refused(&d, "`b` gives `Text` a method `describe`");
+}
+
+#[test]
+fn an_impl_comes_for_a_type_that_is_here_and_a_trait_is_taken_by_name() {
+    let d = tree(
+        "impls-here",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["coins", "money", "user"] }"#,
+            ),
+            ("coins/main.leash", "public type Coin { n: Int }\n"),
+            (
+                "money/main.leash",
+                r#"
+use coins { Coin }
+public type Price { cents: Int }
+impl Price { fn label(self) -> Text = "{self.cents} cents" }
+fn hidden(n: Int) -> Text = "{n}"
+impl Coin { fn label(self) -> Text = hidden(self.n) }
+public trait Describe {
+  fn describe(self) -> Text
+  fn loud(self) -> Text = self.describe().upper
+}
+impl Describe for Coin { fn describe(self) -> Text = "coin" }
+public fn shown(p: Price) -> Text = p.label()
+"#,
+            ),
+            (
+                "user/main.leash",
+                r#"
+use money { shown, Describe }
+use roles { owner }
+type Coin { other: Text }
+impl Describe for Coin { fn describe(self) -> Text = self.other }
+workflow w(c: Coin) -> Text { return "{shown(Price { cents: 5 })} {c.loud()}" }
+test "mine" { run w(c: Coin { other: "shell" }) as owner  expect result == "5 cents SHELL" }
+"#,
+            ),
+        ],
+    );
+    let ws = passes(&d, "user", 1);
+    let user = &ws.member("user").unwrap().program.file;
+    assert!(user
+        .borrowed
+        .iter()
+        .any(|b| b.name == "Describe" && b.member == "money"));
+    assert!(
+        !user.borrowed.iter().any(|b| b.name == "Coin"),
+        "money's Coin came"
+    );
+    // With `Coin` here too, `shown` calls `label` on a `Price`, and the
+    // `label` money gives `Coin` stays where it is.
+    let user = "use money { shown }\nuse coins { Coin }\nuse roles { owner }\nworkflow w(c: Coin) -> Text { return \"{shown(Price { cents: c.n })}\" }\ntest \"two\" { run w(c: Coin { n: 2 }) as owner  expect result == \"2 cents\" }\n";
+    std::fs::write(d.join("user/main.leash"), user).unwrap();
+    let ws = passes(&d, "user", 1);
+    let user = &ws.member("user").unwrap().program.file;
+    assert!(
+        !user.fns.iter().any(|d| d.name == "Coin.label"),
+        "Coin's label came"
+    );
+}
+
+#[test]
+fn a_method_a_trait_writes_out_meets_the_one_its_type_has() {
+    let d = tree(
+        "default-meets",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["shapes", "t", "c"] }"#),
+            ("shapes/main.leash", "public type Order { id: Text }\nimpl Order { fn describe(self) -> Text = \"inherent\" }\n"),
+            ("t/main.leash", "use shapes { Order }\npublic trait Describe { fn describe(self) -> Text = \"default\" }\nimpl Describe for Order {}\n"),
+            ("c/main.leash", "use shapes { Order }\nuse t { Describe }\nworkflow w(o: Order) -> Text { return o.describe() }\n"),
+        ],
+    );
+    let errs = refused(&d, "`shapes` and `t` each give `Order` a method `describe`");
+    assert!(
+        errs.iter().any(|e| e.contains("/c/main.leash:")),
+        "{errs:?}"
+    );
+    // In one program, the trait's would replace the type's own unseen.
+    let one = tree(
+        "default-meets-one",
+        &[(
+            "main.leash",
+            "type Order { id: Text }\nimpl Order { fn describe(self) -> Text = \"inherent\" }\ntrait Describe { fn describe(self) -> Text = \"default\" }\nimpl Describe for Order {}\nworkflow w(o: Order) -> Text { return o.describe() }\n",
+        )],
+    );
+    let errs = match Program::load(&s(&one)) {
+        Ok(_) => panic!("the trait's `describe` replaced the type's own"),
+        Err(e) => e,
+    };
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`Order` has a method `describe` of its own")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn two_members_that_give_one_trait_to_one_type_are_named() {
+    let impl_of = |m: &str| {
+        format!("use t {{ Describe }}\nimpl Describe for Text {{}}\npublic fn {m}(x: Text) -> Text = x.describe()\n")
+    };
+    let d = tree(
+        "default-twice",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["t", "a", "b", "c"] }"#),
+            ("t/main.leash", "public trait Describe { fn describe(self) -> Text = \"t\" }\n"),
+            ("a/main.leash", &impl_of("fa")),
+            ("b/main.leash", &impl_of("fb")),
+            ("c/main.leash", "use a { fa }\nuse b { fb }\nworkflow w(x: Text) -> Text { return \"{fa(x)}{fb(x)}\" }\n"),
+        ],
+    );
+    let errs = refused(&d, "`a` and `b` each give `Text` a method `describe`");
+    assert!(
+        errs.iter().all(|e| e.contains("/c/main.leash:")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_name_is_taken_from_the_member_that_gave_it() {
+    let d = tree(
+        "which-use",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "c", "b", "user"] }"#),
+            ("a/main.leash", "type Order { x: Int }\npublic type P { n: Int }\n"),
+            ("c/main.leash", "public type Order { id: Text }\n"),
+            ("b/main.leash", "use a { P }\nuse c { Order }\npublic fn f(o: Order) -> Text = o.id\n"),
+            (
+                "user/main.leash",
+                "use b { f }\nuse roles { owner }\nworkflow w() -> Text { return f(Order { id: \"z\" }) }\ntest \"z\" { run w() as owner  expect result == \"z\" }\n",
+            ),
+        ],
+    );
+    let ws = passes(&d, "user", 1);
+    let user = &ws.member("user").unwrap().program.file;
+    assert!(user
+        .borrowed
+        .iter()
+        .any(|b| b.name == "Order" && b.member == "c"));
+}
+
+#[test]
+fn what_a_default_calls_crosses_with_it() {
+    let money = "public type Order { id: Text }\nfn base() -> Int = 100\npublic fn price(n: Int, each: Int = base()) -> Int = n * each\nimpl Order { fn cost(self, each: Int = base()) -> Int = each }\n";
+    let d = tree(
+        "default-fn",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["money", "user"] }"#,
+            ),
+            ("money/main.leash", money),
+            (
+                "user/main.leash",
+                "use money { price }\nworkflow w() -> Int { return price(2) }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "fn `price` of `money` calls `base`, which is not public there",
+    );
+    let d = tree(
+        "default-method",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["money", "user"] }"#,
+            ),
+            ("money/main.leash", money),
+            (
+                "user/main.leash",
+                "use money { Order }\nworkflow w(o: Order) -> Text { return o.id }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "method `cost` of `Order` of `money` calls `base`, which is not public there",
+    );
+}
+
+#[test]
+fn a_set_of_house_rules_does_not_cross() {
+    let d = tree(
+        "house-rules",
+        &[
+            (
+                "workspace.leash",
+                r#"workspace w { members: ["m", "user"] }"#,
+            ),
+            (
+                "m/main.leash",
+                "rules maison {\n  ensure out.words <= 120 else \"short: at most 120 words\"\n}\n",
+            ),
+            (
+                "user/main.leash",
+                "use m { maison }\nworkflow w() -> Text { return \"x\" }\n",
+            ),
+        ],
+    );
+    refused(
+        &d,
+        "`maison` is a set of house rules of `m`, and such a set does not cross",
+    );
+}
+
+/// A workspace written from owned paths and texts.
+fn tree_of(name: &str, files: Vec<(String, String)>) -> PathBuf {
+    tree(
+        name,
+        &files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[test]
