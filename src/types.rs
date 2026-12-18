@@ -48,8 +48,14 @@ struct Typer<'a> {
     settled: crate::generic::Settled,
     /// The last number a call was given.
     next: usize,
-    /// `fn`s written out for a type, not read yet.
-    queue: Vec<FnDecl>,
+    /// `fn`s written out for a type, not read yet: each as it was written,
+    /// with the types it is given.
+    queue: Vec<(FnDecl, Vec<(String, Type)>)>,
+    /// The types the `fn` being written out is given (`T` is `Price`). Its
+    /// body is read with its `T` still a `T`, so that `x.tag()` of an `x:
+    /// T` is the trait's `tag` for `Price`, never another `tag` that
+    /// `Price` has where the `fn` was written.
+    given: Vec<(String, Type)>,
     written_out: std::collections::HashSet<String>,
     /// A value a question settled is read once more as written, to say
     /// which `fn` its method calls are calls of.
@@ -385,6 +391,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         settled: Default::default(),
         next,
         queue: vec![],
+        given: vec![],
         written_out: Default::default(),
         again: false,
         site: 0,
@@ -689,11 +696,19 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     }
     // The `fn`s written out for a type are read like any other: what they
     // call is settled in turn.
-    while let Some(d) = t.queue.pop() {
+    while let Some((d, found)) = t.queue.pop() {
         // Read where it will stay: what is said of its expressions by
         // their place (a map's methods) holds once it is put in the file.
-        let d = Box::new(d);
+        let mut d = Box::new(d);
+        t.given = found;
         t.func(&d);
+        // What runs is the `fn` with its types in place.
+        let found = std::mem::take(&mut t.given);
+        d.generics = vec![];
+        for p in &mut d.params {
+            p.ty = put(&p.ty, &found);
+        }
+        d.out = put(&d.out, &found);
         t.settled.fns.push(d);
         if t.settled.fns.len() > 500 {
             let (at, name) = t
@@ -1063,6 +1078,37 @@ impl<'a> Typer<'a> {
                     .is_some_and(|t| t.methods.iter().any(|x| x.name == m))
             }) {
                 note_call(m, format!("trait {b}"), line);
+                // Written out for a type: the method of the `impl` by which
+                // that type answers to the trait, and no other of its name.
+                if let Some(k) = self
+                    .given
+                    .iter()
+                    .find(|(g, _)| g == p)
+                    .and_then(|(_, t)| key_of(t))
+                {
+                    let by: Vec<&FnDecl> = self
+                        .f
+                        .fns
+                        .iter()
+                        .filter(|d| {
+                            d.method.as_ref().is_some_and(|x| {
+                                x.of == k && x.name == m && x.by_trait.as_ref() == Some(b)
+                            })
+                        })
+                        .collect();
+                    match by.as_slice() {
+                        [one] => {
+                            self.settled.calls.insert(n, one.name.clone());
+                        }
+                        // Held where the `fn` is called: not met here.
+                        _ => self.err(
+                            line,
+                            format!(
+                                "`{k}` has no `.{m}(...)` of trait `{b}` for this call to reach"
+                            ),
+                        ),
+                    }
+                }
             }
             let me = [("Self".to_string(), t.clone())];
             let params: Vec<Param> = said
@@ -1312,6 +1358,18 @@ impl<'a> Typer<'a> {
             self.settled.calls.insert(n, d.name.clone());
             return;
         }
+        // Inside an `fn` being written out, its own `T` is the type it is
+        // given.
+        let mapped: Vec<(String, Type)>;
+        let found = if self.given.is_empty() {
+            found
+        } else {
+            mapped = found
+                .iter()
+                .map(|(p, t)| (p.clone(), put(t, &self.given)))
+                .collect();
+            &mapped
+        };
         let shown = d
             .method
             .as_ref()
@@ -1377,13 +1435,9 @@ impl<'a> Typer<'a> {
         let name = format!("{}<{}>", d.name, types.join(", "));
         self.settled.calls.insert(n, name.clone());
         if self.written_out.insert(name.clone()) {
+            // Its types are put in place once it is read (see `given`).
             let mut inst = d.clone();
             inst.name = name;
-            inst.generics = vec![];
-            for p in &mut inst.params {
-                p.ty = put(&p.ty, found);
-            }
-            inst.out = put(&inst.out, found);
             // Its own calls are numbered afresh: each is settled for this type.
             let mut next = self.next;
             crate::generic::fn_exprs(&mut inst, &mut |e| {
@@ -1395,7 +1449,7 @@ impl<'a> Typer<'a> {
                 }
             });
             self.next = next;
-            self.queue.push(inst);
+            self.queue.push((inst, found.to_vec()));
         }
     }
 

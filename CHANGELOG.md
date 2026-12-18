@@ -25,8 +25,18 @@
   declares its own names twice. A panic caught while an editor reads another member leaves that
   thread's state as it was. A rule of a policy and a set of house `rules` do not cross, and SPEC
   §14 says why. The refusal of a name a member does not have now reads "declares no signal, type,
-  rubric, fn, rule or trait". Nothing a released Leash ran is refused: methods did not cross
-  before. Two things read differently: an error in a file below a program's folder names it the
+  rubric, fn, rule or trait". Inside `fn show<T: Describe>`, `x.describe()` of an `x: T` (or of
+  a list's items, an optional, a field or what another such `fn` gives) is the method of the
+  `impl` by which the type answers to the trait, never an inherent `describe` of the type in the
+  member that wrote `show`, another member or the program. **A behaviour change for a program in
+  no workspace:** an `impl Tagged for Price` that leaves `tag` to the trait's default beside a
+  `tag` of `Price`'s own is now refused ("`Price` has a method `tag` of its own (line 7), and
+  `impl Tagged for Price` leaves `tag` to trait `Tagged`, which writes out another: ... rename one
+  of them, or write `tag` inside `impl Tagged for Price`"); a released Leash dropped the type's own
+  `tag` without a word and ran the trait's. The same is refused across members, beside the `tag`
+  a type comes with from the member that declares it. Otherwise nothing a released Leash ran is
+  refused: methods did not cross before. Two members that each give a type a method of one name
+  are named with their `impl`s (`a` (`a/main.leash:4`) and `c` (`c/main.leash:4`)). Two things read differently: an error in a file below a program's folder names it the
   way the program was named (`t7/util/scratch.leash:3:6`, not an absolute path beside a relative
   one), and a crossed method's fn is named `Type.method@member` in a trace.
 - **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of

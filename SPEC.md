@@ -6573,7 +6573,14 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   crosses, and only that code calls it: not the program that takes the code,
   nor a third member's code, and a method of the same type and name that the
   program writes, or another member gives, never takes its place. A method
-  shared for the others to call is put in a public trait. The `impl`s that go
+  shared for the others to call is put in a public trait. Code that asks for a
+  trait (`fn show<T: Describe>`), in whichever member or program it is written,
+  calls on a `T` (a value, a list's items, a field, what another such `fn`
+  gives) the method of the `impl` by which the type answers to the trait, and
+  never an inherent method of the type of that name, its own member's, another
+  member's or the program's. A method a trait writes out does not replace one
+  the type comes with from the member that declares it, any more than within a
+  program: an `impl` that leaves it to the trait beside one is refused. The `impl`s that go
   with code are found by the names of the methods the code calls, whatever
   value it calls them on: each `impl` of the code's member that gives a method
   of such a name (or answers to a trait the program has, which a bound of the

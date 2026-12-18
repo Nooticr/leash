@@ -965,7 +965,10 @@ fn a_method_a_trait_writes_out_meets_the_one_its_type_has() {
             ("c/main.leash", "use shapes { Order }\nuse t { Describe }\nworkflow w(o: Order) -> Text { return o.describe() }\n"),
         ],
     );
-    let errs = refused(&d, "`shapes` and `t` each give `Order` a method `describe`");
+    let errs = refused(
+        &d,
+        "`shapes` (`shapes/main.leash:2`) and `t` (`t/main.leash:3`) each give `Order` a method `describe`",
+    );
     assert!(
         errs.iter().any(|e| e.contains("/c/main.leash:")),
         "{errs:?}"
@@ -3215,6 +3218,108 @@ const SHAPES: &[Shape] = &[
         b: "use a { loudish }\nimpl Text { fn shout(self) -> Text = \"BBBB\" + self }\nworkflow w(t: Text) -> Text { return if loudish(t) { \"loud\" } else { \"quiet\" } }",
         want: Some("quiet"),
     },
+    // Inside `fn show<T: Tagged>(x: T)`, `x.tag()` is the trait's `tag`
+    // for the type it is given, and nothing else (SPEC §5): never an
+    // inherent `tag` of that type, in the member that wrote `show`, in
+    // another member, or in the program that calls it.
+    Shape {
+        name: "bound-inherent-author",
+        libs: &[(
+            "a",
+            "public trait Tagged {\n  fn tag(self) -> Text\n}\nimpl Text { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\npublic fn direct(t: Text) -> Text = t.tag()\n",
+        )],
+        b: "use a { Tagged, show, direct }\nimpl Tagged for Text { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(t: Text) -> Text { return show(t) + \"|\" + direct(t) + \"|\" + t.tag() }",
+        want: Some("B-trait|A-inherent|B-trait"),
+    },
+    Shape {
+        name: "bound-inherent-other",
+        libs: &[
+            ("a", "public trait Tagged {\n  fn tag(self) -> Text\n}\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n"),
+            (
+                "c",
+                "impl Text { fn tag(self) -> Text = \"C-inherent\" }\npublic fn cc(t: Text) -> Text = t.tag()\n",
+            ),
+        ],
+        b: "use a { Tagged, show }\nuse c { cc }\nimpl Tagged for Text { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(t: Text) -> Text { return show(t) + \"|\" + cc(t) }",
+        want: Some("B-trait|C-inherent"),
+    },
+    Shape {
+        name: "bound-inherent-taker",
+        libs: &[(
+            "a",
+            "public trait Loud { fn shout(self) -> Text }\nimpl Loud for Text { fn shout(self) -> Text = \"A-trait:\" + self }\npublic fn ga<T: Loud>(x: T) -> Text = x.shout()\n",
+        )],
+        b: "use a { Loud, ga }\nimpl Text { fn shout(self) -> Text = \"B-inherent:\" + self }\nfn g<T: Loud>(x: T) -> Text = x.shout()\nworkflow w(t: Text) -> Text { return g(t) + \"|\" + ga(t) + \"|\" + t.shout() }",
+        want: Some("A-trait:x|A-trait:x|B-inherent:x"),
+    },
+    // A type of the member, which comes with an inherent `tag`.
+    Shape {
+        name: "bound-type-inherent",
+        libs: &[(
+            "a",
+            "public trait Tagged {\n  fn tag(self) -> Text\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\npublic fn direct(p: Price) -> Text = p.tag()\n",
+        )],
+        b: "use a { Tagged, show, Price, direct }\nimpl Tagged for Price { fn tag(self) -> Text = \"B-trait\" }\nfn mine<T: Tagged>(x: T) -> Text = x.tag()\nworkflow w(t: Text) -> Text { let p = Price { cents: t.len }\n  return show(p) + \"|\" + direct(p) + \"|\" + p.tag() + \"|\" + mine(p) }",
+        want: Some("B-trait|A-inherent|B-trait|B-trait"),
+    },
+    // A trait's default beside the inherent method its type comes with:
+    // refused, as in one program.
+    Shape {
+        name: "bound-default-beside-inherent",
+        libs: &[(
+            "a",
+            "public trait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n",
+        )],
+        b: "use a { Tagged, Price, show }\nimpl Tagged for Price { fn name(self) -> Text = \"B\" }\nworkflow w(t: Text) -> Text { let p = Price { cents: t.len }\n  return show(p) + \"|\" + p.tag() }",
+        want: None,
+    },
+    // Beside one that is only another member's code's own: each keeps its.
+    Shape {
+        name: "bound-default-beside-another-members",
+        libs: &[
+            ("a", "public trait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n"),
+            (
+                "c",
+                "impl Text { fn tag(self) -> Text = \"C-inherent\" }\npublic fn cc(t: Text) -> Text = t.tag()\n",
+            ),
+        ],
+        b: "use a { Tagged, show }\nuse c { cc }\nimpl Tagged for Text { fn name(self) -> Text = \"B\" }\nworkflow w(t: Text) -> Text { return show(t) + \"|\" + cc(t) + \"|\" + t.tag() }",
+        want: Some("default:B|C-inherent|default:B"),
+    },
+    // A default written out for the type, beside the author's inherent
+    // one of another name it calls.
+    Shape {
+        name: "bound-default-author-inherent",
+        libs: &[(
+            "a",
+            "public trait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\nimpl Text { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n",
+        )],
+        b: "use a { Tagged, show }\nimpl Tagged for Text { fn name(self) -> Text = \"B\" }\nworkflow w(t: Text) -> Text { return show(t) + \"|\" + t.tag() }",
+        want: Some("default:B|default:B"),
+    },
+    // A default's `self` is the type: what it asks of the trait is the
+    // `impl`'s, beside an inherent one of the name where the trait is.
+    Shape {
+        name: "bound-default-calls-trait",
+        libs: &[(
+            "a",
+            "public trait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\nimpl Text { fn name(self) -> Text = \"A-name\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\npublic fn nm(t: Text) -> Text = t.name()\n",
+        )],
+        b: "use a { Tagged, show, nm }\nimpl Tagged for Text { fn name(self) -> Text = \"B\" }\nworkflow w(t: Text) -> Text { return show(t) + \"|\" + nm(t) + \"|\" + t.tag() + \"|\" + t.name() }",
+        want: Some("default:B|A-name|default:B|B"),
+    },
+    // Where the type of the receiver is said by a `T` that is not the
+    // value's own: a list, an optional, a field of a type that takes types,
+    // what an `fn` that takes a type gives, and another such `fn` called.
+    Shape {
+        name: "bound-containers",
+        libs: &[(
+            "a",
+            "public trait Tagged {\n  fn tag(self) -> Text\n}\npublic type Box<T> { item: T }\nimpl Text { fn tag(self) -> Text = \"A\" }\npublic fn pick<T>(x: T) -> T = x\npublic fn all<T: Tagged>(xs: List<T>) -> Text = xs.map(x => x.tag()).join(\",\")\npublic fn maybe<T: Tagged>(x: T?) -> Text = x?.tag() ?? \"none\"\npublic fn unbox<T: Tagged>(b: Box<T>) -> Text = b.item.tag()\npublic fn via<T: Tagged>(x: T) -> Text = pick(x).tag()\npublic fn outer<T: Tagged>(x: T) -> Text = all([x]) + via(x)\npublic fn direct(t: Text) -> Text = pick(t).tag() + [t].map(x => x.tag()).join(\"\")\n",
+        )],
+        b: "use a { Tagged, Box, pick, all, maybe, unbox, via, outer, direct }\nimpl Tagged for Text { fn tag(self) -> Text = \"B\" }\nworkflow w(t: Text) -> Text { return [all([t, t]), maybe(t), unbox(Box { item: t }), via(t), outer(t), direct(t), pick(t).tag()].join(\"|\") }",
+        want: Some("B,B|B|B|B|BB|AA|B"),
+    },
 ];
 
 /// The differential: a ring, a member that does not check, or a file read
@@ -3382,6 +3487,43 @@ const PROBES: &[Probe] = &[
             ("b/main.leash", "use a { Order }\nimpl Order { fn shout(self) -> Text = self.id.upper }\npublic fn tag(o: Order) -> Text = o.shout()\n"),
             ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
         ]),
+        // Trait-bound receivers (SPEC §5): the trait's method, whatever
+        // inherent one of the name the type has where.
+        ("g1", &[
+            ("a/main.leash", "public trait Tagged {\n  fn tag(self) -> Text\n}\nimpl Text { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n"),
+            ("b/main.leash", "use a { Tagged, show }\nuse roles { owner }\nimpl Tagged for Text { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(t: Text) -> Text { return show(t) }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"B-trait\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("g1n", &[
+            ("a/main.leash", "public trait Tagged {\n  fn tag(self) -> Text\n}\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n"),
+            ("b/main.leash", "use a { Tagged, show }\nuse roles { owner }\nimpl Tagged for Text { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(t: Text) -> Text { return show(t) }\ntest \"b\" { run w(t: \"x\") as owner  expect result == \"B-trait\" }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("g4", &[
+            ("a/main.leash", "public trait Tagged {\n  fn tag(self) -> Text\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\npublic fn direct(p: Price) -> Text = p.tag()\n"),
+            ("b/main.leash", "use a { Tagged, show, Price, direct }\nuse roles { owner }\nimpl Tagged for Price { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(c: Int) -> Text { let p = Price { cents: c }\n  return show(p) + \"|\" + direct(p) + \"|\" + p.tag() }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("g4r", &[
+            ("a/main.leash", "use b { ping }\npublic trait Tagged {\n  fn tag(self) -> Text\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\npublic fn direct(p: Price) -> Text = p.tag()\n"),
+            ("b/main.leash", "use a { Tagged, show, Price, direct }\nuse roles { owner }\nimpl Tagged for Price { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(c: Int) -> Text { let p = Price { cents: c }\n  return show(p) + \"|\" + direct(p) + \"|\" + p.tag() }\npublic signal ping: Int\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("g4e", &[
+            ("a/main.leash", "public trait Tagged {\n  fn tag(self) -> Text\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\npublic fn direct(p: Price) -> Text = p.tag()\nfn broken() -> Int = \"x\"\n"),
+            ("b/main.leash", "use a { Tagged, show, Price, direct }\nuse roles { owner }\nimpl Tagged for Price { fn tag(self) -> Text = \"B-trait\" }\nworkflow w(c: Int) -> Text { let p = Price { cents: c }\n  return show(p) + \"|\" + direct(p) + \"|\" + p.tag() }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("c3", &[
+            ("a/main.leash", "public trait Loud { fn shout(self) -> Text }\nimpl Loud for Text { fn shout(self) -> Text = \"A-trait:\" + self }\npublic fn ga<T: Loud>(x: T) -> Text = x.shout()\n"),
+            ("b/main.leash", "use a { Loud, ga }\nuse roles { owner }\nimpl Text { fn shout(self) -> Text = \"B-inherent:\" + self }\nfn g<T: Loud>(x: T) -> Text = x.shout()\nworkflow w(t: Text) -> Text { return g(t) + \"|\" + ga(t) + \"|\" + t.shout() }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
+        ("g6", &[
+            ("a/main.leash", "public trait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\npublic fn show<T: Tagged>(x: T) -> Text = x.tag()\n"),
+            ("b/main.leash", "use a { Tagged, Price, show }\nuse roles { owner }\nimpl Tagged for Price { fn name(self) -> Text = \"B\" }\nworkflow w(c: Int) -> Text { let p = Price { cents: c }\n  return show(p) + \"|\" + p.tag() }\n"),
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+        ]),
 ];
 
 #[test]
@@ -3423,6 +3565,41 @@ fn the_reviewed_workspaces_answer_what_their_members_wrote() {
         ("p8", "c", "w", r#"{"n":2}"#, &["2"], false),
         ("p9", "b", "w", r#"{"t":"hi"}"#, &["A:hi"], false),
         ("ro", "a", "w", r#"{"id":"o-1"}"#, &["O-1"], false),
+        ("g1", "b", "w", r#"{"t":"x"}"#, &["B-trait"], false),
+        ("g1n", "b", "w", r#"{"t":"x"}"#, &["B-trait"], false),
+        (
+            "g4",
+            "b",
+            "w",
+            r#"{"c":3}"#,
+            &["B-trait|A-inherent|B-trait"],
+            false,
+        ),
+        (
+            "g4r",
+            "b",
+            "w",
+            r#"{"c":3}"#,
+            &["B-trait|A-inherent|B-trait"],
+            false,
+        ),
+        (
+            "g4e",
+            "b",
+            "w",
+            r#"{"c":3}"#,
+            &["B-trait|A-inherent|B-trait"],
+            false,
+        ),
+        (
+            "c3",
+            "b",
+            "w",
+            r#"{"t":"x"}"#,
+            &["A-trait:x|A-trait:x|B-inherent:x"],
+            false,
+        ),
+        ("g6", "b", "w", r#"{"c":3}"#, &[], true),
     ];
     let mut wrong = vec![];
     for (name, at, w, input, may, refuse) in cases {
@@ -3442,4 +3619,45 @@ fn the_reviewed_workspaces_answer_what_their_members_wrote() {
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A trait's default left beside the method its type comes with from
+/// another member is refused as in one program, and says how to fix it; two
+/// members that each give a type a method of one name are named at their
+/// `impl`s, not only at a `use`.
+#[test]
+fn a_clash_of_methods_across_members_is_said_where_they_are_written() {
+    let d = tree(
+        "default-beside-inherent",
+        &[
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\"] }\n"),
+            ("a/main.leash", "public trait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\npublic type Price { cents: Int }\nimpl Price { fn tag(self) -> Text = \"A-inherent\" }\n"),
+            ("b/main.leash", "use a { Tagged, Price }\nuse roles { owner }\nimpl Tagged for Price { fn name(self) -> Text = \"B\" }\nworkflow w(c: Int) -> Text { return Price { cents: c }.tag() }\n"),
+        ],
+    );
+    let errs = match Program::load(&s(&d.join("b"))) {
+        Ok(_) => panic!("accepted a default beside `a`'s `Price.tag`"),
+        Err(e) => e,
+    };
+    assert!(
+        errs.iter().any(|e| e.contains("b/main.leash:3:")
+            && e.contains("`Price` comes with a method `tag` from `a`")
+            && e.contains("write `tag` inside `impl Tagged for Price`")),
+        "{errs:?}"
+    );
+    let d = tree(
+        "two-give-one",
+        &[
+            ("workspace.leash", "workspace w { members: [\"a\", \"b\", \"c\"] }\n"),
+            ("a/main.leash", "public type Price { cents: Int }\n\n\nimpl Price { fn label(self) -> Text = \"a\" }\n"),
+            ("c/main.leash", "use a { Price }\npublic trait L { fn label(self) -> Text }\n\nimpl L for Price { fn label(self) -> Text = \"c\" }\n"),
+            ("b/main.leash", "use roles { owner }\nuse a { Price }\nuse c { L }\nworkflow w(n: Int) -> Text { return Price { cents: n }.label() }\n"),
+        ],
+    );
+    let errs = refused(&d, "each give `Price` a method `label`");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`a` (`a/main.leash:4`) and `c` (`c/main.leash:4`)")),
+        "{errs:?}"
+    );
 }

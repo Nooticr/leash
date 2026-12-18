@@ -341,7 +341,13 @@ fn fn_calls(d: &FnDecl, out: &mut Vec<String>) {
 /// A member read as its own files say it, with its `use`s not yet brought in.
 struct Raw {
     file: std::rc::Rc<File>,
+    /// The files it was read from, as `merge_with` names them, the entry
+    /// first: to point at a line of another member.
+    files: std::rc::Rc<Vec<String>>,
 }
+
+/// A member as read: its program and its files.
+type Read = (std::rc::Rc<File>, std::rc::Rc<Vec<String>>);
 
 /// What one reading of a workspace keeps of its members, from the first
 /// program it reads to the last: each member's files as they say it, and
@@ -353,7 +359,7 @@ struct Session {
     /// How many readings are open: the outermost one forgets it all.
     depth: usize,
     /// By a member's folder.
-    raw: HashMap<PathBuf, Result<std::rc::Rc<File>, String>>,
+    raw: HashMap<PathBuf, Result<Read, String>>,
     /// By the workspace (its file, or a kept version's folder) and the member.
     gathered: HashMap<(PathBuf, String), std::rc::Rc<Gathered>>,
 }
@@ -468,7 +474,7 @@ impl<'a> Reader<'a> {
                         let read = crate::aside(|| {
                             crate::merge_with(&dir.to_string_lossy(), false, false)
                         })
-                        .map(|m| std::rc::Rc::new(m.file))
+                        .map(|m| (std::rc::Rc::new(m.file), std::rc::Rc::new(m.files)))
                         .map_err(|errs| errs.first().cloned().unwrap_or_default());
                         SESSION.with(|s| {
                             let mut s = s.borrow_mut();
@@ -478,7 +484,7 @@ impl<'a> Reader<'a> {
                         });
                         read
                     });
-                    read.map(|file| Raw { file })
+                    read.map(|(file, files)| Raw { file, files })
                         .map_err(|e| format!("member `{member}` cannot be read: {e}"))
                 }
             };
@@ -673,6 +679,25 @@ impl<'a> Reader<'a> {
             || i.by_trait
                 .as_ref()
                 .is_some_and(|b| raw.file.traits.iter().any(|t| &t.name == b))
+    }
+
+    /// Where a line of `member` is, as its file under the workspace's folder
+    /// and the line (`a/main.leash:4`): to point at what another member
+    /// wrote from an error said in this program.
+    fn place(&mut self, member: &str, line: usize) -> String {
+        let root = self.at.key.parent().map(canonical);
+        let Ok(raw) = self.raw(member) else {
+            return String::new();
+        };
+        let Some(file) = raw.files.get(line / crate::FILE_SPAN) else {
+            return String::new();
+        };
+        let path = canonical(Path::new(file));
+        let shown = root
+            .as_deref()
+            .and_then(|r| path.strip_prefix(r).ok())
+            .unwrap_or(&path);
+        format!("{}:{}", shown.display(), line % crate::FILE_SPAN)
     }
 
     /// The member that declares the type an `impl` of `member` is for, as
@@ -1195,12 +1220,15 @@ fn scoping(
     let traits = traits_here(taker, st);
     let mut errs = vec![];
     // Who gave each key, in each layer: to name both of two.
-    let mut by: HashMap<(Option<String>, String), (String, usize)> = HashMap::new();
+    // Who gave each key, in each layer, and where its `impl` is: to name
+    // both of two, at their `impl`s.
+    let mut by: HashMap<(Option<String>, String), (String, usize, String)> = HashMap::new();
     let mut put = |layer: Option<&str>,
                    key: String,
                    reach: ast::Reach,
                    who: &str,
                    line: usize,
+                   place: String,
                    map: &mut HashMap<String, ast::Reach>,
                    errs: &mut Vec<String>| {
         if let ast::Reach::Left(..) = reach {
@@ -1209,35 +1237,50 @@ fn scoping(
         }
         let at = (layer.map(str::to_string), key.clone());
         match by.get(&at) {
-            Some((other, _)) => {
+            Some((other, first, there)) => {
                 let (of, m) = key.split_once('.').unwrap_or((&key, ""));
-                let name = |w: &str| {
+                let name = |w: &str, place: &str| {
                     if w.is_empty() {
                         "this program".to_string()
-                    } else {
+                    } else if place.is_empty() {
                         format!("`{w}`")
+                    } else {
+                        format!("`{w}` (`{place}`)")
                     }
                 };
+                // Said at the program's own `impl` when one of the two is.
+                let line = if who.is_empty() {
+                    line
+                } else if other.is_empty() {
+                    *first
+                } else {
+                    line
+                };
                 errs.push(if other == who {
+                    let places = if place.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (`{there}` and `{place}`)")
+                    };
                     format!(
-                        "line {line}: {} gives `{of}` a method `{m}` twice, by two of its `impl`s, and this program takes both: a type has one method of a name",
-                        name(who)
+                        "line {line}: {} gives `{of}` a method `{m}` twice, by two of its `impl`s{places}, and this program takes both: a type has one method of a name",
+                        name(who, "")
                     )
                 } else {
                     let (a, b) = if other.as_str() < who {
-                        (other.as_str(), who)
+                        ((other.as_str(), there.as_str()), (who, place.as_str()))
                     } else {
-                        (who, other.as_str())
+                        ((who, place.as_str()), (other.as_str(), there.as_str()))
                     };
                     format!(
                         "line {line}: {} and {} each give `{of}` a method `{m}` with its type or its trait, and this program has both: a type has one method of a name, so only one of them may",
-                        name(a),
-                        name(b)
+                        name(a.0, a.1),
+                        name(b.0, b.1)
                     )
                 });
             }
             None => {
-                by.insert(at, (who.to_string(), line));
+                by.insert(at, (who.to_string(), line, place));
                 map.insert(key, reach);
             }
         }
@@ -1260,6 +1303,7 @@ fn scoping(
                     ast::Reach::Fn(key),
                     "",
                     i.line,
+                    String::new(),
                     &mut common,
                     &mut errs,
                 );
@@ -1273,17 +1317,19 @@ fn scoping(
             let key = ast::method_name(&decl.of, &m);
             let to = ast::Reach::Fn(ast::scoped_name(&decl.of, &m, Some(w)));
             let theirs = own.entry(w.clone()).or_default();
+            let place = reader.place(w, decl.line);
             put(
                 Some(w),
                 key.clone(),
                 to.clone(),
                 w,
                 *line,
+                place.clone(),
                 theirs,
                 &mut errs,
             );
             if attached {
-                put(None, key, to, w, *line, &mut common, &mut errs);
+                put(None, key, to, w, *line, place, &mut common, &mut errs);
             }
         }
     }

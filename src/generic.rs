@@ -383,6 +383,18 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                     of = i.of,
                     m = said.name
                 )),
+                // Across members, the same: the type comes with a method of
+                // this name from the member that declares it, which any code
+                // reaches, and the trait would write out another.
+                None if inherent_with_type(file, &i.of, &said.name, &full).is_some() => {
+                    let who = inherent_with_type(file, &i.of, &said.name, &full).unwrap_or_default();
+                    errs.push(format!(
+                        "line {}: `{of}` comes with a method `{m}` from {who}, and `impl {by} for {of}` leaves `{m}` to trait `{by}`, which writes out another: a type has one method of a name, so write `{m}` inside `impl {by} for {of}`, or give one of them another name",
+                        i.line,
+                        of = i.of,
+                        m = said.name
+                    ));
+                }
                 // Two traits that each write out a method of this name, both
                 // left to them by this type.
                 None if extra.iter().any(|x| x.name == full) => {
@@ -440,6 +452,25 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             file.scoping.defaults.insert(name, (by, of, from));
         }
     }
+}
+
+/// The member whose method `of.m` of its own (not a trait's) comes with
+/// the type, when that is not `full`: `` `a` ``, or `this program`.
+fn inherent_with_type(file: &File, of: &str, m: &str, full: &str) -> Option<String> {
+    let Some(Reach::Fn(n)) = file.scoping.common.get(&method_name(of, m)) else {
+        return None;
+    };
+    if n == full {
+        return None;
+    }
+    file.fns
+        .iter()
+        .find(|d| &d.name == n)
+        .filter(|d| d.method.as_ref().is_some_and(|x| x.by_trait.is_none()))?;
+    Some(match n.split_once('@') {
+        Some((_, w)) => format!("`{w}`"),
+        None => "this program".to_string(),
+    })
 }
 
 /// Every expression of the program, those inside it first.

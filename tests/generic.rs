@@ -932,6 +932,53 @@ test "each its own" {
     );
 }
 
+/// Inside `fn f<T: Tagged>`, a `T` is asked only what `Tagged` says, and
+/// gets the method of the `impl` by which its type answers: of a value, a
+/// list's items, what may be none, a field of a type that takes types, what
+/// an `fn` that takes a type gives, and through another such `fn`. A type
+/// has one method of a name, so the trait's and an inherent one of the name
+/// cannot both be there: refused, with how to fix it, and not dropped.
+#[test]
+fn a_bound_reaches_the_traits_method_wherever_its_type_is_said() {
+    plays(
+        r#"
+use roles { owner }
+type Price { cents: Int }
+type Box<T> { item: T }
+trait Tagged {
+  fn tag(self) -> Text
+  fn loud(self) -> Text = self.tag().upper
+}
+impl Tagged for Price { fn tag(self) -> Text = "p{self.cents}" }
+impl Tagged for Text { fn tag(self) -> Text = "t" + self }
+fn pick<T>(x: T) -> T = x
+fn one<T: Tagged>(x: T) -> Text = x.tag()
+fn all<T: Tagged>(xs: List<T>) -> Text = xs.map(x => x.tag()).join(",")
+fn maybe<T: Tagged>(x: T?) -> Text = x?.tag() ?? "none"
+fn unbox<T: Tagged>(b: Box<T>) -> Text = b.item.tag()
+fn via<T: Tagged>(x: T) -> Text = pick(x).tag() + one(x) + x.loud()
+fn deep<T: Tagged>(xs: List<T>, n: Int) -> Text = if n <= 0 { all(xs) } else { deep(xs, n - 1) }
+workflow w(c: Int) -> Text {
+  access { decide: [owner] }
+  let p = Price { cents: c }
+  return [one(p), all([p, p]), maybe(p), maybe("x"), unbox(Box { item: "y" }), via(p), deep(["z"], 2), pick(p).tag()].join("|")
+}
+test "t" { run w(c: 3) as owner  expect result == "p3|p3,p3|p3|tx|ty|p3p3P3|tz|p3" }
+"#,
+    );
+    let tagged = "use roles { owner }\ntrait Tagged {\n  fn name(self) -> Text\n  fn tag(self) -> Text = \"default:\" + self.name()\n}\ntype Price { cents: Int }\n";
+    refused(
+        &format!("{tagged}impl Price {{ fn tag(self) -> Text = \"inherent\" }}\nimpl Tagged for Price {{ fn name(self) -> Text = \"B\"\n  fn tag(self) -> Text = \"trait\" }}\nfn show<T: Tagged>(x: T) -> Text = x.tag()\n"),
+        "`Price` already has a method `tag`",
+    );
+    // Released versions dropped the inherent `tag` here without a word, and
+    // ran the trait's.
+    refused(
+        &format!("{tagged}impl Price {{ fn tag(self) -> Text = \"inherent\" }}\nimpl Tagged for Price {{ fn name(self) -> Text = \"B\" }}\nworkflow w(c: Int) -> Text {{\n  access {{ decide: [owner] }}\n  return Price {{ cents: c }}.tag()\n}}\n"),
+        "`Price` has a method `tag` of its own (line 7), and `impl Tagged for Price` leaves `tag` to trait `Tagged`, which writes out another: a type has one method of a name, so rename one of them, or write `tag` inside `impl Tagged for Price`",
+    );
+}
+
 // ----------------------------------------------------------------- folders
 
 fn scratch(name: &str) -> std::path::PathBuf {
