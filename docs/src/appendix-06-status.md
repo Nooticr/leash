@@ -87,9 +87,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   every subject or passage with the question each time, in the process: no
   vector is kept on disk, nothing is indexed for a nearest-neighbour search,
   and `mask` and `deny ... to model` do not read what is sent to an embedding
-  model. The one embedding model of the catalogue was run against a stand-in
-  of its server's API, not served for real here: how well it recalls is not
-  measured. A knowledge source is read when the program is, whole: very
+  model. The one embedding model of the catalogue was served for real once
+  (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
+  passage of three that answers a question sharing none of its words); how
+  well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
   large corpora belong behind a tool (`from tool`), not in the program's
   folder. A session
   keeps the last `window` turns and lets the oldest go: summarizing them
