@@ -6616,7 +6616,9 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   and what is set of it is on its member's board. Taken names are part of the
   member's plan: a run goes on under the interfaces it began with, which a kept
   version holds in its own folder (`.members/`), so that it is read back
-  without the workspace.
+  without the workspace. When a member it uses uses it back, the version
+  holds no copy of itself there but says which member it is
+  (`.members/.member`), so that it reads back as that member.
 - **What `leash check <workspace>` refuses**, besides all that it refuses of
   each member, each time naming the members and files: a member that is not
   there, listed twice or named like another; a `use` of a member or name that

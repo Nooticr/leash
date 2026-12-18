@@ -24,6 +24,8 @@
   util/scratch.leash`, or by an editor; `leash check` on a file checks its whole program) takes what
   its own `use`s say again, with its errors in its own file, and the names of its own member that
   come back round a ring with them. A
+  kept version of a member in a ring reads back as that member (`.members/.member`), not as a
+  program that declares its own names twice. A
   panic caught while an editor reads another member leaves that thread's state as it was.
   A rule of a policy and a set of house `rules` do not cross, and SPEC §14 says why. The refusal of a name a member does not have now reads
   "declares no signal, type, rubric, fn, rule or trait".

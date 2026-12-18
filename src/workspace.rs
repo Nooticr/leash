@@ -27,6 +27,10 @@ pub const FILE: &str = "workspace.leash";
 /// Where a kept version of a member holds the members it `use`s, so that it
 /// reads as it did without the workspace around it.
 pub const VENDOR: &str = ".members";
+/// In a kept version's `.members/`: the member the version is, when one of
+/// the members it uses uses it back.
+const VENDOR_SELF: &str = ".member";
+
 /// The words `use` already gives a meaning to: no member is called one.
 const TAKEN: [&str; 3] = ["roles", "context", "tools"];
 
@@ -203,10 +207,19 @@ fn locate_members(root: &Path) -> Result<Option<Where>, String> {
                 dirs.insert(e.file_name().to_string_lossy().to_string(), e.path());
             }
         }
+        // The member the version is, when the members it uses use it back:
+        // its files are the version's own.
+        let me = std::fs::read_to_string(vendored.join(VENDOR_SELF))
+            .ok()
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty());
+        if let Some(m) = &me {
+            dirs.insert(m.clone(), root.to_path_buf());
+        }
         return Ok(Some(Where {
             key: canonical(&vendored),
             workspace: "the workspace".into(),
-            me: None,
+            me,
             dirs,
         }));
     }
@@ -1813,6 +1826,17 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
     let mut out = vec![];
     while let Some(m) = todo.pop() {
         if !done.insert(m.clone()) {
+            continue;
+        }
+        // The program itself, reached round a ring: it is the version, and
+        // the version says which member it is, so that it is read back as
+        // that member and not as a program that declares that member's
+        // names a second time.
+        if at.me.as_deref() == Some(m.as_str()) {
+            out.push((
+                format!("{VENDOR}/{VENDOR_SELF}"),
+                format!("{m}\n").into_bytes(),
+            ));
             continue;
         }
         let uses: Vec<String> = reader

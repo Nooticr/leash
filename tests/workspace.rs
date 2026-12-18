@@ -2806,6 +2806,49 @@ fn a_file_read_alone_takes_its_own_members_names_that_come_round_a_ring() {
     passes(&d, "util", 2);
 }
 
+/// A kept version of a member that a member it uses uses back: the version
+/// holds no copy of itself among its members, says which member it is, and
+/// reads back as that member rather than as a program that declares that
+/// member's names again.
+#[test]
+fn a_kept_version_of_a_member_in_a_ring_reads_back_as_that_member() {
+    let d = tree(
+        "kept-ring",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["a", "b"] }"#),
+            (
+                "a/main.leash",
+                "use b { tag }\nuse roles { owner }\npublic type Order { id: Text }\nworkflow w(id: Text) -> Text { return tag(Order { id: id }) }\n",
+            ),
+            (
+                "b/main.leash",
+                "use a { Order }\nimpl Order { fn shout(self) -> Text = self.id.upper }\npublic fn tag(o: Order) -> Text = o.shout()\n",
+            ),
+        ],
+    );
+    let program = Program::load(&s(&d.join("a"))).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let runs = dir("kept-ring-runs");
+    let journal = s(&runs.join("r1.jsonl"));
+    let run = Engine::new(&program, Nothing)
+        .journal(&journal)
+        .run(Some("w"), &json!({"id": "o-1"}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(run.outcome, Outcome::Done(_)));
+    let store = leash::versions::store_of(&journal);
+    let tree = store.join(&program.plan).join("tree");
+    assert!(tree.join(".members/b/main.leash").is_file());
+    assert!(!tree.join(".members/a").exists());
+    assert_eq!(
+        std::fs::read_to_string(tree.join(".members/.member"))
+            .unwrap()
+            .trim(),
+        "a"
+    );
+    let old =
+        leash::versions::load(&store, &program.plan, &program).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(old.plan, program.plan);
+}
+
 /// A method left out is told at the call by the value's type where the
 /// program has a method of that name, and with every one left out of that
 /// name where it has none; the methods its trait writes out are told too.
