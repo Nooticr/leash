@@ -65,8 +65,16 @@ fn commit(at: &Path, files: &[(&str, &str)], tag: &str) {
 }
 
 fn leash(dir: &Path, args: &[&str]) -> (i32, String) {
+    // The machine's cache of packages, this run's own: a test reads none
+    // another run of the suite left.
+    let shared = std::env::temp_dir().join(format!("leash-packages-{}-shared", std::process::id()));
+    leash_sharing(dir, args, &shared)
+}
+
+fn leash_sharing(dir: &Path, args: &[&str], shared: &Path) -> (i32, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_leash"))
         .current_dir(dir)
+        .env("LEASH_PACKAGES", shared)
         .env_remove("ANTHROPIC_API_KEY")
         .args(args)
         .output()
@@ -248,6 +256,100 @@ fn a_fetched_file_that_was_changed_is_refused_until_fetched_again() {
         code != 0 && said.contains("are not the ones fetched"),
         "{said}"
     );
+}
+
+#[test]
+fn a_range_takes_the_highest_tag_in_it_fetches_that_commit_alone_and_stays_locked() {
+    let (lib, prog) = setup("range");
+    for t in ["v1.2.0", "v2.0.0", "v1.3.0-rc1"] {
+        commit(&lib, &[("notes.txt", t)], t);
+    }
+    let main = |at: &str| program(&url(&lib), at, "support::tasks::classify");
+    write(&prog, &[("main.leash", &main("^1.0"))]);
+    let (code, said) = leash(&prog, &["fetch"]);
+    assert_eq!(code, 0, "{said}");
+    // The highest version the range takes; a pre-release is none.
+    let v12 = git(&lib, &["rev-parse", "v1.2.0^{commit}"]);
+    assert_eq!(lock(&prog)["packages"]["support"]["commit"], v12.as_str());
+    assert_eq!(lock(&prog)["packages"]["support"]["at"], "^1.0");
+    assert!(said.contains("at ^1.0 (v1.2.0)"), "{said}");
+    // That commit alone, not the history of the repository.
+    assert!(
+        said.contains("  fetched") && !said.contains("fetched whole"),
+        "{said}"
+    );
+    let (code, said) = leash(&prog, &["test", "."]);
+    assert!(code == 0 && said.contains("0 failed"), "{said}");
+    // A newer version in the range waits for `--update yes`.
+    commit(&lib, &[("notes.txt", "1.4")], "v1.4.0");
+    let (code, said) = leash(&prog, &["fetch"]);
+    assert!(code == 0 && said.contains("fetched before"), "{said}");
+    assert_eq!(lock(&prog)["packages"]["support"]["commit"], v12.as_str());
+    let (code, said) = leash(&prog, &["fetch", ".", "--update", "yes"]);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(
+        lock(&prog)["packages"]["support"]["commit"],
+        git(&lib, &["rev-parse", "v1.4.0^{commit}"]).as_str()
+    );
+    // A range no tag is in, and one that is not a range.
+    write(&prog, &[("main.leash", &main(">=3.0.0, <4"))]);
+    let (code, said) = leash(&prog, &["fetch"]);
+    assert!(
+        code != 0 && said.contains("has no tag in the range"),
+        "{said}"
+    );
+    write(&prog, &[("main.leash", &main("^1.x"))]);
+    let (code, said) = leash(&prog, &["fetch"]);
+    assert!(code != 0 && said.contains("is not a version"), "{said}");
+}
+
+#[test]
+fn a_range_reads_as_cargo_reads_one() {
+    use leash::packages::{in_range, range_of};
+    let r = |s: &str| range_of(s).unwrap().unwrap();
+    assert!(in_range([1, 9, 0], &r("^1.2")) && !in_range([2, 0, 0], &r("^1.2")));
+    assert!(!in_range([1, 1, 9], &r("^1.2")));
+    assert!(in_range([0, 3, 9], &r("^0.3")) && !in_range([0, 4, 0], &r("^0.3")));
+    assert!(in_range([1, 2, 7], &r("~1.2.3")) && !in_range([1, 3, 0], &r("~1.2.3")));
+    assert!(in_range([1, 7, 0], &r("~1")) && !in_range([2, 0, 0], &r("~1")));
+    assert!(in_range([1, 5, 0], &r(">=1.2.0, <2")) && !in_range([2, 0, 0], &r(">=1.2.0, <2")));
+    assert!(in_range([1, 2, 0], &r("=1.2.0")) && !in_range([1, 2, 1], &r("=1.2.0")));
+    assert!(range_of("v1.2.0").is_none(), "a tag is no range");
+    assert!(range_of("main").is_none());
+}
+
+#[test]
+fn a_package_fetched_once_is_read_from_the_machines_cache() {
+    let (lib, prog) = setup("shared");
+    let shared = dir("shared-cache");
+    let (code, said) = leash_sharing(&prog, &["fetch"], &shared);
+    assert_eq!(code, 0, "{said}");
+    let commit = git(&lib, &["rev-parse", "v1.0.0^{commit}"]);
+    assert!(shared.join(&commit).join("tasks/classify.leash").is_file());
+    // Another program on the same lock, with the repository gone: nothing
+    // is asked of the network.
+    let other = prog.parent().unwrap().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    for f in ["main.leash", "packages.lock"] {
+        std::fs::copy(prog.join(f), other.join(f)).unwrap();
+    }
+    std::fs::remove_dir_all(&lib).unwrap();
+    let (code, said) = leash_sharing(&other, &["fetch"], &shared);
+    assert!(
+        code == 0 && said.contains("from the machine's cache"),
+        "{said}"
+    );
+    let (code, said) = leash_sharing(&other, &["test", "."], &shared);
+    assert!(code == 0 && said.contains("0 failed"), "{said}");
+    // What the cache holds is held to the lock: changed, it is not read.
+    std::fs::write(
+        shared.join(&commit).join("tasks/classify.leash"),
+        "public task x",
+    )
+    .unwrap();
+    std::fs::remove_dir_all(other.join(".leash")).unwrap();
+    let (code, said) = leash_sharing(&other, &["fetch"], &shared);
+    assert!(code != 0 && said.contains("could not be fetched"), "{said}");
 }
 
 #[test]

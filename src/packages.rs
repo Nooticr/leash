@@ -506,6 +506,191 @@ fn stamp() -> String {
     format!("{}-{n}", std::process::id())
 }
 
+/// Where the packages fetched on this machine are kept, by commit, for every
+/// program on it: `LEASH_PACKAGES`, or `~/.cache/leash/packages`.
+pub fn shared_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("LEASH_PACKAGES").filter(|v| !v.is_empty()) {
+        return PathBuf::from(d);
+    }
+    crate::server_build::dir()
+        .parent()
+        .map(|p| p.join("packages"))
+        .unwrap_or_else(|| std::env::temp_dir().join("leash-packages"))
+}
+
+/// The files of a package, copied: the same files `content_hash` reads.
+fn copy_files(from: &Path, to: &Path) -> Result<(), String> {
+    for (rel, p) in files(from)? {
+        let dest = to.join(&rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::copy(&p, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    Ok(())
+}
+
+fn is_full_commit(at: &str) -> bool {
+    (at.len() == 40 || at.len() == 64) && at.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The refs a server has, as `git ls-remote` says them: name, commit. An
+/// annotated tag is given by the commit it points to.
+fn remote_refs(source: &str, patterns: &[&str]) -> Result<Vec<(String, String)>, String> {
+    let mut args = vec!["ls-remote", "--", source];
+    args.extend_from_slice(patterns);
+    let out = git_cmd(None, &args)?;
+    let mut refs: Vec<(String, String)> = vec![];
+    for line in out.lines() {
+        let Some((sha, name)) = line.split_once('\t') else {
+            continue;
+        };
+        match name.strip_suffix("^{}") {
+            Some(base) => {
+                refs.retain(|(n, _)| n != base);
+                refs.push((base.to_string(), sha.to_string()));
+            }
+            None if !refs.iter().any(|(n, _)| n == name) => {
+                refs.push((name.to_string(), sha.to_string()))
+            }
+            None => {}
+        }
+    }
+    Ok(refs)
+}
+
+/// The tag or branch `at` names on the server, and its commit.
+fn tip(source: &str, at: &str) -> Result<Option<(String, String)>, String> {
+    let tag = format!("refs/tags/{at}");
+    let head = format!("refs/heads/{at}");
+    let peeled = format!("{tag}^{{}}");
+    let refs = remote_refs(source, &[&tag, &peeled, &head])?;
+    Ok(refs
+        .iter()
+        .find(|(n, _)| *n == tag)
+        .or_else(|| refs.iter().find(|(n, _)| *n == head))
+        .cloned())
+}
+
+/// A version as a tag writes it: `v1.2.3` or `1.2.3`. A pre-release
+/// (`1.3.0-rc1`) is no version a range takes.
+fn version_of(tag: &str) -> Option<[u64; 3]> {
+    let t = tag.strip_prefix('v').unwrap_or(tag);
+    let parts: Vec<&str> = t.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let mut v = [0u64; 3];
+    for (i, p) in parts.iter().enumerate() {
+        if p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        v[i] = p.parse().ok()?;
+    }
+    Some(v)
+}
+
+/// What a range asks of a version: each bound must hold.
+pub type Range = Vec<(&'static str, [u64; 3])>;
+
+/// `at "^1.2"`, `"~1.4.0"`, `">=1.2.0, <2.0.0"`: a range of versions, read
+/// as Cargo reads one. `None`: `at` is a tag, a branch or a commit.
+pub fn range_of(at: &str) -> Option<Result<Range, String>> {
+    let at = at.trim();
+    if !at.starts_with(['^', '~', '>', '<', '=']) {
+        return None;
+    }
+    let read = |s: &str| -> Result<(Vec<u64>, usize), String> {
+        let s = s.trim().trim_start_matches('v');
+        let parts: Vec<&str> = s.split('.').collect();
+        if parts.is_empty() || parts.len() > 3 {
+            return Err(format!("`{s}` is not a version (`1`, `1.2` or `1.2.3`)"));
+        }
+        let mut v = vec![];
+        for p in &parts {
+            v.push(
+                p.parse::<u64>()
+                    .map_err(|_| format!("`{s}` is not a version (`1`, `1.2` or `1.2.3`)"))?,
+            );
+        }
+        let n = v.len();
+        v.resize(3, 0);
+        Ok((v, n))
+    };
+    let full = |v: &[u64]| [v[0], v[1], v[2]];
+    let mut out: Range = vec![];
+    for part in at.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (op, rest) = ["^", "~", ">=", "<=", ">", "<", "="]
+            .iter()
+            .find_map(|op| part.strip_prefix(op).map(|r| (*op, r)))
+            .unwrap_or(("", part));
+        if op.is_empty() {
+            return Some(Err(format!(
+                "`{part}` says no bound: write `^1.2`, `~1.2.0`, `>=1.2.0` or `<2.0.0`"
+            )));
+        }
+        let (v, n) = match read(rest) {
+            Ok(x) => x,
+            Err(e) => return Some(Err(e)),
+        };
+        match op {
+            // The versions that do not break what `^v` names: the first
+            // number that is not zero stays.
+            "^" => {
+                let upper = if v[0] > 0 || n == 1 {
+                    [v[0] + 1, 0, 0]
+                } else if v[1] > 0 || n == 2 {
+                    [0, v[1] + 1, 0]
+                } else {
+                    [0, 0, v[2] + 1]
+                };
+                out.push((">=", full(&v)));
+                out.push(("<", upper));
+            }
+            // `~1.2.3` and `~1.2`: that minor version; `~1`: that major.
+            "~" => {
+                let upper = if n == 1 {
+                    [v[0] + 1, 0, 0]
+                } else {
+                    [v[0], v[1] + 1, 0]
+                };
+                out.push((">=", full(&v)));
+                out.push(("<", upper));
+            }
+            op => out.push((op, full(&v))),
+        }
+    }
+    if out.is_empty() {
+        return Some(Err("it names no version".into()));
+    }
+    Some(Ok(out))
+}
+
+/// Whether a version is in a range.
+pub fn in_range(v: [u64; 3], r: &Range) -> bool {
+    r.iter().all(|(op, b)| match *op {
+        ">=" => v >= *b,
+        "<=" => v <= *b,
+        ">" => v > *b,
+        "<" => v < *b,
+        _ => v == *b,
+    })
+}
+
+/// The highest tag of the server a range takes, and its commit.
+fn highest(source: &str, r: &Range) -> Result<Option<(String, String)>, String> {
+    let refs = remote_refs(source, &["refs/tags/*"])?;
+    Ok(refs
+        .into_iter()
+        .filter_map(|(name, sha)| {
+            let tag = name.strip_prefix("refs/tags/")?.to_string();
+            let v = version_of(&tag)?;
+            in_range(v, r).then_some((v, tag, sha))
+        })
+        .max_by_key(|(v, _, _)| *v)
+        .map(|(_, tag, sha)| (tag, sha)))
+}
+
 /// The commit `at` names in a clone: a tag, a branch, or a full commit.
 fn commit_of(repo: &Path, at: &str, source: &str) -> Result<String, String> {
     let full = (at.len() == 40 || at.len() == 64) && at.chars().all(|c| c.is_ascii_hexdigit());
@@ -539,9 +724,15 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
     let mut locked: BTreeMap<String, Locked> = BTreeMap::new();
     let mut get = |d: &PackageDecl, at_line: &str| -> Result<Found, String> {
         let at = d.at.clone().unwrap_or_default();
-        if at.starts_with('-') || at.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        let range = match range_of(&at) {
+            Some(r) => Some(r.map_err(|e| format!("{at_line}: `at \"{at}\"`: {e}"))?),
+            None => None,
+        };
+        if range.is_none()
+            && (at.starts_with('-') || at.chars().any(|c| c.is_whitespace() || c.is_control()))
+        {
             return Err(format!(
-                "{at_line}: `at \"{at}\"` is not a tag, a branch or a commit"
+                "{at_line}: `at \"{at}\"` is not a tag, a branch, a commit or a range of versions"
             ));
         }
         if d.source.starts_with('-') {
@@ -574,6 +765,8 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
         crate::private::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
         let clone = cache.join(format!(".clone-{}-{}", d.name, stamp()));
         let stage = cache.join(format!(".stage-{}-{}", d.name, stamp()));
+        let mut how = "fetched";
+        let mut picked: Option<String> = None;
         let result = (|| -> Result<Found, String> {
             // Relative to the program's folder, as everything it names is.
             let source_path = if is_git(&d.source)
@@ -584,28 +777,115 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
             } else {
                 d.source.clone()
             };
-            git_cmd(
-                None,
-                &[
-                    "clone",
-                    "--quiet",
-                    "--no-checkout",
-                    "--",
-                    &source_path,
-                    &clone.to_string_lossy(),
-                ],
-            )
-            .map_err(|e| {
+            let unreachable = |e: String| {
                 format!(
                     "{at_line}: the package `{}` could not be fetched from \"{}\": {e}",
                     d.name, d.source
                 )
-            })?;
-            let commit = match &pinned {
-                Some(l) => commit_of(&clone, &l.commit, &d.source),
-                None => commit_of(&clone, &at, &d.source),
+            };
+            // What to fetch: the commit the lock holds; else the highest
+            // tag a range takes; else the tag or branch `at` names, asked
+            // of the server without fetching anything.
+            let (commit, by_ref): (Option<String>, Option<String>) = match (&pinned, &range) {
+                (Some(l), _) => (Some(l.commit.clone()), None),
+                (None, Some(r)) => {
+                    let (tag, commit) = highest(&source_path, r)
+                        .map_err(unreachable)?
+                        .ok_or_else(|| {
+                            format!(
+                                "{at_line}: \"{}\" has no tag in the range `{at}` (a tag is a version: `v1.2.0` or `1.2.0`)",
+                                d.source
+                            )
+                        })?;
+                    picked = Some(tag.clone());
+                    (Some(commit), Some(format!("refs/tags/{tag}")))
+                }
+                (None, None) if is_full_commit(&at) => (Some(at.to_lowercase()), None),
+                (None, None) => {
+                    let (r, c) = tip(&source_path, &at).map_err(unreachable)?.ok_or_else(|| {
+                        format!(
+                            "{at_line}: the package `{}`: \"{}\" has no tag, branch or commit `{at}` (a commit is written in full)",
+                            d.name, d.source
+                        )
+                    })?;
+                    (Some(c), Some(r))
+                }
+            };
+            // Fetched before for another program of this machine: the same
+            // commit's files, held to the lock where there is one.
+            if let Some(c) = &commit {
+                let shared = shared_dir().join(c);
+                if shared.join("main.leash").is_file() {
+                    if let Ok(sha) = content_hash(&shared) {
+                        if pinned.as_ref().is_none_or(|l| l.sha256 == sha) {
+                            copy_files(&shared, &stage)?;
+                            if content_hash(&stage).ok().as_deref() == Some(sha.as_str()) {
+                                how = "from the machine's cache";
+                                let dir = cache.join(format!("{}-{c}", d.name));
+                                if dir.exists() {
+                                    std::fs::remove_dir_all(&dir)
+                                        .map_err(|e| format!("{}: {e}", dir.display()))?;
+                                }
+                                std::fs::rename(&stage, &dir)
+                                    .map_err(|e| format!("{}: {e}", dir.display()))?;
+                                return Ok(Found {
+                                    dir,
+                                    commit: c.clone(),
+                                    sha256: sha,
+                                });
+                            }
+                            let _ = std::fs::remove_dir_all(&stage);
+                        }
+                    }
+                }
             }
-            .map_err(|e| format!("{at_line}: the package `{}`: {e}", d.name))?;
+            // The one commit, without its history; a server that will not
+            // give a commit by its hash is cloned whole.
+            let shallow = (|| -> Result<String, String> {
+                let want = by_ref
+                    .clone()
+                    .or(commit.clone())
+                    .ok_or("nothing to fetch")?;
+                git_cmd(None, &["init", "--quiet", &clone.to_string_lossy()])?;
+                git_cmd(
+                    Some(&clone),
+                    &[
+                        "fetch",
+                        "--quiet",
+                        "--depth",
+                        "1",
+                        "--",
+                        &source_path,
+                        &want,
+                    ],
+                )?;
+                git_cmd(
+                    Some(&clone),
+                    &["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+                )
+            })();
+            let commit = match shallow {
+                Ok(c) if commit.as_deref().is_none_or(|w| w == c) => c,
+                _ => {
+                    let _ = std::fs::remove_dir_all(&clone);
+                    git_cmd(
+                        None,
+                        &[
+                            "clone",
+                            "--quiet",
+                            "--no-checkout",
+                            "--",
+                            &source_path,
+                            &clone.to_string_lossy(),
+                        ],
+                    )
+                    .map_err(unreachable)?;
+                    how = "fetched whole";
+                    let want = commit.clone().unwrap_or_else(|| at.clone());
+                    commit_of(&clone, &want, &d.source)
+                        .map_err(|e| format!("{at_line}: the package `{}`: {e}", d.name))?
+                }
+            };
             crate::private::create_dir_all(&stage)
                 .map_err(|e| format!("{}: {e}", stage.display()))?;
             let tree = stage.to_string_lossy().to_string();
@@ -646,6 +926,16 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
                     &l.sha256[..12]
                 ));
             }
+            // Kept for the other programs of this machine; one that cannot
+            // be kept costs only a fetch later.
+            let shared = shared_dir().join(&commit);
+            if !shared.exists() {
+                let part = shared_dir().join(format!(".part-{}", stamp()));
+                if copy_files(&stage, &part).is_ok() && std::fs::rename(&part, &shared).is_ok() {
+                } else {
+                    let _ = std::fs::remove_dir_all(&part);
+                }
+            }
             let dir = cache.join(format!("{}-{commit}", d.name));
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -661,10 +951,11 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
         let _ = std::fs::remove_dir_all(&stage);
         let f = result?;
         lines.push(format!(
-            "{:<16} {} at {}  {}  fetched",
+            "{:<16} {} at {}{}  {}  {how}",
             d.name,
             d.source,
             at,
+            picked.map(|t| format!(" ({t})")).unwrap_or_default(),
             &f.commit[..12]
         ));
         locked.insert(

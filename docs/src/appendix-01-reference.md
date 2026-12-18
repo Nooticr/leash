@@ -441,8 +441,10 @@ package <name> from "<folder>"
 **Meaning.** Another program's folder, read with this one under a name: its
 files are modules under it (`support::tasks::classify` is its
 `tasks/classify.leash`), and only what it declares `public` is reached. It is
-declared in the program's `main.leash`. A package from git needs `at`;
-`leash fetch` clones it, turns `at` into a full commit, puts its files in
+declared in the program's `main.leash`. A package from git needs `at`: a
+tag, a branch, a full commit, or a range (`^1.2`, `~1.2`, `>=1.2.0, <2`) that
+takes the highest version tag in it. `leash fetch` fetches that one commit (no
+history), keeps its files for the whole machine too (`LEASH_PACKAGES`), puts its files in
 `.leash/packages/<name>-<commit>/` and writes `packages.lock` (address, `at`,
 commit, sha256 of the files). `leash check`, `test`, `run` and the rest read
 the lock and those files and never the network: a package not fetched,
@@ -7247,7 +7249,7 @@ no program, `leash run` uses the current directory.
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
-| `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag and branch looked up again |
+| `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag, branch and range looked up again |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
 | `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |

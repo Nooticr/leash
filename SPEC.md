@@ -350,23 +350,35 @@ test "a refund" {
   add, as a module's private name is. A skill a package declares
   (`skill refunds from "skills/refunds"`) is read from the package's own
   folder.
-- **From git, `at` a tag, a branch or a full commit.** Any address `git`
-  clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`) is
-  fetched; `at` is required, so that every machine reads the same code. A
+- **From git, `at` a tag, a branch, a full commit or a range.** Any address
+  `git` clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`)
+  is fetched; `at` is required, so that every machine reads the same code. A
+  range is read as Cargo reads one: `^1.2` (from 1.2.0, below 2.0.0; `^0.3`
+  below 0.4.0), `~1.2` (below 1.3.0), or bounds `>=1.2.0, <2` (`>`, `<`, `<=`,
+  `=`), and takes the highest tag of the server that is a version in it
+  (`v1.4.0` or `1.4.0`; a pre-release such as `1.5.0-rc1` is none). The lock
+  holds the commit it took: the range moves only with `--update yes`. Two
+  declarations of one package that take two commits are refused, as two tags
+  are. A
   `from` that is a folder (`"../shared/lib"`, from the folder of the file
   that declares it) is read as it is, every time, and is not locked: it is
   for working on a package. Packages are declared in the program's
   `main.leash`; a `package` line elsewhere is refused.
 - **`leash fetch [program]`** is the only command that goes to the network
-  for packages. It clones each package with the `git` command (its
-  arguments given directly, no shell), turns `at` into a full commit, puts
-  the files of that commit in `.leash/packages/<name>-<commit>/` in the
-  program's folder (the files only: no `.git`, no symbolic link), and writes
-  `packages.lock` beside `main.leash`: for each package its address, its
-  `at`, the commit and a sha256 of its files. A package whose lock line still
-  says what the program declares stays at its commit; `--update yes` looks
-  each tag and branch up again. The lock is committed with the program;
-  `.leash/` is not (`leash fetch` writes it again from the lock).
+  for packages. It asks the server, with the `git` command (its arguments
+  given directly, no shell), which commit `at` names, fetches that one commit
+  and not the history before it (a server that will not give a commit by its
+  hash is cloned whole), puts its files in `.leash/packages/<name>-<commit>/`
+  in the program's folder (the files only: no `.git`, no symbolic link), and
+  writes `packages.lock` beside `main.leash`: for each package its address,
+  its `at`, the commit and a sha256 of its files. A package whose lock line
+  still says what the program declares stays at its commit; `--update yes`
+  looks each tag, branch and range up again. The lock is committed with the
+  program; `.leash/` is not (`leash fetch` writes it again from the lock).
+  The files of each commit fetched are also kept for the whole machine
+  (`LEASH_PACKAGES`, or `~/.cache/leash/packages/<commit>/`): another program
+  that needs that commit copies them from there, held to its lock's sha256,
+  and a program whose lock names it needs no network at all.
 - **Every other command reads the lock and the cache, never the network.**
   `leash check`, `test`, `run`, `serve` and the rest refuse a package that is
   not fetched, one declared otherwise than the lock says (another address,
@@ -10179,13 +10191,14 @@ prints the command if it is not; `leash deploy` never stores credentials.
   tenants) over its folder of runs that cannot yet be handed to a newer one in
   the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
-- **Packages** (§1) come from git or from a folder: there is no registry,
-  no range of versions (`at` is one tag, branch or commit, and two versions
-  of one package are refused, not reconciled), and the fetched copies are
-  kept in each program's folder, not in a cache shared by the machine. A
-  package brings no tools, state or knowledge, takes nothing from a
-  workspace, and begins no workflow on its own. `leash fetch` asks `git`
-  for the whole history of each package (a shallow fetch is not tried).
+- **Packages** (§1) come from git or from a folder: there is no registry. A
+  range of versions takes the highest tag in it on its own: two declarations
+  of one package whose ranges take two commits are refused, not reconciled
+  to a version both would take. A package brings no tools, state or
+  knowledge, takes nothing from a workspace, and begins no workflow on its
+  own. The machine's cache of packages is trusted as the engine wrote it
+  where no lock names the commit (`~/.cache/leash`, as the servers it builds
+  are).
 - **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
   short at its end, nor one rewritten whole and, if it is not signed, chained
   again (§11): write the head down elsewhere, or sign. `leash policy check`

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Packages: ranges, one commit fetched, one cache for the machine.** `package support from
+  "..." at "^1.2"` (or `~1.2`, `>=1.2.0, <2`) takes the highest version tag in the range, and the
+  lock holds that commit until `leash fetch --update yes`. `leash fetch` asks the server which
+  commit `at` names and fetches that commit alone (a server that refuses is cloned whole), and
+  keeps its files in `~/.cache/leash/packages/<commit>/` (`LEASH_PACKAGES`), where another
+  program on the same commit copies them, held to its lock, with no network.
 - **Types that take types and `fn`s cross between members.** `use money { Page, shown }` brings
   a member's `public type Page<T>` (each member makes its own `Page<Order>`) and a `public fn`
   with the types it names and the fns it calls; a called fn that is not public is refused where

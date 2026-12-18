@@ -80,23 +80,35 @@ test "a refund" {
   add, as a module's private name is. A skill a package declares
   (`skill refunds from "skills/refunds"`) is read from the package's own
   folder.
-- **From git, `at` a tag, a branch or a full commit.** Any address `git`
-  clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`) is
-  fetched; `at` is required, so that every machine reads the same code. A
+- **From git, `at` a tag, a branch, a full commit or a range.** Any address
+  `git` clones (`https://`, `ssh://`, `git@`, `file://`, a path ending `.git`)
+  is fetched; `at` is required, so that every machine reads the same code. A
+  range is read as Cargo reads one: `^1.2` (from 1.2.0, below 2.0.0; `^0.3`
+  below 0.4.0), `~1.2` (below 1.3.0), or bounds `>=1.2.0, <2` (`>`, `<`, `<=`,
+  `=`), and takes the highest tag of the server that is a version in it
+  (`v1.4.0` or `1.4.0`; a pre-release such as `1.5.0-rc1` is none). The lock
+  holds the commit it took: the range moves only with `--update yes`. Two
+  declarations of one package that take two commits are refused, as two tags
+  are. A
   `from` that is a folder (`"../shared/lib"`, from the folder of the file
   that declares it) is read as it is, every time, and is not locked: it is
   for working on a package. Packages are declared in the program's
   `main.leash`; a `package` line elsewhere is refused.
 - **`leash fetch [program]`** is the only command that goes to the network
-  for packages. It clones each package with the `git` command (its
-  arguments given directly, no shell), turns `at` into a full commit, puts
-  the files of that commit in `.leash/packages/<name>-<commit>/` in the
-  program's folder (the files only: no `.git`, no symbolic link), and writes
-  `packages.lock` beside `main.leash`: for each package its address, its
-  `at`, the commit and a sha256 of its files. A package whose lock line still
-  says what the program declares stays at its commit; `--update yes` looks
-  each tag and branch up again. The lock is committed with the program;
-  `.leash/` is not (`leash fetch` writes it again from the lock).
+  for packages. It asks the server, with the `git` command (its arguments
+  given directly, no shell), which commit `at` names, fetches that one commit
+  and not the history before it (a server that will not give a commit by its
+  hash is cloned whole), puts its files in `.leash/packages/<name>-<commit>/`
+  in the program's folder (the files only: no `.git`, no symbolic link), and
+  writes `packages.lock` beside `main.leash`: for each package its address,
+  its `at`, the commit and a sha256 of its files. A package whose lock line
+  still says what the program declares stays at its commit; `--update yes`
+  looks each tag, branch and range up again. The lock is committed with the
+  program; `.leash/` is not (`leash fetch` writes it again from the lock).
+  The files of each commit fetched are also kept for the whole machine
+  (`LEASH_PACKAGES`, or `~/.cache/leash/packages/<commit>/`): another program
+  that needs that commit copies them from there, held to its lock's sha256,
+  and a program whose lock names it needs no network at all.
 - **Every other command reads the lock and the cache, never the network.**
   `leash check`, `test`, `run`, `serve` and the rest refuse a package that is
   not fetched, one declared otherwise than the lock says (another address,

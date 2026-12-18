@@ -56,13 +56,14 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   tenants) over its folder of runs that cannot yet be handed to a newer one in
   the same process, and two servers on one folder would play the same runs. A member started alone, outside
   its workspace's process, tells nobody else.
-- **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry,
-  no range of versions (`at` is one tag, branch or commit, and two versions
-  of one package are refused, not reconciled), and the fetched copies are
-  kept in each program's folder, not in a cache shared by the machine. A
-  package brings no tools, state or knowledge, takes nothing from a
-  workspace, and begins no workflow on its own. `leash fetch` asks `git`
-  for the whole history of each package (a shallow fetch is not tried).
+- **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
+  range of versions takes the highest tag in it on its own: two declarations
+  of one package whose ranges take two commits are refused, not reconciled
+  to a version both would take. A package brings no tools, state or
+  knowledge, takes nothing from a workspace, and begins no workflow on its
+  own. The machine's cache of packages is trusted as the engine wrote it
+  where no lock names the commit (`~/.cache/leash`, as the servers it builds
+  are).
 - **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
   short at its end, nor one rewritten whole and, if it is not signed, chained
   again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): write the head down elsewhere, or sign. `leash policy check`

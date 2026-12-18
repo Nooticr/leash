@@ -249,7 +249,10 @@ fn a_name_the_member_does_not_have_is_refused_with_the_nearest() {
             ),
         ],
     );
-    let errs = refused(&d, "member `a` declares no signal, type, rubric or fn `sad`");
+    let errs = refused(
+        &d,
+        "member `a` declares no signal, type, rubric or fn `sad`",
+    );
     assert!(
         errs.iter().any(|e| e.contains("did you mean `said`")),
         "{errs:?}"
