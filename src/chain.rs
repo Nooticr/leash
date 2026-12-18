@@ -225,6 +225,151 @@ pub fn reseal(text: &str, signer: Option<&Signer>) -> (String, Option<String>) {
     (out, prev)
 }
 
+// ---- the head, kept apart from the journal ----
+
+/// Where the head of a journal is kept: `.heads/<file>.head` in its folder.
+pub fn head_file(journal: &std::path::Path) -> std::path::PathBuf {
+    let name = journal
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    journal
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join(".heads")
+        .join(format!("{name}.head"))
+}
+
+fn head_message(name: &str, h: &str) -> Vec<u8> {
+    format!("{DOMAIN}:head:{name}:{h}").into_bytes()
+}
+
+/// Keeps the hash a journal ends on, beside it, signed with its key where
+/// it is signed: what shows the journal cut back behind it later, which its
+/// chain alone cannot. Written whole or not at all.
+pub fn keep_head(journal: &str, h: &str, signer: Option<&Signer>) -> Result<(), String> {
+    let path = std::path::Path::new(journal);
+    let file = head_file(path);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut v = json!({"head": h, "kept": crate::inbox::now_ms()});
+    if let Some(s) = signer {
+        v["sig"] = json!(hex(s.pair.sign(&head_message(&name, h)).as_ref()));
+        v["public"] = json!(s.public);
+    }
+    if let Some(dir) = file.parent() {
+        crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = file.with_extension(format!("head.{}", std::process::id()));
+    crate::private::write(&tmp, v.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &file).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", file.display())
+    })
+}
+
+/// What a head said to belong to a journal finds in it.
+#[derive(Debug, Clone)]
+pub struct HeadCheck {
+    pub head: String,
+    /// `kept` by the engine beside the journal, or `given` by the auditor.
+    pub from: &'static str,
+    /// Lines written after the line it names; `None`: no line has it.
+    pub after: Option<usize>,
+    /// The kept head's signature: checked and good, checked and bad, or
+    /// not checked (none, or no key to check it against).
+    pub sig: Option<bool>,
+}
+
+impl HeadCheck {
+    /// The journal no longer reaches the head, or the head was not the
+    /// engine's.
+    pub fn fails(&self) -> bool {
+        self.after.is_none() || self.sig == Some(false)
+    }
+
+    pub fn json(&self) -> Value {
+        json!({"head": self.head, "from": self.from, "found": self.after.is_some(),
+            "after": self.after, "signature": self.sig})
+    }
+
+    pub fn said(&self) -> String {
+        let whose = if self.from == "kept" {
+            "the head the engine kept beside it"
+        } else {
+            "the head given"
+        };
+        let short = &self.head[..12.min(self.head.len())];
+        match (self.after, self.sig) {
+            (_, Some(false)) => format!(
+                "head: NOT THE ENGINE'S: {whose} ({short}) is not signed by the journal's key: it was written by someone else"
+            ),
+            (None, _) => format!(
+                "head: CUT SHORT: no line of the journal has {whose} ({short}): lines were taken from its end, or it was written again"
+            ),
+            (Some(0), _) => format!("head: {whose} ({short}) is its last line"),
+            (Some(n), _) => format!(
+                "head: {whose} ({short}) is in it, and {n} line(s) were written after it"
+            ),
+        }
+    }
+}
+
+/// Holds a journal's text to a head: one the engine kept beside the file
+/// (`journal`), or one written down elsewhere and given (`given`). `key`
+/// checks a kept head's signature.
+pub fn check_head(
+    text: &str,
+    journal: &str,
+    given: Option<&str>,
+    key: Option<&[u8]>,
+) -> Option<HeadCheck> {
+    let path = std::path::Path::new(journal);
+    let (head, from, sig) = match given {
+        Some(h) => (h.trim().to_lowercase(), "given", None),
+        None => {
+            let kept: Value =
+                serde_json::from_str(&std::fs::read_to_string(head_file(path)).ok()?).ok()?;
+            let head = kept["head"].as_str()?.to_string();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let sig = match (kept["sig"].as_str().and_then(unhex), key) {
+                (Some(s), Some(k)) => Some(
+                    UnparsedPublicKey::new(&ED25519, k)
+                        .verify(&head_message(&name, &head), &s)
+                        .is_ok(),
+                ),
+                // A journal that is signed and a kept head that is not.
+                (None, Some(_)) if text.lines().take(1).any(|l| l.contains("\"sig\":\"")) => {
+                    Some(false)
+                }
+                _ => None,
+            };
+            (head, "kept", sig)
+        }
+    };
+    let hashes: Vec<String> = text.lines().filter_map(hash_of).collect();
+    // A journal with no chain has no head to hold it to: that it is
+    // unchained is said, and `--verify` fails it, on its own.
+    if hashes.is_empty() && from == "kept" {
+        return None;
+    }
+    let after = hashes
+        .iter()
+        .position(|h| *h == head)
+        .map(|i| hashes.len() - 1 - i);
+    Some(HeadCheck {
+        head,
+        from,
+        after,
+        sig,
+    })
+}
+
 /// The hash the last chained line of a text carries.
 pub fn last_hash(text: &str) -> Option<String> {
     text.lines().rev().find_map(hash_of)

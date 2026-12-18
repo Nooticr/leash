@@ -288,6 +288,81 @@ fn an_edited_removed_or_added_line_is_found_at_its_line() {
 }
 
 #[test]
+fn a_journal_cut_short_at_its_end_is_told_by_the_head_kept_beside_it() {
+    let at = place("cut");
+    let p = at.write(&program(""));
+    let j = at.refund(&p, 1500);
+    let original = lines(&j);
+    let n = original.len();
+    let head_file = chain::head_file(std::path::Path::new(&j));
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&head_file).unwrap()).unwrap();
+    assert_eq!(kept["head"], events(&j).last().unwrap()["h"], "{kept}");
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--verify"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("is its last line"), "{out}");
+
+    // Its last two lines taken away: the chain holds, the head does not.
+    write_lines(&j, &original[..n - 2]);
+    assert!(verified(&j).intact(), "a chain alone cannot tell");
+    let (code, out) = leash(&["audit", &at.prog(), &j]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("head: CUT SHORT"), "{out}");
+    let (_, out) = leash(&["audit", &at.prog(), &j, "--format", "json"]);
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["head"]["found"], false, "{doc}");
+
+    // A head written down elsewhere is given; the journal may go on past it.
+    write_lines(&j, &original);
+    let earlier = chain::hash_of(&original[n - 3]).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--head", &earlier]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("2 line(s) were written after it"), "{out}");
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--head", &"ab".repeat(32)]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("CUT SHORT") && out.contains("the head given"),
+        "{out}"
+    );
+
+    // Deleted on purpose by the retention rules, its head goes with it.
+    std::fs::remove_file(&head_file).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--verify"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("none kept beside it"), "{out}");
+}
+
+#[test]
+fn a_signed_journal_keeps_a_signed_head_nobody_else_can_move_back() {
+    let var = "LEASH_ASSURANCE_KEY_HEAD";
+    let at = place("signed-head");
+    let p = at.write(&program(&format!("  sign journals with {var}")));
+    std::env::set_var(var, "22".repeat(32));
+    let j = at.refund(&p, 1500);
+    let original = lines(&j);
+    let n = original.len();
+    let (code, out) = leash(&["audit", &at.prog(), &j, "--verify"]);
+    assert_eq!(code, 0, "{out}");
+    // Cut back, and the head file moved back with it by someone without the
+    // key: the head names a line the journal has, and is not the engine's.
+    write_lines(&j, &original[..n - 2]);
+    let head_file = chain::head_file(std::path::Path::new(&j));
+    let mut kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(&head_file).unwrap()).unwrap();
+    kept["head"] = json!(chain::hash_of(&original[n - 3]).unwrap());
+    std::fs::write(&head_file, kept.to_string()).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("NOT THE ENGINE'S"), "{out}");
+    // And one with no signature at all, beside a signed journal.
+    kept.as_object_mut().unwrap().remove("sig");
+    std::fs::write(&head_file, kept.to_string()).unwrap();
+    let (code, out) = leash(&["audit", &at.prog(), &j]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("NOT THE ENGINE'S"), "{out}");
+    std::env::remove_var(var);
+}
+
+#[test]
 fn a_line_added_by_another_process_while_the_run_is_open_keeps_the_chain() {
     let at = place("writers");
     let p = at.write(&program(""));
@@ -1230,7 +1305,11 @@ fn a_judge_scores_the_share_and_is_the_only_model_called() {
     // The judge has a journal of its own for each run: its turns, what they
     // cost, and each verdict; chained like any journal.
     let dir = leash::scoring::folder(std::path::Path::new(&at.runs()), "tone");
-    let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+    let kept: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        .collect();
     assert_eq!(kept.len(), chosen.len());
     let one = events(&kept[0].path().to_string_lossy());
     assert!(one
@@ -1392,7 +1471,11 @@ fn a_signed_program_signs_the_judges_journals_too() {
     assert!(!done.scored.is_empty());
     let dir = leash::scoring::folder(std::path::Path::new(&at.runs()), "tone");
     let key = chain::public_key(&chain::Signer::from_env(var).unwrap().public).unwrap();
-    for f in std::fs::read_dir(dir).unwrap().flatten() {
+    for f in std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+    {
         let v = chain::verify_file(&f.path().to_string_lossy(), Some(&key)).unwrap();
         assert!(v.intact() && v.signatures_checked(), "{:?}", v.broken);
     }

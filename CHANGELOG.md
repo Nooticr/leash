@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A journal cut short is told.** When a process lets a journal go, the engine keeps the hash of
+  the last line it wrote in `.heads/<file>.head` beside it, signed where journals are signed.
+  `leash audit` holds the journal to it (`head: CUT SHORT`, exit 1) and fails a kept head a signed
+  journal's key did not sign; `--head HASH` holds it to one written down elsewhere. `prune` and
+  `fork` keep the new head; a journal deleted by retention takes its head with it. The audit's
+  text has a new `head:` line, and its JSON a `head` object.
 - **Packages: ranges, one commit fetched, one cache for the machine.** `package support from
   "..." at "^1.2"` (or `~1.2`, `>=1.2.0, <2`) takes the highest version tag in the range, and the
   lock holds that commit until `leash fetch --update yes`. `leash fetch` asks the server which

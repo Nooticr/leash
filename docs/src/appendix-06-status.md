@@ -64,9 +64,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   own. The machine's cache of packages is trusted as the engine wrote it
   where no lock names the commit (`~/.cache/leash`, as the servers it builds
   are).
-- **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
-  short at its end, nor one rewritten whole and, if it is not signed, chained
-  again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): write the head down elsewhere, or sign. `leash policy check`
+- **Assurance.** The journal's chain shows an edit, and the head kept beside it
+  a journal cut back; neither shows a journal cut back together with its kept
+  head (deleted, or put back to an older one), nor one rewritten whole and, if
+  it is not signed, chained again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): send the head elsewhere and give it
+  back with `--head`, or sign. `leash policy check`
   replays `limit money … per day` over the runs it is given only, and a gate
   that reads what a journal does not hold is left unsettled ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).

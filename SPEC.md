@@ -9077,9 +9077,24 @@ not follow the line before it, because a line was removed, inserted or moved
 there; one with no hash among lines that have). With `--verify` it is held
 to it more strictly: a journal with no chain at all fails too, and so does a
 signed one whose signatures cannot be checked. `--format json` gives the same as data. The head, the hash of the last
-line, is printed on an intact journal: written down elsewhere (a ticket, a
-timestamping service), it is what shows a journal cut short at its end, which a
-chain cannot show alone.
+line, is printed on an intact journal.
+
+- *The head kept.* A chain cannot show a journal cut short at its end: what is
+  left is a chain that holds. So when a process lets a journal go (a run that
+  ends, waits or crashes past its last whole line, an answer added), the
+  engine keeps the hash of the last line it wrote in `.heads/<file>.head`
+  beside it, signed with the journal's key where journals are signed.
+  `leash audit` holds the journal to it: a journal that has no line with that
+  hash was cut back behind it, or written again, and fails (`head: CUT
+  SHORT`); one that goes on past it is fine (another process wrote since). A
+  kept head that is not signed by the key of a signed journal is not the
+  engine's, and fails too. `leash prune` and `leash fork`, which write a
+  journal again on purpose, keep the new head, and a journal the retention
+  rules delete takes its head with it. `--head HASH` holds the journal to a
+  head written down elsewhere (a ticket, a timestamping service) instead.
+  What the kept head cannot show is a head file deleted with the lines, or
+  put back to an older head of the same journal: for that, the head must
+  leave the machine, and `--head` is how it comes back.
 
 - *Signing.* With `sign journals with JOURNAL_KEY` in the policy (§8), each
   line also carries `sig`, an Ed25519 signature of its hash, made with the
@@ -10199,9 +10214,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   own. The machine's cache of packages is trusted as the engine wrote it
   where no lock names the commit (`~/.cache/leash`, as the servers it builds
   are).
-- **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
-  short at its end, nor one rewritten whole and, if it is not signed, chained
-  again (§11): write the head down elsewhere, or sign. `leash policy check`
+- **Assurance.** The journal's chain shows an edit, and the head kept beside it
+  a journal cut back; neither shows a journal cut back together with its kept
+  head (deleted, or put back to an older one), nor one rewritten whole and, if
+  it is not signed, chained again (§11): send the head elsewhere and give it
+  back with `--head`, or sign. `leash policy check`
   replays `limit money … per day` over the runs it is given only, and a gate
   that reads what a journal does not hold is left unsettled (§8). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored (§9).

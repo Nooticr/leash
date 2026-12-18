@@ -222,6 +222,7 @@ leash audit desk order-run.jsonl
   not played yet: 1.2 ok
 no call to a tool that acts
 chain: intact, 5 line(s) chained; head 167a17d4fc084467cf1f6a6f71c89f7be317ec6a8ddaa88bae9c680bf6f8785a
+head: the head the engine kept beside it (167a17d4fc08) is its last line
 ```
 
 The four planned steps are the workflow, its `say`, its `ask` and its
@@ -233,6 +234,7 @@ this run is on version ff08e23feda8, not the newest
 4 of 4 planned step(s) played
 no call to a tool that acts
 chain: intact, 9 line(s) chained; head c2cc2b451e454f9b227f1ff2f8fde6eed6c49286d19a3269cd3f08d724c2b1f4
+head: the head the engine kept beside it (c2cc2b451e45) is its last line
 ```
 
 A broken chain is an error: the audit exits with 1. Change the result in the last line

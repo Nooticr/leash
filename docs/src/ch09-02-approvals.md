@@ -116,6 +116,7 @@ leash audit . run.jsonl
 1 call(s) to tools that act:
   1.2  shop.refund(order: A-17, cents: 4500)  approved by owner
 chain: intact, 12 line(s) chained; head efa0097f58dd2d4c52474bd65a21bfdfc412ff0cc479dcf98d668dad6343e364
+head: the head the engine kept beside it (efa0097f58dd) is its last line
 ```
 
 When an agent makes the call, the same happens in the middle of its task:

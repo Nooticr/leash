@@ -138,13 +138,16 @@ fn sidecars(journal: &Path) -> Vec<PathBuf> {
         return vec![];
     };
     let prefix = format!("{}.", name.to_string_lossy());
-    std::fs::read_dir(dir)
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
         .map(|e| e.path())
-        .collect()
+        .collect();
+    // Its head, kept apart: a journal deleted on purpose leaves none.
+    out.push(crate::chain::head_file(journal));
+    out
 }
 
 /// The journals under `dir` (and the folders in it, to a depth of three),
@@ -268,6 +271,8 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
         .collect();
     let new = crate::chain::resealed(&text, &new, "redact", serde_json::json!({"kinds": words}))
         .map_err(|e| format!("{name}: {e}"))?;
+    let head = crate::chain::last_hash(&new);
+    let signer = crate::chain::signer_of(&new).ok().flatten();
     let tmp = PathBuf::from(format!("{name}.scrubbing"));
     let _ = std::fs::remove_file(&tmp);
     crate::private::write(&tmp, new).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -275,6 +280,10 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
         let _ = std::fs::remove_file(&tmp);
         format!("{name}: {e}")
     })?;
+    // Changed on purpose: the head it is held to is the new chain's.
+    if let Some(h) = head {
+        crate::chain::keep_head(&name, &h, signer.as_ref())?;
+    }
     Ok(true)
 }
 

@@ -5495,10 +5495,19 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
         policy_var.as_deref(),
     )?;
     let chain = leash::chain::verify_as(&text, key.as_deref(), policy_var.is_some());
+    // The head it is held to: written down elsewhere and given, else the one
+    // the engine kept beside it.
+    let head = leash::chain::check_head(
+        &text,
+        journal,
+        flags.get("head").map(String::as_str),
+        key.as_deref(),
+    );
     if json {
         let mut doc = serde_json::json!({
             "planned": a.planned, "done": a.done, "problems": a.problems, "remaining": a.remaining,
             "chain": chain.json(),
+            "head": head.as_ref().map(|h| h.json()),
         });
         doc["calls"] = serde_json::json!(leash::offered::calls(&leash::trace::read(journal)?)
             .iter()
@@ -5549,11 +5558,19 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
         for line in chain.said() {
             println!("{line}");
         }
+        match &head {
+            Some(h) => println!("{}", h.said()),
+            None if strict => println!(
+                "head: none kept beside it (`.heads/`) and none given (`--head`): a journal cut short at its end cannot be told from one that ended there"
+            ),
+            None => {}
+        }
     }
     // A broken chain is a failure always. Under --verify the journal is
     // held to it more strictly: never chained, or signed and not checked,
     // fails too.
     let unproven = chain.broken.is_some()
+        || head.as_ref().is_some_and(|h| h.fails())
         || (strict
             && (chain.unchained_whole()
                 || chain.chained == 0
