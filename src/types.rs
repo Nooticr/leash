@@ -48,8 +48,14 @@ struct Typer<'a> {
     settled: crate::generic::Settled,
     /// The last number a call was given.
     next: usize,
-    /// `fn`s written out for a type, not read yet.
-    queue: Vec<FnDecl>,
+    /// `fn`s written out for a type, not read yet: each as it was written,
+    /// with the types it is given.
+    queue: Vec<(FnDecl, Vec<(String, Type)>)>,
+    /// The types the `fn` being written out is given (`T` is `Price`). Its
+    /// body is read with its `T` still a `T`, so that `x.tag()` of an `x:
+    /// T` is the trait's `tag` for `Price`, never another `tag` that
+    /// `Price` has where the `fn` was written.
+    given: Vec<(String, Type)>,
     written_out: std::collections::HashSet<String>,
     /// A value a question settled is read once more as written, to say
     /// which `fn` its method calls are calls of.
@@ -57,6 +63,13 @@ struct Typer<'a> {
     /// Where the call of a method being settled is (its address): a method
     /// of a map that takes nothing is written again there.
     site: usize,
+    /// The member that wrote the code being read, when another member did
+    /// (`File::scoping`): the methods it calls are those its own program
+    /// would give it.
+    origin: Option<String>,
+    /// The `fn` being read, as it was written (not as written out for a
+    /// type).
+    current: Option<String>,
 }
 
 /// What a loop's round or item reads of the one before (`previous(name)`):
@@ -179,7 +192,26 @@ pub(crate) fn reading<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
     )
 }
 
-fn recording() -> bool {
+/// Runs `f` with nothing recorded for an editor, and what was being
+/// recorded (and the workflow it was recorded of) left as it was.
+pub(crate) fn unrecorded<T>(f: impl FnOnce() -> T) -> T {
+    // Put back on the way out, a panic included (see `crate::untraced`).
+    struct Back(Option<Vec<Read>>, usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let kept = self.0.take();
+            ITEM.with(|i| i.set(self.1));
+            READS.with(|r| *r.borrow_mut() = kept);
+        }
+    }
+    let _back = Back(
+        READS.with(|r| r.borrow_mut().take()),
+        ITEM.with(|i| i.get()),
+    );
+    f()
+}
+
+pub(crate) fn recording() -> bool {
     READS.with(|r| r.borrow().is_some())
 }
 
@@ -359,9 +391,12 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         settled: Default::default(),
         next,
         queue: vec![],
+        given: vec![],
         written_out: Default::default(),
         again: false,
         site: 0,
+        origin: None,
+        current: None,
     };
     let mut gates: Vec<(&Hook, usize)> = f
         .policy_gates
@@ -456,7 +491,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             .iter()
             .map(|p| (p.name.clone(), Some(p.ty.clone())))
             .collect()];
+        t.origin = f.scoping.origin.get(&r.name).cloned();
         let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
+        t.origin = None;
         t.boolean(&got, r.line, &format!("the rule `{}`", r.name));
     }
     // An `fn` gives a value of the type it says, from inputs of the types
@@ -659,11 +696,19 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     }
     // The `fn`s written out for a type are read like any other: what they
     // call is settled in turn.
-    while let Some(d) = t.queue.pop() {
+    while let Some((d, found)) = t.queue.pop() {
         // Read where it will stay: what is said of its expressions by
         // their place (a map's methods) holds once it is put in the file.
-        let d = Box::new(d);
+        let mut d = Box::new(d);
+        t.given = found;
         t.func(&d);
+        // What runs is the `fn` with its types in place.
+        let found = std::mem::take(&mut t.given);
+        d.generics = vec![];
+        for p in &mut d.params {
+            p.ty = put(&p.ty, &found);
+        }
+        d.out = put(&d.out, &found);
         t.settled.fns.push(d);
         if t.settled.fns.len() > 500 {
             let (at, name) = t
@@ -803,6 +848,19 @@ impl<'a> Typer<'a> {
     /// One `fn`: it gives a value of the type it says, from inputs of the
     /// types it says.
     fn func(&mut self, d: &FnDecl) {
+        let written = d.name.split('<').next().unwrap_or(&d.name).to_string();
+        let was = (
+            std::mem::replace(
+                &mut self.origin,
+                self.f.scoping.origin.get(&written).cloned(),
+            ),
+            self.current.replace(written),
+        );
+        self.func_body(d);
+        (self.origin, self.current) = was;
+    }
+
+    fn func_body(&mut self, d: &FnDecl) {
         self.bounds = d.generics.clone();
         let mut scope: HashMap<String, Ty> = HashMap::new();
         for p in &d.params {
@@ -1020,6 +1078,37 @@ impl<'a> Typer<'a> {
                     .is_some_and(|t| t.methods.iter().any(|x| x.name == m))
             }) {
                 note_call(m, format!("trait {b}"), line);
+                // Written out for a type: the method of the `impl` by which
+                // that type answers to the trait, and no other of its name.
+                if let Some(k) = self
+                    .given
+                    .iter()
+                    .find(|(g, _)| g == p)
+                    .and_then(|(_, t)| key_of(t))
+                {
+                    let by: Vec<&FnDecl> = self
+                        .f
+                        .fns
+                        .iter()
+                        .filter(|d| {
+                            d.method.as_ref().is_some_and(|x| {
+                                x.of == k && x.name == m && x.by_trait.as_ref() == Some(b)
+                            })
+                        })
+                        .collect();
+                    match by.as_slice() {
+                        [one] => {
+                            self.settled.calls.insert(n, one.name.clone());
+                        }
+                        // Held where the `fn` is called: not met here.
+                        _ => self.err(
+                            line,
+                            format!(
+                                "`{k}` has no `.{m}(...)` of trait `{b}` for this call to reach"
+                            ),
+                        ),
+                    }
+                }
             }
             let me = [("Self".to_string(), t.clone())];
             let params: Vec<Param> = said
@@ -1039,8 +1128,42 @@ impl<'a> Typer<'a> {
                 .given(&params, &out, &[], &what, args, names, scopes, locals, line)
                 .0;
         }
-        let found = key_of(&t).and_then(|k| self.f.func(&method_name(&k, m)));
+        let reached = key_of(&t).map(|k| self.method_of(&k, m));
+        let found = match &reached {
+            Some(Ok(d)) => *d,
+            _ => None,
+        };
         let Some(d) = found else {
+            // One another member writes, which the code being read does not
+            // reach: it came with the code of its own member, or was left
+            // out of what this program takes.
+            if let (Some(k), Some(r)) = (key_of(&t), &reached) {
+                let why = match r {
+                    Err((member, why)) => Some(format!(
+                        ": `{member}` writes one, left out of what this program takes: {why}"
+                    )),
+                    Ok(_) => self
+                        .f
+                        .methods(m)
+                        .iter()
+                        .filter(|x| x.method.as_ref().is_some_and(|y| y.of == k))
+                        .find_map(|x| x.name.split_once('@'))
+                        .map(|(_, w)| w.split('<').next().unwrap_or(w).to_string())
+                        .map(|member| match &self.origin {
+                            Some(o) => format!(
+                                ": `{member}` writes one, which `{o}`, whose code this is, does not have: a member's code calls the methods its own program has"
+                            ),
+                            None => format!(
+                                ": `{member}` writes one, which comes only for the code of `{member}` that calls it: this program's code calls its own methods and those that come with a type or a trait it takes"
+                            ),
+                        }),
+                };
+                if let Some(why) = why {
+                    self.err(line, format!("{} has no method `{m}`{why}", article(&t)));
+                    rest(self, locals);
+                    return None;
+                }
+            }
             let has: Vec<String> = self
                 .f
                 .methods(m)
@@ -1052,7 +1175,26 @@ impl<'a> Typer<'a> {
             } else {
                 format!(" (it is a method of {})", has.join(", "))
             };
-            self.err(line, format!("{} has no method `{m}`{hint}", article(&t)));
+            // One another member writes, found by its name and left out of
+            // what this program takes: whose it is and why it stayed.
+            let left = key_of(&t)
+                .and_then(|k| {
+                    self.f
+                        .left_out
+                        .iter()
+                        .find(|l| l.of == k && l.methods.iter().any(|x| x == m))
+                })
+                .map(|l| {
+                    format!(
+                        ": `{}` writes one, left out of what this program takes: {}",
+                        l.member, l.why
+                    )
+                })
+                .unwrap_or_default();
+            self.err(
+                line,
+                format!("{} has no method `{m}`{hint}{left}", article(&t)),
+            );
             rest(self, locals);
             return None;
         };
@@ -1070,6 +1212,60 @@ impl<'a> Typer<'a> {
         );
         self.target(n, d, &found, line);
         gives
+    }
+
+    /// The method `k.m` is for the code being read: in a program that takes
+    /// nothing from another member, the one of the type; otherwise the one
+    /// the member that wrote the code has (`File::scoping`), and never
+    /// another member's of the same name. `Err`: the member whose `impl` it
+    /// would be, and why that was left out.
+    fn method_of(&self, k: &str, m: &str) -> Result<Option<&'a FnDecl>, (String, String)> {
+        let f: &'a File = self.f;
+        let key = method_name(k, m);
+        let sc = &f.scoping;
+        if sc.is_empty() {
+            return Ok(f.func(&key));
+        }
+        // A method a trait writes out calls the trait's methods of the
+        // `impl` it is put in.
+        if let Some((by, of, from)) = self.current.as_ref().and_then(|c| sc.defaults.get(c)) {
+            if of == k
+                && f.trait_decl(by)
+                    .is_some_and(|t| t.methods.iter().any(|x| x.name == m))
+            {
+                if let Some(d) = f.func(&crate::ast::scoped_name(k, m, from.as_deref())) {
+                    return Ok(Some(d));
+                }
+            }
+        }
+        let who = self.origin.as_deref().unwrap_or("");
+        let found = sc
+            .own
+            .get(who)
+            .and_then(|o| o.get(&key))
+            .or_else(|| sc.common.get(&key));
+        match found {
+            Some(crate::ast::Reach::Fn(n)) => return Ok(f.func(n)),
+            Some(crate::ast::Reach::Left(member, why)) => {
+                return Err((member.clone(), why.clone()))
+            }
+            None => {}
+        }
+        // Called through a trait (`fn show<T: Describe>`, written out for a
+        // type): the one `impl` that answers to a trait with it.
+        let by: Vec<&'a FnDecl> = f
+            .fns
+            .iter()
+            .filter(|d| {
+                d.method
+                    .as_ref()
+                    .is_some_and(|x| x.of == k && x.name == m && x.by_trait.is_some())
+            })
+            .collect();
+        Ok(match by.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        })
     }
 
     /// `let (a, b) = ...`: what is taken apart is a tuple of as many
@@ -1162,6 +1358,18 @@ impl<'a> Typer<'a> {
             self.settled.calls.insert(n, d.name.clone());
             return;
         }
+        // Inside an `fn` being written out, its own `T` is the type it is
+        // given.
+        let mapped: Vec<(String, Type)>;
+        let found = if self.given.is_empty() {
+            found
+        } else {
+            mapped = found
+                .iter()
+                .map(|(p, t)| (p.clone(), put(t, &self.given)))
+                .collect();
+            &mapped
+        };
         let shown = d
             .method
             .as_ref()
@@ -1227,13 +1435,9 @@ impl<'a> Typer<'a> {
         let name = format!("{}<{}>", d.name, types.join(", "));
         self.settled.calls.insert(n, name.clone());
         if self.written_out.insert(name.clone()) {
+            // Its types are put in place once it is read (see `given`).
             let mut inst = d.clone();
             inst.name = name;
-            inst.generics = vec![];
-            for p in &mut inst.params {
-                p.ty = put(&p.ty, found);
-            }
-            inst.out = put(&inst.out, found);
             // Its own calls are numbered afresh: each is settled for this type.
             let mut next = self.next;
             crate::generic::fn_exprs(&mut inst, &mut |e| {
@@ -1245,7 +1449,7 @@ impl<'a> Typer<'a> {
                 }
             });
             self.next = next;
-            self.queue.push(inst);
+            self.queue.push((inst, found.to_vec()));
         }
     }
 

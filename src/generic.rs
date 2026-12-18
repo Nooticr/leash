@@ -257,8 +257,12 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             }
         }
     }
-    let mut written: BTreeMap<(String, String), usize> = BTreeMap::new();
+    // A type has one method of a name in each member's `impl`s: another
+    // member's go by names of their own (`scoped_name`), and which one a
+    // call reaches is said by `File::scoping`.
+    let mut written: BTreeMap<(String, String, Option<String>), usize> = BTreeMap::new();
     let mut extra: Vec<FnDecl> = vec![];
+    let mut defaults: Vec<(String, String, String, Option<String>)> = vec![];
     for i in &file.impls {
         let declared = file
             .types
@@ -301,7 +305,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                     i.line
                 ));
             }
-            if let Some(first) = written.insert((i.of.clone(), m.clone()), i.line) {
+            if let Some(first) = written.insert((i.of.clone(), m.clone(), i.from.clone()), i.line) {
                 errs.push(format!(
                     "line {}: `{}` already has a method `{m}` (line {})",
                     i.line,
@@ -318,7 +322,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
         if file
             .impls
             .iter()
-            .filter(|x| x.of == i.of && x.by_trait.as_ref() == Some(by))
+            .filter(|x| x.of == i.of && x.by_trait.as_ref() == Some(by) && x.from == i.from)
             .count()
             > 1
         {
@@ -344,7 +348,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 p.ty = p.ty.with(&me, &mut file.applied);
             }
             wanted.out = wanted.out.with(&me, &mut file.applied);
-            let full = method_name(&i.of, &said.name);
+            let full = scoped_name(&i.of, &said.name, i.from.as_deref());
             match file.fns.iter().find(|x| x.name == full) {
                 Some(has) if i.methods.contains(&said.name) => {
                     let shape = |d: &FnDecl| {
@@ -370,8 +374,46 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                     "line {}: `impl {by} for {}` leaves out `{}`: trait `{by}` only says it, so each type writes its own",
                     i.line, i.of, said.name
                 )),
+                // The trait would write out one the type already has: the
+                // type's own would be lost without a word.
+                Some(has) => errs.push(format!(
+                    "line {}: `{of}` has a method `{m}` of its own (line {}), and `impl {by} for {of}` leaves `{m}` to trait `{by}`, which writes out another: a type has one method of a name, so rename one of them, or write `{m}` inside `impl {by} for {of}`",
+                    i.line,
+                    has.line % crate::FILE_SPAN,
+                    of = i.of,
+                    m = said.name
+                )),
+                // Across members, the same: the type comes with a method of
+                // this name from the member that declares it, which any code
+                // reaches, and the trait would write out another.
+                None if inherent_with_type(file, &i.of, &said.name, &full).is_some() => {
+                    let who = inherent_with_type(file, &i.of, &said.name, &full).unwrap_or_default();
+                    errs.push(format!(
+                        "line {}: `{of}` comes with a method `{m}` from {who}, and `impl {by} for {of}` leaves `{m}` to trait `{by}`, which writes out another: a type has one method of a name, so write `{m}` inside `impl {by} for {of}`, or give one of them another name",
+                        i.line,
+                        of = i.of,
+                        m = said.name
+                    ));
+                }
+                // Two traits that each write out a method of this name, both
+                // left to them by this type.
+                None if extra.iter().any(|x| x.name == full) => {
+                    let other = extra
+                        .iter()
+                        .find(|x| x.name == full)
+                        .and_then(|x| x.method.as_ref())
+                        .and_then(|m| m.by_trait.clone())
+                        .unwrap_or_default();
+                    errs.push(format!(
+                        "line {}: `{of}` answers to `{other}` and to `{by}`, and leaves `{m}` to both, which each write out one: a type has one method of a name, so write `{m}` in one of the `impl`s",
+                        i.line,
+                        of = i.of,
+                        m = said.name
+                    ));
+                }
                 // The trait wrote it out: this type gets that one.
                 _ => {
+                    defaults.push((full.clone(), by.clone(), i.of.clone(), i.from.clone()));
                     wanted.name = full;
                     wanted.generics = i.generics.clone();
                     wanted.method = Some(Method {
@@ -400,6 +442,35 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
     }
     file.fns.retain(|d| !extra.iter().any(|x| x.name == d.name));
     file.fns.extend(extra);
+    // A method a trait writes out is the code of the member that declares
+    // the trait, and calls the methods of the `impl` it is put in.
+    if !file.scoping.is_empty() {
+        for (name, by, of, from) in defaults {
+            if let Some(o) = file.scoping.traits.get(&by).cloned() {
+                file.scoping.origin.insert(name.clone(), o);
+            }
+            file.scoping.defaults.insert(name, (by, of, from));
+        }
+    }
+}
+
+/// The member whose method `of.m` of its own (not a trait's) comes with
+/// the type, when that is not `full`: `` `a` ``, or `this program`.
+fn inherent_with_type(file: &File, of: &str, m: &str, full: &str) -> Option<String> {
+    let Some(Reach::Fn(n)) = file.scoping.common.get(&method_name(of, m)) else {
+        return None;
+    };
+    if n == full {
+        return None;
+    }
+    file.fns
+        .iter()
+        .find(|d| &d.name == n)
+        .filter(|d| d.method.as_ref().is_some_and(|x| x.by_trait.is_none()))?;
+    Some(match n.split_once('@') {
+        Some((_, w)) => format!("`{w}`"),
+        None => "this program".to_string(),
+    })
 }
 
 /// Every expression of the program, those inside it first.

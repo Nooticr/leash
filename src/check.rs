@@ -5762,6 +5762,28 @@ impl<'a> Checker<'a> {
                     // what it is given, is for the types to say.
                     _ if crate::members::known(method)
                         && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) => {}
+                    // A method another member writes, found by its name and
+                    // left out of what this program takes: whose, and why.
+                    // Nothing here says the value's type, so each one of the
+                    // name is said (two members may each have one left out,
+                    // for two types); with a program method of the name, the
+                    // types say it, by the value's type.
+                    _ if self.f.left_out.iter().any(|l| l.methods.contains(method)) => {
+                        let whose: Vec<String> = self
+                            .f
+                            .left_out
+                            .iter()
+                            .filter(|l| l.methods.contains(method))
+                            .map(|l| format!("`{}` writes one for `{}`: {}", l.member, l.of, l.why))
+                            .collect();
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}(...)` does not exist here, left out of what this program takes: {}",
+                                whose.join("; ")
+                            ),
+                        )
+                    }
                     _ if self.f.fns.iter().any(|d| d.method.is_some()) => {
                         let mut has: Vec<&str> = self
                             .f

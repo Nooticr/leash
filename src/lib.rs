@@ -487,6 +487,62 @@ pub(crate) fn traced<T>(f: impl FnOnce() -> T) -> (T, Vec<Vec<parser::Stretch>>)
     )
 }
 
+/// What is traced so far, taken out (the files of the last program read, in
+/// order), when something is being traced.
+pub(crate) fn trace_take() -> Option<Vec<Vec<parser::Stretch>>> {
+    TRACE.with(|t| t.borrow_mut().as_mut().map(std::mem::take))
+}
+
+/// Puts back what is traced, when something is being traced.
+pub(crate) fn trace_put(files: Vec<Vec<parser::Stretch>>) {
+    TRACE.with(|t| {
+        if let Some(kept) = t.borrow_mut().as_mut() {
+            *kept = files;
+        }
+    });
+}
+
+/// `f` with nothing traced: a file read on the side (another member of a
+/// workspace, read for what it declares) leaves the trace of the program
+/// being read as it was.
+pub(crate) fn untraced<T>(f: impl FnOnce() -> T) -> T {
+    // Put back on the way out, a panic included: analyze's `pass` catches
+    // one on an editor's thread, which then answers its next request.
+    struct Back(Option<Vec<Vec<parser::Stretch>>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let kept = self.0.take();
+            TRACE.with(|t| *t.borrow_mut() = kept);
+        }
+    }
+    let _back = Back(TRACE.with(|t| t.borrow_mut().take()));
+    f()
+}
+
+/// `f`, run for a program read on the side (another member of a workspace,
+/// read or checked for what it gives), with what the program being read
+/// keeps on the thread as it was: its trace, the fields its checker read for
+/// an editor, whether its files read as Leash, and the queues and rules its
+/// files declare. Without it, a member's reads land in the editor data of
+/// the program that takes from it, by that member's file numbers.
+pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
+    type Sets = (
+        std::collections::HashSet<String>,
+        std::collections::HashSet<String>,
+    );
+    // Put back on the way out, a panic included, as `untraced` does.
+    struct Back(bool, Option<Sets>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let (queues, rules) = self.1.take().unwrap_or_default();
+            parser::declared_elsewhere(queues, rules);
+            SYNTAX.with(|s| s.set(self.0));
+        }
+    }
+    let _back = Back(SYNTAX.with(|s| s.get()), Some(parser::elsewhere_take()));
+    untraced(|| types::unrecorded(f))
+}
+
 /// The text an editor holds for a file, when it holds one.
 pub(crate) fn overlaid(p: &Path) -> Option<String> {
     let key = p.canonicalize().unwrap_or(p.to_path_buf());
@@ -635,6 +691,16 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         }
         parser::declared_elsewhere(qs, rs);
     }
+    // A file found under the program's folder is named from where the entry
+    // was named, as the entry is: `shop/care/scratch.leash` beside
+    // `shop/care/main.leash`, not one by its full path and one not.
+    let shown_of = |p: &Path| -> String {
+        let shown = match (p.strip_prefix(&root), entry.parent()) {
+            (Ok(rel), Some(at)) if p.is_absolute() && !entry.is_absolute() => at.join(rel),
+            _ => p.to_path_buf(),
+        };
+        shown.to_string_lossy().to_string()
+    };
     let mut queue = vec![(entry.clone(), String::new())];
     let mut walked = false;
     loop {
@@ -660,7 +726,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
             continue;
         }
         seen.push(canon.clone());
-        let shown = p.to_string_lossy().to_string();
+        let shown = shown_of(&p);
         let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
         let (module, pkg) = module_at(&canon);
         // A package's files reach no further than its own folder.
@@ -803,7 +869,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         t.is_some()
     });
     for (p, src, module, read_as, pkg) in order {
-        let shown = p.to_string_lossy().to_string();
+        let shown = shown_of(&p);
         let file_root = pkg.map(|i| mounts[i].dir.clone()).unwrap_or(root.clone());
         // The packages this file reaches: the program's, or the package's own.
         let sees: Vec<String> = match pkg {
@@ -1290,7 +1356,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
     // put among its own declarations, and is part of what its plan is.
     if uses && !merged.uses.is_empty() {
         let root = root.clone();
-        let taken = workspace::bring_in(&mut merged, &root)
+        let taken = workspace::bring_in(&mut merged, &root, !alone)
             .map_err(|errs| errs.iter().map(|e| locate(e, &files)).collect::<Vec<_>>())?;
         text_sources.extend(taken);
     }
@@ -3752,4 +3818,27 @@ pub(crate) fn named_by_file(
     let (_, last) = cand.rsplit_once("::")?;
     let longer = format!("{cand}::{last}");
     declared.contains(&longer).then_some(longer)
+}
+
+#[cfg(test)]
+mod aside_tests {
+    /// A panic in a program read on the side, caught by analyze's `pass` on
+    /// an editor's thread, leaves the trace and the reads of the program
+    /// being read where they were: the next request on that thread is not
+    /// answered from a swapped-out state.
+    #[test]
+    fn a_panic_read_aside_leaves_the_thread_as_it_was() {
+        let (((), _), _) = super::traced(|| {
+            crate::types::reading(|| {
+                let caught =
+                    std::panic::catch_unwind(|| super::aside::<()>(|| panic!("on the side")));
+                assert!(caught.is_err());
+                assert!(
+                    super::TRACE.with(|t| t.borrow().is_some()),
+                    "the trace was left taken"
+                );
+                assert!(crate::types::recording(), "the reads were left taken");
+            })
+        });
+    }
 }

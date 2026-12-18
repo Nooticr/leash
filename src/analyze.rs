@@ -454,7 +454,12 @@ fn read_workspace(path: &str) -> Report {
         file: None,
         not_made: vec![],
     };
-    let remark = |report: &mut Report, e: &str| {
+    // The words of each file, in the order of `report.files`, for an editor
+    // that asks what a place names: each member is read in turn, and what
+    // is traced is the last program read, so each member's is kept as it is
+    // read.
+    let mut traced = crate::trace_take().map(|_| vec![]);
+    let remark = |report: &mut Report, traced: &mut Option<Vec<_>>, e: &str| {
         let (file, line, message) = located(e);
         let file = if file.is_empty() {
             path.to_string()
@@ -468,6 +473,9 @@ fn read_workspace(path: &str) -> Report {
             report
                 .sources
                 .push(crate::read_source(std::path::Path::new(&file)).unwrap_or_default());
+            if let Some(t) = traced.as_mut() {
+                t.push(vec![]);
+            }
         }
         report.diagnostics.push(Diagnostic {
             file,
@@ -486,25 +494,35 @@ fn read_workspace(path: &str) -> Report {
         Ok(l) => l,
         Err(errs) => {
             for e in errs {
-                remark(&mut report, &e);
+                remark(&mut report, &mut traced, &e);
+            }
+            if let Some(t) = traced {
+                crate::trace_put(t);
             }
             return report;
         }
     };
     for e in &layout.problems {
-        remark(&mut report, e);
+        remark(&mut report, &mut traced, e);
     }
     let mut clean = layout.problems.is_empty();
+    // Each member is read once for all the members that take from it.
+    let _sitting = crate::workspace::Sitting::new();
     for m in &layout.members {
         if !m.dir.join("main.leash").is_file() {
             continue;
         }
         let sub = analyze(&m.dir.to_string_lossy());
+        let mut words = crate::trace_take().unwrap_or_default().into_iter();
         clean &= sub.count(Severity::Error) == 0;
         for (f, t) in sub.files.into_iter().zip(sub.sources) {
+            let w = words.next().unwrap_or_default();
             if !report.files.contains(&f) {
                 report.files.push(f);
                 report.sources.push(t);
+                if let Some(all) = traced.as_mut() {
+                    all.push(w);
+                }
             }
         }
         report.diagnostics.extend(sub.diagnostics);
@@ -515,11 +533,14 @@ fn read_workspace(path: &str) -> Report {
         }
     }
     if clean {
-        if let Err(errs) = workspace::load(path) {
+        if let Err(errs) = crate::untraced(|| workspace::load(path)) {
             for e in errs {
-                remark(&mut report, &e);
+                remark(&mut report, &mut traced, &e);
             }
         }
+    }
+    if let Some(t) = traced {
+        crate::trace_put(t);
     }
     report
 }

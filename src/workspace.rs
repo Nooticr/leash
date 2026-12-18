@@ -15,7 +15,8 @@
 //! once, and that the signals between members do not make a ring.
 
 use crate::ast::{
-    self, Borrowed, Expr, File, FnDecl, RubricDecl, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl,
+    self, Borrowed, Expr, File, FnDecl, ImplDecl, RubricDecl, RuleDecl, SignalDecl, Step,
+    TraitDecl, Type, TypeDecl, WorkspaceDecl,
 };
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -26,6 +27,9 @@ pub const FILE: &str = "workspace.leash";
 /// Where a kept version of a member holds the members it `use`s, so that it
 /// reads as it did without the workspace around it.
 pub const VENDOR: &str = ".members";
+/// In a kept version's `.members/`: the member the version is, when one of
+/// the members it uses uses it back.
+const VENDOR_SELF: &str = ".member";
 
 /// The words `use` already gives a meaning to: no member is called one.
 const TAKEN: [&str; 3] = ["roles", "context", "tools"];
@@ -183,6 +187,8 @@ pub fn membership(path: &str) -> Result<Option<(String, String)>, String> {
 
 /// Where the members a program may `use` are.
 struct Where {
+    /// Which workspace: its file, or a kept version's folder of members.
+    key: PathBuf,
     workspace: String,
     me: Option<String>,
     dirs: BTreeMap<String, PathBuf>,
@@ -201,9 +207,19 @@ fn locate_members(root: &Path) -> Result<Option<Where>, String> {
                 dirs.insert(e.file_name().to_string_lossy().to_string(), e.path());
             }
         }
+        // The member the version is, when the members it uses use it back:
+        // its files are the version's own.
+        let me = std::fs::read_to_string(vendored.join(VENDOR_SELF))
+            .ok()
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty());
+        if let Some(m) = &me {
+            dirs.insert(m.clone(), root.to_path_buf());
+        }
         return Ok(Some(Where {
+            key: canonical(&vendored),
             workspace: "the workspace".into(),
-            me: None,
+            me,
             dirs,
         }));
     }
@@ -211,6 +227,7 @@ fn locate_members(root: &Path) -> Result<Option<Where>, String> {
         return Ok(None);
     };
     Ok(Some(Where {
+        key: canonical(&layout.file),
         workspace: layout.decl.name.clone(),
         me: Some(me),
         dirs: layout
@@ -227,18 +244,15 @@ enum Item {
     Signal(SignalDecl),
     Rubric(RubricDecl),
     Fn(FnDecl),
+    Rule(RuleDecl),
+    Trait(TraitDecl),
+    /// An `impl` of the member, with the methods it writes. It is no name:
+    /// it goes where its type goes.
+    Impl(ImplDecl, Vec<FnDecl>),
 }
 
 impl Item {
     fn refs(&self) -> Vec<String> {
-        fn walk(t: &Type, out: &mut Vec<String>) {
-            match t {
-                Type::Named(n) if !n.is_empty() => out.push(n.clone()),
-                Type::List(i) | Type::Map(i) | Type::Optional(i) => walk(i, out),
-                Type::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
-                _ => {}
-            }
-        }
         let mut out = vec![];
         match self {
             Item::Type(t) => {
@@ -249,53 +263,454 @@ impl Item {
             }
             Item::Signal(s) => walk(&s.ty, &mut out),
             Item::Rubric(_) => {}
-            Item::Fn(d) => {
-                d.params.iter().for_each(|p| walk(&p.ty, &mut out));
-                walk(&d.out, &mut out);
-                let mut named = vec![];
-                each_name(&d.body.value, &mut named);
-                for (_, e) in &d.body.lets {
-                    each_name(e, &mut named);
-                }
-                out.extend(named);
-                out.retain(|n| !d.generics.iter().any(|g| g.name == *n));
+            Item::Fn(d) => fn_refs(d, &mut out),
+            Item::Rule(r) => {
+                r.params.iter().for_each(|p| walk(&p.ty, &mut out));
+                each_name(&r.body, &mut out);
+            }
+            Item::Trait(t) => t.methods.iter().for_each(|d| fn_refs(d, &mut out)),
+            Item::Impl(i, methods) => {
+                walk(&i.target, &mut out);
+                out.extend(i.by_trait.clone());
+                methods.iter().for_each(|d| fn_refs(d, &mut out));
+                out.retain(|n| !i.generics.iter().any(|g| g.name == *n));
             }
         }
         out
     }
+
+    /// The names of the methods its code calls (`x.label()`, `x.label`),
+    /// whatever they are called on: which value has which type is the
+    /// checker's to say, and a method of the name on another type that comes
+    /// for nothing is never called (`ast::Scoping`).
+    fn calls(&self) -> Vec<String> {
+        let mut out = vec![];
+        match self {
+            Item::Fn(d) => fn_calls(d, &mut out),
+            Item::Trait(t) => t.methods.iter().for_each(|d| fn_calls(d, &mut out)),
+            Item::Impl(_, methods) => methods.iter().for_each(|d| fn_calls(d, &mut out)),
+            Item::Rule(r) => each_call(&r.body, &mut out),
+            Item::Type(_) | Item::Signal(_) | Item::Rubric(_) => {}
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+fn walk(t: &Type, out: &mut Vec<String>) {
+    match t {
+        Type::Named(n) if !n.is_empty() => out.push(n.clone()),
+        Type::List(i) | Type::Map(i) | Type::Optional(i) => walk(i, out),
+        Type::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
+        _ => {}
+    }
+}
+
+/// What an `fn` or a method names: the types it takes and gives, the traits
+/// it asks of the types it takes, and what its body and the defaults of its
+/// inputs call and build.
+fn fn_refs(d: &FnDecl, out: &mut Vec<String>) {
+    let mut mine = vec![];
+    d.params.iter().for_each(|p| walk(&p.ty, &mut mine));
+    walk(&d.out, &mut mine);
+    for e in d.params.iter().filter_map(|p| p.default.as_ref()) {
+        each_name(e, &mut mine);
+    }
+    each_name(&d.body.value, &mut mine);
+    for (_, e) in &d.body.lets {
+        each_name(e, &mut mine);
+    }
+    mine.retain(|n| !d.generics.iter().any(|g| g.name == *n));
+    mine.extend(d.generics.iter().flat_map(|g| g.bounds.iter().cloned()));
+    out.extend(mine);
+}
+
+/// The methods an `fn` or a method calls, in its body and in the defaults of
+/// its inputs, as `Item::calls` gives them.
+fn fn_calls(d: &FnDecl, out: &mut Vec<String>) {
+    for e in d.params.iter().filter_map(|p| p.default.as_ref()) {
+        each_call(e, out);
+    }
+    for (_, e) in &d.body.lets {
+        each_call(e, out);
+    }
+    each_call(&d.body.value, out);
 }
 
 /// A member read as its own files say it, with its `use`s not yet brought in.
 struct Raw {
-    file: File,
+    file: std::rc::Rc<File>,
+    /// The files it was read from, as `merge_with` names them, the entry
+    /// first: to point at a line of another member.
+    files: std::rc::Rc<Vec<String>>,
+}
+
+/// A member as read: its program and its files.
+type Read = (std::rc::Rc<File>, std::rc::Rc<Vec<String>>);
+
+/// What one reading of a workspace keeps of its members, from the first
+/// program it reads to the last: each member's files as they say it, and
+/// what each takes from the others. Without it, each member that takes from
+/// another read that member again and worked out again what it takes, so
+/// that a workspace of n members was read about n² times.
+#[derive(Default)]
+struct Session {
+    /// How many readings are open: the outermost one forgets it all.
+    depth: usize,
+    /// By a member's folder.
+    raw: HashMap<PathBuf, Result<Read, String>>,
+    /// By the workspace (its file, or a kept version's folder) and the member.
+    gathered: HashMap<(PathBuf, String), std::rc::Rc<Gathered>>,
+}
+
+thread_local! {
+    static SESSION: std::cell::RefCell<Session> = std::cell::RefCell::new(Session::default());
+}
+
+/// While a workspace, or a program in one, is read: what is read of its
+/// members is kept until the outermost reading is done.
+pub(crate) struct Sitting;
+
+impl Sitting {
+    pub(crate) fn new() -> Self {
+        SESSION.with(|s| s.borrow_mut().depth += 1);
+        Sitting
+    }
+}
+
+impl Drop for Sitting {
+    fn drop(&mut self) {
+        SESSION.with(|s| {
+            let mut s = s.borrow_mut();
+            s.depth -= 1;
+            if s.depth == 0 {
+                *s = Session::default();
+            }
+        });
+    }
+}
+
+fn canonical(dir: &Path) -> PathBuf {
+    dir.canonicalize().unwrap_or(dir.to_path_buf())
 }
 
 struct Reader<'a> {
     at: &'a Where,
     cache: HashMap<String, Result<Raw, String>>,
+    /// The members of the rings being worked out, each with what the last
+    /// round found it takes (none before the first round).
+    ring: HashMap<String, Option<std::rc::Rc<Gathered>>>,
+    /// The members each member uses, through the members it uses.
+    reach: HashMap<String, std::rc::Rc<HashSet<String>>>,
+    /// What each member was found to take, here and in the session.
+    done: HashMap<String, std::rc::Rc<Gathered>>,
+    /// The `impl`s the code of each member may call (`Reader::callable`).
+    callable: HashMap<String, std::rc::Rc<Vec<Callable>>>,
 }
 
-impl Reader<'_> {
+/// An `impl` the code of a member may call: by the member that writes it and
+/// its place there, with the names of the methods it gives and the trait it
+/// answers to.
+type Callable = (String, usize, Vec<String>, Option<String>);
+
+/// What a program takes from the other members.
+#[derive(Default, Clone)]
+struct Gathered {
+    /// name -> (member that declares it, the declaration, the line of the `use`)
+    taken: BTreeMap<String, (String, Item, usize)>,
+    /// (member that writes it, its place among its `impl`s) -> (the impl, its
+    /// methods, the line of the `use`)
+    impls: BTreeMap<(String, usize), (ImplDecl, Vec<FnDecl>, usize)>,
+    /// `Page<Order>`, as the member that wrote it gave it its types.
+    applied: ast::Applied,
+    errs: Vec<String>,
+    /// The candidates left out (see `gather`).
+    left: Vec<ast::LeftOut>,
+    /// Which method each member's code reaches (see `scoping`).
+    scoping: ast::Scoping,
+}
+
+impl Gathered {
+    /// Whether two findings take the same names from the same members, and
+    /// the same `impl`s.
+    fn same(&self, other: &Gathered) -> bool {
+        self.taken.len() == other.taken.len()
+            && self
+                .taken
+                .iter()
+                .zip(&other.taken)
+                .all(|((a, (x, _, _)), (b, (y, _, _)))| a == b && x == y)
+            && self.impls.keys().eq(other.impls.keys())
+    }
+}
+
+/// How many times a ring of members is worked out again at most. Each round
+/// takes more or stops, and what a ring can take is finite; this bounds a
+/// mistake in that reasoning, not a real workspace, and reaching it is an
+/// error rather than an answer.
+const RING_ROUNDS: usize = 64;
+
+impl<'a> Reader<'a> {
+    fn new(at: &'a Where) -> Self {
+        Reader {
+            at,
+            cache: HashMap::new(),
+            ring: HashMap::new(),
+            reach: HashMap::new(),
+            done: HashMap::new(),
+            callable: HashMap::new(),
+        }
+    }
+
     fn raw(&mut self, member: &str) -> Result<&Raw, String> {
         if !self.cache.contains_key(member) {
             let loaded = match self.at.dirs.get(member) {
                 None => Err(format!("no member `{member}`")),
-                Some(dir) => crate::merge_with(&dir.to_string_lossy(), false, false)
-                    .map(|m| Raw { file: m.file })
-                    .map_err(|errs| {
-                        format!(
-                            "member `{member}` cannot be read: {}",
-                            errs.first().cloned().unwrap_or_default()
-                        )
-                    }),
+                Some(dir) => {
+                    let dir = canonical(dir);
+                    let kept = SESSION.with(|s| s.borrow().raw.get(&dir).cloned());
+                    let read = kept.unwrap_or_else(|| {
+                        let read = crate::aside(|| {
+                            crate::merge_with(&dir.to_string_lossy(), false, false)
+                        })
+                        .map(|m| (std::rc::Rc::new(m.file), std::rc::Rc::new(m.files)))
+                        .map_err(|errs| errs.first().cloned().unwrap_or_default());
+                        SESSION.with(|s| {
+                            let mut s = s.borrow_mut();
+                            if s.depth > 0 {
+                                s.raw.insert(dir, read.clone());
+                            }
+                        });
+                        read
+                    });
+                    read.map(|(file, files)| Raw { file, files })
+                        .map_err(|e| format!("member `{member}` cannot be read: {e}"))
+                }
             };
             self.cache.insert(member.to_string(), loaded);
         }
         self.cache[member].as_ref().map_err(Clone::clone)
     }
 
-    /// The declaration of this name as `member` sees it: its own, or one it
-    /// takes from another member. Gives the member that declares it.
+    /// The members `member` uses, and those they use, and so on.
+    fn reach(&mut self, member: &str) -> std::rc::Rc<HashSet<String>> {
+        if let Some(r) = self.reach.get(member) {
+            return r.clone();
+        }
+        let mut seen = HashSet::new();
+        let mut todo = vec![member.to_string()];
+        while let Some(m) = todo.pop() {
+            let uses: Vec<String> = match self.raw(&m) {
+                Ok(raw) => raw.file.uses.iter().map(|u| u.member.clone()).collect(),
+                Err(_) => continue,
+            };
+            for u in uses {
+                if self.at.dirs.contains_key(&u) && seen.insert(u.clone()) {
+                    todo.push(u);
+                }
+            }
+        }
+        let r = std::rc::Rc::new(seen);
+        self.reach.insert(member.to_string(), r.clone());
+        r
+    }
+
+    /// What `member` takes from the others. While its ring is being worked
+    /// out, what the ring's last round found, if there was one.
+    fn gathered(&mut self, member: &str) -> Option<std::rc::Rc<Gathered>> {
+        let key = (self.at.key.clone(), member.to_string());
+        if let Some(g) = self.done.get(member) {
+            return Some(g.clone());
+        }
+        if let Some(g) = SESSION.with(|s| s.borrow().gathered.get(&key).cloned()) {
+            return Some(g);
+        }
+        if let Some(p) = self.ring.get(member) {
+            return p.clone();
+        }
+        let file = self.raw(member).ok()?.file.clone();
+        if !self.reach(member).contains(member) {
+            // No ring through it: what it uses is worked out first.
+            let g = std::rc::Rc::new(gather(self, Some(member), false, &file));
+            self.keep(member, g.clone());
+            return Some(g);
+        }
+        // A ring of members that use each other: every member of it worked
+        // out again, each round from what the round before found of all of
+        // them, until a round finds of each what the one before did. What
+        // each takes then does not depend on which member was read first.
+        let mut ring: Vec<String> = self.reach(member).iter().cloned().collect();
+        ring.retain(|m| self.reach(m).contains(member));
+        ring.sort();
+        let files: Vec<(String, std::rc::Rc<File>)> = ring
+            .iter()
+            .filter_map(|m| self.raw(m).ok().map(|r| (m.clone(), r.file.clone())))
+            .collect();
+        for (m, _) in &files {
+            self.ring.insert(m.clone(), None);
+        }
+        let mut rounds = 0;
+        let mut found = loop {
+            rounds += 1;
+            let now: Vec<(String, Gathered)> = files
+                .iter()
+                .map(|(m, f)| (m.clone(), gather(self, Some(m), false, f)))
+                .collect();
+            let settled = now
+                .iter()
+                .all(|(m, g)| matches!(self.ring.get(m), Some(Some(p)) if p.same(g)));
+            if settled {
+                break now;
+            }
+            if rounds >= RING_ROUNDS {
+                let names: Vec<&str> = files.iter().map(|(m, _)| m.as_str()).collect();
+                let mut now = now;
+                for ((_, g), (_, f)) in now.iter_mut().zip(&files) {
+                    g.errs.push(format!(
+                        "line {}: the members {} use each other, and what they take from each other did not settle in {RING_ROUNDS} rounds: write what each takes without the ring, or report this as a fault of Leash",
+                        f.uses.first().map_or(1, |u| u.line),
+                        names.join(", ")
+                    ));
+                }
+                break now;
+            }
+            for (m, g) in now {
+                self.ring.insert(m, Some(std::rc::Rc::new(g)));
+            }
+            // What the members have changed with the round.
+            self.callable.clear();
+        };
+        for (m, _) in &files {
+            self.ring.remove(m);
+        }
+        self.callable.clear();
+        let mut out = None;
+        for (m, g) in found.drain(..) {
+            let g = std::rc::Rc::new(g);
+            if m == member {
+                out = Some(g.clone());
+            }
+            self.keep(&m, g);
+        }
+        out
+    }
+
+    fn keep(&mut self, member: &str, g: std::rc::Rc<Gathered>) {
+        self.done.insert(member.to_string(), g.clone());
+        SESSION.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.depth > 0 {
+                s.gathered
+                    .insert((self.at.key.clone(), member.to_string()), g);
+            }
+        });
+    }
+
+    /// The `impl`s `member` has: its own, and those that came to it with
+    /// what it takes. Each by the member that writes it and its place there.
+    fn impls_of(&mut self, member: &str) -> Vec<(String, usize, ImplDecl)> {
+        let mut out: Vec<(String, usize, ImplDecl)> = match self.raw(member) {
+            Ok(raw) => raw
+                .file
+                .impls
+                .iter()
+                .enumerate()
+                .map(|(k, i)| (member.to_string(), k, i.clone()))
+                .collect(),
+            Err(_) => return vec![],
+        };
+        if let Some(g) = self.gathered(member) {
+            out.extend(
+                g.impls
+                    .iter()
+                    .map(|((o, k), (i, _, _))| (o.clone(), *k, i.clone())),
+            );
+        }
+        out
+    }
+
+    /// The traits `member` has: its own, and those it takes.
+    fn traits_of(&mut self, member: &str) -> Vec<TraitDecl> {
+        let mut out: Vec<TraitDecl> = match self.raw(member) {
+            Ok(raw) => raw.file.traits.clone(),
+            Err(_) => return vec![],
+        };
+        if let Some(g) = self.gathered(member) {
+            out.extend(g.taken.values().filter_map(|(_, it, _)| match it {
+                Item::Trait(t) => Some(t.clone()),
+                _ => None,
+            }));
+        }
+        out
+    }
+
+    /// The `impl`s the code of `member` may call, as its own program has
+    /// them: those it writes, and those that come with a type or a trait,
+    /// written by the member that declares it. Not those that came to it
+    /// only with the code of another member: that code calls them, and it
+    /// crosses with them on its own.
+    fn callable(&mut self, member: &str) -> std::rc::Rc<Vec<Callable>> {
+        if let Some(c) = self.callable.get(member) {
+            return c.clone();
+        }
+        let traits = self.traits_of(member);
+        let traits: Vec<&TraitDecl> = traits.iter().collect();
+        let mut out = vec![];
+        for (o, k, i) in self.impls_of(member) {
+            if o == member || self.attached(&o, &i) {
+                let names = gives(&i, &traits);
+                out.push((o, k, names, i.by_trait.clone()));
+            }
+        }
+        let out = std::rc::Rc::new(out);
+        self.callable.insert(member.to_string(), out.clone());
+        out
+    }
+
+    /// Whether `owner` declares the type or the trait of its `impl`: then
+    /// the `impl` comes wherever that type or that trait does, and any code
+    /// that has it calls its methods.
+    fn attached(&mut self, owner: &str, i: &ImplDecl) -> bool {
+        let Ok(raw) = self.raw(owner) else {
+            return false;
+        };
+        raw.file.types.iter().any(|t| t.name == i.of)
+            || i.by_trait
+                .as_ref()
+                .is_some_and(|b| raw.file.traits.iter().any(|t| &t.name == b))
+    }
+
+    /// Where a line of `member` is, as its file under the workspace's folder
+    /// and the line (`a/main.leash:4`): to point at what another member
+    /// wrote from an error said in this program.
+    fn place(&mut self, member: &str, line: usize) -> String {
+        let root = self.at.key.parent().map(canonical);
+        let Ok(raw) = self.raw(member) else {
+            return String::new();
+        };
+        let Some(file) = raw.files.get(line / crate::FILE_SPAN) else {
+            return String::new();
+        };
+        let path = canonical(Path::new(file));
+        let shown = root
+            .as_deref()
+            .and_then(|r| path.strip_prefix(r).ok())
+            .unwrap_or(&path);
+        format!("{}:{}", shown.display(), line % crate::FILE_SPAN)
+    }
+
+    /// The member that declares the type an `impl` of `member` is for, as
+    /// `member` sees it.
+    fn home_of_type(&mut self, member: &str, of: &str) -> Option<String> {
+        self.item(member, of, &mut HashSet::new())
+            .ok()
+            .flatten()
+            .map(|(o, _)| o)
+    }
+
+    /// The declaration of this name as `member` sees it: its own, or the
+    /// one it takes from another member. Gives the member that declares it.
     fn item(
         &mut self,
         member: &str,
@@ -327,8 +742,27 @@ impl Reader<'_> {
         {
             return Ok(Some((member.to_string(), Item::Fn(d.clone()))));
         }
-        let next: Vec<String> = raw.file.uses.iter().map(|u| u.member.clone()).collect();
-        for u in next {
+        if let Some(r) = raw.file.rules.iter().find(|r| r.name == name) {
+            return Ok(Some((member.to_string(), Item::Rule(r.clone()))));
+        }
+        if let Some(t) = raw.file.traits.iter().find(|t| t.name == name) {
+            return Ok(Some((member.to_string(), Item::Trait(t.clone()))));
+        }
+        // Taken: from the member its `use`s brought it from, not the first
+        // of them that happens to declare a name of the same spelling.
+        let naming: Vec<String> = raw
+            .file
+            .uses
+            .iter()
+            .filter(|u| u.names.iter().any(|n| n == name))
+            .map(|u| u.member.clone())
+            .collect();
+        if let Some(g) = self.gathered(member) {
+            return Ok(g.taken.get(name).map(|(o, i, _)| (o.clone(), i.clone())));
+        }
+        // The first round of a ring: only what its `use`s name; what comes
+        // with that is found in the rounds after.
+        for u in naming {
             if let Some(found) = self.item(&u, name, seen)? {
                 return Ok(Some(found));
             }
@@ -337,12 +771,40 @@ impl Reader<'_> {
     }
 }
 
-/// What `use` brings in: the signals and types a program names from other
-/// members, each as that member declares it, with the types they are made
-/// of. Puts them among the program's own declarations and says, in
-/// `file.borrowed`, where each came from. Answers the text that stands for
-/// them in the program's plan, or what is wrong, each as `line N: ...`.
-pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<String>> {
+/// The names of the methods an `impl` gives its type: those it writes, and
+/// those its trait writes out that it leaves to the trait.
+fn gives(decl: &ImplDecl, traits: &[&TraitDecl]) -> Vec<String> {
+    let mut out = decl.methods.clone();
+    if let Some(t) = decl
+        .by_trait
+        .as_ref()
+        .and_then(|b| traits.iter().find(|t| &t.name == b))
+    {
+        out.extend(
+            t.methods
+                .iter()
+                .filter(|m| !t.required.contains(&m.name) && !decl.methods.contains(&m.name))
+                .map(|m| m.name.clone()),
+        );
+    }
+    out
+}
+
+/// What `use` brings in: the names a program takes from other members, each
+/// as that member declares it, with what it is made of and calls, and each
+/// type with the `impl`s its member writes for it. Puts them among the
+/// program's own declarations and says, in `file.borrowed`, where each came
+/// from. Answers the text that stands for them in the program's plan, or
+/// what is wrong, each as `line N: ...`.
+///
+/// `whole`: `file` is the member's program as its folder holds it (its
+/// `main.leash` and every file below), which is what the other members read
+/// of it; a file of the folder read alone is not, and takes what it says.
+pub(crate) fn bring_in(
+    file: &mut File,
+    root: &Path,
+    whole: bool,
+) -> Result<Vec<String>, Vec<String>> {
     let at = match locate_members(root) {
         Ok(Some(at)) => at,
         found => {
@@ -362,26 +824,241 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                 .collect());
         }
     };
-    let mut reader = Reader {
-        at: &at,
-        cache: HashMap::new(),
+    let _sitting = Sitting::new();
+    let mut reader = Reader::new(&at);
+    // A member takes what the session finds it takes, from its files as they
+    // say it, which are this program's: the same answer, worked out once.
+    let found = match at.me.clone() {
+        Some(me) if whole => reader
+            .gathered(&me)
+            .unwrap_or_else(|| std::rc::Rc::new(gather(&mut reader, Some(&me), false, file))),
+        me => std::rc::Rc::new(gather(&mut reader, me.as_deref(), true, file)),
     };
-    let mut errs: Vec<String> = vec![];
+    let Gathered {
+        taken,
+        impls,
+        applied,
+        mut errs,
+        left,
+        mut scoping,
+    } = std::rc::Rc::try_unwrap(found).unwrap_or_else(|rc| (*rc).clone());
+    if !errs.is_empty() {
+        errs.sort();
+        errs.dedup();
+        return Err(errs);
+    }
+    for (k, v) in applied {
+        file.applied.entry(k).or_insert(v);
+    }
+    file.left_out = left;
+    // The same declarations, in the same order, whatever order they came in.
+    let mut plan = vec![];
+    for (name, (owner, item, _)) in &taken {
+        match item {
+            Item::Fn(_) | Item::Rule(_) => {
+                scoping.origin.insert(name.clone(), owner.clone());
+            }
+            Item::Trait(_) => {
+                scoping.traits.insert(name.clone(), owner.clone());
+            }
+            _ => {}
+        }
+    }
+    for (name, (owner, item, line)) in taken {
+        let signal = matches!(item, Item::Signal(_));
+        match item {
+            Item::Type(mut t) => {
+                let mut said = t.clone();
+                said.line = 0;
+                said.variants.iter_mut().for_each(|v| v.line = 0);
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                t.line = line;
+                t.variants.iter_mut().for_each(|v| v.line = line);
+                file.types.push(t);
+            }
+            Item::Signal(mut s) => {
+                let mut said = s.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                s.line = line;
+                file.signals.push(s);
+            }
+            Item::Rubric(mut r) => {
+                let mut said = r.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                r.line = line;
+                file.rubrics.push(r);
+            }
+            Item::Fn(mut d) => {
+                let mut said = d.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                d.line = line;
+                file.fns.push(d);
+            }
+            Item::Rule(mut r) => {
+                let mut said = r.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                r.line = line;
+                file.rules.push(r);
+            }
+            Item::Trait(mut t) => {
+                let mut said = t.clone();
+                said.line = 0;
+                said.methods.iter_mut().for_each(|d| d.line = 0);
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                t.line = line;
+                t.methods.iter_mut().for_each(|d| d.line = line);
+                file.traits.push(t);
+            }
+            // Not a name: they are taken below, by the member and the place
+            // they hold in it.
+            Item::Impl(..) => continue,
+        }
+        file.borrowed.push(Borrowed {
+            name,
+            member: owner,
+            signal,
+        });
+    }
+    for ((owner, _), (mut decl, mut methods, line)) in impls {
+        let mut said = (decl.clone(), methods.clone());
+        said.0.line = 0;
+        said.1.iter_mut().for_each(|d| d.line = 0);
+        plan.push(format!("use {owner}::impl {:?} {:?}", said.0, said.1));
+        decl.line = line;
+        decl.from = Some(owner.clone());
+        for d in &mut methods {
+            d.line = line;
+            if let Some(m) = &d.method {
+                d.name = ast::scoped_name(&m.of, &m.name, Some(&owner));
+            }
+            scoping.origin.insert(d.name.clone(), owner.clone());
+        }
+        file.impls.push(decl);
+        file.fns.extend(methods);
+    }
+    file.scoping = scoping;
+    Ok(plan)
+}
+
+/// The code that crossed: its member, the names of the methods it calls
+/// (whatever they are called on), what it names, and the line of the `use`
+/// it came by.
+type Code = (String, Vec<String>, Vec<String>, usize);
+
+/// An `impl`, by the member that writes it and its place among its `impl`s.
+type ImplKey = (String, usize);
+
+/// What `gather` has found of a program so far: what it takes, and what is
+/// wrong with that. Cloned to try a candidate: what the candidate drags in
+/// is kept only if the candidate is.
+#[derive(Default, Clone)]
+struct Found {
+    taken: BTreeMap<String, (String, Item, usize)>,
+    impls: BTreeMap<ImplKey, (ImplDecl, Vec<FnDecl>, usize)>,
+    applied: ast::Applied,
+    errs: Vec<String>,
+    code: Vec<Code>,
+    /// How much of `code` has been read for the methods it calls.
+    read: usize,
+    /// The `impl`s a call of code here names, whose type is not here (yet).
+    waiting: BTreeMap<ImplKey, usize>,
+    /// How many traits the program had when `code` was last read: an
+    /// `impl` the code's member writes of a trait that comes later may be
+    /// what a bound of the code asks for.
+    traits_seen: usize,
+    /// Each `impl` offered: whether it is needed (it comes with its type or
+    /// its trait), or only a candidate.
+    pushed: HashMap<ImplKey, bool>,
+    /// The candidates: `impl`s of the member that wrote a piece of code that
+    /// give a method of a name the code calls. Each with the line of the
+    /// `use` it came by.
+    offered: BTreeMap<ImplKey, usize>,
+}
+
+/// Who is taking: the program `file`, the member `me` when it is one, and
+/// whether `file` is that member's whole program or one of its files read
+/// alone. The member's own declarations are the program's own only when it
+/// is the whole of it; a file read alone takes them like another member's.
+struct Taker<'a> {
+    me: Option<&'a str>,
+    alone: bool,
+    file: &'a File,
+    own: HashSet<String>,
+}
+
+impl Taker<'_> {
+    /// Whether `owner` is the program itself, so that what it declares and
+    /// writes is the program's own and is not taken.
+    fn is_me(&self, owner: &str) -> bool {
+        self.me == Some(owner) && !self.alone
+    }
+
+    /// A declaration of the member itself that a file read alone holds: it
+    /// is the file's own, not a second one.
+    fn holds(&self, owner: &str, name: &str) -> bool {
+        self.alone && self.me == Some(owner) && self.own.contains(name)
+    }
+}
+
+/// The `impl` at place `k` among those `owner` writes, with its methods.
+fn impl_at(reader: &mut Reader, owner: &str, k: usize) -> Option<(ImplDecl, Vec<FnDecl>)> {
+    let raw = reader.raw(owner).ok()?;
+    let decl = raw.file.impls.get(k)?.clone();
+    let methods: Vec<FnDecl> = raw
+        .file
+        .fns
+        .iter()
+        .filter(|d| {
+            d.method.as_ref().is_some_and(|m| {
+                m.of == decl.of && m.by_trait == decl.by_trait && decl.methods.contains(&m.name)
+            })
+        })
+        .cloned()
+        .collect();
+    Some((decl, methods))
+}
+
+/// What the program `file` (the member `me`, when it is one) takes from the
+/// other members, and what is wrong with it. `alone`: `file` is one file of
+/// the member `me`, read alone.
+///
+/// What its `use`s name, what that is made of and calls, and the `impl`s
+/// that come with a type or a trait are firm: taken, or refused when they
+/// cannot be. Code that crosses calls methods: of the `impl`s its own member
+/// has, each that gives a method of a name the code calls, on whatever
+/// value, is a candidate. It is kept when it and all it drags in cross, and
+/// left out otherwise, with what it would have dragged in. A method of
+/// another member is never reached by a call of the program's own code, nor
+/// by the code of a third member: each member's code reaches the methods
+/// its own program has (`ast::Scoping`), so a candidate kept that its code
+/// did not need is never called, and one left out that it did is said at
+/// the call. No checker is asked, so a ring, or a member that does not
+/// check, reads the same as one that does.
+fn gather(reader: &mut Reader, me: Option<&str>, alone: bool, file: &File) -> Gathered {
+    let at = reader.at;
+    let taker = Taker {
+        me,
+        alone,
+        file,
+        own: crate::parser::declared_list(file).into_iter().collect(),
+    };
+    let mut st = Found::default();
     let known: Vec<&str> = at.dirs.keys().map(String::as_str).collect();
-    // name -> (member that declares it, the declaration, the line of the `use`)
-    let mut taken: BTreeMap<String, (String, Item, usize)> = BTreeMap::new();
-    let mut queue: Vec<(String, String, usize)> = vec![];
-    let own: HashSet<String> = crate::parser::declared_list(file).into_iter().collect();
-    for u in file.uses.clone() {
-        if at.me.as_deref() == Some(u.member.as_str()) {
-            errs.push(format!(
+    let mut queue: Vec<Work> = vec![];
+    for u in &file.uses {
+        if me == Some(u.member.as_str()) {
+            st.errs.push(format!(
                 "line {}: `use {} {{ ... }}`: a member does not use itself",
                 u.line, u.member
             ));
             continue;
         }
         if !at.dirs.contains_key(&u.member) {
-            errs.push(format!(
+            st.errs.push(format!(
                 "line {}: `use {} {{ ... }}`: {} has no member `{}`{} (its members: {})",
                 u.line,
                 u.member,
@@ -396,38 +1073,14 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
             let found = match reader.item(&u.member, name, &mut HashSet::new()) {
                 Ok(f) => f,
                 Err(m) => {
-                    errs.push(format!("line {}: `use {}`: {m}", u.line, u.member));
+                    st.errs
+                        .push(format!("line {}: `use {}`: {m}", u.line, u.member));
                     break;
                 }
             };
             match found {
-                None => {
-                    let public = reader
-                        .raw(&u.member)
-                        .map(|r| {
-                            r.file
-                                .public
-                                .iter()
-                                .filter(|n| {
-                                    r.file.signals.iter().any(|s| &s.name == *n)
-                                        || r.file.rubrics.iter().any(|t| &t.name == *n)
-                                        || r.file.fns.iter().any(|d| &d.name == *n)
-                                        || r.file.types.iter().any(|t| &t.name == *n)
-                                })
-                                .cloned()
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
-                    errs.push(format!(
-                        "line {}: `use {} {{ {name} }}`: member `{}` declares no signal, type, rubric or fn `{name}`{} (it makes public: {})",
-                        u.line,
-                        u.member,
-                        u.member,
-                        crate::check::near(name, public.iter().map(String::as_str)),
-                        if public.is_empty() { "nothing".to_string() } else { public.join(", ") }
-                    ));
-                }
-                Some((owner, _)) if owner != u.member => errs.push(format!(
+                None => st.errs.push(not_there(reader, &u.member, name, u.line)),
+                Some((owner, _)) if owner != u.member => st.errs.push(format!(
                     "line {}: `use {} {{ {name} }}`: `{}` does not declare `{name}`, it takes it from `{owner}`: write `use {owner} {{ {name} }}`",
                     u.line, u.member, u.member
                 )),
@@ -436,172 +1089,736 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                         .raw(&owner)
                         .is_ok_and(|r| r.file.public.iter().any(|p| p == name));
                     if !public {
-                        errs.push(format!(
+                        st.errs.push(format!(
                             "line {}: `use {owner} {{ {name} }}`: `{name}` is not public in `{owner}`: write `public` before its declaration there to let the other members use it",
                             u.line
                         ));
                     } else {
-                        queue.push((owner, name.clone(), u.line));
+                        queue.push(Work::Name(owner, name.clone(), u.line));
                     }
                 }
             }
         }
     }
-    // What each is made of comes with it.
-    while let Some((from, name, line)) = queue.pop() {
-        let found = match reader.item(&from, &name, &mut HashSet::new()) {
-            Ok(f) => f,
-            Err(m) => {
-                errs.push(format!("line {line}: {m}"));
+    close(reader, &taker, &mut st, queue);
+    // The candidates, a round at a time: each tried on what is firm, with
+    // all it drags in, and kept if that crosses. What the kept ones call may
+    // offer more. Each round is first tried whole: in a workspace whose
+    // candidates all cross, that is one try a round.
+    let mut decided: HashSet<ImplKey> = HashSet::new();
+    let mut left: BTreeMap<ImplKey, (ImplDecl, String, usize)> = BTreeMap::new();
+    while st.errs.is_empty() {
+        let fresh: Vec<(ImplKey, usize)> = st
+            .offered
+            .iter()
+            .filter(|(k, _)| !st.impls.contains_key(*k) && !decided.contains(*k))
+            .map(|(k, l)| (k.clone(), *l))
+            .collect();
+        if fresh.is_empty() {
+            break;
+        }
+        let mut keep = vec![];
+        let mut why_not: Vec<(ImplKey, usize, ImplDecl, String)> = vec![];
+        for ((o, k), line) in fresh {
+            decided.insert((o.clone(), k));
+            let Some((decl, methods)) = impl_at(reader, &o, k) else {
                 continue;
-            }
-        };
-        // A name no member declares is a type of the language, or a mistake
-        // the member itself is told of.
-        let Some((owner, item)) = found else { continue };
-        // What this very program declares came back round by way of another
-        // member: it is its own.
-        if at.me.as_deref() == Some(owner.as_str()) {
-            continue;
-        }
-        if let Some((have, _, _)) = taken.get(&name) {
-            if *have != owner {
-                errs.push(format!(
-                    "line {line}: `{name}` is declared by two of the members this program uses, `{have}` and `{owner}`: only one may"
-                ));
-            }
-            continue;
-        }
-        if own.contains(&name) {
-            errs.push(format!(
-                "line {line}: this program declares `{name}` itself, and `use {owner}` brings in another: rename one of them, or take the one `{owner}` declares and drop this program's own"
-            ));
-            continue;
-        }
-        // A type that takes types crosses as it is written, `Page<T>`: each
-        // program that uses it makes its own `Page<Order>` of it, as it
-        // would of one it declared.
-        let params: Vec<String> = match &item {
-            Item::Type(t) => t.params.clone(),
-            _ => vec![],
-        };
-        // An `fn` crosses with the fns it calls, which must be as open as
-        // it is: a private helper would become a name of every program that
-        // uses it.
-        if let Item::Fn(d) = &item {
-            let raw_fns: Vec<(String, bool)> = reader
-                .raw(&owner)
-                .map(|r| {
-                    r.file
-                        .fns
-                        .iter()
-                        .filter(|f| f.method.is_none())
-                        .map(|f| (f.name.clone(), r.file.public.contains(&f.name)))
-                        .collect()
-                })
-                .unwrap_or_default();
-            for n in item.refs() {
-                if let Some((_, false)) = raw_fns.iter().find(|(f, _)| *f == n) {
-                    errs.push(format!(
-                        "line {line}: fn `{}` of `{owner}` calls `{n}`, which is not public there: an fn crosses with the fns it calls, so write `public` before `{n}` in `{owner}`",
-                        d.name
-                    ));
-                }
+            };
+            let item = Item::Impl(decl.clone(), methods);
+            match closed(reader, &o, &item, line).into_iter().next() {
+                Some(why) => why_not.push(((o, k), line, decl, why)),
+                None => keep.push(Work::Impl(o, k, line)),
             }
         }
-        let mut refs = item.refs();
-        while let Some(r) = refs.pop() {
-            if params.contains(&r) {
-                continue;
-            }
-            if r.contains('<') {
-                // `Page<Order>`, as the member that wrote it gave it its
-                // types: made here the same way, of the same declarations.
-                let given = reader
-                    .raw(&owner)
-                    .ok()
-                    .and_then(|raw| raw.file.applied.get(&r).cloned());
-                let Some((base, args)) = given else {
-                    errs.push(format!(
-                        "line {line}: `{name}` is made of `{r}`, which `{owner}` does not say how to make"
-                    ));
+        let mut whole = st.clone();
+        close(reader, &taker, &mut whole, keep.clone());
+        if whole.errs.is_empty() {
+            st = whole;
+        } else {
+            // One at a time, each on what is firm.
+            let mut kept = vec![];
+            for work in keep {
+                let Work::Impl(o, k, line) = &work else {
                     continue;
                 };
-                let mut names = vec![];
-                for a in &args {
-                    collect_names(a, &mut names);
+                let mut trial = st.clone();
+                close(reader, &taker, &mut trial, vec![work.clone()]);
+                match trial.errs.into_iter().next() {
+                    Some(why) => {
+                        if let Some((decl, _)) = impl_at(reader, o, *k) {
+                            why_not.push(((o.clone(), *k), *line, decl, why));
+                        }
+                    }
+                    None => kept.push(work),
                 }
-                file.applied.entry(r).or_insert((base.clone(), args));
-                queue.push((owner.clone(), base, line));
-                refs.extend(names);
+            }
+            // Two kept that clash with each other are refused, as needed
+            // code would be.
+            close(reader, &taker, &mut st, kept);
+        }
+        for (key, line, decl, why) in why_not {
+            left.insert(key, (decl, why, line));
+        }
+    }
+    // One needed after all is not left out.
+    left.retain(|k, _| !st.impls.contains_key(k));
+    let scoping = scoping(reader, &taker, &mut st, &left);
+    let mut names: BTreeMap<ImplKey, Vec<String>> = BTreeMap::new();
+    for ((owner, k), (decl, _, _)) in &left {
+        let theirs = reader.traits_of(owner);
+        let theirs: Vec<&TraitDecl> = theirs.iter().collect();
+        names.insert((owner.clone(), *k), gives(decl, &theirs));
+    }
+    let left = left
+        .iter()
+        .map(|(at, (decl, why, _))| ast::LeftOut {
+            of: decl.of.clone(),
+            methods: names[at].clone(),
+            member: at.0.clone(),
+            why: middle(why).to_string(),
+        })
+        .collect();
+    Gathered {
+        taken: st.taken,
+        impls: st.impls,
+        applied: st.applied,
+        errs: st.errs,
+        left,
+        scoping,
+    }
+}
+
+/// The traits the program has: its own, and those it takes.
+fn traits_here<'a>(taker: &'a Taker, st: &'a Found) -> Vec<&'a TraitDecl> {
+    taker
+        .file
+        .traits
+        .iter()
+        .chain(st.taken.values().filter_map(|(_, it, _)| match it {
+            Item::Trait(t) => Some(t),
+            _ => None,
+        }))
+        .collect()
+}
+
+/// Which method each member's code reaches by a key (`Text.shout`): the
+/// ones that come with a type or a trait, from the member that declares it,
+/// for any code; before those, for each member's code, the methods that
+/// member writes. A type has one method of a name in each of these: two
+/// members that each give one with a type or a trait, or one member that
+/// gives one twice, are refused, naming them.
+fn scoping(
+    reader: &mut Reader,
+    taker: &Taker,
+    st: &mut Found,
+    left: &BTreeMap<ImplKey, (ImplDecl, String, usize)>,
+) -> ast::Scoping {
+    let mut sc = ast::Scoping::default();
+    if st.taken.is_empty() && st.impls.is_empty() {
+        return sc;
+    }
+    let traits = traits_here(taker, st);
+    let mut errs = vec![];
+    // Who gave each key, in each layer: to name both of two.
+    // Who gave each key, in each layer, and where its `impl` is: to name
+    // both of two, at their `impl`s.
+    let mut by: HashMap<(Option<String>, String), (String, usize, String)> = HashMap::new();
+    let mut put = |layer: Option<&str>,
+                   key: String,
+                   reach: ast::Reach,
+                   who: &str,
+                   line: usize,
+                   place: String,
+                   map: &mut HashMap<String, ast::Reach>,
+                   errs: &mut Vec<String>| {
+        if let ast::Reach::Left(..) = reach {
+            map.entry(key).or_insert(reach);
+            return;
+        }
+        let at = (layer.map(str::to_string), key.clone());
+        match by.get(&at) {
+            Some((other, first, there)) => {
+                let (of, m) = key.split_once('.').unwrap_or((&key, ""));
+                let name = |w: &str, place: &str| {
+                    if w.is_empty() {
+                        "this program".to_string()
+                    } else if place.is_empty() {
+                        format!("`{w}`")
+                    } else {
+                        format!("`{w}` (`{place}`)")
+                    }
+                };
+                // Said at the program's own `impl` when one of the two is.
+                let line = if who.is_empty() {
+                    line
+                } else if other.is_empty() {
+                    *first
+                } else {
+                    line
+                };
+                errs.push(if other == who {
+                    let places = if place.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (`{there}` and `{place}`)")
+                    };
+                    format!(
+                        "line {line}: {} gives `{of}` a method `{m}` twice, by two of its `impl`s{places}, and this program takes both: a type has one method of a name",
+                        name(who, "")
+                    )
+                } else {
+                    let (a, b) = if other.as_str() < who {
+                        ((other.as_str(), there.as_str()), (who, place.as_str()))
+                    } else {
+                        ((who, place.as_str()), (other.as_str(), there.as_str()))
+                    };
+                    format!(
+                        "line {line}: {} and {} each give `{of}` a method `{m}` with its type or its trait, and this program has both: a type has one method of a name, so only one of them may",
+                        name(a.0, a.1),
+                        name(b.0, b.1)
+                    )
+                });
+            }
+            None => {
+                by.insert(at, (who.to_string(), line, place));
+                map.insert(key, reach);
+            }
+        }
+    };
+    let mut common = HashMap::new();
+    let mut mine = HashMap::new();
+    // The program's own.
+    for i in &taker.file.impls {
+        let attached = taker.file.types.iter().any(|t| t.name == i.of)
+            || i.by_trait
+                .as_ref()
+                .is_some_and(|b| taker.file.traits.iter().any(|t| &t.name == b));
+        for m in gives(i, &traits) {
+            let key = ast::method_name(&i.of, &m);
+            mine.insert(key.clone(), ast::Reach::Fn(key.clone()));
+            if attached {
+                put(
+                    None,
+                    key.clone(),
+                    ast::Reach::Fn(key),
+                    "",
+                    i.line,
+                    String::new(),
+                    &mut common,
+                    &mut errs,
+                );
+            }
+        }
+    }
+    let mut own: HashMap<String, HashMap<String, ast::Reach>> = HashMap::new();
+    for ((w, _), (decl, _, line)) in &st.impls {
+        let attached = reader.attached(w, decl);
+        for m in gives(decl, &traits) {
+            let key = ast::method_name(&decl.of, &m);
+            let to = ast::Reach::Fn(ast::scoped_name(&decl.of, &m, Some(w)));
+            let theirs = own.entry(w.clone()).or_default();
+            let place = reader.place(w, decl.line);
+            put(
+                Some(w),
+                key.clone(),
+                to.clone(),
+                w,
+                *line,
+                place.clone(),
+                theirs,
+                &mut errs,
+            );
+            if attached {
+                put(None, key, to, w, *line, place, &mut common, &mut errs);
+            }
+        }
+    }
+    // Left out: a call that would reach one is told why, and reaches no
+    // other in its place.
+    for ((w, _), (decl, why, _)) in left {
+        let attached = reader.attached(w, decl);
+        let theirs = reader.traits_of(w);
+        let theirs: Vec<&TraitDecl> = theirs.iter().collect();
+        for m in gives(decl, &theirs) {
+            let key = ast::method_name(&decl.of, &m);
+            let to = ast::Reach::Left(w.clone(), middle(why).to_string());
+            own.entry(w.clone())
+                .or_default()
+                .entry(key.clone())
+                .or_insert(to.clone());
+            if attached {
+                common.entry(key).or_insert(to);
+            }
+        }
+    }
+    // A type answers to a trait once in a program: code that asks for the
+    // trait (`fn show<T: Describe>`) is written out once for the type, and
+    // could not tell two `impl`s apart.
+    let mut answers: BTreeMap<(String, String), Vec<(String, usize)>> = BTreeMap::new();
+    for i in taker.file.impls.iter() {
+        if let Some(t) = &i.by_trait {
+            answers
+                .entry((i.of.clone(), t.clone()))
+                .or_default()
+                .push((String::new(), i.line));
+        }
+    }
+    for ((w, _), (decl, _, line)) in &st.impls {
+        if let Some(t) = &decl.by_trait {
+            answers
+                .entry((decl.of.clone(), t.clone()))
+                .or_default()
+                .push((w.clone(), *line));
+        }
+    }
+    for ((of, t), who) in answers {
+        let mut names: Vec<&str> = who.iter().map(|(w, _)| w.as_str()).collect();
+        names.sort();
+        names.dedup();
+        if names.len() < 2 {
+            continue;
+        }
+        let shown: Vec<String> = names
+            .iter()
+            .map(|w| {
+                if w.is_empty() {
+                    "this program".to_string()
+                } else {
+                    format!("`{w}`")
+                }
+            })
+            .collect();
+        let line = who.iter().map(|(_, l)| *l).max().unwrap_or(1);
+        errs.push(format!(
+            "line {line}: {} each make `{of}` answer to `{t}`, and this program has both: a type answers to a trait once in a program, since the code that asks for `{t}` could not tell which is meant",
+            shown.join(" and ")
+        ));
+    }
+    // Each member whose code is here has a layer, empty or not.
+    for (owner, _, _) in st.taken.values() {
+        own.entry(owner.clone()).or_default();
+    }
+    own.insert(String::new(), mine);
+    sc.common = common;
+    sc.own = own;
+    st.errs.extend(errs);
+    sc
+}
+
+/// Of a type the member does not declare (Text, or one it takes), an `impl`
+/// comes only when that type is here anyway: the same type (declared by the
+/// same member), not one spelt the same.
+fn here(reader: &mut Reader, taker: &Taker, st: &Found, o: &str, i: &ImplDecl) -> bool {
+    if !matches!(i.target, Type::Named(_)) {
+        return true;
+    }
+    let home = reader.home_of_type(o, &i.of);
+    match st.taken.get(&i.of) {
+        Some((owner, Item::Type(_), _)) => home.as_deref() == Some(owner.as_str()),
+        Some(_) => false,
+        // This program's own type, which another member writes an `impl`
+        // for (they use each other).
+        None => {
+            taker.own.contains(&i.of)
+                && home.is_some()
+                && !taker.alone
+                && home.as_deref() == taker.me
+        }
+    }
+}
+
+/// Offers the `impl` at place `k` of `o`: one needed is followed, a
+/// candidate is put aside for `gather` to try.
+fn offer(
+    taker: &Taker,
+    st: &mut Found,
+    more: &mut Vec<Work>,
+    o: String,
+    k: usize,
+    line: usize,
+    firm: bool,
+) {
+    if taker.is_me(&o) {
+        return;
+    }
+    let key = (o.clone(), k);
+    let was = st.pushed.get(&key).copied();
+    if firm {
+        if was != Some(true) {
+            st.pushed.insert(key, true);
+            more.push(Work::Impl(o, k, line));
+        }
+    } else if was.is_none() {
+        st.pushed.insert(key.clone(), false);
+        st.offered.insert(key, line);
+    }
+}
+
+/// Follows `queue` to the end: each name with what it is made of and calls,
+/// each type with its `impl`s, each piece of code with the `impl`s it needs.
+/// Candidates are only put aside.
+fn close(reader: &mut Reader, taker: &Taker, st: &mut Found, mut queue: Vec<Work>) {
+    loop {
+        while let Some(work) = queue.pop() {
+            let (owner, item, line) = match work {
+                Work::Name(from, name, line) => {
+                    let found = match reader.item(&from, &name, &mut HashSet::new()) {
+                        Ok(f) => f,
+                        Err(m) => {
+                            st.errs.push(format!("line {line}: {m}"));
+                            continue;
+                        }
+                    };
+                    // A name no member declares is a type of the language,
+                    // or a mistake the member itself is told of.
+                    let Some((owner, item)) = found else { continue };
+                    // What this very program declares came back round by way
+                    // of another member: it is its own.
+                    if taker.is_me(&owner) || taker.holds(&owner, &name) {
+                        continue;
+                    }
+                    if let Some((have, _, _)) = st.taken.get(&name) {
+                        if *have != owner {
+                            st.errs.push(format!(
+                                "line {line}: `{name}` is declared by two of the members this program uses, `{have}` and `{owner}`: only one may"
+                            ));
+                        }
+                        continue;
+                    }
+                    if taker.own.contains(&name) {
+                        st.errs.push(format!(
+                            "line {line}: this program declares `{name}` itself, and `use {owner}` brings in another: rename one of them, or take the one `{owner}` declares and drop this program's own"
+                        ));
+                        continue;
+                    }
+                    st.taken.insert(name, (owner.clone(), item.clone(), line));
+                    (owner, item, line)
+                }
+                Work::Impl(owner, k, line) => {
+                    let key = (owner.clone(), k);
+                    if taker.is_me(&owner) || st.impls.contains_key(&key) {
+                        continue;
+                    }
+                    st.pushed.insert(key.clone(), true);
+                    let Some((decl, methods)) = impl_at(reader, &owner, k) else {
+                        continue;
+                    };
+                    let item = Item::Impl(decl.clone(), methods.clone());
+                    st.impls.insert(key, (decl, methods, line));
+                    (owner, item, line)
+                }
+            };
+            // A type that takes types crosses as it is written, `Page<T>`:
+            // each program that uses it makes its own `Page<Order>` of it, as
+            // it would of one it declared.
+            let params: Vec<String> = match &item {
+                Item::Type(t) => t.params.clone(),
+                _ => vec![],
+            };
+            // Code (an `fn`, a rule, a method, a trait's methods) crosses
+            // with the fns and rules it calls and the traits it asks for,
+            // which must be as open as it is: a private helper would become a
+            // name of every program that uses it.
+            st.errs.extend(closed(reader, &owner, &item, line));
+            let mut refs = item.refs();
+            let named = refs.clone();
+            while let Some(r) = refs.pop() {
+                if params.contains(&r) {
+                    continue;
+                }
+                if r.contains('<') {
+                    // `Page<Order>`, as the member that wrote it gave it its
+                    // types: made here the same way, of the same declarations.
+                    let given = reader
+                        .raw(&owner)
+                        .ok()
+                        .and_then(|raw| raw.file.applied.get(&r).cloned());
+                    let Some((base, args)) = given else {
+                        st.errs.push(format!(
+                            "line {line}: `{}` is made of `{r}`, which `{owner}` does not say how to make",
+                            item.shown()
+                        ));
+                        continue;
+                    };
+                    let mut names = vec![];
+                    for a in &args {
+                        collect_names(a, &mut names);
+                    }
+                    st.applied.entry(r).or_insert((base.clone(), args));
+                    queue.push(Work::Name(owner.clone(), base, line));
+                    refs.extend(names);
+                } else {
+                    queue.push(Work::Name(owner.clone(), r, line));
+                }
+            }
+            // A type comes with the `impl`s the member that declares it
+            // writes for it.
+            if let Item::Type(t) = &item {
+                if let Ok(raw) = reader.raw(&owner) {
+                    for (k, i) in raw.file.impls.iter().enumerate() {
+                        if i.of == t.name
+                            && st.pushed.insert((owner.clone(), k), true) != Some(true)
+                        {
+                            queue.push(Work::Impl(owner.clone(), k, line));
+                        }
+                    }
+                }
+            }
+            let calls = item.calls();
+            if !calls.is_empty() || !named.is_empty() {
+                st.code.push((owner, calls, named, line));
+            }
+        }
+        // The code read since: of the `impl`s its member may call
+        // (`Reader::callable`), each that gives a method of a name it calls,
+        // on whatever value, or answers to a trait it asks for, is a
+        // candidate once its type is here (`here`).
+        // A trait here may be what a bound of any code asks for (`fn
+        // show<T: Describe>`, called with a `Text` whose `impl Describe` the
+        // code's member writes): each of those `impl`s is a candidate too.
+        let traits_here: HashSet<String> = taker
+            .file
+            .traits
+            .iter()
+            .map(|t| t.name.clone())
+            .chain(
+                st.taken
+                    .iter()
+                    .filter(|(_, (_, it, _))| matches!(it, Item::Trait(_)))
+                    .map(|(n, _)| n.clone()),
+            )
+            .collect();
+        if traits_here.len() != st.traits_seen {
+            st.traits_seen = traits_here.len();
+            st.read = 0;
+        }
+        let mut more: Vec<Work> = vec![];
+        let fresh: Vec<Code> = st.code[st.read..].to_vec();
+        st.read = st.code.len();
+        for (owner, calls, _, line) in &fresh {
+            let calls: HashSet<&String> = calls
+                .iter()
+                .filter(|m| !crate::generic::language_method(m))
+                .collect();
+            for (o, k, names, by) in reader.callable(owner).iter() {
+                let key = (o.clone(), *k);
+                if st.pushed.contains_key(&key) || st.waiting.contains_key(&key) {
+                    continue;
+                }
+                let called = names.iter().any(|m| calls.contains(m));
+                let answers = by.as_ref().is_some_and(|t| traits_here.contains(t));
+                if called || answers {
+                    st.waiting.insert(key, *line);
+                }
+            }
+        }
+        let waiting = std::mem::take(&mut st.waiting);
+        for ((o, k), line) in waiting {
+            if st.pushed.contains_key(&(o.clone(), k)) {
+                continue;
+            }
+            let Some(i) = reader
+                .raw(&o)
+                .ok()
+                .and_then(|r| r.file.impls.get(k).cloned())
+            else {
+                continue;
+            };
+            if here(reader, taker, st, &o, &i) {
+                offer(taker, st, &mut more, o, k, line, false);
             } else {
-                queue.push((owner.clone(), r, line));
+                st.waiting.insert((o, k), line);
             }
         }
-        taken.insert(name, (owner, item, line));
-    }
-    if !errs.is_empty() {
-        errs.sort();
-        errs.dedup();
-        return Err(errs);
-    }
-    // The same declarations, in the same order, whatever order they came in.
-    let mut plan = vec![];
-    for (name, (owner, item, line)) in taken {
-        match item {
-            Item::Type(mut t) => {
-                let mut said = t.clone();
-                said.line = 0;
-                said.variants.iter_mut().for_each(|v| v.line = 0);
-                plan.push(format!("use {owner}::{name} {said:?}"));
-                t.line = line;
-                t.variants.iter_mut().for_each(|v| v.line = line);
-                file.types.push(t);
-                file.borrowed.push(Borrowed {
-                    name,
-                    member: owner,
-                    signal: false,
-                });
-            }
-            Item::Signal(mut s) => {
-                let mut said = s.clone();
-                said.line = 0;
-                plan.push(format!("use {owner}::{name} {said:?}"));
-                s.line = line;
-                file.signals.push(s);
-                file.borrowed.push(Borrowed {
-                    name,
-                    member: owner,
-                    signal: true,
-                });
-            }
-            Item::Rubric(mut r) => {
-                let mut said = r.clone();
-                said.line = 0;
-                plan.push(format!("use {owner}::{name} {said:?}"));
-                r.line = line;
-                file.rubrics.push(r);
-                file.borrowed.push(Borrowed {
-                    name,
-                    member: owner,
-                    signal: false,
-                });
-            }
-            Item::Fn(mut d) => {
-                let mut said = d.clone();
-                said.line = 0;
-                plan.push(format!("use {owner}::{name} {said:?}"));
-                d.line = line;
-                file.fns.push(d);
-                file.borrowed.push(Borrowed {
-                    name,
-                    member: owner,
-                    signal: false,
-                });
+        let traits: Vec<(String, String, usize)> = st
+            .taken
+            .iter()
+            .filter(|(_, (_, it, _))| matches!(it, Item::Trait(_)))
+            .map(|(n, (o, _, l))| (n.clone(), o.clone(), *l))
+            .collect();
+        for (name, owner, line) in traits {
+            for (o, k, i) in reader.impls_of(&owner) {
+                if o == owner
+                    && i.by_trait.as_deref() == Some(name.as_str())
+                    && st.pushed.get(&(o.clone(), k)) != Some(&true)
+                    && here(reader, taker, st, &o, &i)
+                {
+                    offer(taker, st, &mut more, o, k, line, true);
+                }
             }
         }
+        if more.is_empty() {
+            break;
+        }
+        queue = more;
     }
-    Ok(plan)
+}
+
+/// Why an `impl` was left out, as the program's checker tells it at a
+/// call: of `line N: method ... is not public there: a type crosses ...`,
+/// the middle.
+fn middle(why: &str) -> &str {
+    let why = why.split_once(": ").map_or(why, |(_, r)| r);
+    why.split_once(": ").map_or(why, |(w, _)| w)
+}
+
+/// Why `name` cannot be taken from `member`, which does not declare it as
+/// something that crosses.
+fn not_there(reader: &mut Reader, member: &str, name: &str, line: usize) -> String {
+    let Ok(r) = reader.raw(member) else {
+        return format!("line {line}: `use {member}`: member `{member}` cannot be read");
+    };
+    // A rule of a member's policy speaks of that member's tools and roles,
+    // and what its people set of it is on that member's board: it has no
+    // meaning in another program.
+    if r.file.autonomy_rules.iter().any(|a| a.name == name) {
+        return format!(
+            "line {line}: `use {member} {{ {name} }}`: `{name}` is a rule of the policy of `{member}`, and such a rule does not cross: it speaks of the calls to the tools of `{member}`, its bounds name the roles of `{member}`, and what its people set of it is on the board of `{member}`. Write a rule of this program's own policy"
+        );
+    }
+    // A set of house rules may `check` its member's tools and `judge` with
+    // its models.
+    if r.file.rule_sets.iter().any(|s| s.name == name) {
+        return format!(
+            "line {line}: `use {member} {{ {name} }}`: `{name}` is a set of house rules of `{member}`, and such a set does not cross: its lines may `check` the tools of `{member}` and `judge` with its models, which another program does not have. Write the set in this program, or share its conditions as `public rule`s"
+        );
+    }
+    let public: Vec<String> = r
+        .file
+        .public
+        .iter()
+        .filter(|n| {
+            r.file.signals.iter().any(|s| &s.name == *n)
+                || r.file.rubrics.iter().any(|t| &t.name == *n)
+                || r.file.fns.iter().any(|d| &d.name == *n)
+                || r.file.rules.iter().any(|d| &d.name == *n)
+                || r.file.traits.iter().any(|d| &d.name == *n)
+                || r.file.types.iter().any(|t| &t.name == *n)
+        })
+        .cloned()
+        .collect();
+    format!(
+        "line {line}: `use {member} {{ {name} }}`: member `{member}` declares no signal, type, rubric, fn, rule or trait `{name}`{} (it makes public: {})",
+        crate::check::near(name, public.iter().map(String::as_str)),
+        if public.is_empty() {
+            "nothing".to_string()
+        } else {
+            public.join(", ")
+        }
+    )
+}
+
+/// What `bring_in` follows: a name a member declares (or takes), or the
+/// `impl` at a place among those a member writes.
+#[derive(Clone)]
+enum Work {
+    Name(String, String, usize),
+    /// One needed: a candidate is put aside, not followed (`offer`).
+    Impl(String, usize, usize),
+}
+
+impl Item {
+    /// How a message names it.
+    fn shown(&self) -> String {
+        match self {
+            Item::Type(t) => t.name.clone(),
+            Item::Signal(s) => s.name.clone(),
+            Item::Rubric(r) => r.name.clone(),
+            Item::Fn(d) => d.name.clone(),
+            Item::Rule(r) => r.name.clone(),
+            Item::Trait(t) => t.name.clone(),
+            Item::Impl(i, _) => match &i.by_trait {
+                Some(t) => format!("impl {t} for {}", i.of),
+                None => format!("impl {}", i.of),
+            },
+        }
+    }
+}
+
+/// What code of `owner` that crosses calls, asks or answers to that `owner`
+/// keeps private: each is refused where the code is taken.
+fn closed(reader: &mut Reader, owner: &str, item: &Item, line: usize) -> Vec<String> {
+    let Ok(raw) = reader.raw(owner) else {
+        return vec![];
+    };
+    let private = |n: &str| -> Option<&'static str> {
+        let kind = if raw
+            .file
+            .fns
+            .iter()
+            .any(|f| f.method.is_none() && f.name == n)
+        {
+            "fn"
+        } else if raw.file.rules.iter().any(|r| r.name == n) {
+            "rule"
+        } else if raw.file.traits.iter().any(|t| t.name == n) {
+            "trait"
+        } else {
+            return None;
+        };
+        (!raw.file.public.iter().any(|p| p == n)).then_some(kind)
+    };
+    let mut errs = vec![];
+    let mut refuse = |what: String, refs: Vec<String>, why: &str, answers: Option<&str>| {
+        for n in refs {
+            let Some(kind) = private(&n) else { continue };
+            let verb = match kind {
+                "fn" => "calls",
+                "rule" => "asks",
+                _ if answers == Some(n.as_str()) => "answers to",
+                _ => "asks for",
+            };
+            errs.push(format!(
+                "line {line}: {what} of `{owner}` {verb} `{n}`, which is not public there: {why}, so write `public` before `{n}` in `{owner}`"
+            ));
+        }
+    };
+    match item {
+        Item::Fn(d) => refuse(
+            format!("fn `{}`", d.name),
+            item.refs(),
+            "an fn crosses with the fns and rules it calls and the traits it asks for",
+            None,
+        ),
+        Item::Rule(r) => refuse(
+            format!("rule `{}`", r.name),
+            item.refs(),
+            "a rule crosses with the rules and fns it asks",
+            None,
+        ),
+        Item::Trait(t) => refuse(
+            format!("trait `{}`", t.name),
+            item.refs(),
+            "a trait crosses with what its methods call",
+            None,
+        ),
+        Item::Impl(i, methods) => {
+            if let Some(t) = &i.by_trait {
+                refuse(
+                    format!("`{}`", item.shown()),
+                    vec![t.clone()],
+                    &format!("a type crosses with its methods and the traits they answer to, and `{}` comes with what this program takes", i.of),
+                    Some(t),
+                );
+            }
+            for d in methods {
+                let mut refs = vec![];
+                fn_refs(d, &mut refs);
+                let called = d
+                    .method
+                    .as_ref()
+                    .map_or(d.name.as_str(), |m| m.name.as_str());
+                refuse(
+                    format!("method `{called}` of `{}`", i.of),
+                    refs,
+                    "a type crosses with its methods, and a method with what it calls",
+                    None,
+                );
+            }
+        }
+        Item::Type(_) | Item::Signal(_) | Item::Rubric(_) => {}
+    }
+    errs
 }
 
 /// The files of the members a program uses, as a kept version holds them:
@@ -616,15 +1833,24 @@ pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, Stri
         .canonicalize()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
     let at = locate_members(&root)?.ok_or("the program is not in a workspace any more")?;
-    let mut reader = Reader {
-        at: &at,
-        cache: HashMap::new(),
-    };
+    let _sitting = Sitting::new();
+    let mut reader = Reader::new(&at);
     let mut todo: Vec<String> = program.file.uses.iter().map(|u| u.member.clone()).collect();
     let mut done: HashSet<String> = HashSet::new();
     let mut out = vec![];
     while let Some(m) = todo.pop() {
         if !done.insert(m.clone()) {
+            continue;
+        }
+        // The program itself, reached round a ring: it is the version, and
+        // the version says which member it is, so that it is read back as
+        // that member and not as a program that declares that member's
+        // names a second time.
+        if at.me.as_deref() == Some(m.as_str()) {
+            out.push((
+                format!("{VENDOR}/{VENDOR_SELF}"),
+                format!("{m}\n").into_bytes(),
+            ));
             continue;
         }
         let uses: Vec<String> = reader
@@ -938,6 +2164,8 @@ pub fn load(path: &str) -> Result<Workspace, Vec<String>> {
     if !layout.problems.is_empty() {
         return Err(layout.problems);
     }
+    // Each member is read once for all the members that take from it.
+    let _sitting = Sitting::new();
     let mut errs = vec![];
     let mut members = vec![];
     for m in &layout.members {
@@ -1260,6 +2488,21 @@ fn each_name(e: &Expr, out: &mut Vec<String>) {
     }
     for (inner, _) in e.inner() {
         each_name(inner, out);
+    }
+}
+
+/// The names of the methods an expression calls on a value, with brackets
+/// or without. The language's own (`len`, `upper`) are among them, and match
+/// no method a program writes, since a program's method does not take their
+/// names; so are the fields it reads, which match one only when a method
+/// has the name, and then it is a candidate like any other.
+fn each_call(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Call(_, m, _) | Expr::Field(_, m) => out.push(m.clone()),
+        _ => {}
+    }
+    for (inner, _) in e.inner() {
+        each_call(inner, out);
     }
 }
 

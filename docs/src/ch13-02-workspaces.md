@@ -161,7 +161,51 @@ workflow quote(p: Page<Price>) -> Text { return shown(p.items.first ?? Price { c
 of it. `shown` crosses with what it is made of: `Price`, and `units`, which it
 calls. A function that calls one its member keeps private is refused where it
 is taken, since the helper would become a name of every program that uses it.
-Methods (`impl`) and rules stay with their member.
+
+A method goes wherever its type goes, from one member to another as within one
+program. A rule that is a condition is shared like a function, and a trait is
+shared by name:
+
+```leash,fragment
+// money/main.leash
+public type Price { cents: Int, currency: Text }
+public fn units(cents: Int) -> Text = "{cents / 100}.{cents % 100}"
+impl Price { fn label(self) -> Text = "{units(self.cents)} {self.currency}" }
+public rule cheap(p: Price) = p.cents < 1000
+
+// care/main.leash
+use money { Price, cheap }
+workflow quote(p: Price) -> Text { return if cheap(p) { p.label() } else { "ask us" } }
+```
+
+`Price` comes with `label`, and `label` with `units`, which must be public for
+the same reason as before. A type that answers to a trait (`impl Describe for
+Price`) brings the trait, which must be public too. Each member's code calls
+the methods its own program would give it: those its member writes, and those
+that come with a type or a trait. A method on a type the member does not
+declare, such as `impl Text { fn shout(self) ... }`, goes with the code of its
+member that calls it, and only that code calls it: `care`'s own code does
+not, and if `care` writes a `shout` for `Text` too, or takes code from another
+member that gives `Text` one, each piece of code still calls its own member's.
+To let the others call a method on `Text`, put it in a public trait. The
+methods that go with code are found by the names it calls, on whatever value:
+those of the code's member are candidates, and what each calls comes only if
+it is kept. If one cannot cross (it, or what it calls, uses something its
+member keeps private, or a name `care` declares too), it is left out, and only
+if the code really calls it does `care` hear of it, at the call, with the
+member that wrote it and why it stayed. No checker is asked, so members may
+use each other, through any number of others, and a member with an error of
+its own still gives what it makes public: what each call reaches is the same
+either way. A ring is read together until nothing more comes. `care`'s own
+`label` for `Price` is the one `care`'s code calls, and `money`'s code still
+calls `money`'s; two members that each give `Price` a `label` with the type or
+a trait are refused, with both named, and a type answers to a trait once in a
+program.
+
+A rule of a policy (`rule refunds for payments.refund { ... }`) does not
+cross. It speaks of its member's tools and roles, and what the owner sets of it
+is kept on that member's board; each member writes its own. Nor does a set of
+house `rules`, which may `check` its member's tools.
 
 ```bash
 $ leash check studio
@@ -195,7 +239,7 @@ studio/employees/writer/main.leash:6:15: member `writer`: public signal `draft_r
 A `use` of a name the other member does not make public, or does not have:
 
 ```text
-studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric or fn `Note` (it makes public: Draft, draft_ready)
+studio/employees/editor/main.leash:5:1: `use writer { Note }`: member `writer` declares no signal, type, rubric, fn, rule or trait `Note` (it makes public: Draft, draft_ready)
 ```
 
 A signal a member hears that no member says, and that `outside` does not
@@ -293,8 +337,11 @@ $ leash run studio/employees/writer write title="Spring menu"
 
 Run alone, the writer's signal reaches the listeners of its own program, and
 there are none: the editor is not running. What a member `use`s is still read
-from the workspace around it. A program that `use`s a member and is in no
-workspace is refused.
+from the workspace around it. A single file of a member's folder read on its
+own (`leash test studio/employees/writer/scratch.leash`, or opened in an
+editor) is a program of its own, and takes what its own `use`s say, not what
+the writer's `main.leash` takes; `leash check` on that file checks the
+writer's whole program, as it does for any file of a program. A program that `use`s a member and is in no workspace is refused.
 
 ### All of them: `leash serve`
 

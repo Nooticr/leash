@@ -44,9 +44,15 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 
 ### 14. What this version does not do yet
 
-- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a method (`impl`) or a rule does not cross from one
-  member to another: what members share is the shape of data, the signals that
-  carry it, rubrics, and `fn`s. `leash
+- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a rule of a policy (`rule refunds for
+  payments.refund`) does not cross from one member to another, and will not:
+  it speaks of the calls to its member's tools, its bounds name its member's
+  roles, and what its people set of it is kept on its member's board, so in
+  another program it would hold tools that are not there, or one setting would
+  govern two boards. Each member writes its own. Nor does a set of house
+  `rules`, which may `check` its member's tools. What members share is the
+  shape of data, the signals that carry it, rubrics, `fn`s, rules that are
+  conditions, traits, and the methods of the types they share. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it

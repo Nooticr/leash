@@ -4565,7 +4565,10 @@ Describe>` takes any type that answers, and inside, `x.describe()` and
   Bool` takes another of the same type.
 - A trait takes no type of its own and says at least one method; a type
   answers to it once. Two traits that say a method of the same name cannot
-  both be answered by one type.
+  both be answered by one type, and a method a trait writes out does not
+  replace one the type has: an `impl Describe for Lead` that leaves
+  `describe` to the trait, beside a `describe` of `Lead`'s own, is refused,
+  and so are two traits that each write out a `describe` both left to them.
 
 ### A type that holds itself
 
@@ -6557,10 +6560,69 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   a public type made of `Page<Order>` is public when `Page` and `Order` are. A
   `public fn` crosses with the types it names and the fns it calls, each of
   which must be public in its member (a private helper would become a name of
-  every program that uses it); methods (`impl`) and rules do not cross. Taken names are part of the
+  every program that uses it). A `public rule` (a condition with a name, §5)
+  crosses the same way, with the rules and fns it asks, and so does a `public
+  trait`. A method goes wherever its type goes, between members as within a
+  program: a type crosses with the `impl`s its member writes for it, and an
+  `impl Describe for Order` with its trait, which must be public; a trait
+  crosses with the `impl`s of it that its member writes. Each member's code
+  calls the methods its own program would give it: those its member writes,
+  and those that come with a type or a trait it has. So an `impl` a member
+  writes for a type it does not declare (`impl Text { fn shout(self) ... }`,
+  or one for a type it takes) goes with that member's code when the code
+  crosses, and only that code calls it: not the program that takes the code,
+  nor a third member's code, and a method of the same type and name that the
+  program writes, or another member gives, never takes its place. A method
+  shared for the others to call is put in a public trait. Code that asks for a
+  trait (`fn show<T: Describe>`), in whichever member or program it is written,
+  calls on a `T` (a value, a list's items, a field, what another such `fn`
+  gives) the method of the `impl` by which the type answers to the trait, and
+  never an inherent method of the type of that name, its own member's, another
+  member's or the program's. A method a trait writes out does not replace one
+  the type comes with from the member that declares it, any more than within a
+  program: an `impl` that leaves it to the trait beside one is refused. The `impl`s that go
+  with code are found by the names of the methods the code calls, whatever
+  value it calls them on: each `impl` of the code's member that gives a method
+  of such a name (or answers to a trait the program has, which a bound of the
+  code may ask for) is a candidate, and what it calls and names comes only if
+  it is kept. It is kept when it and all it brings cross; one that cannot (it,
+  or what it brings, calls what its member keeps private, or declares a name
+  the program already has) is left out, with what it would have brought, and
+  only a call that needed it is told so, at the call, naming the member whose
+  `impl` it was and why it stayed. No member's checker is asked, so what a
+  program takes, and the method each call reaches, are the same whether its
+  members use each other or not and whether they check or not: a member with
+  an error of its own still gives what it makes public, and the program that
+  takes from it is not refused for that member's error. A type has one method
+  of a name for each member's code: the program's own method of a name is the
+  one its own code calls, even when the type comes with one of that name; two
+  members that each give a type a method of one name with the type or a trait,
+  or a member that gives one twice, are refused, naming them; and a type
+  answers to a trait once in a program, since the code that asks for the trait
+  could not tell two `impl`s apart. Members that use each other (a ring,
+  through any number of members) are read together, every member of the ring
+  in each round, until a round finds of every one of them what the round
+  before did, so what each takes does not depend on which is read first; a
+  ring that does not settle within 64 rounds is an error, said in each of its
+  members. A file of a member read alone (`leash test
+  care/scratch.leash`, or an editor's file that is not the member's
+  `main.leash`) takes what its own `use`s say, not what the member's program
+  takes, and the names of its own member that come back to it round a ring
+  are taken from that member's files; the methods of its member's other
+  files that come back with them are that member's, called by that member's
+  code. (`leash check care/scratch.leash`
+  checks the member's whole program, as for any program.) A workspace is read once for all its
+  members: each member's files and what it takes are
+  kept while the workspace (or one program of it) is read. What a method calls, the defaults of its inputs included, must be
+  public, as for an `fn`. A set of house `rules`
+  does not cross either. A rule of a policy (`rule refunds for payments.refund`) does not
+  cross: it speaks of its member's tools, its bounds name its member's roles,
+  and what is set of it is on its member's board. Taken names are part of the
   member's plan: a run goes on under the interfaces it began with, which a kept
   version holds in its own folder (`.members/`), so that it is read back
-  without the workspace.
+  without the workspace. When a member it uses uses it back, the version
+  holds no copy of itself there but says which member it is
+  (`.members/.member`), so that it reads back as that member.
 - **What `leash check <workspace>` refuses**, besides all that it refuses of
   each member, each time naming the members and files: a member that is not
   there, listed twice or named like another; a `use` of a member or name that
@@ -10194,9 +10256,15 @@ prints the command if it is not; `leash deploy` never stores credentials.
 
 ## 14. What this version does not do yet
 
-- **Workspaces** (§8): a method (`impl`) or a rule does not cross from one
-  member to another: what members share is the shape of data, the signals that
-  carry it, rubrics, and `fn`s. `leash
+- **Workspaces** (§8): a rule of a policy (`rule refunds for
+  payments.refund`) does not cross from one member to another, and will not:
+  it speaks of the calls to its member's tools, its bounds name its member's
+  roles, and what its people set of it is kept on its member's board, so in
+  another program it would hold tools that are not there, or one setting would
+  govern two boards. Each member writes its own. Nor does a set of house
+  `rules`, which may `check` its member's tools. What members share is the
+  shape of data, the signals that carry it, rubrics, `fn`s, rules that are
+  conditions, traits, and the methods of the types they share. `leash
   plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
   workspace; there is no organization-wide `team` block, figure or policy (each
   member has its own). `leash serve <workspace>` reads the members once, as it
