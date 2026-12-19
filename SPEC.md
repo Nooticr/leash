@@ -4612,7 +4612,10 @@ contacts = for lead in leads parallel 5 {
 With `parallel N`, up to N items really run at the same time. Results are
 gathered in the order of the list, whatever order they finish in. An item
 waiting for a person does not hold the others back; a failure stops the loop:
-no new item is begun, unless the loop is `isolated` (below).
+no new item is begun, unless the loop is `isolated` (below). A host that panics
+in an item stops the loop in every case, `isolated` or not: the other items
+under way end, no new one is begun, and the panic reaches whoever ran the
+program.
 
 ### Items that fail alone: `isolated as`
 
@@ -4680,15 +4683,14 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   the front does not let the list be paid for before the count reaches
   it. The items under way when it trips end, and are not counted: what
   `loop.tripped` says (how many ended, how many in a row) is the count at
-  the item that tripped it. It names every item begun, and a replay, even
-  of a run that died before it failed, begins those only. Each item is
-  written as begun (`item.begun`) and as ended (`item.ended`, passed or
-  failed), so a trip on the replay after an answer names as begun what
+  the item that tripped it. It names every item begun this pass or ended on
+  any pass, and a replay, even of a run that died before it failed, begins
+  those only. Each item that ends is written as ended (`item.ended`,
+  passed or failed), so a trip on the replay after an answer names what
   that pass began and what an earlier pass ended; an item an earlier pass
-  began and was cut off in is not, and is not paid for again. A run
+  began and was cut off in is not named, and is not paid for again. A run
   cancelled while its loop is under way ends, and so does one whose host
-  panics in an item: no item waits on the front of the list once the run
-  is told to stop or a worker falls over.
+  panics in an item (above).
 
 `isolated as lost with kind` gives each item of `lost` a third value, the kind
 of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>

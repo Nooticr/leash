@@ -1803,14 +1803,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- small helpers ----
 
-    /// The items of a loop with a breaker that the journal says were begun
-    /// (`item.begun`) or ended (`item.ended`), on any pass.
-    fn items_on_record(&self, at: &str, kind: &str, seq: usize) -> Vec<usize> {
+    /// The items of a loop with a breaker that the journal says ended
+    /// (`item.ended`), on any pass.
+    fn items_ended(&self, at: &str, seq: usize) -> Vec<usize> {
         self.journal.with(|j| {
             let mut out: Vec<usize> = j
                 .events
                 .iter()
-                .filter(|e| e["kind"] == kind && e["addr"] == at)
+                .filter(|e| e["kind"] == "item.ended" && e["addr"] == at)
                 .filter(|e| e["data"]["seq"].as_u64() == Some(seq as u64))
                 .filter_map(|e| e["data"]["item"].as_u64().map(|i| i as usize))
                 .collect();
@@ -4449,15 +4449,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                         begun[i].store(true, Ordering::SeqCst);
-                                        if f.trip != Trip::Never {
-                                            w.emit(
-                                                &format!("{addr}{idx}"),
-                                                path,
-                                                "item.begun",
-                                                i as u32,
-                                                json!({"seq": f.seq, "item": i}),
-                                            );
-                                        }
                                         w.scopes.push(HashMap::from([(
                                             f.var.clone(),
                                             items[i].clone(),
@@ -4592,15 +4583,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut left = HashMap::new();
                         for (i, item) in items.into_iter().enumerate() {
                             begun_at.push(i);
-                            if f.trip != Trip::Never {
-                                self.emit(
-                                    &format!("{addr}{idx}"),
-                                    path,
-                                    "item.begun",
-                                    i as u32,
-                                    json!({"seq": f.seq, "item": i}),
-                                );
-                            }
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
                             self.scopes.push(scope);
@@ -4696,11 +4678,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // never ended would be paid for again.
                         let mut all: std::collections::BTreeSet<usize> =
                             begun_at.iter().copied().collect();
-                        all.extend(self.items_on_record(
-                            &format!("{addr}{idx}"),
-                            "item.ended",
-                            f.seq,
-                        ));
+                        all.extend(self.items_ended(&format!("{addr}{idx}"), f.seq));
                         begun_at = all.into_iter().collect();
                         not_begun = count.saturating_sub(begun_at.len());
                     }

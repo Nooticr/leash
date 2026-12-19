@@ -8,7 +8,12 @@
   were not begun and what the last failure said. `trip 40%` takes that share of the items ended
   (read once five have); `trip never` is said for a loop that means it. A loop that says nothing
   sets every failure aside, as before: a program may lean on that (each item's fallback after the
-  loop), so the breaker is asked for, not imposed.
+  loop), so the breaker is asked for, not imposed. A loop with a breaker writes `item.ended` for
+  each item that passes or fails, so a trip on a replay says the same items were begun.
+- **A worker that panics stops its `parallel` loop, in every parallel loop.** The other workers
+  begin no new item and end the one they are on, and the panic reaches whoever ran the program.
+  Before, a loop without a breaker went on beginning items, and one with a breaker could wait for
+  ever on the item that panicked.
 - **The board in a file is written durably, and its lock is never taken from a live writer.**
   `board.json` is written to a file of its own, flushed, renamed over the board and the folder
   flushed: a post or a kept write that returned survives a power cut, not only a killed process.

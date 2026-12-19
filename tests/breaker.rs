@@ -738,7 +738,7 @@ static T1_FAILS_CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[test]
 fn an_item_cut_off_before_it_ended_is_not_named_as_begun_by_a_trip() {
     // As the answer case above, but the first pass died in t15 (it has
-    // `item.begun` and nothing after). The replay trips before it reaches
+    // its first steps and no `item.ended`). The replay trips before it reaches
     // t15: t15 is not begun, and a later replay does not begin it.
     let p = program_asking(20, "parallel 4", "trip 2", "t1");
     let j = journal("cut-trip.jsonl");
