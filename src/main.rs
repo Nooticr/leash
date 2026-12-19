@@ -204,7 +204,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          once in effect (`LEASH_TRANSPORT` says the same);
                                          `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
                                          _CREDS name the CA, client certificate, NKey seed, .creds file
-  leash tenants <program> [list | show ID | check | token ID | tokens ID | revoke ID] [--runs DIR] [--format json]
+  leash tenants <program> [list | show ID | check | token ID | tokens ID | revoke ID (--token TOKEN_ID | --all)] [--runs DIR] [--format json]
                                          the client businesses a program serves: their profiles
                                          (`tenant` in the program, `tenants/ID.json` beside it), runs
                                          by state, and quota used; `check` holds every profile file
@@ -2144,12 +2144,21 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
             Ok(0)
         }
         ("revoke", Some(id)) => {
-            let n = leash::access::revoke(&runs, id, flags.get("token").map(String::as_str))?;
+            // Every token of the tenant only when that is said: a forgotten
+            // `--token` must not shut the tenant's backend out.
+            let one = flags.get("token").map(String::as_str);
+            let all = flags.get("all").is_some_and(|v| v == "yes");
+            if one.is_some() == all {
+                return Err(format!(
+                    "leash tenants <program> revoke {id} --token TOKEN_ID (one token), or --all (every token of `{id}`)"
+                ));
+            }
+            let n = leash::access::revoke(&runs, id, one)?;
             println!("{n} token(s) of tenant `{id}` revoked");
             Ok(if n == 0 { 1 } else { 0 })
         }
         _ => Err(
-            "usage: leash tenants <program> [list | show ID | check | token ID [--label L] | tokens ID | revoke ID [--token TOKEN_ID]] [--runs DIR] [--format json]"
+            "usage: leash tenants <program> [list | show ID | check | token ID [--label L] | tokens ID | revoke ID (--token TOKEN_ID | --all)] [--runs DIR] [--format json]"
                 .into(),
         ),
     }

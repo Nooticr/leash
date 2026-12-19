@@ -217,6 +217,19 @@ fn arms(body: &str, id: &str) -> Vec<(String, String)> {
     let re =
         regex::Regex::new(r#"\(\s*("[A-Z]+"|_|m)\s*,\s*((?:\[[^\]]*\]\s*\|?\s*)+)\)"#).unwrap();
     let slice = regex::Regex::new(r#"\[([^\]]*)\]"#).unwrap();
+    // Every `(<method>, [` of the body is an arm this reads, or the test
+    // stops: a route written in a shape it does not know is not passed over.
+    let any = regex::Regex::new(r#"\(\s*([^,()\[\]]+?)\s*,\s*\["#).unwrap();
+    let seen: Vec<&str> = any
+        .captures_iter(body)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    let read = re.captures_iter(body).count();
+    assert_eq!(
+        seen.len(),
+        read,
+        "a route arm the test cannot read (its method is bound as one of {seen:?}): teach `arms` its shape"
+    );
     let mut out = vec![];
     for c in re.captures_iter(body) {
         let methods: Vec<String> = match &c[1] {
@@ -256,13 +269,27 @@ fn source(file: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap()
 }
 
+/// The modules `handle_request` hands a path to (`crate::<module>::route(`),
+/// found in its source and not listed here.
+fn route_modules() -> Vec<String> {
+    let re = regex::Regex::new(r"crate::(\w+)::route\(").unwrap();
+    let mut out: Vec<String> = re
+        .captures_iter(body_of(&source("serve.rs"), "handle_request"))
+        .map(|c| c[1].to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    assert!(out.len() >= 4, "too few modules read: {out:?}");
+    out
+}
+
 /// The routes of a tenant's server: those `handle_request` matches, and
-/// those of the modules it hands `notes`, `carried`, `once`, `memory` and
-/// `rules` to.
+/// those of every module it hands a path to (`notes`, `carried`, `once`,
+/// `memory`, `rules`, ...).
 fn tenant_routes() -> Vec<(String, String)> {
     let mut all = arms(body_of(&source("serve.rs"), "handle_request"), "x1");
-    for file in ["keep_admin.rs", "memory.rs", "once.rs", "autonomy.rs"] {
-        all.extend(arms(body_of(&source(file), "route"), "x1"));
+    for m in route_modules() {
+        all.extend(arms(body_of(&source(&format!("{m}.rs")), "route"), "x1"));
     }
     assert!(all.len() > 30, "too few routes read: {all:?}");
     for must in [
@@ -284,6 +311,46 @@ fn tenant_routes() -> Vec<(String, String)> {
     all.dedup();
     all
 }
+
+/// The paths the server answers by their whole text rather than by a match
+/// of segments (`req.path == "/metrics"`, a probe's `"health" =>`), in every
+/// function that answers before or around the routes. Each must be one this
+/// test knows what to expect of (`FIXED`).
+fn fixed_paths() -> Vec<String> {
+    let src = source("serve.rs");
+    let literal = regex::Regex::new(r#"path[^=;\n]*==\s*"([^"]+)""#).unwrap();
+    let probe = regex::Regex::new(r#"(?m)^\s*"([a-z][a-z./-]*)"\s*(?:if [^=]*)?=>"#).unwrap();
+    let mut out = vec![];
+    for f in ["handle_request", "front_request", "operations"] {
+        for c in literal.captures_iter(body_of(&src, f)) {
+            out.push(c[1].trim_matches('/').to_string());
+        }
+    }
+    for c in probe.captures_iter(body_of(&src, "probe")) {
+        out.push(c[1].to_string());
+    }
+    out.sort();
+    out.dedup();
+    for p in &out {
+        assert!(
+            FIXED.iter().any(|(f, _)| f == p),
+            "`/{p}` is answered by the server and this test does not know who may call it: add it to FIXED"
+        );
+    }
+    out
+}
+
+/// What a tenant's token gets of each path answered whole, and why.
+const FIXED: [(&str, &str); 4] = [
+    // An orchestrator's probe carries no token and is told nothing of runs.
+    ("health", "public"),
+    ("ready", "public"),
+    // Lists the endpoints the token presented would open: a tenant token is
+    // no door's key, so the keyed doors are not listed to it.
+    (".well-known/leash.json", "doors"),
+    // Every tenant's figures: the operator's.
+    ("metrics", "operator"),
+];
 
 fn refused(code: u16) -> bool {
     code == 401 || code == 403
@@ -412,6 +479,52 @@ fn a_tenant_token_opens_its_own_tenants_routes_and_no_other() {
     }
 }
 
+/// The paths answered whole (probes, `/metrics`, the endpoints' list) give
+/// a tenant's token what `FIXED` says, on the server and on a tenant's path.
+#[test]
+fn the_paths_answered_whole_give_a_tenant_token_nothing_of_the_operators() {
+    let (base, _) = serve_program("fixed");
+    let acme = tenants_with_tokens(&base, &["acme"]).remove(0);
+    let paths = fixed_paths();
+    assert_eq!(paths.len(), FIXED.len(), "{paths:?}");
+    for (path, what) in FIXED {
+        for url in [
+            format!("{base}/{path}"),
+            format!("{base}/tenants/acme/{path}"),
+        ] {
+            let (code, text) = call("GET", &url, Some(&acme), &[], None);
+            match what {
+                "public" => {
+                    if url.contains("/tenants/") {
+                        continue;
+                    }
+                    assert!(code == 200 || code == 503, "{url}: {code} {text}");
+                    assert!(!text.contains("acme"), "{url}: {text}");
+                }
+                "doors" => {
+                    assert!(
+                        refused(code) || !text.contains("/quote"),
+                        "{url}: a keyed door listed to a tenant token: {code} {text}"
+                    );
+                }
+                _ => assert!(refused(code) || code == 404, "{url}: {code} {text}"),
+            }
+        }
+    }
+    // The door's own key does see its door listed: the list is not empty
+    // for want of a door.
+    let (code, text) = call(
+        "GET",
+        &format!("{base}/.well-known/leash.json"),
+        Some("door-key"),
+        &[],
+        None,
+    );
+    assert!(code == 200 && text.contains("/quote"), "{code} {text}");
+    let (code, text) = call("GET", &format!("{base}/metrics"), Some(OPERATOR), &[], None);
+    assert!(code == 200 || code == 404, "{code} {text}");
+}
+
 /// A tenant's token is not a door's key: an endpoint keeps its own, and a
 /// tenant's token opens no tenant's door, its own or another's.
 #[test]
@@ -517,6 +630,152 @@ fn a_token_taken_back_opens_nothing_and_none_is_kept_in_the_clear() {
     assert!(code == 400 || code == 404, "{code} {text}");
 }
 
+/// A feed of a run opened with a tenant's token is closed once the token is
+/// taken back: a revoke is not only for the calls after it.
+#[test]
+fn a_feed_opened_with_a_token_taken_back_is_closed() {
+    use std::io::{Read, Write};
+    let (base, _) = serve_program("feed");
+    let acme = tenants_with_tokens(&base, &["acme"]).remove(0);
+    let (code, text) = call(
+        "POST",
+        &format!("{base}/tenants/acme/runs"),
+        Some(&acme),
+        &[],
+        Some(json!({"workflow": "main", "as": "owner", "inputs": {}})),
+    );
+    assert_eq!(code, 201, "{text}");
+    let run = json_of(&text)["id"].as_str().unwrap().to_string();
+    let port = base.rsplit(':').next().unwrap().to_string();
+    let mut feed = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    // Read for ten seconds at most: a feed that is never closed keeps
+    // sending its `: waiting`, and must fail the test, not hang it.
+    feed.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    write!(
+        feed,
+        "GET /tenants/acme/runs/{run}/events?as=owner HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {acme}\r\n\r\n"
+    )
+    .unwrap();
+    let opened = std::time::Instant::now();
+    let reader = std::thread::spawn(move || {
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while opened.elapsed() < Duration::from_secs(10) {
+            match feed.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&got).to_string()
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!reader.is_finished(), "the feed closed before the revoke");
+    let (code, text) = call(
+        "DELETE",
+        &format!("{base}/tenants/acme/tokens"),
+        Some(OPERATOR),
+        &[],
+        None,
+    );
+    assert_eq!(code, 200, "{text}");
+    let began = std::time::Instant::now();
+    let got = reader.join().unwrap();
+    assert!(began.elapsed() < Duration::from_secs(5), "{got}");
+    assert!(got.contains("run.started"), "{got}");
+    assert!(got.contains("event: revoked"), "{got}");
+}
+
+/// Two processes giving tokens out at once, the server and `leash tenants`,
+/// lose none of each other's; a store that cannot be read is not written
+/// over (an issue would keep only its own token, the others gone).
+#[test]
+fn the_token_store_is_written_by_one_process_at_a_time_and_never_over_a_bad_one() {
+    let (base, runs) = serve_program("store");
+    let (code, _) = call(
+        "PUT",
+        &format!("{base}/tenants/acme"),
+        Some(OPERATOR),
+        &[],
+        None,
+    );
+    assert_eq!(code, 200);
+    let program = runs.parent().unwrap().join("store");
+    let children: Vec<_> = (0..6)
+        .map(|_| {
+            Command::new(env!("CARGO_BIN_EXE_leash"))
+                .args([
+                    "tenants",
+                    &s(&program),
+                    "token",
+                    "acme",
+                    "--runs",
+                    &s(&runs),
+                ])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut served = vec![];
+    for _ in 0..12 {
+        served.push(std::thread::spawn({
+            let base = base.clone();
+            move || {
+                call(
+                    "POST",
+                    &format!("{base}/tenants/acme/tokens"),
+                    Some(OPERATOR),
+                    &[],
+                    None,
+                )
+                .0
+            }
+        }));
+    }
+    for mut c in children {
+        assert!(c.wait().unwrap().success());
+    }
+    for t in served {
+        assert_eq!(t.join().unwrap(), 201);
+    }
+    let (code, text) = call(
+        "GET",
+        &format!("{base}/tenants/acme/tokens"),
+        Some(OPERATOR),
+        &[],
+        None,
+    );
+    assert_eq!(code, 200, "{text}");
+    assert_eq!(
+        json_of(&text)["tokens"].as_array().unwrap().len(),
+        18,
+        "{text}"
+    );
+
+    let store = runs.join(".access/acme.json");
+    std::fs::write(&store, "{\"tokens\": [ half written").unwrap();
+    let (code, text) = call(
+        "POST",
+        &format!("{base}/tenants/acme/tokens"),
+        Some(OPERATOR),
+        &[],
+        None,
+    );
+    assert_eq!(code, 400, "{text}");
+    assert!(text.contains("not a token store"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(&store).unwrap(),
+        "{\"tokens\": [ half written"
+    );
+}
+
 /// `leash tenants <program> token <id> --runs <runs>` issues one the server
 /// takes, from the same store.
 #[test]
@@ -565,6 +824,51 @@ fn the_command_line_issues_a_token_the_server_takes() {
         None,
     );
     assert_eq!(code, 403);
+
+    // Every token of a tenant goes only when that is said.
+    let leash = |extra: &[&str]| {
+        let mut args = vec![
+            "tenants".to_string(),
+            s(&program),
+            "revoke".into(),
+            "acme".into(),
+        ];
+        args.extend(extra.iter().map(|a| a.to_string()));
+        args.extend(["--runs".to_string(), s(&runs)]);
+        Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(&args)
+            .output()
+            .unwrap()
+    };
+    let out = leash(&[]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--all"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (code, _) = call(
+        "GET",
+        &format!("{base}/tenants/acme/runs?as=owner"),
+        Some(&token),
+        &[],
+        None,
+    );
+    assert_eq!(code, 200, "a revoke that was refused took the token back");
+    let out = leash(&["--all"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (code, _) = call(
+        "GET",
+        &format!("{base}/tenants/acme/runs?as=owner"),
+        Some(&token),
+        &[],
+        None,
+    );
+    assert_eq!(code, 401);
 }
 
 // ---------------------------------------------------------------------------
@@ -679,8 +983,10 @@ fn in_a_workspace_a_tenant_token_is_held_to_its_tenant_too() {
     // The workspace's own routes, read out of its source.
     let front = arms(body_of(&source("serve.rs"), "front_request"), "x1");
     assert!(front.iter().any(|(_, p)| p == "/org"), "{front:?}");
+    assert!(front.iter().any(|(_, p)| p == "/members"), "{front:?}");
     for (method, path) in &front {
-        if path.starts_with("/members") {
+        // A member's own routes are tried above, each as its tenant.
+        if path.starts_with("/members/") {
             continue;
         }
         let (code, text) = call(method, &format!("{base}{path}"), Some(acme), &[], None);
@@ -688,6 +994,14 @@ fn in_a_workspace_a_tenant_token_is_held_to_its_tenant_too() {
             code, 403,
             "{method} {path} with a tenant's token: {code} {text}"
         );
+    }
+    for (path, what) in FIXED {
+        let (code, text) = call("GET", &format!("{base}/{path}"), Some(acme), &[], None);
+        match what {
+            "public" => assert!(code == 200 || code == 503, "/{path}: {code} {text}"),
+            "doors" => assert!(code == 200, "/{path}: {code} {text}"),
+            _ => assert!(refused(code) || code == 404, "/{path}: {code} {text}"),
+        }
     }
     let ping = json!({"signal": "ping", "value": {"text": "hi"}, "as": "owner"});
     let (code, text) = call(

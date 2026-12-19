@@ -428,8 +428,16 @@ The token is shown once; the server keeps its SHA-256 in
 routes, `GET /tenants`, `PUT /tenants/{id}`, `/metrics` and the routes that
 give tokens out are a 403 that says whose token it is. `GET
 /tenants/acme/tokens` lists them (never the token), `DELETE
-/tenants/acme/tokens/<id>` takes one back. An application that calls with
+/tenants/acme/tokens/<id>` takes one back, and a feed of events opened
+with it closes within a second. An application that calls with
 `LEASH_TOKEN` alone goes on as before.
+
+A tenant token is that tenant's operator: it says which role it acts as
+(`?as=owner`), as `LEASH_TOKEN` does, so it can approve the tenant's own
+gated steps. Give it to a backend you trust to act for that one tenant,
+never to the tenant's people or to a page in a browser. A workspace served
+in one process keeps one store for all its members; a member served alone
+keeps its own, under its own runs folder.
 
 ## Thousands of tenants
 

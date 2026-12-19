@@ -228,8 +228,9 @@ pub fn serve_streaming(
         None,
         runs,
     )?;
+    let scheme = crate::serve_tls::scheme();
     println!(
-        "leash: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
+        "leash: serving {} workflow(s) on {scheme}://{addr}  plan {}  runs in {runs}{}",
         server.program.file.workflows.len(),
         &server.program.plan[..12],
         if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
@@ -273,8 +274,9 @@ pub fn serve_member(
         Some(remote),
         runs,
     )?;
+    let scheme = crate::serve_tls::scheme();
     println!(
-        "leash: serving member `{member}` of workspace {} on http://{addr}  plan {}  runs in {runs}  signals over {}{}",
+        "leash: serving member `{member}` of workspace {} on {scheme}://{addr}  plan {}  runs in {runs}  signals over {}{}",
         server.remote.as_ref().map(|r| r.workspace.as_str()).unwrap_or(""),
         &server.program.plan[..12],
         server.remote.as_ref().map(|r| r.transport.describe()).unwrap_or_default(),
@@ -356,8 +358,9 @@ pub fn serve_workspace_over(
         ));
     }
     let _ = peers.set(built.clone());
+    let scheme = crate::serve_tls::scheme();
     println!(
-        "leash: serving workspace {name}: {} member(s) on http://{addr}  runs in {runs}/<member>{}",
+        "leash: serving workspace {name}: {} member(s) on {scheme}://{addr}  runs in {runs}/<member>{}",
         built.len(),
         if token.is_some()
             || built
@@ -370,8 +373,9 @@ pub fn serve_workspace_over(
         }
     );
     for (n, server) in &built {
+        let scheme = crate::serve_tls::scheme();
         println!(
-            "leash: member `{n}`: {} workflow(s)  plan {}  http://{addr}/members/{n}/",
+            "leash: member `{n}`: {} workflow(s)  plan {}  {scheme}://{addr}/members/{n}/",
             server.program.file.workflows.len(),
             &server.program.plan[..12]
         );
@@ -962,8 +966,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         .into_iter()
         .filter(|_| is_default)
     {
+        let scheme = crate::serve_tls::scheme();
         println!(
-            "leash: {tag}`{}` is exposed at http://{addr}{}{} as {}{}",
+            "leash: {tag}`{}` is exposed at {scheme}://{addr}{}{} as {}{}",
             w.name,
             if server.me.is_empty() || server.peers.get().is_none() {
                 String::new()
@@ -2716,7 +2721,16 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     .or(query_value(&req.query, "after"))
                     .and_then(|v| v.trim().parse::<usize>().ok())
                     .unwrap_or(0);
-                events(&stream, &path, after)
+                // A feed opened with a tenant's token closes once the token
+                // is taken back: looked at again every second.
+                let held = req.granted.clone().zip(req.token.clone());
+                let access = server.tenants.access.clone();
+                let still = move || {
+                    held.as_ref().is_none_or(|(t, token)| {
+                        crate::access::tenant_of(&access, token).as_deref() == Some(t.as_str())
+                    })
+                };
+                events(&stream, &path, after, &still)
             }
             Err((code, m)) => respond(&stream, code, &json!({"error": m})),
         },
@@ -4014,7 +4028,15 @@ fn request_id_header() -> String {
 /// a reader that comes back with `Last-Event-ID: N` is sent what follows N.
 /// The file is read from where the last look ended, and looked at again only
 /// when it grew: an open feed costs a `stat` every 200 ms, not a read.
-fn events(mut stream: &Conn, path: &str, after: usize) -> std::io::Result<()> {
+///
+/// `still` is asked every second whether the caller may go on reading: a
+/// feed opened with a token taken back since is told so and closed.
+fn events(
+    mut stream: &Conn,
+    path: &str,
+    after: usize,
+    still: &dyn Fn() -> bool,
+) -> std::io::Result<()> {
     crate::serve_ops::streaming(200);
     write!(
         stream,
@@ -4036,7 +4058,17 @@ fn events(mut stream: &Conn, path: &str, after: usize) -> std::io::Result<()> {
     }
     let mut n = 0usize;
     let mut idle = 0u32;
+    let mut beat = 0u32;
     loop {
+        beat += 1;
+        if beat.is_multiple_of(5) && !still() {
+            write!(
+                stream,
+                "event: revoked\ndata: {{\"error\": \"the token this feed was opened with was taken back\"}}\n\n"
+            )?;
+            stream.flush()?;
+            return Ok(());
+        }
         let mut wrote = false;
         for line in pieces.more() {
             write!(stream, "event: token\ndata: {line}\n\n")?;

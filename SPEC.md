@@ -9376,14 +9376,23 @@ The operator issues one with `POST /tenants/{id}/tokens` (or `leash tenants
 <program> token <id> --runs <runs>`), and it is shown once; it reads
 `lt1.<tenant>.<64 hex>`, and what the server keeps is its SHA-256, in
 `<runs>/.access/<id>.json`, outside the tenant's own folder (nothing that
-copies a tenant's folder carries a way in) and one store for every member
-of a workspace, whose tenant tokens open `/members/<name>/tenants/{id}/…` of
-each member and, of the workspace's own routes, `POST /tenants/{id}/signals`.
+copies a tenant's folder carries a way in). A workspace served in one
+process has one store for every member, under its runs folder: a tenant
+token opens `/members/<name>/tenants/{id}/…` of each member and, of the
+workspace's own routes, `POST /tenants/{id}/signals`. A member served alone
+(`--member`, over a transport) has its own runs folder and so its own
+store: a tenant's token is issued on each member that is to take it (or
+the members' runs folders share one `.access` folder).
 A token is taken back with `DELETE /tenants/{id}/tokens/<token id>`, and
 opens nothing from the next call on. The default tenant has none: its routes
 are the operator's. A tenant token is not an endpoint's key: a door keeps
 its own (§12, *endpoints*). A token says which tenant it is for, not who
 holds it: as with the operator's, the role (`as`) is still announced.
+**A tenant token is that tenant's operator.** It announces any role, so it
+can begin, read and decide all of the tenant's work, its own gated steps
+included: it is for a trusted backend that acts for one tenant, never for
+the tenant's people or a browser. What a person may do is the application's
+to check before it calls.
 
 *Moving to tenant tokens.* Nothing changes for a caller that holds
 `LEASH_TOKEN`: an application that calls with it alone goes on unchanged.

@@ -33,7 +33,10 @@
   `DELETE /tenants/{id}/tokens[/<id>]` takes one or all back. `tests/serve_access.rs` reads every
   route out of the server's source and tries each as another tenant. `--tls-cert` and
   `--tls-key` (or `LEASH_TLS_CERT` and `LEASH_TLS_KEY`) serve the same routes over TLS with the
-  rustls already linked; without them, plain HTTP as before.
+  rustls already linked; without them, plain HTTP as before. A tenant token is its tenant's
+  operator (it announces any role, so it can approve the tenant's gated steps): it is for a
+  backend that acts for one tenant, never for end users. `leash tenants <program> revoke ID`
+  takes `--token TOKEN_ID` or `--all`.
 - **An embedding model is held to the data policy.** What `index: meaning by` and `recall by`
   send an embedding model (every passage or subject compared, and the question) is masked by
   `mask ... before model` and refused by `deny ... to model` as a chat turn is: a value the policy

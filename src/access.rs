@@ -11,14 +11,14 @@
 //! <program> token <id> --runs <runs>`) and is shown it once. What is kept is
 //! its SHA-256, in `<runs>/.access/<id>.json`: beside the tenants and not in
 //! a tenant's own folder, so that nothing that reads or copies a tenant's
-//! folder carries a way in, and one store for every member of a workspace.
+//! folder carries a way in. A workspace served in one process has one store
+//! for every member; a member served alone has its own, in its runs folder.
 //! A token says whose it is (`lt1.<tenant>.<secret>`), so a call reads one
 //! tenant's file and never compares against another's.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 /// The folder of the stores, under the runs folder `leash serve` was given.
 pub const FOLDER: &str = ".access";
@@ -26,8 +26,23 @@ pub const FOLDER: &str = ".access";
 /// The prefix of a tenant token, and its version.
 const PREFIX: &str = "lt1";
 
-/// Issuing and revoking are read-modify-writes of one file.
-static WRITING: Mutex<()> = Mutex::new(());
+/// How long issuing or revoking waits for another writer of the same store.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Issuing and revoking are read-modify-writes of one file, by the server
+/// and by `leash tenants` alike: one at a time, under the system's lock on
+/// a file beside it, so a revoke that ran while a token was issued is never
+/// written over with the token it took back.
+fn writing<T>(path: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    crate::durable::locked(
+        Path::new(&lock),
+        LOCK_WAIT,
+        &format!("the token store {}", path.display()),
+        f,
+    )
+}
 
 fn store(root: &Path, tenant: &str) -> Result<PathBuf, String> {
     crate::tenant::check(tenant)?;
@@ -40,12 +55,25 @@ fn store(root: &Path, tenant: &str) -> Result<PathBuf, String> {
     Ok(root.join(FOLDER).join(format!("{tenant}.json")))
 }
 
-fn read(path: &Path) -> Vec<Value> {
-    std::fs::read_to_string(path)
+/// The tokens a store holds: none when there is no store yet, an error when
+/// there is one that cannot be read, so that nothing is written over it (an
+/// issue would otherwise keep only the new token, and every other one would
+/// be gone without a word).
+fn read(path: &Path) -> Result<Vec<Value>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    serde_json::from_str::<Value>(&text)
         .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v["tokens"].as_array().cloned())
-        .unwrap_or_default()
+        .ok_or_else(|| {
+            format!(
+                "{}: not a token store (`{{\"tokens\": [...]}}`); it is left as it is: mend or remove it",
+                path.display()
+            )
+        })
 }
 
 fn digest(token: &str) -> String {
@@ -72,7 +100,9 @@ pub fn tenant_of(root: &Path, token: &str) -> Option<String> {
     }
     let path = store(root, tenant).ok()?;
     let d = digest(token);
+    // A store that cannot be read opens nothing.
     read(&path)
+        .ok()?
         .iter()
         .any(|t| t["sha256"].as_str().is_some_and(|h| same(h, &d)))
         .then(|| tenant.to_string())
@@ -95,17 +125,18 @@ pub fn issue(root: &Path, tenant: &str, label: Option<&str>, now: u64) -> Result
             .take(80)
             .collect::<String>()
     });
-    let _w = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read(&path);
-    all.push(json!({"id": id, "sha256": d, "made": now, "label": label}));
-    write(&path, &all)?;
+    writing(&path, || {
+        let mut all = read(&path)?;
+        all.push(json!({"id": id, "sha256": d, "made": now, "label": label}));
+        write(&path, &all)
+    })?;
     Ok(json!({"id": id, "tenant": tenant, "token": token, "made": now, "label": label}))
 }
 
 /// The tokens of a tenant, never their value or digest.
 pub fn list(root: &Path, tenant: &str) -> Result<Vec<Value>, String> {
     let path = store(root, tenant)?;
-    Ok(read(&path)
+    Ok(read(&path)?
         .iter()
         .map(|t| json!({"id": t["id"], "made": t["made"], "label": t["label"]}))
         .collect())
@@ -114,15 +145,16 @@ pub fn list(root: &Path, tenant: &str) -> Result<Vec<Value>, String> {
 /// Takes one token back (`Some(id)`), or all of a tenant's: how many went.
 pub fn revoke(root: &Path, tenant: &str, id: Option<&str>) -> Result<usize, String> {
     let path = store(root, tenant)?;
-    let _w = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read(&path);
-    let before = all.len();
-    all.retain(|t| id.is_some_and(|id| t["id"] != id));
-    let gone = before - all.len();
-    if gone > 0 {
-        write(&path, &all)?;
-    }
-    Ok(gone)
+    writing(&path, || {
+        let mut all = read(&path)?;
+        let before = all.len();
+        all.retain(|t| id.is_some_and(|id| t["id"] != id));
+        let gone = before - all.len();
+        if gone > 0 {
+            write(&path, &all)?;
+        }
+        Ok(gone)
+    })
 }
 
 fn write(path: &Path, all: &[Value]) -> Result<(), String> {
