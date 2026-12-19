@@ -4652,6 +4652,24 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   fail again from the journal without a call to a model, and are written once.
 - An item waiting on a person is not failed: as in any loop, it waits, and a
   `parallel` loop's other items go on.
+- **A breaker**, when the loop asks for one, tells an item's failure from
+  one every item will meet (a service that is down, a key revoked): `trip 5`
+  after `isolated as lost` (after `with kind` when it has one) takes five
+  items failing in a row for the loop's, not theirs; `trip 40%` takes that
+  share of the items that have ended, read once five have. No item after is
+  begun, `loop.tripped` is written (how many ended, failed and in a row, the
+  rule, the last reason), and the run fails, saying the loop, the rule, how
+  many items were not begun and what the last failure said: `for p in
+  prospects parallel 4 isolated as lost trip 5 { … }`. An item that passes
+  starts the count in a row again. A loop that says nothing (or `trip
+  never`) sets every failure aside however many, as it always did: a
+  program may lean on that, leaving each item that failed to its own
+  fallback after the loop, and a breaker would fail the run before the
+  fallback. A loop that pays a model for each item is where one belongs. In
+  a `parallel` loop the items under way when it trips end, and are counted,
+  and the order they end in is the order counted: which item trips it can
+  differ from one run to another, not whether a service down for all of
+  them does.
 
 `isolated as lost with kind` gives each item of `lost` a third value, the kind
 of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>
@@ -10719,12 +10737,18 @@ prints the command if it is not; `leash deploy` never stores credentials.
   APIs; a local model in JSON mode and the models that hear, speak or draw
   answer whole. A turn read back from the journal after a crash is not
   streamed again.
-- **`isolated`** sets an item aside when it fails; it cannot tell an item's
-  failure from a failure every item will meet (a service that is down fails
-  each item in turn, and the run is `done` with them all in `lost`; the owner
-  is told how many). The run's own limits are not set aside. What an item
-  had yielded before it failed is dropped with it. An item set aside is
-  not tried again by a resume.
+- **`isolated`** sets an item aside when it fails, and tells an item's
+  failure from one every item will meet only when the loop says `trip`, and
+  then only by counting: a rule of thumb, not a diagnosis. A loop that says
+  nothing pays for every item while a service is down, and ends `done` with
+  them all in `lost` (the owner is told how many). A service down for one
+  item in three never trips `trip 5`; four short items all failing never
+  trip it either; and real, separate failures that happen to come five in a
+  row fail the run. In a `parallel` loop the count follows
+  the order items end in, so a run resumed after a crash counts the items
+  it plays again in their new order. The run's own limits are not set
+  aside. What an item had yielded before it failed is dropped with it. An
+  item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

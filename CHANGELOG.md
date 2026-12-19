@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
+  failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
+  no item after them is begun, `loop.tripped` is written and the run fails, saying how many items
+  were not begun and what the last failure said. `trip 40%` takes that share of the items ended
+  (read once five have); `trip never` is said for a loop that means it. A loop that says nothing
+  sets every failure aside, as before: a program may lean on that (each item's fallback after the
+  loop), so the breaker is asked for, not imposed.
 - **The board in a file is written durably, and its lock is never taken from a live writer.**
   `board.json` is written to a file of its own, flushed, renamed over the board and the folder
   flushed: a post or a kept write that returned survives a power cut, not only a killed process.

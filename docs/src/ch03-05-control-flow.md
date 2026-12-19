@@ -510,7 +510,10 @@ Two words after the list change how a `for` plays its items. `parallel N`
 plays up to N items at the same time, which matters when each item waits on
 a model or a person. `isolated as lost` lets an item fail alone: the loop
 gives what the other items yielded, and `lost` lists the positions and
-reasons of those that failed.
+reasons of those that failed. `trip 5` after it takes five failures in a
+row for the loop's, not each item's (a service that is down fails them
+all): the loop begins no more items and the run fails. `trip 40%` says a
+share of the items instead.
 
 ```leash,fragment
 notes = for name in names parallel 4 isolated as lost {

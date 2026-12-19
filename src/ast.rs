@@ -2485,12 +2485,42 @@ pub struct For {
     /// `isolated as lost with kind`: each item set aside carries the kind of
     /// its failure as a third value, (position, reason, kind).
     pub isolated_kind: bool,
+    /// When an `isolated` loop stops setting failures aside and fails
+    /// itself (`trip 5`, `trip 50%`, `trip never`).
+    pub trip: Trip,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
     /// A fingerprint of what it loops over.
     pub def: u32,
 }
+
+/// When an `isolated` loop takes its failures for something every item will
+/// meet (a service that is down, a key revoked) rather than one item's: it
+/// stops beginning items and fails, instead of ending `done` with each item
+/// set aside in turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trip {
+    /// `trip N`: N items that failed one after the other.
+    InARow(usize),
+    /// `trip P%`: once at least `TRIP_SHARE_AFTER` items have ended, P in a
+    /// hundred of them failed.
+    Share(u8),
+    /// `trip never`: every failure is the item's, as before there was a
+    /// breaker.
+    Never,
+}
+
+/// What an `isolated` loop that says nothing trips at: never, as before the
+/// breaker. Programs already rely on a failure every item meets being set
+/// aside item by item: the SDR leaves a reply it could not read with the
+/// owner, defers each suppression the mail service refused to a retry, and
+/// leaves each close another run holds to that run. A breaker there would
+/// fail the run and skip those fallbacks, so a loop asks for one by name.
+pub const TRIP_DEFAULT: Trip = Trip::Never;
+
+/// How many items of a loop must have ended before `trip P%` is weighed.
+pub const TRIP_SHARE_AFTER: usize = 5;
 
 /// `if condition { ... } else { ... }`. Both branches are in the plan; the
 /// one not taken is recorded as such, with the condition that decided.

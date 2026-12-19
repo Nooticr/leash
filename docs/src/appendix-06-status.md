@@ -450,12 +450,18 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   APIs; a local model in JSON mode and the models that hear, speak or draw
   answer whole. A turn read back from the journal after a crash is not
   streamed again.
-- **`isolated`** sets an item aside when it fails; it cannot tell an item's
-  failure from a failure every item will meet (a service that is down fails
-  each item in turn, and the run is `done` with them all in `lost`; the owner
-  is told how many). The run's own limits are not set aside. What an item
-  had yielded before it failed is dropped with it. An item set aside is
-  not tried again by a resume.
+- **`isolated`** sets an item aside when it fails, and tells an item's
+  failure from one every item will meet only when the loop says `trip`, and
+  then only by counting: a rule of thumb, not a diagnosis. A loop that says
+  nothing pays for every item while a service is down, and ends `done` with
+  them all in `lost` (the owner is told how many). A service down for one
+  item in three never trips `trip 5`; four short items all failing never
+  trip it either; and real, separate failures that happen to come five in a
+  row fail the run. In a `parallel` loop the count follows
+  the order items end in, so a run resumed after a crash counts the items
+  it plays again in their new order. The run's own limits are not set
+  aside. What an item had yielded before it failed is dropped with it. An
+  item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

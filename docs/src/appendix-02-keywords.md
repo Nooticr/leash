@@ -161,6 +161,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `with` | what a judge is shown besides the text | [Judges](ch06-03-judges.md) |
 | `cascade` | judges asked one after another | [Judges](ch06-03-judges.md) |
 | `isolated` | `for … isolated as`: a loop whose items fail alone | [Control flow](ch03-05-control-flow.md) |
+| `trip`, `never` | `for … isolated as lost trip 5`: when failures stop the loop and fail the run (never, unless said) | [Control flow](ch03-05-control-flow.md) |
 | `previous`, `round` | what a name was the round before; the round's number | [Control flow](ch03-05-control-flow.md) |
 
 ### Tools and data

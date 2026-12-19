@@ -4328,6 +4328,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // `isolated`: the items that failed and were set aside.
                     let mut aside: Vec<(usize, String, &'static str)> = vec![];
                     let isolated = f.isolated.is_some();
+                    // When the failures are the loop's and not an item's.
+                    let breaker = Mutex::new(Breaker::new(f.trip));
                     if !forks.is_empty() {
                         let next = AtomicUsize::new(0);
                         let stop = AtomicBool::new(false);
@@ -4340,8 +4342,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
-                                let (next, stop, slots, cancelled, run_wide) =
-                                    (&next, &stop, &slots, &cancelled, &run_wide);
+                                let (next, stop, slots, cancelled, run_wide, breaker) =
+                                    (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
                                 sc.spawn(move || loop {
                                     let i = next.fetch_add(1, Ordering::SeqCst);
                                     if i >= items.len() || stop.load(Ordering::SeqCst) {
@@ -4357,13 +4359,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     // Not so for an isolated loop, unless what failed
                                     // is the run's own limit: every item after it
                                     // would meet the same.
-                                    if matches!(r, Err(Stop::Failed(_))) {
+                                    if let Err(Stop::Failed(why)) = &r {
                                         if isolated && w.spent_out() {
                                             run_wide.store(true, Ordering::SeqCst);
                                         }
-                                        if !isolated || run_wide.load(Ordering::SeqCst) {
+                                        // An isolated item's failure counts
+                                        // toward the breaker, which may stop
+                                        // the loop all the same.
+                                        if !isolated
+                                            || run_wide.load(Ordering::SeqCst)
+                                            || breaker.lock().unwrap().failed(why)
+                                        {
                                             stop.store(true, Ordering::SeqCst);
                                         }
+                                    } else if r.is_ok() {
+                                        breaker.lock().unwrap().passed();
                                     }
                                     if matches!(r, Err(Stop::Cancelled)) {
                                         cancelled.store(true, Ordering::SeqCst);
@@ -4416,6 +4426,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             if !matches!(r, Err(Stop::Failed(_))) {
                                 left = now;
                             }
+                            if r.is_ok() {
+                                breaker.lock().unwrap().passed();
+                            }
                             match r {
                                 Ok(Flow::Next) => {}
                                 // `continue`: the rest of this item is not
@@ -4444,8 +4457,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // and the item after it reads nothing of it.
                                 Err(Stop::Failed(why)) if isolated && !self.spent_out() => {
                                     let kind = self.kind_of_failure(&why);
+                                    let tripped = breaker.lock().unwrap().failed(&why);
                                     aside.push((i, why, kind));
                                     self.yields.last_mut().unwrap().truncate(had);
+                                    if tripped {
+                                        break;
+                                    }
                                 }
                                 // In a parallel loop one item waiting on a human
                                 // does not hold the others back.
@@ -4467,6 +4484,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let out = self.yields.pop().unwrap();
                     if let Some(name) = &f.isolated {
                         self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &aside);
+                    }
+                    // Tripped: what was set aside is on record and told, and
+                    // the loop fails as a loop that is not isolated does.
+                    let breaker = breaker.into_inner().unwrap();
+                    if let Some(why) = breaker.tripped(f, count) {
+                        self.emit(
+                            &format!("{addr}{idx}"),
+                            path,
+                            "loop.tripped",
+                            f.seq as u32,
+                            json!({"seq": f.seq, "def": f.def, "of": count, "ended": breaker.ended,
+                                "failed": breaker.lost, "in_a_row": breaker.in_a_row, "trip": breaker.rule(),
+                                "reason": why}),
+                        );
+                        return Err(Stop::Failed(why));
                     }
                     if waiting {
                         return Err(Stop::Waiting);
@@ -11219,6 +11251,89 @@ fn spends(steps: &[Step]) -> bool {
         Step::Emit(_) => true,
         other => other.blocks().iter().any(|b| spends(b)),
     })
+}
+
+/// The breaker of an `isolated` loop: what has ended so far, and whether the
+/// failures are now taken for the loop's own. A service that is down fails
+/// every item in turn; set aside one by one, the run would end `done` with
+/// every item lost and the owner told a count. Tripped, the loop begins no
+/// more items and fails, as a loop that is not isolated does.
+struct Breaker {
+    trip: Trip,
+    ended: usize,
+    lost: usize,
+    in_a_row: usize,
+    /// The reason of the failure that tripped it.
+    last: Option<String>,
+    open: bool,
+}
+
+impl Breaker {
+    fn new(trip: Trip) -> Breaker {
+        Breaker {
+            trip,
+            ended: 0,
+            lost: 0,
+            in_a_row: 0,
+            last: None,
+            open: false,
+        }
+    }
+
+    fn passed(&mut self) {
+        self.ended += 1;
+        self.in_a_row = 0;
+    }
+
+    /// An item failed: whether the breaker is open now.
+    fn failed(&mut self, why: &str) -> bool {
+        self.ended += 1;
+        self.lost += 1;
+        self.in_a_row += 1;
+        if !self.open {
+            self.open = match self.trip {
+                Trip::InARow(n) => self.in_a_row >= n,
+                Trip::Share(p) => {
+                    self.ended >= TRIP_SHARE_AFTER && self.lost * 100 >= p as usize * self.ended
+                }
+                Trip::Never => false,
+            };
+            if self.open {
+                self.last = Some(why.to_string());
+            }
+        }
+        self.open
+    }
+
+    fn rule(&self) -> String {
+        match self.trip {
+            Trip::InARow(n) => format!("trip {n}"),
+            Trip::Share(p) => format!("trip {p}%"),
+            Trip::Never => "trip never".into(),
+        }
+    }
+
+    /// Why the loop fails, if the breaker is open.
+    fn tripped(&self, f: &For, count: usize) -> Option<String> {
+        if !self.open {
+            return None;
+        }
+        let how = match self.trip {
+            Trip::InARow(_) => format!("{} items failed in a row", self.in_a_row),
+            _ => format!(
+                "{} of the {} items that ended failed",
+                self.lost, self.ended
+            ),
+        };
+        Some(format!(
+            "`for {}` (line {}) stopped by its breaker (`{}`): {how}, which is taken for a cause every item would meet, not one item's; {} of {count} items were not begun. The last said: {}",
+            f.var,
+            f.line,
+            self.rule(),
+            count.saturating_sub(self.ended),
+            crate::expr::short(&Value::from(self.last.clone().unwrap_or_default()), 300)
+        ))
+    }
 }
 
 fn carry(left: &HashMap<String, Value>) -> HashMap<String, Value> {
