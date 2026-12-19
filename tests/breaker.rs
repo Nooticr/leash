@@ -661,3 +661,43 @@ fn an_item_waiting_on_a_person_ends_a_streak_of_failures() {
     let (out, _) = play_with(&p, &j, host);
     assert!(matches!(out, Outcome::Waiting), "{out:?}");
 }
+
+static T1_FAILS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[test]
+fn a_trip_after_an_answer_counts_the_items_begun_before_it() {
+    // First pass: t1 waits on its approval and the rest alternate, so
+    // nothing trips and every item is begun. Approved, t1 fails, and with
+    // t2's failure on record the replay trips at once: every item was
+    // begun, on the first pass.
+    let p = program_asking(20, "parallel 4", "trip 2", "t1");
+    let j = journal("answer-trip.jsonl");
+    let bad = |n: usize| (n == 1 && T1_FAILS.load(Ordering::SeqCst)) || n.is_multiple_of(2);
+    let (out, turns) = play_on(&p, &j, bad);
+    assert!(matches!(out, Outcome::Waiting), "{out:?}");
+    assert_eq!(turns, 19);
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
+    T1_FAILS.store(true, Ordering::SeqCst);
+    let (out, _) = play_on(&p, &j, bad);
+    let why = failed(out);
+    assert!(why.contains("2 items failed in a row"), "{why}");
+    assert!(why.contains("0 of 20 items were not begun"), "{why}");
+}
+
+#[test]
+fn one_after_the_other_a_waiting_item_counts_as_begun() {
+    // W, F, F with `trip 2` on a host that runs one item at a time: three
+    // begun, seven not, the waiting one among the begun.
+    let p = program_asking(10, "parallel 4", "trip 2", "t1");
+    let mut host = service(|n| n != 1);
+    host.solo = true;
+    let j = journal("solo-not-begun.jsonl");
+    let (out, turns) = play_with(&p, &j, host);
+    let why = failed(out);
+    assert!(why.contains("7 of 10 items were not begun"), "{why}");
+    assert_eq!(turns, 2);
+}

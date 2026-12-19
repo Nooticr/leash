@@ -1803,6 +1803,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- small helpers ----
 
+    /// The items of a loop with a breaker that were begun on any pass, as
+    /// its `item.begun` events say.
+    fn items_on_record(&self, at: &str, seq: usize) -> Vec<usize> {
+        self.journal.with(|j| {
+            let mut out: Vec<usize> = j
+                .events
+                .iter()
+                .filter(|e| e["kind"] == "item.begun" && e["addr"] == at)
+                .filter(|e| e["data"]["seq"].as_u64() == Some(seq as u64))
+                .filter_map(|e| e["data"]["item"].as_u64().map(|i| i as usize))
+                .collect();
+            out.sort_unstable();
+            out.dedup();
+            out
+        })
+    }
+
     /// Who told the run to stop, if anyone has. Not asked while the run is
     /// wound up: what `on cancel` and `on finalize` do is done.
     fn halted(&self) -> Option<crate::host::Stopped> {
@@ -4414,6 +4431,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         }
                                     }
                                     begun[i].store(true, Ordering::SeqCst);
+                                    if f.trip != Trip::Never {
+                                        w.emit(
+                                            &format!("{addr}{idx}"),
+                                            path,
+                                            "item.begun",
+                                            key_of(&[&f.seq.to_string(), &i.to_string()]),
+                                            json!({"seq": f.seq, "item": i}),
+                                        );
+                                    }
                                     w.scopes
                                         .push(HashMap::from([(f.var.clone(), items[i].clone())]));
                                     w.yields.push(vec![]);
@@ -4528,6 +4554,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // What the item before left, read with `previous(name)`.
                         let mut left = HashMap::new();
                         for (i, item) in items.into_iter().enumerate() {
+                            begun_at.push(i);
+                            if f.trip != Trip::Never {
+                                self.emit(
+                                    &format!("{addr}{idx}"),
+                                    path,
+                                    "item.begun",
+                                    key_of(&[&f.seq.to_string(), &i.to_string()]),
+                                    json!({"seq": f.seq, "item": i}),
+                                );
+                            }
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
                             self.scopes.push(scope);
@@ -4604,8 +4640,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Tripped: what was set aside is on record and told, and
                     // the loop fails as a loop that is not isolated does.
                     let breaker = breaker.into_inner().unwrap();
-                    if !side_by_side {
-                        not_begun = count.saturating_sub(breaker.ended);
+                    if breaker.open {
+                        // Begun is begun on any pass: an item paid for before
+                        // a person's answer, and not reached by this replay,
+                        // is not said not to have been begun.
+                        let mut all: std::collections::BTreeSet<usize> =
+                            begun_at.iter().copied().collect();
+                        all.extend(self.items_on_record(&format!("{addr}{idx}"), f.seq));
+                        begun_at = all.into_iter().collect();
+                        not_begun = count.saturating_sub(begun_at.len());
                     }
                     if let Some(why) = breaker.tripped(f, count, not_begun) {
                         self.emit(

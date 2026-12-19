@@ -4681,7 +4681,12 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   it. The items under way when it trips end, and are not counted: what
   `loop.tripped` says (how many ended, how many in a row) is the count at
   the item that tripped it. It names every item begun, and a replay, even
-  of a run that died before it failed, begins those only.
+  of a run that died before it failed, begins those only. Each item is
+  written as begun (`item.begun`) when it is, so the items "not begun" a
+  trip reports are those no pass of the run began, a trip on the replay
+  after an answer included. A run cancelled while its loop is under way
+  ends: no item waits on the front of the list once the run is told to
+  stop.
 
 `isolated as lost with kind` gives each item of `lost` a third value, the kind
 of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>
