@@ -9,11 +9,21 @@
 //! after a crash; a writer that dies before the rename leaves only its
 //! temporary file, which the next write of the same file does not read.
 
+use std::collections::HashSet;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// The files whose leftovers this process has looked for already.
+static SWEPT: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// How old a temporary file must be to be taken for a dead writer's: a live
+/// one renames its own within the time of one write.
+const LEFTOVER: Duration = Duration::from_secs(600);
 
 /// Puts `bytes` at `path` in place of what was there, durably (the file's
 /// own mode for its owner alone, as `private` makes them).
@@ -33,6 +43,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
+    sweep(dir, &name);
     let written = (|| {
         let mut f = crate::private::options()
             .write(true)
@@ -48,7 +59,90 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    sync_dir(dir)
+    // Once renamed, the new bytes are what every reader sees: an error now
+    // would have a caller try again a write that is done (a second item where
+    // one was added). The folder not flushed is said, not returned.
+    if let Err(e) = sync_dir(dir) {
+        eprintln!(
+            "leash: {} was written, but its folder could not be flushed ({e}): a power cut now could lose the change",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+/// The temporary files of `name` that writers which died before their rename
+/// left in `dir`, removed: looked for once a process, at its first write of
+/// that file, and only those old enough not to be a live writer's.
+fn sweep(dir: &Path, name: &str) {
+    let key = dir.join(name);
+    {
+        let mut swept = SWEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if !swept.get_or_insert_with(HashSet::new).insert(key) {
+            return;
+        }
+    }
+    let prefix = format!(".{name}.");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let file = e.file_name().to_string_lossy().to_string();
+        if !(file.starts_with(&prefix) && file.ends_with(".tmp")) {
+            continue;
+        }
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|age| age > LEFTOVER);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// `f` run while this process holds the system's lock on `lock` (`flock`,
+/// `LockFileEx`), waiting for it at most `wait`. The lock is held by the
+/// open file, so a holder that dies lets go with its process, and no waiter
+/// ever takes a lock that is still held. The file is never removed: a waiter
+/// that opened it would then hold a lock on a file nobody else sees.
+pub fn locked<T>(
+    lock: &Path,
+    wait: Duration,
+    what: &str,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(dir) = lock.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = crate::private::create_dir_all(dir);
+    }
+    let file = crate::private::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock)
+        .map_err(|e| format!("{}: {e}", lock.display()))?;
+    let began = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if began.elapsed() > wait {
+                    return Err(format!(
+                        "{what} is locked by another writer (for more than {}s)",
+                        wait.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(format!("{}: {e}", lock.display())),
+        }
+    }
+    let out = f();
+    let _ = file.unlock();
+    out
 }
 
 /// Flushes a folder's entries: a file renamed or made in it stays there

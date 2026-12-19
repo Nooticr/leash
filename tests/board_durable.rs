@@ -130,6 +130,39 @@ fn what_a_dead_writer_leaves_stops_nothing() {
     assert_eq!(count(&board), 6);
 }
 
+/// A temporary file a writer that died left long ago is removed by the next
+/// process that writes the board; one young enough to be a live writer's is
+/// not touched.
+#[test]
+fn a_dead_writers_old_temporary_file_is_cleared() {
+    let d = dir("sweep");
+    let path = d.join("board.json");
+    let old = d.join(".board.json.4242.0.tmp");
+    let young = d.join(".board.json.4243.0.tmp");
+    let other = d.join(".notes.json.4242.0.tmp");
+    for f in [&old, &young, &other] {
+        std::fs::write(f, "{").unwrap();
+    }
+    let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for f in [&old, &other] {
+        std::fs::File::options()
+            .write(true)
+            .open(f)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
+    }
+    FileBoard(path)
+        .post("a", "n", true, &json!(1), &json!(0))
+        .unwrap();
+    assert!(!old.exists(), "a dead writer's file was left");
+    assert!(
+        young.exists(),
+        "a file a live writer may be writing was removed"
+    );
+    assert!(other.exists(), "another file's was removed");
+}
+
 /// The child of the next test: posts +1 under a fresh key, says `ack n`
 /// once each post has returned, until it is killed.
 #[test]

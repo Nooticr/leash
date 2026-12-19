@@ -6876,15 +6876,19 @@ live on the board, beside the team's figures, and both are on the journal.
 
 The command line and the server keep the board in a file (`board.json`
 beside the journals). Its writers take turns by the system's own lock on
-`board.lock` beside it (`flock`, `LockFileEx`): held by the open file, so a
+`board.json.lock` beside it (`flock`, `LockFileEx`): held by the open file, so a
 writer that dies lets go with its process, and a lock still held is waited
 for (30 seconds, then the write fails and says so), never taken. Each write
 goes to a file of its own, is flushed to the disk, renamed over the board,
 and the folder flushed: a reader sees the old board or the new one, whole,
-and a write that returned is on the disk after a crash or a power cut.
-Processes that share a board must all be of this version or later: an
-older one takes the lock in another way, and the two would not wait for
-each other.
+and a write that returned is on the disk after a crash or a power cut
+(a folder that cannot be flushed once the rename is done is said, not
+failed: the write is done, and tried again it would be done twice). A
+temporary file left by a writer that died is removed by the next process
+that writes the board. Processes that share a board must all be of this
+version or later, upgraded together and not one at a time: an older one
+takes `board.lock` in another way, and the two would not wait for each
+other.
 
 ```
 queue fixes: Fix by store                // work carried between runs; `store` names an item

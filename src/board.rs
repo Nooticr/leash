@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How many posts back a board remembers having applied.
 const KEPT: usize = 20_000;
@@ -189,47 +189,22 @@ impl FileBoard {
             .map_err(|e| format!("{}: {e}", self.0.display()))
     }
 
-    /// One writer at a time, by the system's own lock on a file beside the
-    /// board (`flock`, `LockFileEx`): held by the open file, so a writer that
-    /// dies lets go with its process, and no other writer ever takes a lock
-    /// that is still held. (It used to be a file made and removed, taken from
-    /// its holder after 20 seconds, which let a slow writer and the one that
-    /// took it from it write at once.) The file is never removed: a waiter
-    /// that opened it would then hold a lock on a file nobody else sees.
+    /// One writer at a time, by the system's own lock on `board.json.lock`
+    /// beside the board (`durable::locked`). (It used to be `board.lock`, a
+    /// file made and removed, taken from its holder after 20 seconds, which
+    /// let a slow writer and the one that took it write at once. The new
+    /// lock has another name so that an older process, which still removes
+    /// `board.lock`, cannot take the lock from under two newer ones; it does
+    /// not wait for them either, which is why they are upgraded together.)
     fn locked<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-        let lock = self.0.with_extension("lock");
-        if let Some(dir) = lock.parent().filter(|d| !d.as_os_str().is_empty()) {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let file = crate::private::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock)
-            .map_err(|e| format!("{}: {e}", lock.display()))?;
-        let began = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => break,
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    if began.elapsed() > LOCK_WAIT {
-                        return Err(format!(
-                            "{}: the board is locked by another writer (for more than {}s)",
-                            self.0.display(),
-                            LOCK_WAIT.as_secs()
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-                Err(std::fs::TryLockError::Error(e)) => {
-                    return Err(format!("{}: {e}", lock.display()))
-                }
-            }
-        }
-        let out = f();
-        let _ = file.unlock();
-        out
+        let mut lock = self.0.clone().into_os_string();
+        lock.push(".lock");
+        crate::durable::locked(
+            std::path::Path::new(&lock),
+            LOCK_WAIT,
+            &format!("{}", self.0.display()),
+            f,
+        )
     }
 }
 

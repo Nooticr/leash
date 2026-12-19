@@ -15,8 +15,13 @@
   Writers take turns by the system's lock on `board.lock` (`flock`, `LockFileEx`), which a dead
   writer lets go of with its process; before, the lock was a file that any writer removed after 20
   seconds, so a writer slower than that and the one that took the lock from it wrote at once and
-  one write was lost. A waiter now gives up after 30 seconds with an error, as it did. **Upgrade
-  every process that shares a runs folder together:** an older one does not wait for this lock.
+  one write was lost. A waiter now gives up after 30 seconds with an error, as it did. The lock
+  is `board.json.lock`, not `board.lock`, so an older process, which removes `board.lock` after
+  20 seconds, cannot break the lock two newer ones share. **Upgrade every process that shares a
+  runs folder together, never rolling:** an older process and a newer one do not wait for each
+  other at all, and a write of one can be lost while both run. A dead writer's temporary file
+  is removed by the next process that writes the board, and a folder that cannot be flushed
+  after the rename is said on stderr rather than failing a write that is done.
 - **A token for each tenant, and HTTPS, on `leash serve`.** `LEASH_TOKEN` stays the operator's
   and opens every route, so an application that calls with it alone (nooticr-server does) goes on
   unchanged. The operator can now give a tenant a token of its own (`POST /tenants/{id}/tokens`,
