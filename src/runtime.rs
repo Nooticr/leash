@@ -4396,10 +4396,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     } else {
                                         // Every item before this one is
                                         // taken, so the front moves on.
+                                        // A run told to stop, or an item
+                                        // cancelled, lets go of every waiter:
+                                        // the front may never move again.
                                         while i
                                             >= front.load(Ordering::SeqCst).saturating_add(ahead)
                                             && !stop.load(Ordering::SeqCst)
                                         {
+                                            if w.halted().is_some() {
+                                                cancelled.store(true, Ordering::SeqCst);
+                                                stop.store(true, Ordering::SeqCst);
+                                            }
                                             std::thread::sleep(std::time::Duration::from_millis(2));
                                         }
                                         if stop.load(Ordering::SeqCst) {
@@ -4425,8 +4432,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             stop.store(true, Ordering::SeqCst);
                                         }
                                     }
+                                    // Cancelled: no new item is begun, and
+                                    // whoever waits for the front is let go.
                                     if matches!(r, Err(Stop::Cancelled)) {
                                         cancelled.store(true, Ordering::SeqCst);
+                                        stop.store(true, Ordering::SeqCst);
                                     }
                                     *slots[i].lock().unwrap() = Some((r, out));
                                     // The breaker, fed the items ended from

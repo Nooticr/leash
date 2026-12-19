@@ -5,7 +5,7 @@
 //! with nothing done. A loop asks for one (`trip 5`); one that says nothing
 //! sets every failure aside, as before.
 
-use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -68,6 +68,16 @@ struct Service {
     /// items of a parallel loop as they end.
     slow: fn(usize) -> u64,
     turns: Arc<AtomicUsize>,
+    /// The run's cancel button, for the tests that press it.
+    stopper: Stopper,
+    /// The item whose turn presses it (0: none).
+    stop_on: usize,
+    /// The item whose turn lasts until it is pressed (0: none): what keeps
+    /// the front of the list where it is while the rest wait behind it.
+    hold: usize,
+    /// A host that cannot be in two places at once: the loop's items run
+    /// one after the other whatever its `parallel` says.
+    solo: bool,
 }
 
 impl Host for Service {
@@ -81,6 +91,16 @@ impl Host for Service {
             .and_then(|d| d.parse().ok())
             .unwrap_or_else(|| panic!("no item in {:?}", req.goal));
         std::thread::sleep(std::time::Duration::from_millis((self.slow)(n)));
+        if n == self.stop_on {
+            self.stopper.stop("owner", "cancelled from the board");
+        }
+        if n == self.hold {
+            let pressed = self.stopper.halt();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while pressed.asked().is_none() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         let value = if (self.bad)(n) { "boom" } else { "ok" };
         Ok(Turn {
             calls: vec![ToolCall {
@@ -92,6 +112,9 @@ impl Host for Service {
         })
     }
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        if self.solo {
+            return None;
+        }
         Some(Box::new(self.clone()))
     }
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
@@ -133,13 +156,35 @@ fn play_slow(
     bad: fn(usize) -> bool,
     slow: fn(usize) -> u64,
 ) -> (Outcome, usize) {
-    let turns = Arc::new(AtomicUsize::new(0));
     let host = Service {
         bad,
         slow,
-        turns: turns.clone(),
+        turns: Arc::new(AtomicUsize::new(0)),
+        stopper: Stopper::new(),
+        stop_on: 0,
+        hold: 0,
+        solo: false,
     };
+    play_with(p, j, host)
+}
+
+fn service(bad: fn(usize) -> bool) -> Service {
+    Service {
+        bad,
+        slow: |_| 0,
+        turns: Arc::new(AtomicUsize::new(0)),
+        stopper: Stopper::new(),
+        stop_on: 0,
+        hold: 0,
+        solo: false,
+    }
+}
+
+fn play_with(p: &Program, j: &str, host: Service) -> (Outcome, usize) {
+    let turns = host.turns.clone();
+    let stopper = host.stopper.clone();
     let r = Engine::new(p, host)
+        .stopper(&stopper)
         .journal(j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
@@ -522,4 +567,80 @@ fn a_run_that_died_after_its_trip_was_written_begins_nothing_new() {
     let (again, turns) = play_slow(&p, &j, |_| true, |_| 0);
     assert_eq!(failed(again), why);
     assert_eq!(turns, 0);
+}
+
+/// Plays `p` on its own thread, `press` ms after it began (if any) pressing
+/// cancel from outside: what it ended as, or a panic if it has not ended
+/// within ten seconds, which is what a cancelled loop hanging looks like.
+fn cancelled_in_time(p: Program, name: &str, host: Service, press: Option<u64>) -> Outcome {
+    let j = journal(name);
+    let stopper = host.stopper.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(play_with(&p, &j, host).0);
+    });
+    if let Some(ms) = press {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        stopper.stop("owner", "cancelled from the board");
+    }
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("a cancelled loop should end, it hangs")
+}
+
+#[test]
+fn a_loop_with_a_breaker_cancelled_mid_way_ends() {
+    // Cancelled during t2's turn, while t1 is still being answered: the
+    // workers behind t1 wait for the front to move, and t1 never moves it.
+    let mut host = service(|n| n.is_multiple_of(7));
+    host.slow = |n| if n == 1 { 300 } else { 0 };
+    host.stop_on = 2;
+    let p = program(60, "parallel 4", "trip 5");
+    let out = cancelled_in_time(p, "cancel-mid.jsonl", host, None);
+    assert!(matches!(out, Outcome::Cancelled(_)), "{out:?}");
+}
+
+#[test]
+fn a_cancel_reaches_workers_waiting_for_the_front_of_the_list() {
+    // t1 lasts until cancel is pressed; every item behind it passes at once,
+    // so all the other workers are parked waiting for t1 when it comes.
+    let mut host = service(|_| false);
+    host.hold = 1;
+    let p = program(60, "parallel 4", "trip 3");
+    let turns = host.turns.clone();
+    let out = cancelled_in_time(p, "cancel-parked.jsonl", host, Some(500));
+    assert!(matches!(out, Outcome::Cancelled(_)), "{out:?}");
+    // Width 4 and `trip 3`: no further than seven past the front.
+    assert!(turns.load(Ordering::SeqCst) <= 8, "{turns:?}");
+}
+
+#[test]
+fn a_cancel_reaches_a_loop_with_a_breaker_inside_another() {
+    let list: Vec<String> = (1..=30).map(|i| format!("\"t{i}\"")).collect();
+    let src = format!(
+        r#"{HEAD}
+workflow main() -> Text {{
+  agent: a
+  access {{ run: [owner] decide: [owner] }}
+  let rounds = for g in ["g1", "g2", "g3"] parallel 2 isolated as gone trip 2 {{
+    let handled = for t in [{}] parallel 3 isolated as lost trip 3 {{
+      task reply -> text: Text {{
+        goal: "Answer {{t}}."
+        tools: []
+        ensure text != "boom"
+        on fail {{ notify owner "lost" abort }}
+      }}
+      yield text
+    }}
+    yield handled.len
+  }}
+  return "{{rounds.len}} rounds"
+}}
+"#,
+        list.join(", ")
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")));
+    let mut host = service(|_| false);
+    host.hold = 1;
+    let out = cancelled_in_time(p, "cancel-nested.jsonl", host, Some(500));
+    assert!(matches!(out, Outcome::Cancelled(_)), "{out:?}");
 }
