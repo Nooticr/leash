@@ -732,6 +732,124 @@ fn an_index_by_meaning_finds_what_shares_no_word_with_the_question() {
     }
 }
 
+/// What an embedding model is sent is held to the data policy as a chat turn is: a value
+/// the policy masks reaches it as its placeholder, in a passage and in the question alike.
+#[test]
+fn an_embedding_model_reads_what_the_policy_masks_as_placeholders() {
+    let dir = meaning_desk("meaning-masked");
+    std::fs::write(
+        dir.join("kb/policies/contact.md"),
+        "# Contact\n\nWrite to help@shop.example with any other question.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        format!("policy {{ mask emails before model }}\n{BY_MEANING}"),
+    )
+    .unwrap();
+    let p = load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let host = Meanings {
+        care: Care::says(vec![reply(
+            "Within five business days.",
+            &["returns.md#refunds"],
+        )]),
+        ..Default::default()
+    };
+    let j = journal(&dir, 1);
+    let q = "I wrote from ana@client.example: when is my cash back?";
+    let out = Engine::new(&p, host.clone())
+        .journal(&j)
+        .run(Some("ask"), &json!({"question": q}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    let asked = host.asked.lock().unwrap().clone();
+    let all = asked.join("\n");
+    assert!(!all.contains("help@shop.example"), "{all}");
+    assert!(!all.contains("ana@client.example"), "{all}");
+    assert!(all.contains("[email#"), "{all}");
+    let masked = events(&j, "data.masked");
+    assert!(
+        masked
+            .iter()
+            .any(|e| e["data"]["embedding"] == true && e["data"]["kind"] == "email"),
+        "{masked:?}"
+    );
+    // The search still finds by meaning.
+    let got = &events(&j, "knowledge.retrieved")[0]["data"];
+    assert_eq!(got["chunks"][0]["id"], "returns.md#refunds", "{got}");
+}
+
+/// A passage that holds what the policy denies to every model is not sent to the embedding
+/// model either: the search stops before anything is sent, and says why by kind.
+#[test]
+fn an_embedding_model_is_not_sent_what_the_policy_denies() {
+    let dir = meaning_desk("meaning-denied");
+    std::fs::write(
+        dir.join("kb/policies/cards.md"),
+        "# Cards\n\nThe test card is 4111 1111 1111 1111, for a refund.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        format!("policy {{ deny cards to model * }}\n{BY_MEANING}"),
+    )
+    .unwrap();
+    let p = load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let host = Meanings {
+        refuse: true,
+        care: Care {
+            refuse: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let j = journal(&dir, 1);
+    let out = Engine::new(&p, host)
+        .journal(&j)
+        .run(
+            Some("ask"),
+            &json!({"question": "When is my cash back?"}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap()
+        .outcome;
+    assert!(!matches!(out, Outcome::Done(_)), "{out:?}");
+    let denied = events(&j, "data.denied");
+    assert!(!denied.is_empty());
+    for d in &denied {
+        assert_eq!(d["data"]["embedding"], true, "{d}");
+        assert_eq!(d["data"]["kinds"], json!(["card"]), "{d}");
+    }
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        !text.contains("4111 1111 1111 1111"),
+        "the journal holds the value"
+    );
+    // The same corpus without the card is embedded as before.
+    std::fs::remove_file(dir.join("kb/policies/cards.md")).unwrap();
+    let p = load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let host = Meanings {
+        care: Care::says(vec![reply(
+            "Within five business days.",
+            &["returns.md#refunds"],
+        )]),
+        ..Default::default()
+    };
+    let out = Engine::new(&p, host)
+        .journal(&journal(&dir, 2))
+        .run(
+            Some("ask"),
+            &json!({"question": "When is my cash back?"}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+}
+
 #[test]
 fn what_an_index_by_meaning_is_refused_for() {
     let base = BY_MEANING

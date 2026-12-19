@@ -202,10 +202,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .collect();
                 // A subject is compared by its record as a model would read it.
                 let texts: Vec<String> = held.iter().map(|s| expr::text(&s["value"])).collect();
-                let host = &mut *self.host;
-                let found =
-                    crate::knowledge::nearest(&query, &texts, top, &mut |xs| host.embed(by, xs))
-                        .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                let found = self
+                    .embed_held(by, a, p, i, &mut |embed| {
+                        crate::knowledge::nearest(&query, &texts, top, embed)
+                    })
+                    .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
                 let subjects: Vec<Value> = found
                     .iter()
                     .map(|(n, score)| {
@@ -241,6 +242,61 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(Value::Array(values))
     }
 
+    /// Plays `search` with an embedding model held to the data policy of the
+    /// agent that embeds, as a turn of a chat is (`Sieve`): every text it
+    /// sends, the question as much as each subject or passage, is masked,
+    /// and one that holds what may not go to that model stops the search
+    /// before anything is sent (`data.denied`, by kind, never by value).
+    fn embed_held<T>(
+        &mut self,
+        by: &'a AgentDecl,
+        a: &str,
+        p: &str,
+        n: u32,
+        search: &mut dyn FnMut(&mut crate::knowledge::Embed) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut sieve =
+            crate::data_policy::Sieve::new(self.file, by, crate::hardening::Spotlight::off());
+        if !sieve.active() {
+            let host = &mut *self.host;
+            return search(&mut |xs| host.embed(by, xs));
+        }
+        let mut denied = None;
+        let host = &mut *self.host;
+        let got = search(&mut |xs| match sieve.embedding(xs) {
+            Ok(held) => host.embed(by, &held),
+            Err(d) => {
+                let said = crate::data_policy::said_kinds(&d.counts);
+                denied = Some(d);
+                Err(format!(
+                    "agent `{}` would be sent {said} to embed, which the policy does not let its model have (`deny ... to model`): blocked by the data policy",
+                    by.name
+                ))
+            }
+        });
+        if let Some(d) = denied {
+            let kinds: Vec<&str> = d.counts.keys().map(|k| k.word()).collect();
+            let said = crate::data_policy::said_kinds(&d.counts);
+            self.emit(
+                a,
+                p,
+                "data.denied",
+                n,
+                json!({"to": "model", "agent": by.name, "embedding": true, "kinds": kinds, "why": said}),
+            );
+        }
+        for (k, count, values) in sieve.masker.take() {
+            self.emit(
+                a,
+                p,
+                "data.masked",
+                n,
+                json!({"agent": by.name, "embedding": true, "kind": k.single(), "n": count, "values": values}),
+            );
+        }
+        got
+    }
+
     /// The passages a source gives for one task, found once and on the
     /// journal. Answers their ids, as the task reads them.
     fn kept_know(&mut self, t: &'a Task, k: &'a Knows, j: u32, a: &str, p: &str) -> R<Value> {
@@ -269,9 +325,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (None, Some(by)) => {
                     let agent = self.file.agent(by).expect("checked at compile time");
                     data["by"] = json!(by);
-                    let host = &mut *self.host;
-                    match crate::knowledge::search_meaning(decl, &query, k.top, &mut |xs| {
-                        host.embed(agent, xs)
+                    match self.embed_held(agent, a, p, j, &mut |embed| {
+                        crate::knowledge::search_meaning(decl, &query, k.top, embed)
                     }) {
                         Ok(hits) => hits.iter().map(|h| h.json()).collect(),
                         Err(m) => {

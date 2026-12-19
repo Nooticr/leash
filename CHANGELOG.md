@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **An embedding model is held to the data policy.** What `index: meaning by` and `recall by`
+  send an embedding model (every passage or subject compared, and the question) is masked by
+  `mask ... before model` and refused by `deny ... to model` as a chat turn is: a value the policy
+  masks is sent as its placeholder, and a text that holds a kind denied to the embedding agent's
+  model stops the search before anything is sent (`data.denied` with `embedding: true`, by kind,
+  never by value; the task fails as on a shut gate). **A behaviour change:** a source or memory
+  that holds a denied kind, which a released Leash embedded without a word, now fails the task
+  that searches it until the value is taken out or the line allows it.
 - **Methods, rules and traits cross between members.** A type a member takes comes with the
   `impl`s its member writes for it or for a trait it declares (a method goes wherever its type
   goes), and `use house { signed, Describe }` takes a `public rule` or a `public trait`; what a

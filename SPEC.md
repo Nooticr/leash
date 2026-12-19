@@ -6356,6 +6356,13 @@ policy for care { mask pii(email, phone) before model as tokens }
   is `*` (every agent's model), an agent (and the agents that start from it),
   or `local`, the models that run on this machine (`provider: local`). What is
   masked is not looked for: after `mask`, nothing of the kind is left.
+- *An embedding model* (`does: embedding`, behind `index: meaning by` and
+  `recall by`) is a model like any other: every text it is sent, each passage
+  or subject compared and the question, is masked as a turn is, and one that
+  holds a kind denied to its model stops the search before anything is sent
+  (`data.denied` with `embedding: true`; the task fails as on a shut gate).
+  The placeholders are shared by the question and what it is compared with,
+  so a value in both is the same placeholder on both sides.
 - *`deny <kinds> to tool <glob>`.* A call whose arguments hold the data is
   not made, and not put before a person: `tool.denied` with the reason
   `data`, and the attempt fails as a shut gate does. It reads the values the
@@ -6383,7 +6390,8 @@ policy for care { mask pii(email, phone) before model as tokens }
   What is not followed at compile time is which agent's model reads a value:
   that is held when the turn is made.
 - *The journal.* `agent.turn` keeps `sent`, the masked words of what the turn
-  added to the prompt; `data.masked` `{turn, agent, kind, n, values}` says
+  added to the prompt; `data.masked` `{turn, agent, kind, n, values}` (with
+  `embedding: true` and no turn for an embedding model) says
   how many occurrences of a kind the turn sent as placeholders and how many
   different values there are; `data.denied` and `tool.denied` say what was
   refused. The raw values stay in the places `keep` and `redact` already
@@ -10309,9 +10317,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **Memory, knowledge and sessions** (§3, §8) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
   every subject or passage with the question each time, in the process: no
-  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
-  and `mask` and `deny ... to model` do not read what is sent to an embedding
-  model. The one embedding model of the catalogue was served for real once
+  vector is kept on disk, and nothing is indexed for a nearest-neighbour
+  search. A passage that holds a kind denied to the embedding model stops
+  every search of its source until it is taken out: the policy refuses the
+  whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
   passage of three that answers a question sharing none of its words); how
   well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very

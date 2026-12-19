@@ -97,9 +97,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
   every subject or passage with the question each time, in the process: no
-  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
-  and `mask` and `deny ... to model` do not read what is sent to an embedding
-  model. The one embedding model of the catalogue was served for real once
+  vector is kept on disk, and nothing is indexed for a nearest-neighbour
+  search. A passage that holds a kind denied to the embedding model stops
+  every search of its source until it is taken out: the policy refuses the
+  whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
   passage of three that answers a question sharing none of its words); how
   well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
