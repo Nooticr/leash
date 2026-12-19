@@ -139,4 +139,32 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
     let _ = tls.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw);
     assert_eq!(text.matches("HTTP/1.1 200").count(), 2, "{text}");
+
+    // A caller that sends its handshake a byte every two seconds, each
+    // read well within the limit, is closed once the whole handshake has
+    // taken ten seconds: it does not hold a thread for as long as it likes.
+    let slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut reader = slow.try_clone().unwrap();
+    let began = std::time::Instant::now();
+    let closed = std::thread::spawn(move || {
+        let mut sink = Vec::new();
+        let _ = reader.read_to_end(&mut sink);
+        began.elapsed()
+    });
+    let mut writer = slow;
+    let hello = [
+        0x16u8, 0x03, 0x01, 0x00, 0xff, 0x01, 0x00, 0x00, 0xfb, 0x03, 0x03, 0, 0,
+    ];
+    for b in hello.iter().cycle().take(14) {
+        if closed.is_finished() || writer.write_all(&[*b]).is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let _ = writer.shutdown(std::net::Shutdown::Write);
+    let after = closed.join().unwrap();
+    assert!(
+        after < Duration::from_secs(15),
+        "a slow handshake held its connection for {after:?}"
+    );
 }

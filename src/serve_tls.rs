@@ -69,11 +69,42 @@ impl Conn {
         };
         let mut session =
             rustls::ServerConnection::new(config.clone()).map_err(std::io::Error::other)?;
-        tcp.set_read_timeout(Some(HANDSHAKE_WITHIN))?;
+        // The whole handshake within the time, not each read: a caller that
+        // sends a byte now and then would otherwise hold its thread forever.
+        let began = std::time::Instant::now();
         let mut io = &tcp;
         while session.is_handshaking() {
-            session.complete_io(&mut io)?;
+            let left = HANDSHAKE_WITHIN.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the TLS handshake took too long",
+                ));
+            }
+            tcp.set_read_timeout(Some(left))?;
+            tcp.set_write_timeout(Some(left))?;
+            // One read or write a turn, not `complete_io`, which reads on
+            // until the handshake moves and never comes back to the clock.
+            if session.wants_write() {
+                session.write_tls(&mut io)?;
+            } else if session.wants_read() {
+                if session.read_tls(&mut io)? == 0 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                if let Err(e) = session.process_new_packets() {
+                    // The alert that says why, if the caller still listens.
+                    let _ = session.write_tls(&mut io);
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+                }
+            } else {
+                return Err(std::io::Error::other("the TLS handshake stalled"));
+            }
         }
+        while session.wants_write() {
+            session.write_tls(&mut io)?;
+        }
+        tcp.set_read_timeout(Some(HANDSHAKE_WITHIN))?;
+        tcp.set_write_timeout(None)?;
         Ok(Conn {
             tcp,
             tls: Some(Arc::new(Mutex::new(session))),
@@ -203,5 +234,15 @@ impl Write for Conn {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         (&*self).flush()
+    }
+}
+
+/// How the server's address is written in what it prints: `https` once it
+/// serves TLS.
+pub fn scheme() -> &'static str {
+    if on() {
+        "https"
+    } else {
+        "http"
     }
 }
