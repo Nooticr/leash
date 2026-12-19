@@ -19,7 +19,10 @@ tells the agent its checks up front and the measured values on a refusal.
 Six independent code reviews found defects that the tests had missed, among
 them a failure that told nobody and a reader that truncated a file it was only
 meant to read. Each fix landed with a test where one could be written. The
-suite is about a hundred tests, and there is no CI yet.
+suite is about fifteen hundred tests, which CI (`.github/workflows/ci.yml`)
+plays on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
+clippy --all-targets -- -D warnings`; the same three commands are the bar
+for a change made by hand.
 
 ## What it does not do yet
 

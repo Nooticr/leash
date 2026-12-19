@@ -9693,8 +9693,9 @@ message; it is never put in the address, where it would be logged.
 - *No context.* A run begun from outside has none: a workflow that needs
   one (`use context`) cannot be exposed. What a caller may set is an input.
 
-The server speaks plain HTTP. To the internet, it stands behind a proxy
-that holds the certificate.
+The server speaks plain HTTP unless it is given a certificate (§12,
+*HTTPS*). To the internet, it serves one itself or stands behind a proxy
+that holds it.
 
 ## 13. The tools around the language
 
