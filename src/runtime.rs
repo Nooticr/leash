@@ -4339,25 +4339,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // A loop that tripped before, played again: only the
                         // items begun then are begun, so a replay pays for
                         // nothing new however its workers race.
-                        let begun_then: Option<Vec<usize>> = if f.trip == Trip::Never {
-                            None
-                        } else {
-                            self.journal
-                                .recorded(&format!("{addr}{idx}"), "loop.tripped", f.seq as u32)
-                                .and_then(|ev| {
-                                    ev["data"]["begun"].as_array().map(|b| {
-                                        b.iter()
-                                            .filter_map(|i| i.as_u64())
-                                            .map(|i| i as usize)
-                                            .collect()
+                        let begun_then: Option<std::collections::HashSet<usize>> =
+                            if f.trip == Trip::Never {
+                                None
+                            } else {
+                                self.journal
+                                    .recorded(&format!("{addr}{idx}"), "loop.tripped", f.seq as u32)
+                                    .and_then(|ev| {
+                                        ev["data"]["begun"].as_array().map(|b| {
+                                            b.iter()
+                                                .filter_map(|i| i.as_u64())
+                                                .map(|i| i as usize)
+                                                .collect()
+                                        })
                                     })
-                                })
-                        };
+                            };
                         // The breaker reads the items in the order of the
                         // list, not the order they end in: the first item
                         // not ended yet holds it, so a run and its replay
                         // trip at the same item.
                         let front = AtomicUsize::new(0);
+                        // And with a breaker, no item is begun more than
+                        // this far past the first one not counted yet: a
+                        // slow item near the front does not let the whole
+                        // list be paid for before the count reaches it.
+                        let ahead = match f.trip {
+                            Trip::Never => usize::MAX,
+                            Trip::InARow(n) => forks.len() + n,
+                            Trip::Share(_) => forks.len() + TRIP_SHARE_AFTER,
+                        };
                         let begun: Vec<AtomicBool> =
                             items.iter().map(|_| AtomicBool::new(false)).collect();
                         let next = AtomicUsize::new(0);
@@ -4379,8 +4389,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     if i >= items.len() || stop.load(Ordering::SeqCst) {
                                         break;
                                     }
-                                    if begun_then.as_ref().is_some_and(|b| !b.contains(&i)) {
-                                        continue;
+                                    if let Some(b) = begun_then {
+                                        if !b.contains(&i) {
+                                            continue;
+                                        }
+                                    } else {
+                                        // Every item before this one is
+                                        // taken, so the front moves on.
+                                        while i
+                                            >= front.load(Ordering::SeqCst).saturating_add(ahead)
+                                            && !stop.load(Ordering::SeqCst)
+                                        {
+                                            std::thread::sleep(std::time::Duration::from_millis(2));
+                                        }
+                                        if stop.load(Ordering::SeqCst) {
+                                            break;
+                                        }
                                     }
                                     begun[i].store(true, Ordering::SeqCst);
                                     w.scopes
@@ -4410,32 +4434,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     let mut b = breaker.lock().unwrap();
                                     loop {
                                         let at = front.load(Ordering::SeqCst);
-                                        if at >= items.len() {
+                                        if at >= items.len() || b.open {
                                             break;
                                         }
                                         let seen = match &*slots[at].lock().unwrap() {
                                             None => break,
-                                            Some((Ok(_), _)) => Ok(()),
-                                            Some((Err(Stop::Failed(why)), _)) => Err(why.clone()),
-                                            // Waiting on a person, or stopped:
-                                            // nothing after it is counted.
-                                            Some(_) => {
-                                                b.hold();
-                                                break;
+                                            Some((Ok(_), _)) => Some(Ok(())),
+                                            Some((Err(Stop::Failed(why)), _)) => {
+                                                Some(Err(why.clone()))
                                             }
+                                            // Waiting on a person: not
+                                            // counted, the count goes on past it.
+                                            Some((Err(Stop::Waiting), _)) => None,
+                                            // Stopped: the loop ends anyway.
+                                            Some(_) => break,
                                         };
                                         front.store(at + 1, Ordering::SeqCst);
                                         match seen {
-                                            Ok(()) => b.passed(),
-                                            Err(why) => {
+                                            None => {}
+                                            Some(Ok(())) => b.passed(),
+                                            Some(Err(why))
                                                 if isolated
                                                     && !run_wide.load(Ordering::SeqCst)
-                                                    && b.failed(&why)
-                                                {
-                                                    stop.store(true, Ordering::SeqCst);
-                                                    break;
-                                                }
+                                                    && b.failed(&why) =>
+                                            {
+                                                stop.store(true, Ordering::SeqCst);
+                                                break;
                                             }
+                                            Some(Err(_)) => {}
                                         }
                                     }
                                 });
@@ -4443,12 +4469,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         });
                         drop(workers);
                         drop(forks);
-                        begun_at = begun
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, b)| b.load(Ordering::SeqCst))
-                            .map(|(i, _)| i)
-                            .collect();
+                        // Played again after a trip: the items begun then,
+                        // so that what is said of the trip is said the same.
+                        begun_at = match &begun_then {
+                            Some(b) => {
+                                let mut b: Vec<usize> = b.iter().copied().collect();
+                                b.sort_unstable();
+                                b
+                            }
+                            None => begun
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, b)| b.load(Ordering::SeqCst))
+                                .map(|(i, _)| i)
+                                .collect(),
+                        };
+                        not_begun = count - begun_at.len();
                         if cancelled.load(Ordering::SeqCst) {
                             self.yields.pop();
                             return Err(Stop::Cancelled);
@@ -4473,7 +4509,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     return other;
                                 }
                                 // Not begun: a failure ahead of it stopped the loop.
-                                None => not_begun += 1,
+                                None => {}
                             }
                         }
                     } else {
@@ -4532,10 +4568,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // In a parallel loop one item waiting on a human
                                 // does not hold the others back. The breaker
                                 // counts nothing after it, as side by side.
-                                Err(Stop::Waiting) if f.parallel.is_some() => {
-                                    breaker.lock().unwrap().hold();
-                                    waiting = true
-                                }
+                                // Not counted by the breaker either way.
+                                Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
                                 // Nor one that was told to stop: the items
                                 // after it that were under way are wound up.
                                 Err(Stop::Cancelled) if f.parallel.is_some() => stopped = true,
@@ -11338,7 +11372,6 @@ struct Breaker {
     /// The reason of the failure that tripped it.
     last: Option<String>,
     open: bool,
-    held: bool,
 }
 
 impl Breaker {
@@ -11350,29 +11383,23 @@ impl Breaker {
             in_a_row: 0,
             last: None,
             open: false,
-            held: false,
         }
     }
 
+    /// Once open it is frozen: what it says of the trip (how many ended,
+    /// how many in a row) is what it was at that item, whatever ends after.
     fn passed(&mut self) {
-        if self.held {
+        if self.open {
             return;
         }
         self.ended += 1;
         self.in_a_row = 0;
     }
 
-    /// An item waits on a person: what comes after it is not counted on
-    /// this pass, so the breaker never trips on a count the person's answer
-    /// would change.
-    fn hold(&mut self) {
-        self.held = true;
-    }
-
     /// An item failed: whether the breaker is open now.
     fn failed(&mut self, why: &str) -> bool {
-        if self.held {
-            return self.open;
+        if self.open {
+            return true;
         }
         self.ended += 1;
         self.lost += 1;

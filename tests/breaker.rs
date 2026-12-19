@@ -20,14 +20,30 @@ use roles { owner, member }
 /// follows `isolated as lost` (`trip 2`, `trip never`, ...) and `par` is
 /// `parallel N` or nothing.
 fn program(items: usize, par: &str, how: &str) -> Program {
+    program_asking(items, par, how, "")
+}
+
+/// The same loop, whose item `asks` (if any) first waits on the owner's
+/// approval.
+fn program_asking(items: usize, par: &str, how: &str, asks: &str) -> Program {
     let list: Vec<String> = (1..=items).map(|i| format!("\"t{i}\"")).collect();
+    let ask = if asks.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"    if t == "{asks}" {{
+      ask owner -> ok: Approval {{ label: "Send it?" }}
+    }}
+"#
+        )
+    };
     let src = format!(
         r#"{HEAD}
 workflow main() -> Text {{
   agent: a
   access {{ run: [owner] decide: [owner] }}
   let handled = for t in [{}] {par} isolated as lost {how} {{
-    task reply -> text: Text {{
+{ask}    task reply -> text: Text {{
       goal: "Answer {{t}}."
       tools: []
       ensure text != "boom"
@@ -256,10 +272,9 @@ fn a_parallel_loop_trips_too_and_begins_nothing_after() {
     let (out, turns, j) = play(&p, "parallel.jsonl", |_| true);
     let why = failed(out);
     assert!(why.contains("stopped by its breaker (`trip 5`)"), "{why}");
-    // The fifth failure from the front of the list stops the loop. Items
-    // that ended ahead of an item still under way wait for it to be
-    // counted, so a few more than five may be begun: never the list.
-    assert!((5..30).contains(&turns), "{turns} turns");
+    // The fifth failure from the front of the list stops the loop. No item
+    // is begun more than 3 + 5 past the first not counted yet.
+    assert!((5..=13).contains(&turns), "{turns} turns");
     let t = tripped(&j);
     assert_eq!(t.len(), 1);
     assert_eq!(t[0]["of"], 30);
@@ -434,4 +449,77 @@ fn leash_explain_says_whether_a_failure_can_stop_the_loop() {
     assert!(!s.contains("however many fail"), "{s}");
     let s = said("trip 30%");
     assert!(s.contains("30% of them failing"), "{s}");
+}
+
+#[test]
+fn an_item_waiting_on_a_person_does_not_keep_the_breaker_from_tripping() {
+    // The first item waits on an approval; then the mail service is down
+    // for every item after it. The waiting item is not counted either way,
+    // and the five failures after it trip the loop.
+    let p = program_asking(40, "parallel 4", "trip 5", "t1");
+    let j = journal("waits.jsonl");
+    let (out, turns) = play_on(&p, &j, |_| true);
+    let why = failed(out);
+    assert!(why.contains("5 items failed in a row"), "{why}");
+    assert!(turns <= 5 + 4 + 5, "{turns} turns");
+    let t = tripped(&std::fs::read_to_string(&j).unwrap());
+    assert_eq!(
+        (t[0]["ended"].clone(), t[0]["failed"].clone()),
+        (json!(5), json!(5))
+    );
+    // Played again: the same item trips it, and nothing is paid twice.
+    let (again, turns) = play_on(&p, &j, |_| true);
+    assert_eq!(failed(again), why);
+    assert_eq!(turns, 0);
+    // Without `trip`, as before: every item is begun, each failure set
+    // aside, and the run waits on the person.
+    let p = program_asking(12, "parallel 4", "", "t1");
+    let (out, turns, j) = play(&p, "waits-never.jsonl", |_| true);
+    assert!(matches!(out, Outcome::Waiting), "{out:?}");
+    assert_eq!(turns, 11);
+    assert!(tripped(&j).is_empty());
+}
+
+#[test]
+fn a_slow_item_at_the_front_lets_only_so_many_begin_behind_it() {
+    // t1 passes, slowly; every item behind it fails at once. Counted only
+    // once t1 has ended, the breaker would otherwise find the whole list
+    // begun and paid for.
+    let p = program(40, "parallel 3", "trip 3");
+    let j = journal("slow-front.jsonl");
+    let (out, turns) = play_slow(&p, &j, |n| n != 1, |n| if n == 1 { 600 } else { 0 });
+    let j = std::fs::read_to_string(&j).unwrap();
+    let why = failed(out);
+    assert!(why.contains("3 items failed in a row"), "{why}");
+    // Width 3 and `trip 3`: six past the front at most.
+    assert!(turns <= 6, "{turns} turns");
+    assert_eq!(tripped(&j)[0]["ended"], 4);
+}
+
+#[test]
+fn a_run_that_died_after_its_trip_was_written_begins_nothing_new() {
+    let p = program(40, "parallel 4", "trip 2");
+    let j = journal("died.jsonl");
+    let (first, turns) = play_slow(&p, &j, |_| true, |n| (n as u64 % 3) * 15);
+    let why = failed(first);
+    let text = std::fs::read_to_string(&j).unwrap();
+    // The journal as a crash right after the trip leaves it: no run.failed.
+    let cut: Vec<&str> = text
+        .lines()
+        .take_while(|l| !l.contains("\"kind\":\"loop.tripped\""))
+        .chain(
+            text.lines()
+                .filter(|l| l.contains("\"kind\":\"loop.tripped\"")),
+        )
+        .collect();
+    assert!(!cut.iter().any(|l| l.contains("run.failed")));
+    std::fs::write(&j, cut.join("\n") + "\n").unwrap();
+    let begun = tripped(&std::fs::read_to_string(&j).unwrap())[0]["begun"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(begun, turns);
+    let (again, turns) = play_slow(&p, &j, |_| true, |_| 0);
+    assert_eq!(failed(again), why);
+    assert_eq!(turns, 0);
 }

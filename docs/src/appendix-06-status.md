@@ -461,8 +461,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
   row fail the run. In a `parallel` loop a slow item near the front of
-  the list holds the count, and the items after it go on being begun
-  until it ends. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
+  the list holds the count, and up to the loop's width plus its count of
+  items behind it are begun before it ends; a loop without `trip` begins
+  its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A

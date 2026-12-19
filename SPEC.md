@@ -4667,12 +4667,20 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   fallback after the loop, and a breaker would fail the run before the
   fallback. A loop that pays a model for each item is where one belongs.
   The items are counted in the order of the list, in a `parallel` loop too,
-  whatever order they end in: an item that has not ended holds the count
-  (one waiting on a person holds it for the rest of the pass), so a run
-  and its replay trip at the same item. The items under way when it trips
-  end, and those ended ahead of a slow one may have been begun before it
-  is counted; `loop.tripped` names every item begun, and a replay begins
-  those only.
+  whatever order they end in: an item still under way holds the count, so
+  a run and its replay trip at the same item. An item waiting on a person
+  is not counted, as a pass or a failure: the count goes on past it with
+  the items after it, so an approval waiting at the front does not keep a
+  service that is down from tripping the loop. (Once answered, the item is
+  counted with what it gave; a loop that tripped failed its run, so no
+  answer changes a trip.) With a breaker, no item is begun more than the
+  loop's width plus its count (`parallel 4 … trip 5`: nine; for a share,
+  width plus five) past the first item not counted yet, so a slow item at
+  the front does not let the list be paid for before the count reaches
+  it. The items under way when it trips end, and are not counted: what
+  `loop.tripped` says (how many ended, how many in a row) is the count at
+  the item that tripped it. It names every item begun, and a replay, even
+  of a run that died before it failed, begins those only.
 
 `isolated as lost with kind` gives each item of `lost` a third value, the kind
 of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>
@@ -10762,8 +10770,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
   row fail the run. In a `parallel` loop a slow item near the front of
-  the list holds the count, and the items after it go on being begun
-  until it ends. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
+  the list holds the count, and up to the loop's width plus its count of
+  items behind it are begun before it ends; a loop without `trip` begins
+  its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
