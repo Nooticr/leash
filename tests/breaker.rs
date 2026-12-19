@@ -78,6 +78,8 @@ struct Service {
     /// A host that cannot be in two places at once: the loop's items run
     /// one after the other whatever its `parallel` says.
     solo: bool,
+    /// The item whose turn panics (0: none), as a host with a bug would.
+    panic_on: usize,
 }
 
 impl Host for Service {
@@ -91,6 +93,9 @@ impl Host for Service {
             .and_then(|d| d.parse().ok())
             .unwrap_or_else(|| panic!("no item in {:?}", req.goal));
         std::thread::sleep(std::time::Duration::from_millis((self.slow)(n)));
+        if n == self.panic_on {
+            panic!("the host fell over on t{n}");
+        }
         if n == self.stop_on {
             self.stopper.stop("owner", "cancelled from the board");
         }
@@ -164,6 +169,7 @@ fn play_slow(
         stop_on: 0,
         hold: 0,
         solo: false,
+        panic_on: 0,
     };
     play_with(p, j, host)
 }
@@ -177,6 +183,7 @@ fn service(bad: fn(usize) -> bool) -> Service {
         stop_on: 0,
         hold: 0,
         solo: false,
+        panic_on: 0,
     }
 }
 
@@ -700,4 +707,28 @@ fn one_after_the_other_a_waiting_item_counts_as_begun() {
     let why = failed(out);
     assert!(why.contains("7 of 10 items were not begun"), "{why}");
     assert_eq!(turns, 2);
+}
+
+#[test]
+fn a_worker_that_panics_at_the_front_does_not_leave_the_others_waiting() {
+    // t1's turn panics after the items behind it have run as far as the
+    // breaker lets them: they wait for a front that will never move.
+    let mut host = service(|_| false);
+    host.slow = |n| if n == 1 { 200 } else { 0 };
+    host.panic_on = 1;
+    let p = program(60, "parallel 4", "trip 3");
+    let j = journal("panic-front.jsonl");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(play_with(&p, &j, host).0);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+        // The panic is heard (the thread is gone), or the run failed.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+        Ok(Outcome::Failed(_)) => {}
+        Ok(other) => panic!("the run should not have gone on: {other:?}"),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("a loop whose front item panicked hangs")
+        }
+    }
 }

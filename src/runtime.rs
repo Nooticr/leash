@@ -4401,103 +4401,129 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 let (next, stop, slots, cancelled, run_wide, breaker) =
                                     (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
-                                sc.spawn(move || loop {
-                                    let i = next.fetch_add(1, Ordering::SeqCst);
-                                    if i >= items.len() || stop.load(Ordering::SeqCst) {
-                                        break;
-                                    }
-                                    if let Some(b) = begun_then {
-                                        if !b.contains(&i) {
-                                            continue;
-                                        }
-                                    } else {
-                                        // Every item before this one is
-                                        // taken, so the front moves on.
-                                        // A run told to stop, or an item
-                                        // cancelled, lets go of every waiter:
-                                        // the front may never move again.
-                                        while i
-                                            >= front.load(Ordering::SeqCst).saturating_add(ahead)
-                                            && !stop.load(Ordering::SeqCst)
-                                        {
-                                            if w.halted().is_some() {
-                                                cancelled.store(true, Ordering::SeqCst);
-                                                stop.store(true, Ordering::SeqCst);
-                                            }
-                                            std::thread::sleep(std::time::Duration::from_millis(2));
-                                        }
-                                        if stop.load(Ordering::SeqCst) {
-                                            break;
-                                        }
-                                    }
-                                    begun[i].store(true, Ordering::SeqCst);
-                                    if f.trip != Trip::Never {
-                                        w.emit(
-                                            &format!("{addr}{idx}"),
-                                            path,
-                                            "item.begun",
-                                            key_of(&[&f.seq.to_string(), &i.to_string()]),
-                                            json!({"seq": f.seq, "item": i}),
-                                        );
-                                    }
-                                    w.scopes
-                                        .push(HashMap::from([(f.var.clone(), items[i].clone())]));
-                                    w.yields.push(vec![]);
-                                    let r = w.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
-                                    w.scopes.pop();
-                                    let out = w.yields.pop().unwrap_or_default();
-                                    // A failure ends the loop: no new item is begun.
-                                    // Not so for an isolated loop, unless what failed
-                                    // is the run's own limit: every item after it
-                                    // would meet the same.
-                                    if let Err(Stop::Failed(_)) = &r {
-                                        if isolated && w.spent_out() {
-                                            run_wide.store(true, Ordering::SeqCst);
-                                        }
-                                        if !isolated || run_wide.load(Ordering::SeqCst) {
-                                            stop.store(true, Ordering::SeqCst);
-                                        }
-                                    }
-                                    // Cancelled: no new item is begun, and
-                                    // whoever waits for the front is let go.
-                                    if matches!(r, Err(Stop::Cancelled)) {
-                                        cancelled.store(true, Ordering::SeqCst);
-                                        stop.store(true, Ordering::SeqCst);
-                                    }
-                                    *slots[i].lock().unwrap() = Some((r, out));
-                                    // The breaker, fed the items ended from
-                                    // the front of the list on.
-                                    let mut b = breaker.lock().unwrap();
+                                sc.spawn(move || {
+                                    // A worker that panics leaves its item's
+                                    // slot empty and the front where it is:
+                                    // the others are let go, or the scope
+                                    // would wait on them for ever before the
+                                    // panic is heard.
+                                    let _unwinding = LetGoOnPanic(stop);
                                     loop {
-                                        let at = front.load(Ordering::SeqCst);
-                                        if at >= items.len() || b.open {
+                                        let i = next.fetch_add(1, Ordering::SeqCst);
+                                        if i >= items.len() || stop.load(Ordering::SeqCst) {
                                             break;
                                         }
-                                        let seen = match &*slots[at].lock().unwrap() {
-                                            None => break,
-                                            Some((Ok(_), _)) => Some(Ok(())),
-                                            Some((Err(Stop::Failed(why)), _)) => {
-                                                Some(Err(why.clone()))
+                                        if let Some(b) = begun_then {
+                                            if !b.contains(&i) {
+                                                continue;
                                             }
-                                            // Waiting on a person: not
-                                            // counted, the count goes on past it.
-                                            Some((Err(Stop::Waiting), _)) => None,
-                                            // Stopped: the loop ends anyway.
-                                            Some(_) => break,
-                                        };
-                                        front.store(at + 1, Ordering::SeqCst);
-                                        match seen {
-                                            None => b.waited(),
-                                            Some(Ok(())) => b.passed(),
-                                            Some(Err(why))
-                                                if isolated
-                                                    && !run_wide.load(Ordering::SeqCst)
-                                                    && b.failed(&why) =>
+                                        } else {
+                                            // Every item before this one is
+                                            // taken, so the front moves on.
+                                            // A run told to stop, or an item
+                                            // cancelled, lets go of every waiter:
+                                            // the front may never move again.
+                                            // Whether the run was told to stop
+                                            // is asked less often than the front
+                                            // is read: it may read a file.
+                                            let mut polls = 0u32;
+                                            while i
+                                                >= front
+                                                    .load(Ordering::SeqCst)
+                                                    .saturating_add(ahead)
+                                                && !stop.load(Ordering::SeqCst)
                                             {
-                                                stop.store(true, Ordering::SeqCst);
+                                                if polls.is_multiple_of(HALT_EVERY)
+                                                    && w.halted().is_some()
+                                                {
+                                                    cancelled.store(true, Ordering::SeqCst);
+                                                    stop.store(true, Ordering::SeqCst);
+                                                }
+                                                polls = polls.wrapping_add(1);
+                                                std::thread::sleep(
+                                                    std::time::Duration::from_millis(2),
+                                                );
+                                            }
+                                            if stop.load(Ordering::SeqCst) {
                                                 break;
                                             }
-                                            Some(Err(_)) => {}
+                                        }
+                                        begun[i].store(true, Ordering::SeqCst);
+                                        if f.trip != Trip::Never {
+                                            w.emit(
+                                                &format!("{addr}{idx}"),
+                                                path,
+                                                "item.begun",
+                                                key_of(&[&f.seq.to_string(), &i.to_string()]),
+                                                json!({"seq": f.seq, "item": i}),
+                                            );
+                                        }
+                                        w.scopes.push(HashMap::from([(
+                                            f.var.clone(),
+                                            items[i].clone(),
+                                        )]));
+                                        w.yields.push(vec![]);
+                                        let r =
+                                            w.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
+                                        w.scopes.pop();
+                                        let out = w.yields.pop().unwrap_or_default();
+                                        // A failure ends the loop: no new item is begun.
+                                        // Not so for an isolated loop, unless what failed
+                                        // is the run's own limit: every item after it
+                                        // would meet the same.
+                                        if let Err(Stop::Failed(_)) = &r {
+                                            if isolated && w.spent_out() {
+                                                run_wide.store(true, Ordering::SeqCst);
+                                            }
+                                            if !isolated || run_wide.load(Ordering::SeqCst) {
+                                                stop.store(true, Ordering::SeqCst);
+                                            }
+                                        }
+                                        // Cancelled: with a breaker, no new item
+                                        // is begun and whoever waits for the
+                                        // front is let go. Without one nobody
+                                        // waits, and the loop is as it was.
+                                        if matches!(r, Err(Stop::Cancelled)) {
+                                            cancelled.store(true, Ordering::SeqCst);
+                                            if f.trip != Trip::Never {
+                                                stop.store(true, Ordering::SeqCst);
+                                            }
+                                        }
+                                        *slots[i].lock().unwrap() = Some((r, out));
+                                        // The breaker, fed the items ended from
+                                        // the front of the list on.
+                                        let mut b = breaker.lock().unwrap();
+                                        loop {
+                                            let at = front.load(Ordering::SeqCst);
+                                            if at >= items.len() || b.open {
+                                                break;
+                                            }
+                                            let seen = match &*slots[at].lock().unwrap() {
+                                                None => break,
+                                                Some((Ok(_), _)) => Some(Ok(())),
+                                                Some((Err(Stop::Failed(why)), _)) => {
+                                                    Some(Err(why.clone()))
+                                                }
+                                                // Waiting on a person: not
+                                                // counted, the count goes on past it.
+                                                Some((Err(Stop::Waiting), _)) => None,
+                                                // Stopped: the loop ends anyway.
+                                                Some(_) => break,
+                                            };
+                                            front.store(at + 1, Ordering::SeqCst);
+                                            match seen {
+                                                None => b.waited(),
+                                                Some(Ok(())) => b.passed(),
+                                                Some(Err(why))
+                                                    if isolated
+                                                        && !run_wide.load(Ordering::SeqCst)
+                                                        && b.failed(&why) =>
+                                                {
+                                                    stop.store(true, Ordering::SeqCst);
+                                                    break;
+                                                }
+                                                Some(Err(_)) => {}
+                                            }
                                         }
                                     }
                                 });
@@ -11428,6 +11454,22 @@ struct Breaker {
     /// The reason of the failure that tripped it.
     last: Option<String>,
     open: bool,
+}
+
+/// How many 2 ms reads of the front a waiting worker makes between two
+/// questions of whether the run was told to stop (about every 60 ms).
+const HALT_EVERY: u32 = 30;
+
+/// Tells a parallel loop's other workers to stop when the one holding it
+/// panics.
+struct LetGoOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for LetGoOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Breaker {
