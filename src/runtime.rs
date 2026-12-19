@@ -4330,7 +4330,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let isolated = f.isolated.is_some();
                     // When the failures are the loop's and not an item's.
                     let breaker = Mutex::new(Breaker::new(f.trip));
-                    if !forks.is_empty() {
+                    // How many items a trip kept from beginning, and (side
+                    // by side) which were begun.
+                    let mut not_begun = 0;
+                    let mut begun_at: Vec<usize> = vec![];
+                    let side_by_side = !forks.is_empty();
+                    if side_by_side {
+                        // A loop that tripped before, played again: only the
+                        // items begun then are begun, so a replay pays for
+                        // nothing new however its workers race.
+                        let begun_then: Option<Vec<usize>> = if f.trip == Trip::Never {
+                            None
+                        } else {
+                            self.journal
+                                .recorded(&format!("{addr}{idx}"), "loop.tripped", f.seq as u32)
+                                .and_then(|ev| {
+                                    ev["data"]["begun"].as_array().map(|b| {
+                                        b.iter()
+                                            .filter_map(|i| i.as_u64())
+                                            .map(|i| i as usize)
+                                            .collect()
+                                    })
+                                })
+                        };
+                        // The breaker reads the items in the order of the
+                        // list, not the order they end in: the first item
+                        // not ended yet holds it, so a run and its replay
+                        // trip at the same item.
+                        let front = AtomicUsize::new(0);
+                        let begun: Vec<AtomicBool> =
+                            items.iter().map(|_| AtomicBool::new(false)).collect();
                         let next = AtomicUsize::new(0);
                         let stop = AtomicBool::new(false);
                         let cancelled = AtomicBool::new(false);
@@ -4344,11 +4373,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             for w in workers.iter_mut() {
                                 let (next, stop, slots, cancelled, run_wide, breaker) =
                                     (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
+                                let (front, begun, begun_then) = (&front, &begun, &begun_then);
                                 sc.spawn(move || loop {
                                     let i = next.fetch_add(1, Ordering::SeqCst);
                                     if i >= items.len() || stop.load(Ordering::SeqCst) {
                                         break;
                                     }
+                                    if begun_then.as_ref().is_some_and(|b| !b.contains(&i)) {
+                                        continue;
+                                    }
+                                    begun[i].store(true, Ordering::SeqCst);
                                     w.scopes
                                         .push(HashMap::from([(f.var.clone(), items[i].clone())]));
                                     w.yields.push(vec![]);
@@ -4359,31 +4393,62 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     // Not so for an isolated loop, unless what failed
                                     // is the run's own limit: every item after it
                                     // would meet the same.
-                                    if let Err(Stop::Failed(why)) = &r {
+                                    if let Err(Stop::Failed(_)) = &r {
                                         if isolated && w.spent_out() {
                                             run_wide.store(true, Ordering::SeqCst);
                                         }
-                                        // An isolated item's failure counts
-                                        // toward the breaker, which may stop
-                                        // the loop all the same.
-                                        if !isolated
-                                            || run_wide.load(Ordering::SeqCst)
-                                            || breaker.lock().unwrap().failed(why)
-                                        {
+                                        if !isolated || run_wide.load(Ordering::SeqCst) {
                                             stop.store(true, Ordering::SeqCst);
                                         }
-                                    } else if r.is_ok() {
-                                        breaker.lock().unwrap().passed();
                                     }
                                     if matches!(r, Err(Stop::Cancelled)) {
                                         cancelled.store(true, Ordering::SeqCst);
                                     }
                                     *slots[i].lock().unwrap() = Some((r, out));
+                                    // The breaker, fed the items ended from
+                                    // the front of the list on.
+                                    let mut b = breaker.lock().unwrap();
+                                    loop {
+                                        let at = front.load(Ordering::SeqCst);
+                                        if at >= items.len() {
+                                            break;
+                                        }
+                                        let seen = match &*slots[at].lock().unwrap() {
+                                            None => break,
+                                            Some((Ok(_), _)) => Ok(()),
+                                            Some((Err(Stop::Failed(why)), _)) => Err(why.clone()),
+                                            // Waiting on a person, or stopped:
+                                            // nothing after it is counted.
+                                            Some(_) => {
+                                                b.hold();
+                                                break;
+                                            }
+                                        };
+                                        front.store(at + 1, Ordering::SeqCst);
+                                        match seen {
+                                            Ok(()) => b.passed(),
+                                            Err(why) => {
+                                                if isolated
+                                                    && !run_wide.load(Ordering::SeqCst)
+                                                    && b.failed(&why)
+                                                {
+                                                    stop.store(true, Ordering::SeqCst);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
                                 });
                             }
                         });
                         drop(workers);
                         drop(forks);
+                        begun_at = begun
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, b)| b.load(Ordering::SeqCst))
+                            .map(|(i, _)| i)
+                            .collect();
                         if cancelled.load(Ordering::SeqCst) {
                             self.yields.pop();
                             return Err(Stop::Cancelled);
@@ -4408,7 +4473,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     return other;
                                 }
                                 // Not begun: a failure ahead of it stopped the loop.
-                                None => {}
+                                None => not_begun += 1,
                             }
                         }
                     } else {
@@ -4465,8 +4530,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     }
                                 }
                                 // In a parallel loop one item waiting on a human
-                                // does not hold the others back.
-                                Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
+                                // does not hold the others back. The breaker
+                                // counts nothing after it, as side by side.
+                                Err(Stop::Waiting) if f.parallel.is_some() => {
+                                    breaker.lock().unwrap().hold();
+                                    waiting = true
+                                }
                                 // Nor one that was told to stop: the items
                                 // after it that were under way are wound up.
                                 Err(Stop::Cancelled) if f.parallel.is_some() => stopped = true,
@@ -4488,7 +4557,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Tripped: what was set aside is on record and told, and
                     // the loop fails as a loop that is not isolated does.
                     let breaker = breaker.into_inner().unwrap();
-                    if let Some(why) = breaker.tripped(f, count) {
+                    if !side_by_side {
+                        not_begun = count.saturating_sub(breaker.ended);
+                    }
+                    if let Some(why) = breaker.tripped(f, count, not_begun) {
                         self.emit(
                             &format!("{addr}{idx}"),
                             path,
@@ -4496,7 +4568,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             f.seq as u32,
                             json!({"seq": f.seq, "def": f.def, "of": count, "ended": breaker.ended,
                                 "failed": breaker.lost, "in_a_row": breaker.in_a_row, "trip": breaker.rule(),
-                                "reason": why}),
+                                "begun": begun_at, "reason": why}),
                         );
                         return Err(Stop::Failed(why));
                     }
@@ -11266,6 +11338,7 @@ struct Breaker {
     /// The reason of the failure that tripped it.
     last: Option<String>,
     open: bool,
+    held: bool,
 }
 
 impl Breaker {
@@ -11277,16 +11350,30 @@ impl Breaker {
             in_a_row: 0,
             last: None,
             open: false,
+            held: false,
         }
     }
 
     fn passed(&mut self) {
+        if self.held {
+            return;
+        }
         self.ended += 1;
         self.in_a_row = 0;
     }
 
+    /// An item waits on a person: what comes after it is not counted on
+    /// this pass, so the breaker never trips on a count the person's answer
+    /// would change.
+    fn hold(&mut self) {
+        self.held = true;
+    }
+
     /// An item failed: whether the breaker is open now.
     fn failed(&mut self, why: &str) -> bool {
+        if self.held {
+            return self.open;
+        }
         self.ended += 1;
         self.lost += 1;
         self.in_a_row += 1;
@@ -11314,7 +11401,7 @@ impl Breaker {
     }
 
     /// Why the loop fails, if the breaker is open.
-    fn tripped(&self, f: &For, count: usize) -> Option<String> {
+    fn tripped(&self, f: &For, count: usize, not_begun: usize) -> Option<String> {
         if !self.open {
             return None;
         }
@@ -11330,7 +11417,7 @@ impl Breaker {
             f.var,
             f.line,
             self.rule(),
-            count.saturating_sub(self.ended),
+            not_begun,
             crate::expr::short(&Value::from(self.last.clone().unwrap_or_default()), 300)
         ))
     }

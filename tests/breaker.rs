@@ -45,8 +45,12 @@ workflow main() -> Text {{
 
 /// Hands in "boom" for the items `bad` names (by number, from 1), "ok" for
 /// the others, and counts the turns it was asked for.
+#[derive(Clone)]
 struct Service {
     bad: fn(usize) -> bool,
+    /// How long each item's turn takes, in milliseconds: what orders the
+    /// items of a parallel loop as they end.
+    slow: fn(usize) -> u64,
     turns: Arc<AtomicUsize>,
 }
 
@@ -60,6 +64,7 @@ impl Host for Service {
             .and_then(|r| r.split('.').next())
             .and_then(|d| d.parse().ok())
             .unwrap_or_else(|| panic!("no item in {:?}", req.goal));
+        std::thread::sleep(std::time::Duration::from_millis((self.slow)(n)));
         let value = if (self.bad)(n) { "boom" } else { "ok" };
         Ok(Turn {
             calls: vec![ToolCall {
@@ -69,6 +74,9 @@ impl Host for Service {
             }],
             ..Default::default()
         })
+    }
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        Some(Box::new(self.clone()))
     }
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         open_spec(full)
@@ -100,9 +108,19 @@ fn play(p: &Program, name: &str, bad: fn(usize) -> bool) -> (Outcome, usize, Str
 }
 
 fn play_on(p: &Program, j: &str, bad: fn(usize) -> bool) -> (Outcome, usize) {
+    play_slow(p, j, bad, |_| 0)
+}
+
+fn play_slow(
+    p: &Program,
+    j: &str,
+    bad: fn(usize) -> bool,
+    slow: fn(usize) -> u64,
+) -> (Outcome, usize) {
     let turns = Arc::new(AtomicUsize::new(0));
     let host = Service {
         bad,
+        slow,
         turns: turns.clone(),
     };
     let r = Engine::new(p, host)
@@ -238,9 +256,10 @@ fn a_parallel_loop_trips_too_and_begins_nothing_after() {
     let (out, turns, j) = play(&p, "parallel.jsonl", |_| true);
     let why = failed(out);
     assert!(why.contains("stopped by its breaker (`trip 5`)"), "{why}");
-    // The fifth failure stops the loop; at most the two others under way
-    // with it end after.
-    assert!((5..=7).contains(&turns), "{turns} turns");
+    // The fifth failure from the front of the list stops the loop. Items
+    // that ended ahead of an item still under way wait for it to be
+    // counted, so a few more than five may be begun: never the list.
+    assert!((5..30).contains(&turns), "{turns} turns");
     let t = tripped(&j);
     assert_eq!(t.len(), 1);
     assert_eq!(t[0]["of"], 30);
@@ -347,4 +366,72 @@ test "one item fails" {{
             r.failures.join("\n")
         );
     }
+}
+
+#[test]
+fn a_parallel_loop_counts_in_the_order_of_the_list_not_of_the_ending() {
+    // In the list, never three failures in a row: t3 passes between. But
+    // t3 is slow, so t1, t2 and t4 end first. Counted as they end, that is
+    // three in a row and a trip that the replay, where every item ends at
+    // once from the journal, would not see.
+    let p = program(6, "parallel 3", "trip 3");
+    let bad: fn(usize) -> bool = |n| n != 3 && n != 6;
+    let slow: fn(usize) -> u64 = |n| if n == 3 { 400 } else { 0 };
+    let j = journal("order.jsonl");
+    let (first, turns) = play_slow(&p, &j, bad, slow);
+    assert_eq!(done(first), "2 handled, 4 lost");
+    assert_eq!(turns, 6);
+    assert!(tripped(&std::fs::read_to_string(&j).unwrap()).is_empty());
+    // Played again, in another order: the same.
+    let (again, turns) = play_slow(&p, &j, bad, |n| if n == 1 { 300 } else { 0 });
+    assert_eq!(done(again), "2 handled, 4 lost");
+    assert_eq!(turns, 0);
+
+    // And a trip is at the same item whatever order the items end in.
+    let bad: fn(usize) -> bool = |n| n >= 2;
+    let j = journal("order-trip.jsonl");
+    let (first, _) = play_slow(&p, &j, bad, |n| if n == 1 { 400 } else { 0 });
+    let why = failed(first);
+    assert!(why.contains("3 items failed in a row"), "{why}");
+    let t = tripped(&std::fs::read_to_string(&j).unwrap());
+    // t1 passed, then t2, t3, t4 failed: the fourth item ended is the trip,
+    // counted only once t1 had ended.
+    assert_eq!(t[0]["ended"], 4, "{t:?}");
+}
+
+#[test]
+fn a_tripped_parallel_run_played_again_begins_nothing_new() {
+    let p = program(40, "parallel 4", "trip 2");
+    let j = journal("again-parallel.jsonl");
+    let (first, turns) = play_slow(&p, &j, |_| true, |n| (n as u64 % 3) * 20);
+    let why = failed(first);
+    assert!((2..40).contains(&turns), "{turns} turns");
+    let begun = tripped(&std::fs::read_to_string(&j).unwrap())[0]["begun"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(begun, turns);
+    let before = std::fs::read_to_string(&j).unwrap().lines().count();
+    // Played again with no delay at all, the workers race ahead: still
+    // nothing is begun that was not begun then.
+    let (again, turns) = play_slow(&p, &j, |_| true, |_| 0);
+    assert_eq!(failed(again), why);
+    assert_eq!(turns, 0);
+    assert_eq!(std::fs::read_to_string(&j).unwrap().lines().count(), before);
+}
+
+#[test]
+fn leash_explain_says_whether_a_failure_can_stop_the_loop() {
+    let said = |how: &str| leash::unsaid::unsaid(&program(3, "parallel 2", how).file).join("\n");
+    let s = said("");
+    assert!(s.contains("however many fail, each is set aside"), "{s}");
+    let s = said("trip 4");
+    assert!(s.contains("isolated as lost trip 4"), "{s}");
+    assert!(
+        s.contains("but 4 failing in a row, counted in the order of the list, stop it"),
+        "{s}"
+    );
+    assert!(!s.contains("however many fail"), "{s}");
+    let s = said("trip 30%");
+    assert!(s.contains("30% of them failing"), "{s}");
 }

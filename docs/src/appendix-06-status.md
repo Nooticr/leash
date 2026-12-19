@@ -460,10 +460,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   them all in `lost` (the owner is told how many). A service down for one
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
-  row fail the run. In a `parallel` loop the count follows
-  the order items end in, so a run resumed after a crash counts the items
-  it plays again in their new order. The run's own limits are not set
-  aside. What an item had yielded before it failed is dropped with it. An
+  row fail the run. In a `parallel` loop a slow item near the front of
+  the list holds the count, and the items after it go on being begun
+  until it ends. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
   item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
