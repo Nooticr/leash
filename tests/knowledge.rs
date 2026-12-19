@@ -782,6 +782,55 @@ fn an_embedding_model_reads_what_the_policy_masks_as_placeholders() {
 
 /// A passage that holds what the policy denies to every model is not sent to the embedding
 /// model either: the search stops before anything is sent, and says why by kind.
+/// A source larger than one batch of the embedding model, whose denied
+/// value is in its last passage: no batch is sent, not even the clean ones
+/// before it, which would be paid for and then thrown away.
+#[test]
+fn no_batch_is_embedded_when_a_later_one_holds_a_denied_value() {
+    let dir = meaning_desk("meaning-denied-late");
+    for i in 0..70 {
+        std::fs::write(
+            dir.join(format!("kb/policies/a{i:02}.md")),
+            format!("# Note {i}\n\nParcels to region {i} arrive within a week.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.join("kb/policies/zz-cards.md"),
+        "# Cards\n\nThe test card is 4111 1111 1111 1111, for a refund.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        format!("policy {{ deny cards to model * }}\n{BY_MEANING}"),
+    )
+    .unwrap();
+    let p = load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(leash::knowledge::chunks_of(&p.file.knowledge[0]).len() > 64);
+    let host = Meanings {
+        refuse: true,
+        care: Care {
+            refuse: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let j = journal(&dir, 1);
+    let out = Engine::new(&p, host)
+        .journal(&j)
+        .run(
+            Some("ask"),
+            &json!({"question": "When is my cash back?"}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap()
+        .outcome;
+    assert!(!matches!(out, Outcome::Done(_)), "{out:?}");
+    assert!(!events(&j, "data.denied").is_empty());
+    assert!(events(&j, "data.masked").is_empty());
+}
+
 #[test]
 fn an_embedding_model_is_not_sent_what_the_policy_denies() {
     let dir = meaning_desk("meaning-denied");

@@ -261,19 +261,41 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let host = &mut *self.host;
             return search(&mut |xs| host.embed(by, xs));
         }
+        // Every text the search would send, held to the policy before the
+        // first is sent: the search played once with a model that answers
+        // nothing of worth and is sent nothing. Otherwise the batches before
+        // the one that holds a denied kind would be sent, and paid for.
+        let mut looked =
+            crate::data_policy::Sieve::new(self.file, by, crate::hardening::Spotlight::off());
         let mut denied = None;
-        let host = &mut *self.host;
-        let got = search(&mut |xs| match sieve.embedding(xs) {
-            Ok(held) => host.embed(by, &held),
+        let _ = search(&mut |xs| match looked.embedding(xs) {
+            Ok(_) => Ok(vec![vec![1.0]; xs.len()]),
             Err(d) => {
-                let said = crate::data_policy::said_kinds(&d.counts);
                 denied = Some(d);
-                Err(format!(
-                    "agent `{}` would be sent {said} to embed, which the policy does not let its model have (`deny ... to model`): blocked by the data policy",
-                    by.name
-                ))
+                Err(String::new())
             }
         });
+        let host = &mut *self.host;
+        let got = if denied.is_some() {
+            Err(String::new())
+        } else {
+            search(&mut |xs| match sieve.embedding(xs) {
+                Ok(held) => host.embed(by, &held),
+                Err(d) => {
+                    denied = Some(d);
+                    Err(String::new())
+                }
+            })
+        };
+        for (k, count, values) in sieve.masker.take() {
+            self.emit(
+                a,
+                p,
+                "data.masked",
+                n,
+                json!({"agent": by.name, "embedding": true, "kind": k.single(), "n": count, "values": values}),
+            );
+        }
         if let Some(d) = denied {
             let kinds: Vec<&str> = d.counts.keys().map(|k| k.word()).collect();
             let said = crate::data_policy::said_kinds(&d.counts);
@@ -284,15 +306,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 n,
                 json!({"to": "model", "agent": by.name, "embedding": true, "kinds": kinds, "why": said}),
             );
-        }
-        for (k, count, values) in sieve.masker.take() {
-            self.emit(
-                a,
-                p,
-                "data.masked",
-                n,
-                json!({"agent": by.name, "embedding": true, "kind": k.single(), "n": count, "values": values}),
-            );
+            return Err(format!(
+                "agent `{}` would be sent {said} to embed, which the policy does not let its model have (`deny ... to model`): blocked by the data policy",
+                by.name
+            ));
         }
         got
     }
