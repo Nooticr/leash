@@ -178,6 +178,9 @@ const USAGE: &str = "leash: a workflow language for agents
                [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
+               [--tls-cert cert.pem --tls-key key.pem]
+                                         --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
+                                         HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
                                          --shard i/n: this process serves the tenants of shard i of n
@@ -201,7 +204,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          once in effect (`LEASH_TRANSPORT` says the same);
                                          `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
                                          _CREDS name the CA, client certificate, NKey seed, .creds file
-  leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]
+  leash tenants <program> [list | show ID | check | token ID | tokens ID | revoke ID (--token TOKEN_ID | --all)] [--runs DIR] [--format json]
                                          the client businesses a program serves: their profiles
                                          (`tenant` in the program, `tenants/ID.json` beside it), runs
                                          by state, and quota used; `check` holds every profile file
@@ -2102,8 +2105,60 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
             print!("{}", tenant_text(&sum));
             Ok(0)
         }
+        // A tenant's own token for `leash serve`, shown once: the runs
+        // folder is the one the server is given (`.access` in it).
+        ("token", Some(id)) => {
+            let made = leash::access::issue(&runs, id, flags.get("label").map(String::as_str), now)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&made).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("{}", made["token"].as_str().unwrap_or(""));
+                eprintln!(
+                    "leash: token {} for tenant `{id}`: it opens /tenants/{id}/... and nothing else; it is not shown again",
+                    made["id"].as_str().unwrap_or("")
+                );
+            }
+            Ok(0)
+        }
+        ("tokens", Some(id)) => {
+            let list = leash::access::list(&runs, id)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({"tenant": id, "tokens": list}))
+                        .map_err(|e| e.to_string())?
+                );
+            } else {
+                for t in &list {
+                    println!(
+                        "{}  made {}  {}",
+                        t["id"].as_str().unwrap_or(""),
+                        t["made"],
+                        t["label"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            Ok(0)
+        }
+        ("revoke", Some(id)) => {
+            // Every token of the tenant only when that is said: a forgotten
+            // `--token` must not shut the tenant's backend out.
+            let one = flags.get("token").map(String::as_str);
+            let all = flags.get("all").is_some_and(|v| v == "yes");
+            if one.is_some() == all {
+                return Err(format!(
+                    "leash tenants <program> revoke {id} --token TOKEN_ID (one token), or --all (every token of `{id}`)"
+                ));
+            }
+            let n = leash::access::revoke(&runs, id, one)?;
+            println!("{n} token(s) of tenant `{id}` revoked");
+            Ok(if n == 0 { 1 } else { 0 })
+        }
         _ => Err(
-            "usage: leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]"
+            "usage: leash tenants <program> [list | show ID | check | token ID [--label L] | tokens ID | revoke ID (--token TOKEN_ID | --all)] [--runs DIR] [--format json]"
                 .into(),
         ),
     }
@@ -5655,6 +5710,29 @@ fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i3
 
 /// `--max-runs N`: how many runs the server plays at once.
 fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
+    // `--tls-cert` and `--tls-key` (or LEASH_TLS_CERT and LEASH_TLS_KEY):
+    // HTTPS, off unless both are given.
+    let from = |flag: &str, var: &str| {
+        flags
+            .get(flag)
+            .cloned()
+            .or_else(|| std::env::var(var).ok().filter(|v| !v.is_empty()))
+    };
+    match (
+        from("tls-cert", "LEASH_TLS_CERT"),
+        from("tls-key", "LEASH_TLS_KEY"),
+    ) {
+        (None, None) => {}
+        (Some(c), Some(k)) => {
+            leash::serve_tls::configure(std::path::Path::new(&c), std::path::Path::new(&k))?;
+            println!("leash: HTTPS on, with the certificate {c}: callers use https://");
+        }
+        _ => {
+            return Err(
+                "--tls-cert and --tls-key go together (or LEASH_TLS_CERT and LEASH_TLS_KEY)".into(),
+            )
+        }
+    }
     // `--shard i/n`: the tenants of this process, when they are shared out.
     if let Some(v) = flags.get("shard") {
         let bad =

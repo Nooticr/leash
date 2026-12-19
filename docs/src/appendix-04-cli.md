@@ -159,6 +159,9 @@ leash: a workflow language for agents
                [--transport nats://host:4222] [--max-runs N] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
+               [--tls-cert cert.pem --tls-key key.pem]
+                                         --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
+                                         HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
                                          fair queue (a tenant with the least for its weight goes next)
                                          --max-connections: one more is answered 503 + Retry-After;
@@ -179,7 +182,7 @@ leash: a workflow language for agents
                                          once in effect (`LEASH_TRANSPORT` says the same);
                                          `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
                                          _CREDS name the CA, client certificate, NKey seed, .creds file
-  leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]
+  leash tenants <program> [list | show ID | check | token ID | tokens ID | revoke ID (--token TOKEN_ID | --all)] [--runs DIR] [--format json]
                                          the client businesses a program serves: their profiles
                                          (`tenant` in the program, `tenants/ID.json` beside it), runs
                                          by state, and quota used; `check` holds every profile file
@@ -328,7 +331,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it; thresholds `--holds-first-try 80`, `--holds-escalation 10`, `--hand-over-escalation 50`, `--hand-over-first-try 30`, `--min-runs 5` (§9); read-only |
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
-| `leash tenants <program> [list\|show ID\|check] [--runs DIR] [--format json]` | the client businesses a program serves: profile, runs by state, quota used; `check` holds each `tenants/ID.json` to the `tenant` declaration. `--tenant ID` on `run`, `status`, `audit`, `emit`, `memory`, `steps`… reads that tenant's folder, `<runs>/tenants/ID` (§8) |
+| `leash tenants <program> [list\|show ID\|check] [--runs DIR] [--format json]` | the client businesses a program serves: profile, runs by state, quota used; `check` holds each `tenants/ID.json` to the `tenant` declaration; `token ID` issues a tenant's own token for `leash serve` (shown once), `tokens ID` lists them, `revoke ID --token TOKEN_ID` takes one back and `revoke ID --all` every one. `--tenant ID` on `run`, `status`, `audit`, `emit`, `memory`, `steps`… reads that tenant's folder, `<runs>/tenants/ID` (§8) |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
 | `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
 | `leash serve <program-or-workspace> [--transport URL]` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |

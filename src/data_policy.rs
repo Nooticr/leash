@@ -582,6 +582,29 @@ impl Sieve {
     }
 }
 
+impl Sieve {
+    /// The texts an embedding model is to be sent, held to the same policy
+    /// as a turn of a chat: masked, and refused when one holds what may not
+    /// go to this agent's model. A recall by meaning sends every subject and
+    /// passage it compares, so a hole here would send a whole memory to a
+    /// model the policy keeps it from.
+    pub fn embedding(&mut self, texts: &[String]) -> Result<Vec<String>, Denied> {
+        let out: Vec<String> = texts.iter().map(|t| self.masker.text(t)).collect();
+        if !self.deny.is_empty() {
+            let mut counts: BTreeMap<DataKind, usize> = BTreeMap::new();
+            for t in &out {
+                for (k, n) in count_in_text(t, &self.deny) {
+                    *counts.entry(k).or_insert(0) += n;
+                }
+            }
+            if !counts.is_empty() {
+                return Err(Denied { counts });
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// The words of the messages a turn adds to the ones sent before it: what
 /// the journal keeps as the prompt of the turn.
 pub fn prompt_of(messages: &[Msg], from: usize) -> String {

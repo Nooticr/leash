@@ -4612,7 +4612,10 @@ contacts = for lead in leads parallel 5 {
 With `parallel N`, up to N items really run at the same time. Results are
 gathered in the order of the list, whatever order they finish in. An item
 waiting for a person does not hold the others back; a failure stops the loop:
-no new item is begun, unless the loop is `isolated` (below).
+no new item is begun, unless the loop is `isolated` (below). A host that panics
+in an item stops the loop in every case, `isolated` or not: the other items
+under way end, no new one is begun, and the panic reaches whoever ran the
+program.
 
 ### Items that fail alone: `isolated as`
 
@@ -4652,6 +4655,42 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   fail again from the journal without a call to a model, and are written once.
 - An item waiting on a person is not failed: as in any loop, it waits, and a
   `parallel` loop's other items go on.
+- **A breaker**, when the loop asks for one, tells an item's failure from
+  one every item will meet (a service that is down, a key revoked): `trip 5`
+  after `isolated as lost` (after `with kind` when it has one) takes five
+  items failing in a row for the loop's, not theirs; `trip 40%` takes that
+  share of the items that have ended, read once five have. No item after is
+  begun, `loop.tripped` is written (how many ended, failed and in a row, the
+  rule, the last reason), and the run fails, saying the loop, the rule, how
+  many items were not begun and what the last failure said: `for p in
+  prospects parallel 4 isolated as lost trip 5 { … }`. An item that passes
+  starts the count in a row again. A loop that says nothing (or `trip
+  never`) sets every failure aside however many, as it always did: a
+  program may lean on that, leaving each item that failed to its own
+  fallback after the loop, and a breaker would fail the run before the
+  fallback. A loop that pays a model for each item is where one belongs.
+  The items are counted in the order of the list, in a `parallel` loop too,
+  whatever order they end in: an item still under way holds the count, so
+  a run and its replay trip at the same item. An item waiting on a person
+  is not counted, as a pass or a failure, but it ends a run of failures: the
+  count goes on past it with the items after it, so an approval waiting at
+  the front does not keep a service that is down from tripping the loop,
+  and two failures on either side of it are not two in a row. (Once answered, the item is
+  counted with what it gave; a loop that tripped failed its run, so no
+  answer changes a trip.) With a breaker, no item is begun more than the
+  loop's width plus its count (`parallel 4 … trip 5`: nine; for a share,
+  width plus five) past the first item not counted yet, so a slow item at
+  the front does not let the list be paid for before the count reaches
+  it. The items under way when it trips end, and are not counted: what
+  `loop.tripped` says (how many ended, how many in a row) is the count at
+  the item that tripped it. It names every item begun this pass or ended on
+  any pass, and a replay, even of a run that died before it failed, begins
+  those only. Each item that ends is written as ended (`item.ended`,
+  passed or failed), so a trip on the replay after an answer names what
+  that pass began and what an earlier pass ended; an item an earlier pass
+  began and was cut off in is not named, and is not paid for again. A run
+  cancelled while its loop is under way ends, and so does one whose host
+  panics in an item (above).
 
 `isolated as lost with kind` gives each item of `lost` a third value, the kind
 of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>
@@ -6356,6 +6395,13 @@ policy for care { mask pii(email, phone) before model as tokens }
   is `*` (every agent's model), an agent (and the agents that start from it),
   or `local`, the models that run on this machine (`provider: local`). What is
   masked is not looked for: after `mask`, nothing of the kind is left.
+- *An embedding model* (`does: embedding`, behind `index: meaning by` and
+  `recall by`) is a model like any other: every text it is sent, each passage
+  or subject compared and the question, is masked as a turn is, and one that
+  holds a kind denied to its model stops the search before anything is sent
+  (`data.denied` with `embedding: true`; the task fails as on a shut gate).
+  The placeholders are shared by the question and what it is compared with,
+  so a value in both is the same placeholder on both sides.
 - *`deny <kinds> to tool <glob>`.* A call whose arguments hold the data is
   not made, and not put before a person: `tool.denied` with the reason
   `data`, and the attempt fails as a shut gate does. It reads the values the
@@ -6383,7 +6429,8 @@ policy for care { mask pii(email, phone) before model as tokens }
   What is not followed at compile time is which agent's model reads a value:
   that is held when the turn is made.
 - *The journal.* `agent.turn` keeps `sent`, the masked words of what the turn
-  added to the prompt; `data.masked` `{turn, agent, kind, n, values}` says
+  added to the prompt; `data.masked` `{turn, agent, kind, n, values}` (with
+  `embedding: true` and no turn for an embedding model) says
   how many occurrences of a kind the turn sent as placeholders and how many
   different values there are; `data.denied` and `tool.denied` say what was
   refused. The raw values stay in the places `keep` and `redact` already
@@ -6844,6 +6891,22 @@ keeps itself, from one run to the next, is of two kinds: what the workflow
 knows about its own past (when it last ran, what it has noticed), and work
 that was not finished and must not be forgotten or found a second time. Both
 live on the board, beside the team's figures, and both are on the journal.
+
+The command line and the server keep the board in a file (`board.json`
+beside the journals). Its writers take turns by the system's own lock on
+`board.json.lock` beside it (`flock`, `LockFileEx`): held by the open file, so a
+writer that dies lets go with its process, and a lock still held is waited
+for (30 seconds, then the write fails and says so), never taken. Each write
+goes to a file of its own, is flushed to the disk, renamed over the board,
+and the folder flushed: a reader sees the old board or the new one, whole,
+and a write that returned is on the disk after a crash or a power cut
+(a folder that cannot be flushed once the rename is done is said, not
+failed: the write is done, and tried again it would be done twice). A
+temporary file left by a writer that died is removed by the next process
+that writes the board. Processes that share a board must all be of this
+version or later, upgraded together and not one at a time: an older one
+takes `board.lock` in another way, and the two would not wait for each
+other.
 
 ```
 queue fixes: Fix by store                // work carried between runs; `store` names an item
@@ -7604,7 +7667,8 @@ workflow main(order: Text, cents: Int) -> Text {
   path, and its key is the variable `<KEY>__<TENANT>` (`SDR_KEY__ACME`, the
   tenant in capitals, `-` as `_`): a tenant with no such variable has no door
   that the shared key opens, since a caller of one tenant must not be able to
-  name another's. `LEASH_TOKEN`, the owner's, opens all.
+  name another's. `LEASH_TOKEN`, the owner's, opens all; a tenant's own token
+  (§12, *Who holds which token*) opens its own tenant's routes and no other's.
 - *Provisioning.* `PUT /tenants/{id}` makes a tenant served from now on: its
   folder, then its schedules and sweeps, before it has begun anything (as a
   call that begins something would). A program whose profiles a tool serves
@@ -9296,6 +9360,9 @@ POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 sto
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
 GET  /tenants/{id}              one tenant
+POST /tenants/{id}/tokens       {label?}  a token of the tenant's own, shown once (operator only)
+GET  /tenants/{id}/tokens       its tokens: id, when made, label; never a token (operator only)
+DELETE /tenants/{id}/tokens[/{token id}]   takes one back, or all (operator only)
 GET  /health                    200 while the process answers (no token: for a probe)
 GET  /ready                     200 once the program is loaded, the transport (if any) is connected and the
                                 migration pass is done; 503 and what it waits for until then, and 503
@@ -9315,6 +9382,52 @@ exists. If `LEASH_TOKEN` is set every call must carry it; while it is being
 replaced, `LEASH_TOKEN_PREVIOUS` is let in too (both compared in constant
 time), so callers move to the new one without a moment refused. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
+
+*Who holds which token.* `LEASH_TOKEN` is the operator's: the application
+that hosts the tenants, which makes them, starts their runs and reads every
+one of them. It opens every route, as it always has. A *tenant token* opens
+one tenant's routes and nothing else: `/tenants/{id}/…` (or the header) for
+its own tenant, and no other tenant's, no route of the default tenant, none
+that makes or lists tenants (`PUT /tenants/{id}`, `GET /tenants`), none that
+gives tokens out, and not `/metrics`: a `403` that says whose token it is.
+The operator issues one with `POST /tenants/{id}/tokens` (or `leash tenants
+<program> token <id> --runs <runs>`), and it is shown once; it reads
+`lt1.<tenant>.<64 hex>`, and what the server keeps is its SHA-256, in
+`<runs>/.access/<id>.json`, outside the tenant's own folder (nothing that
+copies a tenant's folder carries a way in). A workspace served in one
+process has one store for every member, under its runs folder: a tenant
+token opens `/members/<name>/tenants/{id}/…` of each member and, of the
+workspace's own routes, `POST /tenants/{id}/signals`. A member served alone
+(`--member`, over a transport) has its own runs folder and so its own
+store: a tenant's token is issued on each member that is to take it (or
+the members' runs folders share one `.access` folder).
+A token is taken back with `DELETE /tenants/{id}/tokens/<token id>`, and
+opens nothing from the next call on, nor after a power cut: the answer
+comes once the store's folder is flushed, and a folder that cannot be
+flushed is an error to ask again on (taking back is the same asked twice),
+never a token that a power cut would bring back. A feed opened with it is
+closed within a second. The default tenant has none: its routes
+are the operator's. A tenant token is not an endpoint's key: a door keeps
+its own (§12, *endpoints*). A token says which tenant it is for, not who
+holds it: as with the operator's, the role (`as`) is still announced.
+**A tenant token is that tenant's operator.** It announces any role, so it
+can begin, read and decide all of the tenant's work, its own gated steps
+included: it is for a trusted backend that acts for one tenant, never for
+the tenant's people or a browser. What a person may do is the application's
+to check before it calls.
+
+*Moving to tenant tokens.* Nothing changes for a caller that holds
+`LEASH_TOKEN`: an application that calls with it alone goes on unchanged.
+To give a tenant (or a process that acts only for it) a token of its own,
+the operator makes the tenant, issues a token, hands it over and keeps
+`LEASH_TOKEN` for itself; a token that leaks then opens one tenant, not all.
+
+*HTTPS.* `--tls-cert cert.pem --tls-key key.pem` (or `LEASH_TLS_CERT` and
+`LEASH_TLS_KEY`) serves the same routes over TLS (1.2 and 1.3, the rustls the
+engine links for its own calls); without both the server speaks plain HTTP,
+as before. A caller that speaks plain HTTP to a server in TLS is answered
+nothing. The certificate is read as the server starts: a renewed one is
+served after a restart.
 
 A server with no token is open to the applications of this machine and to no
 page in a browser: a call that says where a page came from (`Origin`, or a
@@ -9618,8 +9731,9 @@ message; it is never put in the address, where it would be logged.
 - *No context.* A run begun from outside has none: a workflow that needs
   one (`use context`) cannot be exposed. What a caller may set is an input.
 
-The server speaks plain HTTP. To the internet, it stands behind a proxy
-that holds the certificate.
+The server speaks plain HTTP unless it is given a certificate (§12,
+*HTTPS*). To the internet, it serves one itself or stands behind a proxy
+that holds it.
 
 ## 13. The tools around the language
 
@@ -10309,9 +10423,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **Memory, knowledge and sessions** (§3, §8) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
   every subject or passage with the question each time, in the process: no
-  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
-  and `mask` and `deny ... to model` do not read what is sent to an embedding
-  model. The one embedding model of the catalogue was served for real once
+  vector is kept on disk, and nothing is indexed for a nearest-neighbour
+  search. A passage that holds a kind denied to the embedding model stops
+  every search of its source until it is taken out: the policy refuses the
+  whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
   passage of three that answers a question sharing none of its words); how
   well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
@@ -10431,8 +10546,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
-- **Server.** No TLS: put it behind a proxy. (The NATS transport speaks TLS:
-  "Across machines: NATS".)
+- **Server.** HTTPS takes one certificate, read as it starts: no SNI for
+  several names, no client certificates, and a renewed certificate is served
+  after a restart. A tenant token is checked against a file on each call (one
+  read, no cache), and the store is written by one process at a time: two
+  servers that issue tokens for one tenant at once can lose one of them.
 - **NATS.** No cluster discovery (the addresses listed are tried in turn), no
   TLS-first handshake (`handshake_first`), no certificate revocation checks,
   and the seed of an NKey is read into memory as a whole, not locked there.
@@ -10658,12 +10776,18 @@ prints the command if it is not; `leash deploy` never stores credentials.
   APIs; a local model in JSON mode and the models that hear, speak or draw
   answer whole. A turn read back from the journal after a crash is not
   streamed again.
-- **`isolated`** sets an item aside when it fails; it cannot tell an item's
-  failure from a failure every item will meet (a service that is down fails
-  each item in turn, and the run is `done` with them all in `lost`; the owner
-  is told how many). The run's own limits are not set aside. What an item
-  had yielded before it failed is dropped with it. An item set aside is
-  not tried again by a resume.
+- **`isolated`** sets an item aside when it fails, and tells an item's
+  failure from one every item will meet only when the loop says `trip`, and
+  then only by counting: a rule of thumb, not a diagnosis. A loop that says
+  nothing pays for every item while a service is down, and ends `done` with
+  them all in `lost` (the owner is told how many). A service down for one
+  item in three never trips `trip 5`; four short items all failing never
+  trip it either; and real, separate failures that happen to come five in a
+  row fail the run. In a `parallel` loop a slow item near the front of
+  the list holds the count, and up to the loop's width plus its count of
+  items behind it are begun before it ends; a loop without `trip` begins
+  its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
+  item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:

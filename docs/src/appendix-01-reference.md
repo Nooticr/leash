@@ -3876,7 +3876,7 @@ main {
 ### for
 
 ```leash,fragment
-[<name> =] for <item> in <list> [parallel <N>] [isolated as <lost> [with kind]] {
+[<name> =] for <item> in <list> [parallel <N>] [isolated as <lost> [with kind] [trip <N> | trip <P>% | trip never]] {
   <steps>
   yield <value>
 }
@@ -3894,6 +3894,10 @@ yields, in the order of the list, whatever order they finish in.
   `List<(Int, Text)>`: the position (from 1) and the reason of each failed
   item. `with kind` adds the [failure kind](#failure-kinds) as a third part.
   A limit of the run, or a stop, still ends the run.
+- `trip`: when failures are the loop's and not an item's: `trip N` in a
+  row, `trip P%` of the items that ended (once five have). When it trips,
+  no item after is begun, `loop.tripped` is written and the run fails.
+  Without it (or with `trip never`) every failure is set aside.
 
 There is no `while`: see [repeat](#repeat).
 

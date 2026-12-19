@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+- **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
+  failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
+  no item after them is begun, `loop.tripped` is written and the run fails, saying how many items
+  were not begun and what the last failure said. `trip 40%` takes that share of the items ended
+  (read once five have); `trip never` is said for a loop that means it. A loop that says nothing
+  sets every failure aside, as before: a program may lean on that (each item's fallback after the
+  loop), so the breaker is asked for, not imposed. A loop with a breaker writes `item.ended` for
+  each item that passes or fails, so a trip on a replay says the same items were begun.
+- **A worker that panics stops its `parallel` loop, in every parallel loop.** The other workers
+  begin no new item and end the one they are on, and the panic reaches whoever ran the program.
+  Before, a loop went on beginning items until its list ran out.
+- **The board in a file is written durably, and its lock is never taken from a live writer.**
+  `board.json` is written to a file of its own, flushed, renamed over the board and the folder
+  flushed: a post or a kept write that returned survives a power cut, not only a killed process.
+  Writers take turns by the system's lock on `board.json.lock` (`flock`, `LockFileEx`), which a dead
+  writer lets go of with its process; before, the lock was a file that any writer removed after 20
+  seconds, so a writer slower than that and the one that took the lock from it wrote at once and
+  one write was lost. A waiter now gives up after 30 seconds with an error, as it did. The lock
+  is `board.json.lock`, not `board.lock`, so an older process, which removes `board.lock` after
+  20 seconds, cannot break the lock two newer ones share. **Upgrade every process that shares a
+  runs folder together, never rolling:** an older process and a newer one do not wait for each
+  other at all, and a write of one can be lost while both run. A dead writer's temporary file
+  is removed by the next process that writes the board, and a folder that cannot be flushed
+  after the rename is said on stderr rather than failing a write that is done.
+- **A token for each tenant, and HTTPS, on `leash serve`.** `LEASH_TOKEN` stays the operator's
+  and opens every route, so an application that calls with it alone (nooticr-server does) goes on
+  unchanged. The operator can now give a tenant a token of its own (`POST /tenants/{id}/tokens`,
+  or `leash tenants <program> token <id> --runs <runs>`), shown once and kept as a SHA-256 in
+  `<runs>/.access/<id>.json`: it opens `/tenants/{id}/...` (and, in a workspace, that tenant's
+  routes of every member and its own signals) and nothing else. Another tenant's routes, the
+  default tenant's, the routes that make or list tenants, `/metrics` and the token routes
+  themselves are a 403 that names whose token it is. `GET` lists a tenant's tokens (never one),
+  `DELETE /tenants/{id}/tokens[/<id>]` takes one or all back. `tests/serve_access.rs` reads every
+  route out of the server's source and tries each as another tenant. `--tls-cert` and
+  `--tls-key` (or `LEASH_TLS_CERT` and `LEASH_TLS_KEY`) serve the same routes over TLS with the
+  rustls already linked; without them, plain HTTP as before. A tenant token is its tenant's
+  operator (it announces any role, so it can approve the tenant's gated steps): it is for a
+  backend that acts for one tenant, never for end users. `leash tenants <program> revoke ID`
+  takes `--token TOKEN_ID` or `--all`.
+- **An embedding model is held to the data policy.** What `index: meaning by` and `recall by`
+  send an embedding model (every passage or subject compared, and the question) is masked by
+  `mask ... before model` and refused by `deny ... to model` as a chat turn is: a value the policy
+  masks is sent as its placeholder, and a text that holds a kind denied to the embedding agent's
+  model stops the search before anything is sent (`data.denied` with `embedding: true`, by kind,
+  never by value; the task fails as on a shut gate). **A behaviour change:** a source or memory
+  that holds a denied kind, which a released Leash embedded without a word, now fails the task
+  that searches it until the value is taken out or the line allows it.
 - **Methods, rules and traits cross between members.** A type a member takes comes with the
   `impl`s its member writes for it or for a trait it declares (a method goes wherever its type
   goes), and `use house { signed, Describe }` takes a `public rule` or a `public trait`; what a

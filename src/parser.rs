@@ -8554,6 +8554,31 @@ impl<'s> Parser<'s> {
             self.expect_kw("kind")?;
             true
         };
+        // `trip 5`, `trip 50%`, `trip never`: when the failures are taken for
+        // the loop's and not an item's.
+        let trip = if isolated.is_some() && self.eat_kw("trip") {
+            if self.eat_kw("never") {
+                Trip::Never
+            } else {
+                let n = self.int()?;
+                if self.eat_sym("%") {
+                    if !(1..=100).contains(&n) {
+                        return Err(format!(
+                            "line {line}: `trip {n}%` is a share of the items, from 1% to 100%"
+                        ));
+                    }
+                    Trip::Share(n as u8)
+                } else if n >= 1 {
+                    Trip::InARow(n as usize)
+                } else {
+                    return Err(format!(
+                        "line {line}: `trip {n}` is how many failures in a row stop the loop, 1 or more (`trip never` for none)"
+                    ));
+                }
+            }
+        } else {
+            TRIP_DEFAULT
+        };
         let mut steps = self.block(n)?;
         let apart: Vec<Step> = parts
             .into_iter()
@@ -8576,6 +8601,7 @@ impl<'s> Parser<'s> {
             parallel,
             isolated,
             isolated_kind,
+            trip,
             steps,
             line,
             seq,
@@ -8840,6 +8866,7 @@ impl<'s> Parser<'s> {
             parallel: Some(count),
             isolated: None,
             isolated_kind: false,
+            trip: TRIP_DEFAULT,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),

@@ -1108,3 +1108,126 @@ test "the case that was like it" {
         "{errs:?}"
     );
 }
+
+const RECALLED: &str = r#"
+use roles { owner }
+agent desk { provider: http url: "http://agent.invalid" }
+agent embedder { provider: local model: hub::embedding::nomic_embed_v1_5 }
+
+type Case { id: Text, contact: Text, problem: Text }
+
+memory cases: Case by id { recall by embedder }
+
+workflow help(problem: Text) -> Text {
+  agent: desk
+  access { run: [owner]  decide: [owner] }
+  task advise -> r: Reply {
+    reads: [cases similar(problem) top 1]
+    goal: "Fix {problem}. Fixed before: {cases}"
+    ensure r.text.words >= 2
+  }
+  return r.text
+}
+
+type Reply { text: Text, language: Text }
+"#;
+
+/// The embedding model behind `recall by` that notes every text it is sent.
+#[derive(Clone)]
+struct Recaller {
+    care: Care,
+    sent: Arc<Mutex<Vec<String>>>,
+}
+
+impl Host for Recaller {
+    fn embed(&mut self, _: &leash::ast::AgentDecl, xs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        self.sent.lock().unwrap().extend(xs.iter().cloned());
+        Ok(xs.iter().map(|x| leash::knowledge::stand_in(x)).collect())
+    }
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.care.turn(req)
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        self.care.tool(full, args)
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        None
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn recall_desk(name: &str, policy: &str, contact: &str) -> (Desk, Recaller, String, Outcome) {
+    let d = Desk::with(name, &format!("{policy}\n{RECALLED}"));
+    d.write(
+        "cases",
+        "c-1",
+        json!({"id": "c-1", "contact": contact, "problem": "the printer jams on thick paper"}),
+    );
+    let host = Recaller {
+        care: Care::new("Use the manual tray."),
+        sent: Default::default(),
+    };
+    let j = d.journal();
+    let out = Engine::new(&d.program, host.clone())
+        .journal(&j)
+        .board(d.board())
+        .run(
+            Some("help"),
+            &json!({"problem": "my printer jams on card"}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap()
+        .outcome;
+    (d, host, j, out)
+}
+
+/// A subject's field the policy masks reaches the embedding model as its placeholder, as it
+/// would reach a chat model: a recall by meaning sends every subject it compares.
+#[test]
+fn a_recall_by_meaning_sends_a_masked_field_as_its_placeholder() {
+    let (_d, host, j, out) = recall_desk(
+        "recall-masked",
+        "policy { mask emails before model }",
+        "ana@client.example",
+    );
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    let sent = host.sent.lock().unwrap().join("\n");
+    assert!(!sent.contains("ana@client.example"), "{sent}");
+    assert!(sent.contains("[email#1]"), "{sent}");
+    assert!(events(&j, "data.masked")
+        .iter()
+        .any(|e| e["data"]["embedding"] == true));
+    // Unmasked, the same subject is sent as it is: the test above is not vacuous.
+    let (_d, host, _, out) = recall_desk("recall-plain", "", "ana@client.example");
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert!(host
+        .sent
+        .lock()
+        .unwrap()
+        .join("\n")
+        .contains("ana@client.example"));
+}
+
+/// A subject that holds what the policy denies every model stops the recall before the
+/// embedding model is sent anything.
+#[test]
+fn a_recall_by_meaning_does_not_send_a_denied_field() {
+    let (_d, host, j, out) = recall_desk(
+        "recall-denied",
+        "policy { deny cards to model * }",
+        "card 4111 1111 1111 1111",
+    );
+    assert!(!matches!(out, Outcome::Done(_)), "{out:?}");
+    assert!(host.sent.lock().unwrap().is_empty());
+    assert!(host.care.prompts.lock().unwrap().is_empty());
+    let denied = events(&j, "data.denied");
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0]["data"]["kinds"], json!(["card"]));
+    assert_eq!(denied[0]["data"]["embedding"], true);
+}

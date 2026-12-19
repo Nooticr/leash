@@ -33,6 +33,7 @@
 //!   thread that panicked while holding one does not make every later
 //!   request panic too.
 
+use crate::serve_tls::Conn;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -75,6 +76,9 @@ pub struct Settings {
     /// Calls a second each caller of the owner's routes may make, and how
     /// many at once. None: no limit.
     pub rate: Option<Rate>,
+    /// How long one write of an answer may wait for the caller to read
+    /// (`WRITE_WITHIN`).
+    pub write_within: Duration,
 }
 
 /// A rate: `per_sec` calls a second, `burst` of them at once.
@@ -92,10 +96,20 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     keep_alive: Duration::from_secs(5),
     keep_alive_requests: 1000,
     rate: None,
+    write_within: WRITE_WITHIN,
 });
 
 pub fn settings() -> Settings {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// How long a write may wait for a caller that does not read: a minute,
+/// shorter only where a test must see the end of it.
+pub fn set_write_within(d: Duration) {
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .write_within = d;
 }
 
 pub fn set_max_connections(n: usize) {
@@ -251,7 +265,7 @@ impl Drop for Walk {
 
 /// Takes connections until the server is told to stop, then drains: see the
 /// top of this file. Each connection is served on a thread of its own.
-pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(TcpStream) + Send + Sync>) {
+pub(crate) fn accept(listener: TcpListener, serve: Arc<dyn Fn(Conn) + Send + Sync>) {
     // The marks of the runs this process plays are kept fresh, so that a
     // replica on another machine never takes one for abandoned.
     static BEAT: std::sync::Once = std::sync::Once::new();
@@ -337,7 +351,7 @@ impl Drop for Connection {
     }
 }
 
-fn admit(stream: TcpStream, serve: &Arc<dyn Fn(TcpStream) + Send + Sync>) {
+fn admit(stream: TcpStream, serve: &Arc<dyn Fn(Conn) + Send + Sync>) {
     let _ = stream.set_nonblocking(false);
     let open = CONNECTIONS.fetch_add(1, Ordering::SeqCst) + 1;
     if open as usize > settings().max_connections {
@@ -350,12 +364,16 @@ fn admit(stream: TcpStream, serve: &Arc<dyn Fn(TcpStream) + Send + Sync>) {
     // acknowledgement); a caller that stops reading what it is sent holds
     // its thread no longer than a minute.
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_write_timeout(Some(WRITE_WITHIN));
+    let _ = stream.set_write_timeout(Some(settings().write_within));
     let conn = Connection;
     let serve = serve.clone();
     let spawned = std::thread::Builder::new().spawn(move || {
         let _conn = conn;
-        serve(stream);
+        // In TLS, the handshake is this thread's: a slow caller holds no
+        // other one.
+        if let Ok(c) = Conn::accepted(stream) {
+            serve(c);
+        }
     });
     // No thread to be had: the connection was dropped with the closure, and
     // its count with it. Nothing else to do; the caller sees it closed.
@@ -369,6 +387,10 @@ fn admit(stream: TcpStream, serve: &Arc<dyn Fn(TcpStream) + Send + Sync>) {
 fn refuse_busy(stream: TcpStream, why: &'static str) {
     use std::io::Write;
     record_refused(why);
+    // A TLS caller cannot read a plain answer: it is closed.
+    if crate::serve_tls::on() {
+        return;
+    }
     let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
     let body = json!({"error": "the server is busy: try again in a moment"}).to_string();
     let _ = write!(
@@ -434,7 +456,11 @@ pub(crate) fn goes_on() -> bool {
 /// Waits, at most `--keep-alive`, for the next request on a connection kept
 /// open: whether one is coming (or the caller closed it, which the read
 /// then finds). A server that stops closes its idle connections at once.
-pub(crate) fn next_request(stream: &TcpStream) -> bool {
+pub(crate) fn next_request(conn: &Conn) -> bool {
+    if conn.pending() {
+        return true;
+    }
+    let stream = conn.tcp();
     let until = Instant::now() + settings().keep_alive;
     loop {
         if draining() {

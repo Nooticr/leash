@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How many posts back a board remembers having applied.
 const KEPT: usize = 20_000;
@@ -181,46 +181,36 @@ impl Board for FileBoard {
 }
 
 impl FileBoard {
-    /// Written whole, then moved into place: a reader never sees half.
+    /// Written whole to a file of its own, flushed, then moved into place and
+    /// the folder flushed (`durable::replace`): a reader never sees half, and
+    /// a post that returned is on the disk, through a crash or a power cut.
     fn store(&self, doc: &Value) -> Result<(), String> {
-        let tmp = self.0.with_extension("tmp");
-        std::fs::write(&tmp, doc.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.0).map_err(|e| format!("{}: {e}", self.0.display()))
+        crate::durable::replace(&self.0, doc.to_string().as_bytes())
+            .map_err(|e| format!("{}: {e}", self.0.display()))
     }
 
-    /// One writer at a time, by a lock file beside the board.
+    /// One writer at a time, by the system's own lock on `board.json.lock`
+    /// beside the board (`durable::locked`). (It used to be `board.lock`, a
+    /// file made and removed, taken from its holder after 20 seconds, which
+    /// let a slow writer and the one that took it write at once. The new
+    /// lock has another name so that an older process, which still removes
+    /// `board.lock`, cannot take the lock from under two newer ones; it does
+    /// not wait for them either, which is why they are upgraded together.)
     fn locked<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-        let lock = self.0.with_extension("lock");
-        let began = Instant::now();
-        loop {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock)
-            {
-                Ok(_) => break,
-                Err(_) => {
-                    // A lock left by a process that died is not held for ever.
-                    let stale = std::fs::metadata(&lock)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > Duration::from_secs(20));
-                    if stale {
-                        let _ = std::fs::remove_file(&lock);
-                    } else if began.elapsed() > Duration::from_secs(30) {
-                        return Err(format!("{}: the board is locked", self.0.display()));
-                    } else {
-                        std::thread::sleep(Duration::from_millis(15));
-                    }
-                }
-            }
-        }
-        let out = f();
-        let _ = std::fs::remove_file(&lock);
-        out
+        let mut lock = self.0.clone().into_os_string();
+        lock.push(".lock");
+        crate::durable::locked(
+            std::path::Path::new(&lock),
+            LOCK_WAIT,
+            &format!("{}", self.0.display()),
+            f,
+        )
     }
 }
+
+/// How long a writer waits for the board before it says so: it never takes
+/// the lock from its holder.
+const LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// The name under which a day's spending in a currency is kept on the board.
 /// Not a metric: no program can declare or post a name that starts with `$`.

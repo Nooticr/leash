@@ -19,12 +19,13 @@
 use crate::ast::{Expose, Workflow};
 use crate::endpoint::{self, Incoming};
 use crate::serve_ops::lock;
+use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
 use crate::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -117,6 +118,9 @@ struct Tenants {
     map: Mutex<std::collections::HashMap<String, Arc<Server>>>,
     gate: crate::tenant::Gate,
     addr: Mutex<String>,
+    /// The runs folder `leash serve` was given, whose `.access` holds the
+    /// tenants' tokens: one for every member of a workspace.
+    access: std::path::PathBuf,
 }
 
 /// How many runs of all tenants are played at once (`--max-runs`): the rest
@@ -193,6 +197,10 @@ struct Request {
     garbled: bool,
     /// The caller would keep the connection for another request.
     keep: bool,
+    /// The tenant whose token the caller presented, once the router has
+    /// checked it against the tenant the call is for (`access.rs`). Set by
+    /// the server only, never read from the request.
+    granted: Option<String>,
 }
 
 pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
@@ -218,9 +226,11 @@ pub fn serve_streaming(
         String::new(),
         Arc::new(std::sync::OnceLock::new()),
         None,
+        runs,
     )?;
+    let scheme = crate::serve_tls::scheme();
     println!(
-        "leash: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
+        "leash: serving {} workflow(s) on {scheme}://{addr}  plan {}  runs in {runs}{}",
         server.program.file.workflows.len(),
         &server.program.plan[..12],
         if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
@@ -262,9 +272,11 @@ pub fn serve_member(
         member.to_string(),
         Arc::new(std::sync::OnceLock::new()),
         Some(remote),
+        runs,
     )?;
+    let scheme = crate::serve_tls::scheme();
     println!(
-        "leash: serving member `{member}` of workspace {} on http://{addr}  plan {}  runs in {runs}  signals over {}{}",
+        "leash: serving member `{member}` of workspace {} on {scheme}://{addr}  plan {}  runs in {runs}  signals over {}{}",
         server.remote.as_ref().map(|r| r.workspace.as_str()).unwrap_or(""),
         &server.program.plan[..12],
         server.remote.as_ref().map(|r| r.transport.describe()).unwrap_or_default(),
@@ -336,6 +348,7 @@ pub fn serve_workspace_over(
                 transport: t.clone(),
                 workspace: name.clone(),
             }),
+            runs,
         )?;
         built.push((m.name, server));
     }
@@ -345,8 +358,9 @@ pub fn serve_workspace_over(
         ));
     }
     let _ = peers.set(built.clone());
+    let scheme = crate::serve_tls::scheme();
     println!(
-        "leash: serving workspace {name}: {} member(s) on http://{addr}  runs in {runs}/<member>{}",
+        "leash: serving workspace {name}: {} member(s) on {scheme}://{addr}  runs in {runs}/<member>{}",
         built.len(),
         if token.is_some()
             || built
@@ -359,8 +373,9 @@ pub fn serve_workspace_over(
         }
     );
     for (n, server) in &built {
+        let scheme = crate::serve_tls::scheme();
         println!(
-            "leash: member `{n}`: {} workflow(s)  plan {}  http://{addr}/members/{n}/",
+            "leash: member `{n}`: {} workflow(s)  plan {}  {scheme}://{addr}/members/{n}/",
             server.program.file.workflows.len(),
             &server.program.plan[..12]
         );
@@ -556,13 +571,13 @@ impl Front {
     }
 }
 
-fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
+fn handle_front(front: &Arc<Front>, stream: Conn) -> std::io::Result<()> {
     connection(stream, &|p| front.is_endpoint(p), &|stream, req| {
         front_request(front, stream, req)
     })
 }
 
-fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std::io::Result<()> {
+fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io::Result<()> {
     let first = front.members[0].1.clone();
     if let Some(done) = operations(&stream, &req, &|r| own_ok(&first, r)) {
         return done;
@@ -614,6 +629,23 @@ fn front_request(front: &Arc<Front>, stream: TcpStream, mut req: Request) -> std
         None if !front.exposes => open_route_ok(first, &req),
         None => from_here(&req),
     };
+    // A tenant's token: its own tenant's signals, and nothing else here.
+    let tenant_signal = match (own, tenant_token(first, &req)) {
+        (false, Some(t)) => {
+            let its = matches!(segments.as_slice(), ["tenants", id, "signals"] if *id == t)
+                && !req.headers.contains_key("x-leash-tenant");
+            if !its {
+                return refuse_tenant_token(
+                    &stream,
+                    &t,
+                    &format!("of the workspace's routes it opens /tenants/{t}/signals and /members/<name>/tenants/{t}/..."),
+                );
+            }
+            true
+        }
+        _ => false,
+    };
+    let own = own || tenant_signal;
     if !own {
         let why = if first.token.is_some() {
             "missing or wrong bearer token"
@@ -778,6 +810,7 @@ fn build(
     me: String,
     peers: Peers,
     remote: Option<Remote>,
+    access: &str,
 ) -> Result<Arc<Server>, String> {
     let here = crate::tenant::of_dir(
         &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs)),
@@ -799,6 +832,7 @@ fn build(
             n => Some(n as usize),
         }),
         addr: Mutex::new(String::new()),
+        access: std::path::PathBuf::from(access),
     });
     let server = build_for(
         program,
@@ -932,8 +966,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         .into_iter()
         .filter(|_| is_default)
     {
+        let scheme = crate::serve_tls::scheme();
         println!(
-            "leash: {tag}`{}` is exposed at http://{addr}{}{} as {}{}",
+            "leash: {tag}`{}` is exposed at {scheme}://{addr}{}{} as {}{}",
             w.name,
             if server.me.is_empty() || server.peers.get().is_none() {
                 String::new()
@@ -1677,7 +1712,7 @@ fn secret() -> Vec<u8> {
 /// Reads a stream with a deadline for all of it, not only for each read: a
 /// caller that sends a byte now and then does not hold a thread for ever.
 struct Timed<'a> {
-    stream: &'a TcpStream,
+    stream: &'a Conn,
     until: std::time::Instant,
     /// Bytes already taken from the connection and not yet read: the start
     /// of a request sent before the answer to the one before it.
@@ -1712,7 +1747,7 @@ impl Read for Timed<'_> {
 type Unread = Option<(u16, &'static str)>;
 
 fn read_request(
-    stream: &TcpStream,
+    stream: &Conn,
     early: &mut Vec<u8>,
     is_endpoint: &dyn Fn(&str) -> bool,
 ) -> Result<Request, Unread> {
@@ -1882,11 +1917,12 @@ fn read_request(
         body,
         garbled,
         keep,
+        granted: None,
     })
 }
 
 /// Answers a request that could not be read, if there is anyone to answer.
-fn refuse_unread(stream: &TcpStream, why: Unread) -> std::io::Result<()> {
+fn refuse_unread(stream: &Conn, why: Unread) -> std::io::Result<()> {
     match why {
         Some((code, m)) => {
             crate::serve_ops::unread(code);
@@ -1896,12 +1932,12 @@ fn refuse_unread(stream: &TcpStream, why: Unread) -> std::io::Result<()> {
     }
 }
 
-fn respond(stream: &TcpStream, status: u16, body: &Value) -> std::io::Result<()> {
+fn respond(stream: &Conn, status: u16, body: &Value) -> std::io::Result<()> {
     respond_with(stream, status, body, &[])
 }
 
 fn respond_with(
-    mut stream: &TcpStream,
+    mut stream: &Conn,
     status: u16,
     body: &Value,
     headers: &[(&str, String)],
@@ -1964,7 +2000,7 @@ pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
         .map(|(_, v)| v)
 }
 
-fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
+fn handle(server: &Arc<Server>, stream: Conn) -> std::io::Result<()> {
     let file = &server.program.file;
     connection(
         stream,
@@ -1984,9 +2020,9 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
 /// the connection with it; so does a request that could not be read, an
 /// answer that could not be written, or a caller that says `close`.
 fn connection(
-    stream: TcpStream,
+    stream: Conn,
     is_endpoint: &dyn Fn(&str) -> bool,
-    one: &dyn Fn(TcpStream, Request) -> std::io::Result<()>,
+    one: &dyn Fn(Conn, Request) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let mut early = Vec::new();
     let mut served = 0usize;
@@ -2015,7 +2051,7 @@ fn connection(
 /// What every server answers before its routes: `/metrics`, and the refusal
 /// of what would begin or change something while it stops.
 fn operations(
-    stream: &TcpStream,
+    stream: &Conn,
     req: &Request,
     own: &dyn Fn(&Request) -> bool,
 ) -> Option<std::io::Result<()>> {
@@ -2051,12 +2087,7 @@ fn operations(
 }
 
 /// An answer that is not JSON (`/metrics`).
-fn respond_text(
-    mut stream: &TcpStream,
-    status: u16,
-    kind: &str,
-    text: &str,
-) -> std::io::Result<()> {
+fn respond_text(mut stream: &Conn, status: u16, kind: &str, text: &str) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
         text.len(),
@@ -2075,8 +2106,61 @@ fn respond_text(
     wrote
 }
 
-/// Whether a caller of the server's own routes is let in: it holds the token,
-/// or, with none set, it is a program of this machine.
+/// The tenant whose token the caller presents, if it presents one the store
+/// holds (`access.rs`). Says nothing of the tenant the call is for.
+fn tenant_token(server: &Server, req: &Request) -> Option<String> {
+    let token = req.token.as_deref()?;
+    crate::access::tenant_of(&server.tenants.access, token)
+}
+
+/// `/tenants/<id>/tokens`: issue (`POST {label?}`), list (`GET`), take one
+/// back (`DELETE /tokens/<token id>`) or all of them (`DELETE /tokens`).
+fn tokens(
+    server: &Server,
+    stream: &Conn,
+    req: &Request,
+    method: &str,
+    rest: &[&str],
+) -> std::io::Result<()> {
+    let root = &server.tenants.access;
+    let t = server.tenant.as_str();
+    let answer = |r: Result<Value, String>, ok: u16| match r {
+        Ok(v) => respond(stream, ok, &v),
+        Err(m) => respond(stream, 400, &json!({"error": m})),
+    };
+    match (method, rest) {
+        ("POST", []) => answer(
+            crate::access::issue(root, t, req.body["label"].as_str(), crate::inbox::now_ms()),
+            201,
+        ),
+        ("GET", []) => answer(
+            crate::access::list(root, t).map(|l| json!({"tenant": t, "tokens": l})),
+            200,
+        ),
+        ("DELETE", []) => answer(
+            crate::access::revoke(root, t, None).map(|n| json!({"tenant": t, "revoked": n})),
+            200,
+        ),
+        ("DELETE", [id]) => match crate::access::revoke(root, t, Some(id)) {
+            Ok(0) => respond(stream, 404, &json!({"error": format!("no token `{id}`")})),
+            r => answer(r.map(|n| json!({"tenant": t, "revoked": n})), 200),
+        },
+        _ => respond(stream, 404, &json!({"error": "no such route"})),
+    }
+}
+
+/// The refusal of a tenant's token where it does not open the route.
+fn refuse_tenant_token(stream: &Conn, holder: &str, why: &str) -> std::io::Result<()> {
+    respond(
+        stream,
+        403,
+        &json!({"error": format!("this token is tenant `{holder}`'s: {why}")}),
+    )
+}
+
+/// Whether a caller of the server's own routes is let in as the operator: it
+/// holds `LEASH_TOKEN`, or, with none set, it is a program of this machine.
+/// A tenant's token is never the operator's (`tenant_token`).
 fn own_ok(server: &Server, req: &Request) -> bool {
     let exposes = !endpoint::all(&server.program.file).is_empty();
     match &server.token {
@@ -2093,7 +2177,7 @@ fn own_ok(server: &Server, req: &Request) -> bool {
 /// pass is done. No token: an orchestrator's probe carries none, and what is
 /// said holds nothing of the runs.
 fn probe(
-    stream: &TcpStream,
+    stream: &Conn,
     req: &Request,
     ready: Option<&[(String, u8)]>,
 ) -> Option<std::io::Result<()>> {
@@ -2133,11 +2217,7 @@ fn probe(
     }
 }
 
-fn handle_request(
-    server: &Arc<Server>,
-    stream: TcpStream,
-    mut req: Request,
-) -> std::io::Result<()> {
+fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::io::Result<()> {
     let file = &server.program.file;
     if server.tenant == "default" && server.peers.get().is_none() {
         let name = if server.me.is_empty() {
@@ -2159,11 +2239,33 @@ fn handle_request(
             Ok(Some((id, rest))) => {
                 let is_door = endpoint::find(file, &rest).is_some();
                 if !is_door && !own_ok(server, &req) {
-                    return respond(
-                        &stream,
-                        401,
-                        &json!({"error": "missing or wrong bearer token"}),
-                    );
+                    // A tenant's own token opens its own routes, and not
+                    // the ones by which the operator gives tokens out.
+                    let tokens = rest.trim_matches('/').split('/').next() == Some("tokens");
+                    match tenant_token(server, &req) {
+                        Some(t) if t == id && !tokens => req.granted = Some(t),
+                        Some(t) if t == id => {
+                            return refuse_tenant_token(
+                                &stream,
+                                &t,
+                                "tokens are given and taken back by the operator (`LEASH_TOKEN`)",
+                            )
+                        }
+                        Some(t) => {
+                            return refuse_tenant_token(
+                                &stream,
+                                &t,
+                                "it opens no other tenant's routes",
+                            )
+                        }
+                        None => {
+                            return respond(
+                                &stream,
+                                401,
+                                &json!({"error": "missing or wrong bearer token"}),
+                            )
+                        }
+                    }
                 }
                 // Only a call that begins something makes a tenant: a run,
                 // a signal, or a call at one of its doors. An answer, a
@@ -2206,8 +2308,18 @@ fn handle_request(
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
         return exposed(server, &stream, &req, wf, e, &rest);
     }
-    let own = own_ok(server, &req);
+    // A tenant's server is reached through the router above only, which
+    // grants the tenant's own token to its own tenant.
+    let own = own_ok(server, &req)
+        || (server.tenant != "default" && req.granted.as_deref() == Some(server.tenant.as_str()));
     if !own {
+        if let Some(t) = tenant_token(server, &req) {
+            return refuse_tenant_token(
+                &stream,
+                &t,
+                &format!("its calls go under /tenants/{t}/, and it opens nothing else"),
+            );
+        }
         let why = if server.token.is_some() {
             "missing or wrong bearer token"
         } else {
@@ -2454,6 +2566,17 @@ fn handle_request(
                 }
             }
         },
+        // The tenant's tokens, given and taken back by the operator only.
+        (m, ["tokens", ..]) if server.tenant != "default" => {
+            if !own_ok(server, &req) {
+                return respond(
+                    &stream,
+                    403,
+                    &json!({"error": "tokens are given and taken back by the operator (`LEASH_TOKEN`)"}),
+                );
+            }
+            tokens(server, &stream, &req, m, &segments[1..])
+        }
         // Something happened outside: the application says so, and every
         // workflow that listens to that signal begins a run.
         ("POST", ["signals"]) => {
@@ -2598,7 +2721,16 @@ fn handle_request(
                     .or(query_value(&req.query, "after"))
                     .and_then(|v| v.trim().parse::<usize>().ok())
                     .unwrap_or(0);
-                events(&stream, &path, after)
+                // A feed opened with a tenant's token closes once the token
+                // is taken back: looked at again every second.
+                let held = req.granted.clone().zip(req.token.clone());
+                let access = server.tenants.access.clone();
+                let still = move || {
+                    held.as_ref().is_none_or(|(t, token)| {
+                        crate::access::tenant_of(&access, token).as_deref() == Some(t.as_str())
+                    })
+                };
+                events(&stream, &path, after, &still)
             }
             Err((code, m)) => respond(&stream, code, &json!({"error": m})),
         },
@@ -2995,7 +3127,7 @@ fn resume_unfinished(server: &Arc<Server>) {
     }
 }
 
-fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Result<()> {
+fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<()> {
     let b = &req.body;
     if !b.is_object() {
         return respond(
@@ -3896,7 +4028,15 @@ fn request_id_header() -> String {
 /// a reader that comes back with `Last-Event-ID: N` is sent what follows N.
 /// The file is read from where the last look ended, and looked at again only
 /// when it grew: an open feed costs a `stat` every 200 ms, not a read.
-fn events(mut stream: &TcpStream, path: &str, after: usize) -> std::io::Result<()> {
+///
+/// `still` is asked every second whether the caller may go on reading: a
+/// feed opened with a token taken back since is told so and closed.
+fn events(
+    mut stream: &Conn,
+    path: &str,
+    after: usize,
+    still: &dyn Fn() -> bool,
+) -> std::io::Result<()> {
     crate::serve_ops::streaming(200);
     write!(
         stream,
@@ -3918,7 +4058,17 @@ fn events(mut stream: &TcpStream, path: &str, after: usize) -> std::io::Result<(
     }
     let mut n = 0usize;
     let mut idle = 0u32;
+    let mut beat = 0u32;
     loop {
+        beat += 1;
+        if beat.is_multiple_of(5) && !still() {
+            write!(
+                stream,
+                "event: revoked\ndata: {{\"error\": \"the token this feed was opened with was taken back\"}}\n\n"
+            )?;
+            stream.flush()?;
+            return Ok(());
+        }
         let mut wrote = false;
         for line in pieces.more() {
             write!(stream, "event: token\ndata: {line}\n\n")?;
@@ -4099,7 +4249,7 @@ fn caller(req: &Request) -> String {
 /// `--rate-limit`: one more call of the owner's routes by this caller, which
 /// is its token and the role it acts as, or, with no token, its address.
 /// Over the rate, 429 and when to come back.
-fn over_rate(stream: &TcpStream, req: &Request) -> Option<std::io::Result<()>> {
+fn over_rate(stream: &Conn, req: &Request) -> Option<std::io::Result<()>> {
     let role = query_value(&req.query, "as")
         .map(decoded)
         .or_else(|| req.body["as"].as_str().map(String::from))
@@ -4331,7 +4481,7 @@ fn asked_wait(e: &Expose, req: &Request) -> Duration {
 
 fn exposed(
     server: &Arc<Server>,
-    stream: &TcpStream,
+    stream: &Conn,
     req: &Request,
     wf: &Workflow,
     e: &Expose,
@@ -4570,7 +4720,7 @@ fn cancel_exposed(
 /// each numbered by its place in the run, so a reader who lost the line
 /// picks up where it was (`Last-Event-ID`).
 fn caller_events(
-    mut stream: &TcpStream,
+    mut stream: &Conn,
     path: &str,
     role: &str,
     after: usize,
@@ -4632,7 +4782,7 @@ fn caller_events(
 ///   <- {"type": "error", "message"}
 fn socket(
     server: &Arc<Server>,
-    mut stream: &TcpStream,
+    mut stream: &Conn,
     req: &Request,
     wf: &Workflow,
     e: &Expose,
@@ -4671,7 +4821,7 @@ fn socket(
     )?;
     stream.flush()?;
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;
-    let send = |mut stream: &TcpStream, v: &Value| -> std::io::Result<()> {
+    let send = |mut stream: &Conn, v: &Value| -> std::io::Result<()> {
         stream.write_all(&endpoint::frame(0x1, v.to_string().as_bytes()))
     };
     let mut authed = allowed(server, e, req.token.as_deref());

@@ -19,14 +19,17 @@ tells the agent its checks up front and the measured values on a refusal.
 Six independent code reviews found defects that the tests had missed, among
 them a failure that told nobody and a reader that truncated a file it was only
 meant to read. Each fix landed with a test where one could be written. The
-suite is about a hundred tests, and there is no CI yet.
+suite is about fifteen hundred tests, which CI (`.github/workflows/ci.yml`)
+plays on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
+clippy --all-targets -- -D warnings`; the same three commands are the bar
+for a change made by hand.
 
 ## What it does not do yet
 
 - **Schedules fire only while `leash serve` is up.** What was due while it was
   down is not made up for.
-- **No TLS in the server.** Put it behind a proxy.
-- **Roles are announced, not proved.** The server checks the token; the calling
+- **Roles are announced, not proved.** The server checks the token (the
+  operator's, or a tenant's own, which opens that tenant alone); the calling
   application says who is acting.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
@@ -97,9 +100,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
   A recall by meaning (`cases similar(q)`) and an `index: meaning` compare
   every subject or passage with the question each time, in the process: no
-  vector is kept on disk, nothing is indexed for a nearest-neighbour search,
-  and `mask` and `deny ... to model` do not read what is sent to an embedding
-  model. The one embedding model of the catalogue was served for real once
+  vector is kept on disk, and nothing is indexed for a nearest-neighbour
+  search. A passage that holds a kind denied to the embedding model stops
+  every search of its source until it is taken out: the policy refuses the
+  whole batch rather than compare without it. The one embedding model of the catalogue was served for real once
   (`tests/live.rs`: fetched, built with `llama-server`, and it found the one
   passage of three that answers a question sharing none of its words); how
   well it recalls beyond that is not measured. A knowledge source is read when the program is, whole: very
@@ -219,8 +223,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
-- **Server.** No TLS: put it behind a proxy. (The NATS transport speaks TLS:
-  "Across machines: NATS".)
+- **Server.** HTTPS takes one certificate, read as it starts: no SNI for
+  several names, no client certificates, and a renewed certificate is served
+  after a restart. A tenant token is checked against a file on each call (one
+  read, no cache), and the store is written by one process at a time: two
+  servers that issue tokens for one tenant at once can lose one of them.
 - **NATS.** No cluster discovery (the addresses listed are tried in turn), no
   TLS-first handshake (`handshake_first`), no certificate revocation checks,
   and the seed of an NKey is read into memory as a whole, not locked there.
@@ -446,12 +453,18 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   APIs; a local model in JSON mode and the models that hear, speak or draw
   answer whole. A turn read back from the journal after a crash is not
   streamed again.
-- **`isolated`** sets an item aside when it fails; it cannot tell an item's
-  failure from a failure every item will meet (a service that is down fails
-  each item in turn, and the run is `done` with them all in `lost`; the owner
-  is told how many). The run's own limits are not set aside. What an item
-  had yielded before it failed is dropped with it. An item set aside is
-  not tried again by a resume.
+- **`isolated`** sets an item aside when it fails, and tells an item's
+  failure from one every item will meet only when the loop says `trip`, and
+  then only by counting: a rule of thumb, not a diagnosis. A loop that says
+  nothing pays for every item while a service is down, and ends `done` with
+  them all in `lost` (the owner is told how many). A service down for one
+  item in three never trips `trip 5`; four short items all failing never
+  trip it either; and real, separate failures that happen to come five in a
+  row fail the run. In a `parallel` loop a slow item near the front of
+  the list holds the count, and up to the loop's width plus its count of
+  items behind it are begun before it ends; a loop without `trip` begins
+  its items as fast as its width allows, as before. The run's own limits are not set aside. What an item had yielded before it failed is dropped with it. An
+  item set aside is not tried again by a resume.
 - **A parked `wait`** goes on when something plays the run again: `leash
   serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:
