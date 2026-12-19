@@ -380,7 +380,10 @@ fn fixed_paths() -> Vec<String> {
     let matched = regex::Regex::new(r#"matches!\(\s*([^,]+),"#).unwrap();
     for f in ["handle_request", "front_request", "operations", "probe"] {
         let body = body_of(&src, f);
-        if let Some(c) = prefix.captures(body) {
+        if let Some(c) = prefix
+            .captures_iter(body)
+            .find(|c| !NOT_PATHS.contains(&&c[1]))
+        {
             panic!(
                 "`{f}` tells a path by `{}`: add it to the paths this test knows",
                 &c[0]
@@ -410,6 +413,10 @@ fn fixed_paths() -> Vec<String> {
     }
     out
 }
+
+/// Literals a request handler may test a prefix or suffix of that are not
+/// a path: a header's value, so a check on one does not read as a route.
+const NOT_PATHS: [&str; 1] = ["Bearer "];
 
 /// The paths told apart by a `matches!` and not by an arm, and what covers
 /// each.

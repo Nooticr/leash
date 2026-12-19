@@ -182,6 +182,15 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
     // done, a write still waits no longer than the server's limit (two
     // seconds here, a minute by default), and the connection is closed;
     // read later, the answer stops short.
+    // The limit is the process's: put back when this test ends, passed or
+    // not, so no other test in this binary inherits two seconds.
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            leash::serve_ops::set_write_within(leash::serve_ops::WRITE_WITHIN);
+        }
+    }
+    let _restore = Restore;
     leash::serve_ops::set_write_within(Duration::from_secs(2));
     let (code, v) = https(
         port,
