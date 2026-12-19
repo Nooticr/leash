@@ -644,3 +644,20 @@ workflow main() -> Text {{
     let out = cancelled_in_time(p, "cancel-nested.jsonl", host, Some(500));
     assert!(matches!(out, Outcome::Cancelled(_)), "{out:?}");
 }
+
+#[test]
+fn an_item_waiting_on_a_person_ends_a_streak_of_failures() {
+    // A failure, an item waiting on its approval, a failure: not two in a
+    // row, as they would be if the waiting item were skipped over.
+    let p = program_asking(3, "parallel 4", "trip 2", "t2");
+    let (out, turns, j) = play(&p, "wait-streak.jsonl", |n| n != 2);
+    assert!(matches!(out, Outcome::Waiting), "{out:?}");
+    assert_eq!(turns, 2);
+    assert!(tripped(&j).is_empty());
+    // The same one after the other.
+    let mut host = service(|n| n != 2);
+    host.solo = true;
+    let j = journal("wait-streak-solo.jsonl");
+    let (out, _) = play_with(&p, &j, host);
+    assert!(matches!(out, Outcome::Waiting), "{out:?}");
+}

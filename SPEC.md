@@ -4669,9 +4669,10 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   The items are counted in the order of the list, in a `parallel` loop too,
   whatever order they end in: an item still under way holds the count, so
   a run and its replay trip at the same item. An item waiting on a person
-  is not counted, as a pass or a failure: the count goes on past it with
-  the items after it, so an approval waiting at the front does not keep a
-  service that is down from tripping the loop. (Once answered, the item is
+  is not counted, as a pass or a failure, but it ends a run of failures: the
+  count goes on past it with the items after it, so an approval waiting at
+  the front does not keep a service that is down from tripping the loop,
+  and two failures on either side of it are not two in a row. (Once answered, the item is
   counted with what it gave; a loop that tripped failed its run, so no
   answer changes a trip.) With a breaker, no item is begun more than the
   loop's width plus its count (`parallel 4 … trip 5`: nine; for a share,

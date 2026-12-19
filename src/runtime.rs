@@ -4461,7 +4461,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         };
                                         front.store(at + 1, Ordering::SeqCst);
                                         match seen {
-                                            None => {}
+                                            None => b.waited(),
                                             Some(Ok(())) => b.passed(),
                                             Some(Err(why))
                                                 if isolated
@@ -4577,9 +4577,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 }
                                 // In a parallel loop one item waiting on a human
                                 // does not hold the others back. The breaker
-                                // counts nothing after it, as side by side.
-                                // Not counted by the breaker either way.
-                                Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
+                                // counts it as neither, but no streak runs
+                                // across it, as side by side.
+                                Err(Stop::Waiting) if f.parallel.is_some() => {
+                                    breaker.lock().unwrap().waited();
+                                    waiting = true
+                                }
                                 // Nor one that was told to stop: the items
                                 // after it that were under way are wound up.
                                 Err(Stop::Cancelled) if f.parallel.is_some() => stopped = true,
@@ -11404,6 +11407,14 @@ impl Breaker {
         }
         self.ended += 1;
         self.in_a_row = 0;
+    }
+
+    /// An item waits on a person: neither a pass nor a failure, but the
+    /// failures either side of it are not in a row.
+    fn waited(&mut self) {
+        if !self.open {
+            self.in_a_row = 0;
+        }
     }
 
     /// An item failed: whether the breaker is open now.
