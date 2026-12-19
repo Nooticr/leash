@@ -25,8 +25,8 @@ suite is about a hundred tests, and there is no CI yet.
 
 - **Schedules fire only while `leash serve` is up.** What was due while it was
   down is not made up for.
-- **No TLS in the server.** Put it behind a proxy.
-- **Roles are announced, not proved.** The server checks the token; the calling
+- **Roles are announced, not proved.** The server checks the token (the
+  operator's, or a tenant's own, which opens that tenant alone); the calling
   application says who is acting.
 - **Money is limited by the policy only.** A workflow's own `budget` is still
   in credits and time.
@@ -220,8 +220,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
-- **Server.** No TLS: put it behind a proxy. (The NATS transport speaks TLS:
-  "Across machines: NATS".)
+- **Server.** HTTPS takes one certificate, read as it starts: no SNI for
+  several names, no client certificates, and a renewed certificate is served
+  after a restart. A tenant token is checked against a file on each call (one
+  read, no cache), and the store is written by one process at a time: two
+  servers that issue tokens for one tenant at once can lose one of them.
 - **NATS.** No cluster discovery (the addresses listed are tried in turn), no
   TLS-first handshake (`handshake_first`), no certificate revocation checks,
   and the seed of an NKey is read into memory as a whole, not locked there.

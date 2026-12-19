@@ -7612,7 +7612,8 @@ workflow main(order: Text, cents: Int) -> Text {
   path, and its key is the variable `<KEY>__<TENANT>` (`SDR_KEY__ACME`, the
   tenant in capitals, `-` as `_`): a tenant with no such variable has no door
   that the shared key opens, since a caller of one tenant must not be able to
-  name another's. `LEASH_TOKEN`, the owner's, opens all.
+  name another's. `LEASH_TOKEN`, the owner's, opens all; a tenant's own token
+  (§12, *Who holds which token*) opens its own tenant's routes and no other's.
 - *Provisioning.* `PUT /tenants/{id}` makes a tenant served from now on: its
   folder, then its schedules and sweeps, before it has begun anything (as a
   call that begins something would). A program whose profiles a tool serves
@@ -9304,6 +9305,9 @@ POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 sto
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
 GET  /tenants/{id}              one tenant
+POST /tenants/{id}/tokens       {label?}  a token of the tenant's own, shown once (operator only)
+GET  /tenants/{id}/tokens       its tokens: id, when made, label; never a token (operator only)
+DELETE /tenants/{id}/tokens[/{token id}]   takes one back, or all (operator only)
 GET  /health                    200 while the process answers (no token: for a probe)
 GET  /ready                     200 once the program is loaded, the transport (if any) is connected and the
                                 migration pass is done; 503 and what it waits for until then, and 503
@@ -9323,6 +9327,39 @@ exists. If `LEASH_TOKEN` is set every call must carry it; while it is being
 replaced, `LEASH_TOKEN_PREVIOUS` is let in too (both compared in constant
 time), so callers move to the new one without a moment refused. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
+
+*Who holds which token.* `LEASH_TOKEN` is the operator's: the application
+that hosts the tenants, which makes them, starts their runs and reads every
+one of them. It opens every route, as it always has. A *tenant token* opens
+one tenant's routes and nothing else: `/tenants/{id}/…` (or the header) for
+its own tenant, and no other tenant's, no route of the default tenant, none
+that makes or lists tenants (`PUT /tenants/{id}`, `GET /tenants`), none that
+gives tokens out, and not `/metrics`: a `403` that says whose token it is.
+The operator issues one with `POST /tenants/{id}/tokens` (or `leash tenants
+<program> token <id> --runs <runs>`), and it is shown once; it reads
+`lt1.<tenant>.<64 hex>`, and what the server keeps is its SHA-256, in
+`<runs>/.access/<id>.json`, outside the tenant's own folder (nothing that
+copies a tenant's folder carries a way in) and one store for every member
+of a workspace, whose tenant tokens open `/members/<name>/tenants/{id}/…` of
+each member and, of the workspace's own routes, `POST /tenants/{id}/signals`.
+A token is taken back with `DELETE /tenants/{id}/tokens/<token id>`, and
+opens nothing from the next call on. The default tenant has none: its routes
+are the operator's. A tenant token is not an endpoint's key: a door keeps
+its own (§12, *endpoints*). A token says which tenant it is for, not who
+holds it: as with the operator's, the role (`as`) is still announced.
+
+*Moving to tenant tokens.* Nothing changes for a caller that holds
+`LEASH_TOKEN`: an application that calls with it alone goes on unchanged.
+To give a tenant (or a process that acts only for it) a token of its own,
+the operator makes the tenant, issues a token, hands it over and keeps
+`LEASH_TOKEN` for itself; a token that leaks then opens one tenant, not all.
+
+*HTTPS.* `--tls-cert cert.pem --tls-key key.pem` (or `LEASH_TLS_CERT` and
+`LEASH_TLS_KEY`) serves the same routes over TLS (1.2 and 1.3, the rustls the
+engine links for its own calls); without both the server speaks plain HTTP,
+as before. A caller that speaks plain HTTP to a server in TLS is answered
+nothing. The certificate is read as the server starts: a renewed one is
+served after a restart.
 
 A server with no token is open to the applications of this machine and to no
 page in a browser: a call that says where a page came from (`Origin`, or a
@@ -10440,8 +10477,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
-- **Server.** No TLS: put it behind a proxy. (The NATS transport speaks TLS:
-  "Across machines: NATS".)
+- **Server.** HTTPS takes one certificate, read as it starts: no SNI for
+  several names, no client certificates, and a renewed certificate is served
+  after a restart. A tenant token is checked against a file on each call (one
+  read, no cache), and the store is written by one process at a time: two
+  servers that issue tokens for one tenant at once can lose one of them.
 - **NATS.** No cluster discovery (the addresses listed are tried in turn), no
   TLS-first handshake (`handshake_first`), no certificate revocation checks,
   and the seed of an NKey is read into memory as a whole, not locked there.

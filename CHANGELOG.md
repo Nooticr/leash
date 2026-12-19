@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A token for each tenant, and HTTPS, on `leash serve`.** `LEASH_TOKEN` stays the operator's
+  and opens every route, so an application that calls with it alone (nooticr-server does) goes on
+  unchanged. The operator can now give a tenant a token of its own (`POST /tenants/{id}/tokens`,
+  or `leash tenants <program> token <id> --runs <runs>`), shown once and kept as a SHA-256 in
+  `<runs>/.access/<id>.json`: it opens `/tenants/{id}/...` (and, in a workspace, that tenant's
+  routes of every member and its own signals) and nothing else. Another tenant's routes, the
+  default tenant's, the routes that make or list tenants, `/metrics` and the token routes
+  themselves are a 403 that names whose token it is. `GET` lists a tenant's tokens (never one),
+  `DELETE /tenants/{id}/tokens[/<id>]` takes one or all back. `tests/serve_access.rs` reads every
+  route out of the server's source and tries each as another tenant. `--tls-cert` and
+  `--tls-key` (or `LEASH_TLS_CERT` and `LEASH_TLS_KEY`) serve the same routes over TLS with the
+  rustls already linked; without them, plain HTTP as before.
 - **An embedding model is held to the data policy.** What `index: meaning by` and `recall by`
   send an embedding model (every passage or subject compared, and the question) is masked by
   `mask ... before model` and refused by `deny ... to model` as a chat turn is: a value the policy

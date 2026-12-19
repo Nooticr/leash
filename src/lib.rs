@@ -5,6 +5,7 @@
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
 
+pub mod access;
 pub mod analyze;
 pub mod ast;
 pub mod audit;
@@ -25,6 +26,7 @@ pub mod db;
 pub mod deploy;
 pub mod deployment;
 pub mod doc;
+pub mod durable;
 pub mod edits;
 pub mod egress;
 pub mod endpoint;
@@ -87,6 +89,7 @@ pub mod seen;
 pub mod serve;
 pub mod serve_local;
 pub mod serve_ops;
+pub mod serve_tls;
 pub mod server_build;
 pub mod skills;
 pub mod snapshot;

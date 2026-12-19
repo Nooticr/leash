@@ -383,9 +383,14 @@ The server keeps three doors shut by default:
   refused, as is one that reaches the server under a name that is not this
   machine's. A browser reaches `127.0.0.1` as easily as its owner does, so
   this is what keeps a web page from driving your runs.
-- **Plain HTTP.** The server speaks HTTP, not HTTPS. On the internet it
-  stands behind a proxy or an ingress that holds the certificate, and the
-  token travels only inside.
+- **HTTPS, if asked.** `--tls-cert cert.pem --tls-key key.pem` (or
+  `LEASH_TLS_CERT` and `LEASH_TLS_KEY`) serves every route over TLS; without
+  them the server speaks plain HTTP, and on the internet stands behind a
+  proxy or an ingress that holds the certificate, the token travelling only
+  inside.
+- **A token per tenant.** `LEASH_TOKEN` is the operator's and opens every
+  route. A tenant's own token, issued by the operator, opens that tenant's
+  routes and no other's ([Tenants](ch15-04-tenants.md#a-token-for-each-tenant)).
 
 The token is compared in constant time. To replace it without a moment
 refused, start the server with the new one in `LEASH_TOKEN` and the old in

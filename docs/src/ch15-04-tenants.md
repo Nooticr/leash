@@ -410,6 +410,27 @@ A tenant with no such variable has no door the shared key opens, since a
 caller of one tenant must not be able to name another's. `LEASH_TOKEN`, the
 owner's, opens all of them.
 
+## A token for each tenant
+
+`LEASH_TOKEN` is the operator's: whoever holds it holds every tenant. A
+tenant can be given a token of its own, which opens its routes and nothing
+else:
+
+```sh
+curl -X POST -H "Authorization: Bearer $LEASH_TOKEN" localhost:7700/tenants/acme/tokens
+# {"id":"3f9a0c1d2e4b","tenant":"acme","token":"lt1.acme.9c...","made":...}
+leash tenants . token acme --runs runs          # the same, from the command line
+```
+
+The token is shown once; the server keeps its SHA-256 in
+`runs/.access/acme.json`, outside the tenant's folder. With it, every
+`/tenants/acme/...` route answers; `/tenants/bolt/...`, the default tenant's
+routes, `GET /tenants`, `PUT /tenants/{id}`, `/metrics` and the routes that
+give tokens out are a 403 that says whose token it is. `GET
+/tenants/acme/tokens` lists them (never the token), `DELETE
+/tenants/acme/tokens/<id>` takes one back. An application that calls with
+`LEASH_TOKEN` alone goes on as before.
+
 ## Thousands of tenants
 
 A platform where anyone can hire an employee has thousands of tenants, and
