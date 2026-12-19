@@ -219,6 +219,13 @@ fn arms(body: &str, id: &str) -> Vec<(String, String)> {
     let slice = regex::Regex::new(r#"\[([^\]]*)\]"#).unwrap();
     // Every `(<method>, [` of the body is an arm this reads, or the test
     // stops: a route written in a shape it does not know is not passed over.
+    let stringly = regex::Regex::new(r#"\(\s*("[A-Z]+"|_|m)\s*,\s*"[^"]*"\s*\)"#).unwrap();
+    if let Some(m) = stringly.find(body) {
+        panic!(
+            "a route arm matched on a whole path (`{}`): this test reads arms over segments; teach `arms` its shape",
+            m.as_str()
+        );
+    }
     let any = regex::Regex::new(r#"\(\s*([^,()\[\]]+?)\s*,\s*\["#).unwrap();
     let seen: Vec<&str> = any
         .captures_iter(body)
@@ -280,6 +287,43 @@ fn route_modules() -> Vec<String> {
     out.sort();
     out.dedup();
     assert!(out.len() >= 4, "too few modules read: {out:?}");
+    // And every `fn route(` of the source is one of them: a module reached
+    // another way (an alias, a path of its own) is not passed over.
+    let has_route = regex::Regex::new(r"\bfn route\(").unwrap();
+    for file in rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        if !has_route.is_match(&text) {
+            continue;
+        }
+        let name = match file.file_stem().unwrap().to_str().unwrap() {
+            "mod" => file
+                .parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string(),
+            n => n.to_string(),
+        };
+        assert!(
+            out.contains(&name),
+            "{} has a `fn route(` that `handle_request` does not hand a path to as `crate::{name}::route(`: this test cannot read its routes",
+            file.display()
+        );
+    }
+    out
+}
+
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(rust_files(&p));
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
     out
 }
 
@@ -329,6 +373,33 @@ fn fixed_paths() -> Vec<String> {
     for c in probe.captures_iter(body_of(&src, "probe")) {
         out.push(c[1].to_string());
     }
+    // A path told apart another way (`starts_with`, `matches!` over the
+    // path or its segments) must be one this test knows of.
+    let prefix =
+        regex::Regex::new(r#"(?:starts_with|strip_prefix|ends_with)\(\s*"([^"]*)""#).unwrap();
+    let matched = regex::Regex::new(r#"matches!\(\s*([^,]+),"#).unwrap();
+    for f in ["handle_request", "front_request", "operations", "probe"] {
+        let body = body_of(&src, f);
+        if let Some(c) = prefix.captures(body) {
+            panic!(
+                "`{f}` tells a path by `{}`: add it to the paths this test knows",
+                &c[0]
+            );
+        }
+        for c in matched.captures_iter(body) {
+            let subject = c[1].trim();
+            if !["path", "rest", "segments"]
+                .iter()
+                .any(|w| subject.contains(w))
+            {
+                continue;
+            }
+            assert!(
+                MATCHED.iter().any(|(g, s, _)| *g == f && *s == subject),
+                "`{f}` tells a path by `matches!({subject}, ...)`: add it to MATCHED with what covers it"
+            );
+        }
+    }
     out.sort();
     out.dedup();
     for p in &out {
@@ -339,6 +410,17 @@ fn fixed_paths() -> Vec<String> {
     }
     out
 }
+
+/// The paths told apart by a `matches!` and not by an arm, and what covers
+/// each.
+const MATCHED: [(&str, &str, &str); 2] = [
+    // Whether a POST to a tenant that is not there yet makes it: the routes
+    // themselves are arms, tried in the matrix.
+    ("handle_request", "rest.trim_matches('/')", "the matrix"),
+    // A tenant token's one route of a workspace: `POST /tenants/{own}/signals`,
+    // tried in the workspace test.
+    ("front_request", "segments.as_slice()", "the workspace test"),
+];
 
 /// What a tenant's token gets of each path answered whole, and why.
 const FIXED: [(&str, &str); 4] = [
