@@ -153,6 +153,18 @@ pub fn revoke(root: &Path, tenant: &str, id: Option<&str>) -> Result<usize, Stri
         if gone > 0 {
             write(&path, &all)?;
         }
+        // A revoke is answered only once it would outlive a power cut: a
+        // token taken back must not come back with the folder's old entry.
+        // Asked again, it flushes again (nothing left to take back).
+        let dir = path.parent().expect("a store is in a folder");
+        if dir.exists() {
+            crate::durable::sync_dir(dir).map_err(|e| {
+                format!(
+                    "{}: taken back, but the folder could not be flushed ({e}): a power cut now could bring the token back; ask again",
+                    dir.display()
+                )
+            })?;
+        }
         Ok(gone)
     })
 }

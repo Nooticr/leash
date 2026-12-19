@@ -9392,7 +9392,11 @@ workspace's own routes, `POST /tenants/{id}/signals`. A member served alone
 store: a tenant's token is issued on each member that is to take it (or
 the members' runs folders share one `.access` folder).
 A token is taken back with `DELETE /tenants/{id}/tokens/<token id>`, and
-opens nothing from the next call on. The default tenant has none: its routes
+opens nothing from the next call on, nor after a power cut: the answer
+comes once the store's folder is flushed, and a folder that cannot be
+flushed is an error to ask again on (taking back is the same asked twice),
+never a token that a power cut would bring back. A feed opened with it is
+closed within a second. The default tenant has none: its routes
 are the operator's. A tenant token is not an endpoint's key: a door keeps
 its own (§12, *endpoints*). A token says which tenant it is for, not who
 holds it: as with the operator's, the role (`as`) is still announced.
