@@ -103,8 +103,10 @@ impl Conn {
         while session.wants_write() {
             session.write_tls(&mut io)?;
         }
+        // What the connection had before the handshake: a caller that
+        // stops reading an answer holds its thread no longer than this.
         tcp.set_read_timeout(Some(HANDSHAKE_WITHIN))?;
-        tcp.set_write_timeout(None)?;
+        tcp.set_write_timeout(Some(crate::serve_ops::settings().write_within))?;
         Ok(Conn {
             tcp,
             tls: Some(Arc::new(Mutex::new(session))),

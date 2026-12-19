@@ -22,6 +22,16 @@ workflow hello(name: Text = "you") -> Text {
   access { run: [owner]  watch: [owner] }
   return "hello {name}"
 }
+
+workflow big() -> Int {
+  access { run: [owner]  watch: [owner] }
+  let parts = for i in range(1, 40) {
+    let chunk = "x".repeat(1000000)
+    say "{chunk}"
+    yield chunk.len
+  }
+  return parts.len
+}
 "#;
 
 fn fixture(name: &str) -> PathBuf {
@@ -166,5 +176,45 @@ fn the_server_answers_over_tls_and_not_in_the_clear() {
     assert!(
         after < Duration::from_secs(15),
         "a slow handshake held its connection for {after:?}"
+    );
+
+    // A caller that stops reading a large answer: once the handshake is
+    // done, a write still waits no longer than the server's limit (two
+    // seconds here, a minute by default), and the connection is closed;
+    // read later, the answer stops short.
+    leash::serve_ops::set_write_within(Duration::from_secs(2));
+    let (code, v) = https(
+        port,
+        "POST",
+        "/runs",
+        "tls-operator",
+        r#"{"workflow": "big", "as": "owner"}"#,
+    );
+    assert_eq!(code, 201, "{v}");
+    let run = v["id"].as_str().unwrap().to_string();
+    let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let conn = rustls::ClientConnection::new(client(), ServerName::try_from("localhost").unwrap())
+        .unwrap();
+    let mut tls = rustls::StreamOwned::new(conn, tcp);
+    write!(
+        tls,
+        "GET /runs/{run}/events?as=owner HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer tls-operator\r\n\r\n"
+    )
+    .unwrap();
+    tls.flush().unwrap();
+    std::thread::sleep(Duration::from_secs(8));
+    let mut raw = Vec::new();
+    let _ = tls.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    assert!(
+        text.starts_with("HTTP/1.1 200"),
+        "{}",
+        &text[..text.len().min(200)]
+    );
+    assert!(
+        !text.contains("run.done"),
+        "a caller that did not read was sent the whole feed ({} bytes): the write waited for it",
+        raw.len()
     );
 }

@@ -76,6 +76,9 @@ pub struct Settings {
     /// Calls a second each caller of the owner's routes may make, and how
     /// many at once. None: no limit.
     pub rate: Option<Rate>,
+    /// How long one write of an answer may wait for the caller to read
+    /// (`WRITE_WITHIN`).
+    pub write_within: Duration,
 }
 
 /// A rate: `per_sec` calls a second, `burst` of them at once.
@@ -93,10 +96,20 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     keep_alive: Duration::from_secs(5),
     keep_alive_requests: 1000,
     rate: None,
+    write_within: WRITE_WITHIN,
 });
 
 pub fn settings() -> Settings {
     SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// How long a write may wait for a caller that does not read: a minute,
+/// shorter only where a test must see the end of it.
+pub fn set_write_within(d: Duration) {
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .write_within = d;
 }
 
 pub fn set_max_connections(n: usize) {
@@ -351,7 +364,7 @@ fn admit(stream: TcpStream, serve: &Arc<dyn Fn(Conn) + Send + Sync>) {
     // acknowledgement); a caller that stops reading what it is sent holds
     // its thread no longer than a minute.
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_write_timeout(Some(WRITE_WITHIN));
+    let _ = stream.set_write_timeout(Some(settings().write_within));
     let conn = Connection;
     let serve = serve.clone();
     let spawned = std::thread::Builder::new().spawn(move || {
