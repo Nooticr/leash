@@ -1803,14 +1803,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     // ---- small helpers ----
 
-    /// The items of a loop with a breaker that were begun on any pass, as
-    /// its `item.begun` events say.
-    fn items_on_record(&self, at: &str, seq: usize) -> Vec<usize> {
+    /// The items of a loop with a breaker that the journal says were begun
+    /// (`item.begun`) or ended (`item.ended`), on any pass.
+    fn items_on_record(&self, at: &str, kind: &str, seq: usize) -> Vec<usize> {
         self.journal.with(|j| {
             let mut out: Vec<usize> = j
                 .events
                 .iter()
-                .filter(|e| e["kind"] == "item.begun" && e["addr"] == at)
+                .filter(|e| e["kind"] == kind && e["addr"] == at)
                 .filter(|e| e["data"]["seq"].as_u64() == Some(seq as u64))
                 .filter_map(|e| e["data"]["item"].as_u64().map(|i| i as usize))
                 .collect();
@@ -4454,7 +4454,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                                 &format!("{addr}{idx}"),
                                                 path,
                                                 "item.begun",
-                                                key_of(&[&f.seq.to_string(), &i.to_string()]),
+                                                i as u32,
                                                 json!({"seq": f.seq, "item": i}),
                                             );
                                         }
@@ -4465,6 +4465,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         w.yields.push(vec![]);
                                         let r =
                                             w.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
+                                        if f.trip != Trip::Never
+                                            && matches!(r, Ok(_) | Err(Stop::Failed(_)))
+                                        {
+                                            w.emit(
+                                                &format!("{addr}{idx}"),
+                                                path,
+                                                "item.ended",
+                                                i as u32,
+                                                json!({"seq": f.seq, "item": i}),
+                                            );
+                                        }
                                         w.scopes.pop();
                                         let out = w.yields.pop().unwrap_or_default();
                                         // A failure ends the loop: no new item is begun.
@@ -4586,7 +4597,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     &format!("{addr}{idx}"),
                                     path,
                                     "item.begun",
-                                    key_of(&[&f.seq.to_string(), &i.to_string()]),
+                                    i as u32,
                                     json!({"seq": f.seq, "item": i}),
                                 );
                             }
@@ -4595,6 +4606,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             self.scopes.push(scope);
                             let had = self.yields.last().map_or(0, |y| y.len());
                             let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
+                            if f.trip != Trip::Never && matches!(r, Ok(_) | Err(Stop::Failed(_))) {
+                                self.emit(
+                                    &format!("{addr}{idx}"),
+                                    path,
+                                    "item.ended",
+                                    i as u32,
+                                    json!({"seq": f.seq, "item": i}),
+                                );
+                            }
                             let now = self.scopes.pop().unwrap_or_default();
                             if !matches!(r, Err(Stop::Failed(_))) {
                                 left = now;
@@ -4667,12 +4687,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // the loop fails as a loop that is not isolated does.
                     let breaker = breaker.into_inner().unwrap();
                     if breaker.open {
-                        // Begun is begun on any pass: an item paid for before
-                        // a person's answer, and not reached by this replay,
-                        // is not said not to have been begun.
+                        // What this pass began, and what an earlier pass
+                        // ended: an item paid for before a person's answer,
+                        // and not reached by this replay, is not said not to
+                        // have been begun. One begun earlier and cut off
+                        // before it ended is not: the trip's `begun` is what
+                        // a replay begins, and an item named there that
+                        // never ended would be paid for again.
                         let mut all: std::collections::BTreeSet<usize> =
                             begun_at.iter().copied().collect();
-                        all.extend(self.items_on_record(&format!("{addr}{idx}"), f.seq));
+                        all.extend(self.items_on_record(
+                            &format!("{addr}{idx}"),
+                            "item.ended",
+                            f.seq,
+                        ));
                         begun_at = all.into_iter().collect();
                         not_begun = count.saturating_sub(begun_at.len());
                     }

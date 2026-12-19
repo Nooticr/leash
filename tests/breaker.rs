@@ -732,3 +732,43 @@ fn a_worker_that_panics_at_the_front_does_not_leave_the_others_waiting() {
         }
     }
 }
+
+static T1_FAILS_CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[test]
+fn an_item_cut_off_before_it_ended_is_not_named_as_begun_by_a_trip() {
+    // As the answer case above, but the first pass died in t15 (it has
+    // `item.begun` and nothing after). The replay trips before it reaches
+    // t15: t15 is not begun, and a later replay does not begin it.
+    let p = program_asking(20, "parallel 4", "trip 2", "t1");
+    let j = journal("cut-trip.jsonl");
+    let bad = |n: usize| (n == 1 && T1_FAILS_CUT.load(Ordering::SeqCst)) || n.is_multiple_of(2);
+    let (out, _) = play_on(&p, &j, bad);
+    assert!(matches!(out, Outcome::Waiting), "{out:?}");
+    let text = std::fs::read_to_string(&j).unwrap();
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            let e: Value = serde_json::from_str(l).unwrap_or(json!({}));
+            let cut_step = e["addr"].as_str().is_some_and(|a| a.contains("[14]"));
+            let cut_end = e["kind"] == "item.ended" && e["data"]["item"] == 14;
+            !cut_step && !cut_end
+        })
+        .collect();
+    assert!(kept.len() < text.lines().count());
+    std::fs::write(&j, kept.join("\n") + "\n").unwrap();
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
+    T1_FAILS_CUT.store(true, Ordering::SeqCst);
+    let (out, _) = play_on(&p, &j, bad);
+    let why = failed(out);
+    assert!(why.contains("1 of 20 items were not begun"), "{why}");
+    let begun = &tripped(&std::fs::read_to_string(&j).unwrap())[0]["begun"];
+    assert!(!begun.as_array().unwrap().contains(&json!(14)), "{begun}");
+    let (again, turns) = play_on(&p, &j, bad);
+    assert_eq!(failed(again), why);
+    assert_eq!(turns, 0);
+}
