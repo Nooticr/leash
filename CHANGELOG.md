@@ -12,12 +12,11 @@
   each item that passes or fails, so a trip on a replay says the same items were begun.
 - **A worker that panics stops its `parallel` loop, in every parallel loop.** The other workers
   begin no new item and end the one they are on, and the panic reaches whoever ran the program.
-  Before, a loop without a breaker went on beginning items, and one with a breaker could wait for
-  ever on the item that panicked.
+  Before, a loop went on beginning items until its list ran out.
 - **The board in a file is written durably, and its lock is never taken from a live writer.**
   `board.json` is written to a file of its own, flushed, renamed over the board and the folder
   flushed: a post or a kept write that returned survives a power cut, not only a killed process.
-  Writers take turns by the system's lock on `board.lock` (`flock`, `LockFileEx`), which a dead
+  Writers take turns by the system's lock on `board.json.lock` (`flock`, `LockFileEx`), which a dead
   writer lets go of with its process; before, the lock was a file that any writer removed after 20
   seconds, so a writer slower than that and the one that took the lock from it wrote at once and
   one write was lost. A waiter now gives up after 30 seconds with an error, as it did. The lock
