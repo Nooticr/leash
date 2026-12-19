@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The board in a file is written durably, and its lock is never taken from a live writer.**
+  `board.json` is written to a file of its own, flushed, renamed over the board and the folder
+  flushed: a post or a kept write that returned survives a power cut, not only a killed process.
+  Writers take turns by the system's lock on `board.lock` (`flock`, `LockFileEx`), which a dead
+  writer lets go of with its process; before, the lock was a file that any writer removed after 20
+  seconds, so a writer slower than that and the one that took the lock from it wrote at once and
+  one write was lost. A waiter now gives up after 30 seconds with an error, as it did. **Upgrade
+  every process that shares a runs folder together:** an older one does not wait for this lock.
 - **A token for each tenant, and HTTPS, on `leash serve`.** `LEASH_TOKEN` stays the operator's
   and opens every route, so an application that calls with it alone (nooticr-server does) goes on
   unchanged. The operator can now give a tenant a token of its own (`POST /tenants/{id}/tokens`,

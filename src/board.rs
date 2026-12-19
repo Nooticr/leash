@@ -181,46 +181,61 @@ impl Board for FileBoard {
 }
 
 impl FileBoard {
-    /// Written whole, then moved into place: a reader never sees half.
+    /// Written whole to a file of its own, flushed, then moved into place and
+    /// the folder flushed (`durable::replace`): a reader never sees half, and
+    /// a post that returned is on the disk, through a crash or a power cut.
     fn store(&self, doc: &Value) -> Result<(), String> {
-        let tmp = self.0.with_extension("tmp");
-        std::fs::write(&tmp, doc.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.0).map_err(|e| format!("{}: {e}", self.0.display()))
+        crate::durable::replace(&self.0, doc.to_string().as_bytes())
+            .map_err(|e| format!("{}: {e}", self.0.display()))
     }
 
-    /// One writer at a time, by a lock file beside the board.
+    /// One writer at a time, by the system's own lock on a file beside the
+    /// board (`flock`, `LockFileEx`): held by the open file, so a writer that
+    /// dies lets go with its process, and no other writer ever takes a lock
+    /// that is still held. (It used to be a file made and removed, taken from
+    /// its holder after 20 seconds, which let a slow writer and the one that
+    /// took it from it write at once.) The file is never removed: a waiter
+    /// that opened it would then hold a lock on a file nobody else sees.
     fn locked<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let lock = self.0.with_extension("lock");
+        if let Some(dir) = lock.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let file = crate::private::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock)
+            .map_err(|e| format!("{}: {e}", lock.display()))?;
         let began = Instant::now();
         loop {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock)
-            {
-                Ok(_) => break,
-                Err(_) => {
-                    // A lock left by a process that died is not held for ever.
-                    let stale = std::fs::metadata(&lock)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > Duration::from_secs(20));
-                    if stale {
-                        let _ = std::fs::remove_file(&lock);
-                    } else if began.elapsed() > Duration::from_secs(30) {
-                        return Err(format!("{}: the board is locked", self.0.display()));
-                    } else {
-                        std::thread::sleep(Duration::from_millis(15));
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if began.elapsed() > LOCK_WAIT {
+                        return Err(format!(
+                            "{}: the board is locked by another writer (for more than {}s)",
+                            self.0.display(),
+                            LOCK_WAIT.as_secs()
+                        ));
                     }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    return Err(format!("{}: {e}", lock.display()))
                 }
             }
         }
         let out = f();
-        let _ = std::fs::remove_file(&lock);
+        let _ = file.unlock();
         out
     }
 }
+
+/// How long a writer waits for the board before it says so: it never takes
+/// the lock from its holder.
+const LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// The name under which a day's spending in a currency is kept on the board.
 /// Not a metric: no program can declare or post a name that starts with `$`.
