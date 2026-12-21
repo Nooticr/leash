@@ -93,7 +93,7 @@ pub fn put_on(program: &mut Program, spec: &str) -> Result<Vec<String>, String> 
 
 enum Target {
     /// A model of the hub, served on this machine.
-    Hub(AgentDecl),
+    Hub(Box<AgentDecl>),
     /// An OpenAI-compatible server at this address.
     Url(String),
     /// Another model of the same provider.
@@ -121,7 +121,7 @@ impl Target {
                     "--model {spec}: a model that does not answer in words cannot stand for the program's agents (`hub::text::...`)"
                 ));
             }
-            return Ok(Target::Hub(a));
+            return Ok(Target::Hub(Box::new(a)));
         }
         Ok(Target::Name(spec.to_string()))
     }
