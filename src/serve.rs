@@ -3353,13 +3353,16 @@ fn begin_as(
         }
     }
     {
-        let playing = lock(&server.active).len();
+        // Its runs in a window are counted here, and one over is refused.
+        // Its runs at once (`concurrent`) are not: one past it is accepted
+        // and waits its turn (`spawn_run`), so a burst (a dozen mails, six
+        // hires) is played a few at a time instead of refused and sent again.
         if let Err(m) = crate::tenant::admit(
             &server.program.file,
             &server.tenant,
             std::path::Path::new(&server.runs),
             crate::inbox::now_ms(),
-            playing,
+            0,
         ) {
             lock(&server.profiles).remove(id);
             return Err(m);
@@ -3551,15 +3554,13 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // than there are ready, the next place goes to the tenant
                 // that has had the least for its weight.
                 let queued = crate::serve_ops::Walk::queued();
-                let _place = server.tenants.gate.take(
+                // And no more of the tenant's runs at once than its quota's
+                // `concurrent`: one past it waits here for one of its own.
+                let quota = server.program.file.quota.as_ref();
+                let _place = server.tenants.gate.take_within(
                     &server.tenant,
-                    server
-                        .program
-                        .file
-                        .quota
-                        .as_ref()
-                        .map(|q| q.weight.max(1) as u64)
-                        .unwrap_or(1),
+                    quota.map(|q| q.weight.max(1) as u64).unwrap_or(1),
+                    quota.and_then(|q| q.concurrent).map(|c| c.max(1) as usize),
                 );
                 // A server that stops walks no run it can leave as it is:
                 // the next one picks it up from its journal, or, for one

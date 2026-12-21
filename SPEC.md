@@ -7565,7 +7565,7 @@ tenant Shop {                        // what the program must know of each clien
 quota {                              // what one tenant may use of a server
   runs 120 per hour
   runs 1000 per day
-  concurrent 3                       // runs of it played at once
+  concurrent 3                       // runs of it played at once; more wait their turn
   weight 2                           // its share in the fair queue (1 if unsaid)
   money "40.00" USD per day          // a `limit` of the policy, counted per tenant
 }
@@ -7627,9 +7627,12 @@ workflow main(order: Text, cents: Int) -> Text {
   it may begin in a window (`per hour`, `day`, `week`, `month`, `30d`: windows
   as in *Limits over time and by key*), how many of its runs are played at
   once, its weight, and its money (a line of the policy's limits, counted
-  per tenant as above). A run begun over a quota is refused before it exists:
-  `429` on the server, with a message saying which tenant and which quota, an
-  error of `leash run`, a failed `spawn` step. The starts are counted in the
+  per tenant as above). A run begun over a window of the quota is refused
+  before it exists: `429` on the server, with a message saying which tenant and
+  which quota, an error of `leash run`, a failed `spawn` step. A run past
+  `concurrent` is accepted by the server and waits its turn: it is played once
+  one of the tenant's own runs ends, the other tenants' runs going by it
+  meanwhile. The starts are counted in the
   tenant's own `quota.starts`. `leash serve --max-runs N` plays at most N runs at
   once, over all tenants, in a fair queue: when places are fewer than runs that
   are ready, the next place goes to the tenant that has had the fewest for its

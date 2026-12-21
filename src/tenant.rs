@@ -393,7 +393,9 @@ fn starts(dir: &Path) -> Vec<u64> {
 
 /// A run is about to begin in the tenant's folder `dir` at `now`: whether its
 /// quota lets it. If so, the start is counted. `playing` is how many of the
-/// tenant's runs are being played now.
+/// tenant's runs are being played now, for a caller that refuses past the
+/// quota's `concurrent`; `leash serve` passes 0 and has a run past it wait
+/// its turn instead (`Gate::take_within`).
 pub fn admit(file: &File, id: &str, dir: &Path, now: u64, playing: usize) -> Result<(), String> {
     let Some(q) = &file.quota else {
         return Ok(());
@@ -531,6 +533,9 @@ struct Lane {
     taken: u64,
     weight: u64,
     playing: usize,
+    /// The tenant's own `concurrent`: past it, its runs wait, and the
+    /// others go by.
+    cap: Option<usize>,
 }
 
 /// A place in the gate; given back when dropped.
@@ -551,12 +556,21 @@ impl Gate {
 
     /// Waits for a place for a run of `tenant`, of the given weight.
     pub fn take(&self, tenant: &str, weight: u64) -> Place<'_> {
+        self.take_within(tenant, weight, None)
+    }
+
+    /// Waits for a place for a run of `tenant`, of the given weight, with at
+    /// most `cap` of the tenant's runs played at once (its quota's
+    /// `concurrent`): a run past it waits for one of the tenant's own to
+    /// end, and the other tenants' runs go by it meanwhile.
+    pub fn take_within(&self, tenant: &str, weight: u64, cap: Option<usize>) -> Place<'_> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let me = st.ticket;
         st.ticket += 1;
         {
             let lane = st.tenants.entry(tenant.to_string()).or_default();
             lane.weight = weight.max(1);
+            lane.cap = cap.map(|c| c.max(1));
             lane.waiting.push_back(me);
         }
         loop {
@@ -584,6 +598,8 @@ impl Gate {
     fn next(st: &GateState) -> Option<(&str, u64)> {
         st.tenants
             .iter()
+            // A tenant at its own `concurrent` waits, whatever its share.
+            .filter(|(_, l)| l.cap.is_none_or(|c| l.playing < c))
             .filter_map(|(t, l)| l.waiting.front().map(|n| (t.as_str(), l, *n)))
             // taken / weight, compared without division: a/b < c/d
             .min_by(|(_, a, an), (_, b, bn)| {

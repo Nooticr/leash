@@ -11,6 +11,11 @@
   resumes after a restart on the version it began on is put on the same model (before, it asked
   the provider its version names: a rehearsal with no paid key failed with HTTP 401 on the first
   turn after a restart).
+- **A run past its tenant's `concurrent` waits its turn instead of being refused.** `quota {
+  concurrent N }` was checked when a run was begun, so a burst (six hires at once, a dozen mails)
+  was answered `429` and a `spawn` step past it failed. The windows (`runs N per hour`, `per
+  day`) are still refused before the run exists; a run past `concurrent` is accepted and played
+  once one of the tenant's own runs ends, the other tenants' runs going by it meanwhile.
 - **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
   failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
   no item after them is begun, `loop.tripped` is written and the run fails, saying how many items

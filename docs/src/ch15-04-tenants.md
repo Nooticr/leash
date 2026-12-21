@@ -331,15 +331,19 @@ burst of work would take all of it. `quota` says what one tenant may use:
 quota {
   runs 120 per hour            // runs it may begin in a window: per hour, day, week, month, 30d
   runs 1000 per day
-  concurrent 3                 // runs of it played at once
+  concurrent 3                 // runs of it played at once; more wait their turn
   weight 2                     // its share in the fair queue (1 if unsaid)
   money "40.00" USD per day    // a limit of the policy, counted per tenant
 }
 ```
 
-A run begun over a quota is refused before it exists: a `429` from the
-server, an error from `leash run`, a failed `spawn` step. With `runs 2 per
-hour`, the third run of the hour for Acme:
+A run begun over a window of the quota (`runs ... per ...`) is refused
+before it exists: a `429` from the server, an error from `leash run`, a
+failed `spawn` step. A run past `concurrent` is not refused by the server: it
+is accepted, kept, and waits until one of the tenant's own runs ends, the
+other tenants' runs going by it meanwhile. A burst (a dozen mails at once,
+six hires) is played a few at a time, and the caller does not have to send it
+again. With `runs 2 per hour`, the third run of the hour for Acme:
 
 ```text
 tenant `acme`: 2 run(s) begun this hour, and the quota is 2 (the window ends 2026-12-14 20:00 UTC)
