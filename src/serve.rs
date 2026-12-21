@@ -58,6 +58,10 @@ struct Server {
     /// cancelled) has nothing more for the sweeper; it is dropped, and the
     /// tick costs the runs still going, not every journal ever kept.
     watch: Mutex<HashSet<String>>,
+    /// The listed name of a run that is going, by the id it began with
+    /// (`_meta.leash.run` of its tool calls, `origin.run` of what it begins):
+    /// learned on the first read by that id ([`journal_path`]).
+    own_ids: Mutex<std::collections::HashMap<String, String>>,
     /// If set, every call to the server's own routes must carry it as a
     /// bearer token.
     token: Option<String>,
@@ -926,6 +930,7 @@ fn build_for(
         starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
         watch: Mutex::new(HashSet::new()),
+        own_ids: Mutex::new(Default::default()),
         token,
         counter: AtomicU64::new(0),
         keys,
@@ -3042,9 +3047,50 @@ pub fn safe_id(id: &str) -> bool {
 }
 
 fn journal_path(server: &Server, id: &str) -> Option<String> {
-    let safe = safe_id(id);
+    if !safe_id(id) {
+        return None;
+    }
     let path = format!("{}/{id}.jsonl", server.runs);
-    (safe && std::path::Path::new(&path).exists()).then_some(path)
+    if std::path::Path::new(&path).exists() {
+        return Some(path);
+    }
+    listed_as(server, id).map(|name| format!("{}/{name}.jsonl", server.runs))
+}
+
+/// The first event of a journal, reading no more of it than that line.
+fn first_line(path: &str) -> Option<Value> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(file).read_line(&mut line).ok()?;
+    serde_json::from_str(line.trim()).ok()
+}
+
+/// The listed name of a run that is going, for the id it began with: a run
+/// is listed by its journal (`gather-…`, `sig-…`, `sched-…`), and names
+/// itself by the id on its first line in the calls it makes. An application
+/// that is asked whose a call is (`_meta.leash.run`) reads the run by that
+/// id; without this it was told "no such run" until it had learned the
+/// listed name some other way, and a call made in the run's first seconds was
+/// nobody's. Only the runs this server is playing or watching are looked at,
+/// each by its first line.
+fn listed_as(server: &Server, id: &str) -> Option<String> {
+    if let Some(name) = lock(&server.own_ids).get(id) {
+        return Some(name.clone());
+    }
+    let mut going: Vec<String> = lock(&server.active).iter().cloned().collect();
+    going.extend(lock(&server.watch).iter().cloned());
+    let found = going.into_iter().find(|name| {
+        safe_id(name)
+            && first_line(&format!("{}/{name}.jsonl", server.runs))
+                .is_some_and(|first| first["data"]["id"].as_str() == Some(id))
+    })?;
+    let mut known = lock(&server.own_ids);
+    if known.len() > 10_000 {
+        known.clear();
+    }
+    known.insert(id.to_string(), found.clone());
+    Some(found)
 }
 
 /// The run's journal, if this caller's role may watch its workflow.

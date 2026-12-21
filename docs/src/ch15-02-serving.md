@@ -147,7 +147,11 @@ routes are for the application that owns the program, not for strangers
 
 ## Following a run
 
-`GET /runs/{id}?as=role` gives the run as `leash status` reads it. Here is
+`GET /runs/{id}?as=role` gives the run as `leash status` reads it. A run
+is listed by its journal's name (`sig-…`, `gather-…`, `sched-…` for one a
+signal or a schedule began), and names itself in its tool calls
+(`_meta.leash.run`) by the id on its first line: while it goes, it is read
+by either. Here is
 a second run, begun the same way for order C-3, while it waits for the
 owner (printed through `python3 -m json.tool`):
 

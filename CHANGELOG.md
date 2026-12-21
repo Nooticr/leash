@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A run that is going is read by the id it names itself by in its calls.** A run a signal or
+  a schedule began is listed by its journal (`gather-…`, `sig-…`, `sched-…`), and its tool calls
+  name it by the id on its first line (`_meta.leash.run`). `GET /runs/{id}` answered "no such
+  run" to that id, so an application asking whose a call was could not tell in the run's first
+  seconds: live, an employee's own tools were "unknown" to the first calls of a burst of event
+  runs. The runs the server is playing or watching are now read by either name.
 - **`leash serve --model` and `leash run --model`: the whole application on a model of this
   machine.** As `leash eval --model` did for evals: every agent that asks a provider's model
   (`anthropic`, `openai`) is put on a model of the hub served on this machine
