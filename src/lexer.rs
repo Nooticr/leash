@@ -1,3 +1,5 @@
+use crate::fault;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
     Ident(String),
@@ -31,10 +33,43 @@ pub const OPEN: char = '\u{E000}';
 pub const CLOSE: char = '\u{E001}';
 
 pub fn lex(src: &str) -> Result<Vec<Token>, String> {
+    let mut out = Vec::new();
+    match read(src, &mut out) {
+        Ok(()) => Ok(out),
+        // A quote left out turns the texts below it inside out, and what is
+        // then odd is far from it: the text it opened is what to look at.
+        Err(odd) => Err(match left_open(src, &out) {
+            Some(t) => fault::at(
+                src,
+                (t.start, t.start + 1),
+                t.line,
+                "unterminated string: no `\"` closes this text on its line (a text of several lines is written between three quotes)",
+            ),
+            None => odd,
+        }),
+    }
+}
+
+/// The first text that goes on past its line and is closed against a word:
+/// what closed it was meant to open another.
+fn left_open<'t>(src: &str, toks: &'t [Token]) -> Option<&'t Token> {
+    toks.iter().find(|t| {
+        let written = &src[t.start..t.end];
+        matches!(t.tok, Tok::Str(_))
+            && written.starts_with('"')
+            && !written.as_bytes().starts_with(BLOCK)
+            && written.contains('\n')
+            && src[t.end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '{' | '_' | '\\'))
+    })
+}
+
+fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
     let b = src.as_bytes();
     let mut i = 0;
     let mut line = 1;
-    let mut out = Vec::new();
     'outer: while i < b.len() {
         let c = src[i..].chars().next().unwrap();
         if c == '\n' {
@@ -63,8 +98,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             let from = i;
             loop {
                 if i >= b.len() || (!block && b[i] == b'\n') {
-                    return Err(format!(
-                        "line {start_line}: unterminated raw text (r\"...\" ends on its own line; r\"\"\"...\"\"\" may hold several)"
+                    return Err(fault::at(
+                        src,
+                        (start, from),
+                        start_line,
+                        "unterminated raw text (r\"...\" ends on its own line; r\"\"\"...\"\"\" may hold several)",
                     ));
                 }
                 if b[i..].starts_with(close) {
@@ -139,7 +177,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                 Tok::Int(
                     src[start..i]
                         .parse()
-                        .map_err(|_| format!("line {line}: number too large"))?,
+                        .map_err(|_| fault::at(src, (start, i), line, "number too large"))?,
                 )
             };
             out.push(Token {
@@ -159,13 +197,15 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             let mut s = String::new();
             loop {
                 if i >= b.len() {
-                    return Err(format!(
-                        "line {start_line}: unterminated string{}",
+                    return Err(fault::at(
+                        src,
+                        (start, start + if block { 3 } else { 1 }),
+                        start_line,
                         if block {
-                            " (opened with three quotes, it is closed with three)"
+                            "unterminated string (opened with three quotes, it is closed with three)"
                         } else {
-                            ""
-                        }
+                            "unterminated string"
+                        },
                     ));
                 }
                 if block && b[i..].starts_with(BLOCK) {
@@ -185,10 +225,18 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                             Some(b'\\') => s.push('\\'),
                             Some(b'{') => s.push(OPEN),
                             Some(b'}') => s.push(CLOSE),
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: unknown escape in string (use \\n, \\t, \\\", \\\\, \\{{ or \\}})"
-                                ))
+                            after => {
+                                let next = src[i + 1..].chars().next();
+                                let long = match after {
+                                    None | Some(b'\n') => 1,
+                                    Some(_) => 1 + next.map_or(0, char::len_utf8),
+                                };
+                                return Err(fault::at(
+                                    src,
+                                    (i, i + long),
+                                    line,
+                                    "unknown escape in string (use \\n, \\t, \\\", \\\\, \\{ or \\})",
+                                ));
                             }
                         }
                         i += 2;
@@ -233,7 +281,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                 continue 'outer;
             }
         }
-        return Err(format!("line {line}: unexpected character {c:?}"));
+        let why = meant_by(c).map(|m| format!(": {m}")).unwrap_or_default();
+        return Err(fault::at(
+            src,
+            (start, start + c.len_utf8()),
+            line,
+            &format!("unexpected character {}{why}", shown(c)),
+        ));
     }
     out.push(Token {
         tok: Tok::Eof,
@@ -241,7 +295,32 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         start: src.len(),
         end: src.len(),
     });
-    Ok(out)
+    Ok(())
+}
+
+/// A character as an error shows it, between the quotes names are shown in.
+fn shown(c: char) -> String {
+    match c {
+        '`' => "'`'".into(),
+        c if c.is_control() => format!("{c:?}"),
+        c => format!("`{c}`"),
+    }
+}
+
+/// What a character Leash does not have is written for in other languages,
+/// and what Leash writes instead.
+fn meant_by(c: char) -> Option<&'static str> {
+    Some(match c {
+        ';' => "a step ends with its line, and nothing closes it",
+        '#' => "a comment begins with `//`",
+        '\'' | '`' | '\u{201C}' | '\u{201D}' | '\u{2018}' | '\u{2019}' | '\u{AB}' | '\u{BB}' => {
+            "a text is written between straight double quotes, `\"...\"`"
+        }
+        '&' => "and is written `&&`",
+        '^' => "a power is `n.pow(2)`",
+        '$' => "a value is read by its name alone: `{name}` inside a text",
+        _ => return None,
+    })
 }
 
 /// What opens and closes a text of several lines.

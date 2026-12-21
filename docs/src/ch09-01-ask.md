@@ -362,7 +362,7 @@ main {
 ```
 
 ```text
-main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
+main.leash:3:3: `notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person
        3 |   notify owner "Done"
          |   ^^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes

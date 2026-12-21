@@ -6,6 +6,7 @@
 const ROUND_COUNTER: &str = "\u{0}round";
 
 use crate::ast::*;
+use crate::parser::habits;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
@@ -1936,7 +1937,8 @@ impl<'a> Checker<'a> {
                 let (base, args) = self.f.applied[n].clone();
                 match self.f.type_decl(&base).filter(|d| d.origin.is_none()) {
                     None => {
-                        let hint = near(&base, self.types.iter().copied());
+                        let hint = habits::a_type(&base)
+                            .unwrap_or_else(|| near(&base, self.types.iter().copied()));
                         self.err(line, format!("type `{base}` is not declared{hint}"))
                     }
                     Some(d) if d.params.is_empty() => self.err(
@@ -1959,7 +1961,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Named(n) if !self.types.contains(n.as_str()) => {
-                let hint = near(n, self.types.iter().copied());
+                let hint = habits::a_type(n).unwrap_or_else(|| near(n, self.types.iter().copied()));
                 if self.f.trait_decl(n).is_some() {
                     self.err(
                         line,
@@ -5547,7 +5549,7 @@ impl<'a> Checker<'a> {
                         .map(String::as_str)
                         .chain(locals.iter().map(String::as_str))
                         .collect();
-                    let mut hint = near(n, known.into_iter());
+                    let mut hint = habits::value(n).unwrap_or_else(|| near(n, known.into_iter()));
                     // An agent, as a value, is written with its brackets.
                     if self.f.agent(n).is_some() {
                         hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
@@ -5621,6 +5623,9 @@ impl<'a> Checker<'a> {
                                         .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
                                 ),
                         );
+                        let hint = habits::called(name)
+                            .filter(|_| hint.is_empty())
+                            .unwrap_or(hint);
                         match self.no_shape(name) {
                             Some(why) => self.err(line, why),
                             None => self.err(

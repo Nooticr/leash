@@ -9808,6 +9808,14 @@ that is a few letters off (or that other languages call something else:
 `.length`, `.size` and `.count` are `.len`), a workflow, role, type or
 agent. A workflow written without its `->` is told how to write the type.
 
+A text that cannot be read as Leash is refused at the very characters the
+reader stopped on, a value inside a text included (`"{n +}"`). What another
+language writes there is answered with the form Leash has for the same thing:
+`while`, `x = x + 1`, `a and b`, `xs[0]`, `a ? b : c`, `0 < n < 10`, `;`,
+`#`, `'text'`, `null`, `String`. A bracket left open is pointed at where it
+opens, and a text left open at its first quote, not where the file ends or
+where what follows stops making sense.
+
 ### The analyzer
 
 `leash check` is the compiler's word. Its passes each work on a program the

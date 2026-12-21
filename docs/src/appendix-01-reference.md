@@ -6844,7 +6844,7 @@ main {
 ```
 
 ```text
-main.leash:4:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
+main.leash:4:3: `notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person
        4 |   notify owner "Done"
 ```
 
@@ -6985,7 +6985,7 @@ main {
 ```
 
 ```text
-main.leash:3:17: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+main.leash:3:3: there is no `while`: `repeat until <condition> { ... }` goes round until it holds, `for x in xs { ... }` goes over a list
        3 |   while n < 3 { say "{n}" }
 ```
 

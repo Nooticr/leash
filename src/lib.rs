@@ -34,6 +34,7 @@ pub mod evaluate;
 pub mod events;
 pub mod expr;
 pub mod failure;
+mod fault;
 pub mod files;
 pub mod flow;
 pub mod format;

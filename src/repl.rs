@@ -506,9 +506,8 @@ impl Session {
                     out.push(format!("error: {msg}"));
                     if !text.trim().is_empty() {
                         out.push(format!("  | {text}"));
-                        let found = crate::analyze::quoted_columns(text, &msg).or_else(|| {
-                            crate::analyze::quoted_columns(text, &msg.replace("(...)", ""))
-                        });
+                        let found = crate::fault::within(text, &msg)
+                            .or_else(|| crate::analyze::quoted_columns(text, &msg));
                         if let Some((from, to)) = found {
                             out.push(format!(
                                 "  | {}{}",
@@ -542,7 +541,12 @@ impl Session {
                 Some((Part::Wrapper, _)) | None if file.is_some() && line > 0 => {
                     out.push(format!("error: {}:{line}: {msg}", file.unwrap_or_default()))
                 }
-                _ => out.push(format!("error: {msg}")),
+                // What is typed is followed by a line of its own here, which
+                // whoever typed it does not see.
+                _ => out.push(format!(
+                    "error: {}",
+                    msg.replace("found `return`", "found the end of the line")
+                )),
             }
         }
         out.join("\n")

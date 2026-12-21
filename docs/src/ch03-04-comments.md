@@ -52,9 +52,9 @@ main {
 ```
 
 ```text
-main.leash:2:13: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `/`
+main.leash:2:3: there is no `/* ... */`: a comment begins with `//` and ends with its line
        2 |   /* a note for people */
-         |             ^^^
+         |   ^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```

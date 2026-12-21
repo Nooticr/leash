@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **A program that cannot be read is refused at the right place, with what to write instead.** The
+  mark under a syntax error stands under the very characters the reader stopped on. Before, it was
+  put under the first word of the line that the message happened to quote: `0 < n < 10` had its
+  `let` marked, and a `while` the `say` inside it. A mistake inside a text (`"{n +}"`) is marked in
+  the text, on its own line of a text of several; a bracket left open is marked where it opens (the
+  indentation says which), and a text left open at its first quote rather than lines below. What
+  another language writes is answered with the form Leash has for the same thing, in place of the
+  list of the words that begin a step: `while`, `x = x + 1`, `n++`, `a and b`, `not a`, `xs[0]`,
+  `a ? b : c`, `0 < n < 10`, `n ** 2`, `|x| ...`, `print(...)`, `elif`, `try`, `throw`, `def`,
+  `class`, `;`, `#`, `/* */`, `'text'`, curled quotes, `null`, `len(xs)`, `.push(...)`, and the
+  types `String`, `int`, `bool`, `Array<T>`, `T[]`, `Float`. A type or a value among them is
+  proposed as `did you mean`, which an editor offers as a fix. `return`, `let`, `yield`, `else`,
+  `not` and `and` where a value is read are refused there and not on the line below (`let x =`
+  with nothing after it). `leash check`, `leash analyze`, the language server and `leash repl` say
+  the same. No program that could be played is refused: one of those reserved words given as a
+  value in a `test` (`run main(message: not)`), which `leash check` let through and `leash test`
+  always failed, is now refused by both. `tests/habits.rs` holds each answer to its place, and each
+  form an answer gives to the compiler.
 - **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
   failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
   no item after them is begun, `loop.tripped` is written and the run fails, saying how many items

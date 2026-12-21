@@ -1,0 +1,600 @@
+//! What someone who knows another language writes first: the compiler points
+//! at the very characters, and answers with the form Leash has for the same
+//! thing. Every form it answers with is held to the compiler here too.
+
+use leash::analyze::{analyze, Severity};
+use serde_json::json;
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let p = std::env::temp_dir()
+        .join(format!("leash-habits-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+/// The first error of a program of one file: its line, its columns, and what
+/// is said.
+fn first(name: &str, main: &str) -> (usize, usize, usize, String) {
+    let dir = scratch(name);
+    std::fs::write(dir.join("main.leash"), main).unwrap();
+    let report = analyze(&dir.to_string_lossy());
+    let d = report
+        .diagnostics
+        .into_iter()
+        .find(|d| d.severity == Severity::Error)
+        .unwrap_or_else(|| panic!("{name}: the compiler accepts\n{main}"));
+    (d.line, d.column, d.end_column, d.message)
+}
+
+/// `marked` holds one `§...§`: what the error is about. The compiler says
+/// `why` of it, there and nowhere else.
+fn points(name: &str, marked: &str, why: &str) {
+    let from = marked.find('§').expect("a mark");
+    let to = marked.rfind('§').unwrap();
+    let main = marked.replace('§', "");
+    let line = marked[..from].matches('\n').count() + 1;
+    let column = marked[..from].rsplit('\n').next().unwrap().chars().count() + 1;
+    let long = marked[from + '§'.len_utf8()..to].chars().count().max(1);
+    let (l, c, e, said) = first(name, &main);
+    assert!(said.contains(why), "{name}: `{why}` is not in: {said}");
+    assert_eq!(
+        (l, c, e),
+        (line, column, column + long),
+        "{name}: where `{said}` points in\n{main}"
+    );
+}
+
+/// The same inside a workflow with a few names to work with.
+fn in_main(name: &str, step: &str, why: &str) {
+    points(
+        name,
+        &format!("main(n: Int = 5, xs: List<Int> = [1, 2], late: Bool = false) {{\n  {step}\n  return \"ok\"\n}}\n"),
+        why,
+    );
+}
+
+#[test]
+fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
+    for (name, step, why) in [
+        (
+            "while",
+            "§while§ n > 0 { say \"x\" }",
+            "there is no `while`: `repeat until",
+        ),
+        (
+            "again",
+            "let y = 1\n  §y§ = y + 1",
+            "a name is made by `let y = ...`, once",
+        ),
+        (
+            "a-word-as-a-name",
+            "§case§ = 3",
+            "a name is made by `let case = ...`, once",
+        ),
+        ("plus-is", "§n§ += 1", "`n` keeps the value it was given"),
+        ("minus-is", "§n§ -= 1", "`n` keeps the value it was given"),
+        ("plus-plus", "§n§++", "`n` keeps the value it was given"),
+        ("plus-plus-value", "let y = n+§+§", "there is no `++`"),
+        ("mut", "§let§ mut y = 1", "there is no `let mut`"),
+        ("var", "§var§ y = 1", "there is no `var`: `let name = ...`"),
+        ("no-value", "§let§ y", "`let y = ...`"),
+        ("print", "§print§(\"x\")", "`say \"...\"` writes a line"),
+        ("say-call", "§say§(\"x\")", "`say` takes no brackets"),
+        (
+            "elif",
+            "if late { say \"a\" } §elif§ n > 1 { say \"b\" }",
+            "`elif` is written `else if`",
+        ),
+        ("switch", "§switch§ n { }", "`match kind"),
+        ("try", "§try§ { say \"x\" }", "`on fail { ... }`"),
+        ("throw", "§throw§ \"x\"", "`fail \"why\"` ends the run"),
+        ("assert", "§assert§ n > 0", "`ensure n > 0 else"),
+        (
+            "notify",
+            "§notify§ owner \"x\"",
+            "`say` tells whoever follows the run",
+        ),
+        ("retry", "§retry§ 2", "an action of an `on fail"),
+        (
+            "fn-inside",
+            "§fn§ f(n: Int) -> Int { n }",
+            "at the top of a file",
+        ),
+        (
+            "def-inside",
+            "§def§ f(n)",
+            "an `fn` is declared at the top of a file",
+        ),
+        (
+            "comma",
+            "say \"a\"§,§\n  say \"b\"",
+            "no `,` stands between two steps",
+        ),
+        ("a-value", "§\"hello\"§", "a value is not a step"),
+        ("a-method", "§xs§.first", "a value is not a step"),
+        (
+            "and",
+            "if n > 0 §and§ late { say \"x\" }",
+            "`and` is written `&&`",
+        ),
+        (
+            "or",
+            "if n > 0 §or§ late { say \"x\" }",
+            "`or` is written `||`",
+        ),
+        (
+            "and-in-a-list",
+            "let y = [late §and§ late]",
+            "`and` is written `&&`",
+        ),
+        ("not", "if §not§ late { say \"x\" }", "`not` is written `!`"),
+        (
+            "not-call",
+            "if §not§(late) { say \"x\" }",
+            "`not` is written `!`",
+        ),
+        ("in", "if n §in§ xs { say \"x\" }", "`xs.contains(x)`"),
+        ("is", "if n §is§ 3 { say \"x\" }", "compared with `==`"),
+        ("equal", "if n §=§ 3 { say \"x\" }", "compared with `==`"),
+        ("triple-equal", "if n ==§=§ 3 { say \"x\" }", "no third `=`"),
+        ("colon", "if n > 3§:§\n    say \"x\"", "between braces"),
+        ("then", "if n > 3 §then§ { say \"x\" }", "between braces"),
+        (
+            "chained",
+            "let y = 0 < n §<§ 10",
+            "one comparison at a time",
+        ),
+        ("ternary", "let y = late §?§ 1 : 2", "an `if` gives a value"),
+        (
+            "ternary-said",
+            "return late §?§ 1 : 2",
+            "an `if` gives a value",
+        ),
+        ("index", "let y = xs§[§0]", "`xs.at(1)`, counted from 1"),
+        ("power", "let y = n *§*§ 2", "a power is `n.pow(2)`"),
+        ("a-time", "let y = §5m§", "`5m` is a time, and no value"),
+        ("bars", "let y = xs.map(§|§x| x + 1)", "`x => ...`"),
+        ("arrow", "let y = xs.map(x §->§ x + 1)", "written with `=>`"),
+        (
+            "fn-value",
+            "let y = xs.map(§fn§(x) { x + 1 })",
+            "`x => ...`",
+        ),
+        ("lambda", "let y = xs.map(§lambda§ x: x + 1)", "`x => ...`"),
+        (
+            "block-comment",
+            "§/§* a note */",
+            "a comment begins with `//`",
+        ),
+        (
+            "block-comment-after",
+            "let y = n /§*§ a note */",
+            "a comment begins with `//`",
+        ),
+        ("semicolon", "let y = 1§;§", "a step ends with its line"),
+        ("hash", "§#§ a note", "a comment begins with `//`"),
+        (
+            "one-quote",
+            "say §'§hello'",
+            "between straight double quotes",
+        ),
+        (
+            "curled-quote",
+            "say §“§hello”",
+            "between straight double quotes",
+        ),
+        (
+            "one-and",
+            "if late §&§ late { say \"x\" }",
+            "and is written `&&`",
+        ),
+        ("caret", "let y = n §^§ 2", "a power is `n.pow(2)`"),
+        ("dollar", "say §$§n", "read by its name alone"),
+    ] {
+        in_main(name, step, why);
+    }
+}
+
+#[test]
+fn a_file_that_declares_as_another_language_does_is_answered_too() {
+    let main = "main { say \"x\" }\n";
+    for (name, item, why) in [
+        (
+            "def",
+            "§def§ f(n: Int) -> Int { n }",
+            "`def` is written `fn`",
+        ),
+        (
+            "function",
+            "§function§ f(n) { n }",
+            "`function` is written `fn`",
+        ),
+        ("class", "§class§ Lead { }", "`class` is written `type`"),
+        ("const", "§const§ MOST = 30", "`fn most() -> Int { 30 }`"),
+        (
+            "from",
+            "§from§ mail import send",
+            "makes public is `tasks::email::send`",
+        ),
+        (
+            "export",
+            "§export§ fn f() -> Int { 1 }",
+            "`export` is written `public`",
+        ),
+        (
+            "a-step",
+            "§say§ \"x\"",
+            "`say` is a step, and stands in a workflow",
+        ),
+        (
+            "a-slip",
+            "§agnet§ a { }",
+            "(did you mean `agent`?), found `agnet`",
+        ),
+        ("a-comment", "§/§* a note */", "a comment begins with `//`"),
+        (
+            "float",
+            "fn f(n: §Float§) -> Int { 1 }",
+            "numbers are whole, `Int`",
+        ),
+        (
+            "optional",
+            "fn f(n: §Optional§<Int>) -> Int { 1 }",
+            "has a `?` after its type",
+        ),
+        (
+            "a-list-after",
+            "fn f(n: Int§[§]) -> Int { 1 }",
+            "`List<Int>`",
+        ),
+        (
+            "a-list-around",
+            "fn f(n: §[§Int]) -> Int { 1 }",
+            "`List<Int>`",
+        ),
+    ] {
+        points(name, &format!("{item}\n{main}"), why);
+    }
+    for (theirs, ours) in [
+        ("String", "Text"),
+        ("str", "Text"),
+        ("int", "Int"),
+        ("Integer", "Int"),
+        ("number", "Int"),
+        ("Boolean", "Bool"),
+        ("bool", "Bool"),
+        ("Array<Int>", "List"),
+        ("Dict<Text, Int>", "Map"),
+    ] {
+        let bare = theirs.split('<').next().unwrap();
+        let marked = theirs.replacen(bare, &format!("§{bare}§"), 1);
+        points(
+            &format!("type-{bare}"),
+            &format!("fn f(n: {marked}) -> Int {{ 1 }}\n{main}"),
+            &format!("type `{bare}` is not declared (did you mean `{ours}`?)"),
+        );
+    }
+}
+
+#[test]
+fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
+    for (name, step, why) in [
+        ("null", "let y: Text? = §null§", "(did you mean `none`?)"),
+        ("nil", "let y: Text? = §nil§", "(did you mean `none`?)"),
+        ("True", "let y = §True§", "(did you mean `true`?)"),
+        (
+            "len",
+            "let y = §len§(xs)",
+            "it is asked of the value, `x.len`",
+        ),
+        (
+            "length",
+            "let y = §length§(xs)",
+            "it is asked of the value, `x.len`",
+        ),
+        ("str", "let y = §str§(n)", "written in a text as `\"{x}\"`"),
+        (
+            "upper",
+            "let y = \"a\"§.toUpperCase§()",
+            "(did you mean `upper`?)",
+        ),
+        ("push", "let y = xs§.push§(3)", "`xs + [x]`"),
+    ] {
+        in_main(name, step, why);
+    }
+    // A name of the program's own that is a letter away comes first.
+    points(
+        "own-rule",
+        "rule lens(n: Int) = n > 1\nmain { if §len§(3) { say \"x\" } }\n",
+        "(did you mean `lens`?)",
+    );
+}
+
+#[test]
+fn a_word_this_program_declares_is_what_the_program_says_it_is() {
+    let agent = "agent a { provider: http url: \"http://agent.invalid\" }\n";
+    points(
+        "own-task",
+        &format!("{agent}task log(x: Text) -> y: Text {{ goal: \"{{x}}\" }}\nmain {{\n  agent: a\n  §log§(\"x\")\n}}\n"),
+        "`log(...)` is played by `run`: `run log(...) -> result`",
+    );
+    points(
+        "own-fn",
+        "fn twice(n: Int) -> Int { n * 2 }\nmain {\n  §twice§(3)\n}\n",
+        "`let result = twice(...)`",
+    );
+    // Words of other languages that are not reserved in this one.
+    let dir = scratch("own-words");
+    std::fs::write(
+        dir.join("main.leash"),
+        "fn function(n: Int) -> Int { n }\nfn lambda(n: Int) -> Int { n }\nmain {\n  let print = function(1)\n  let log = lambda(print)\n  let null = [print log]\n  if function(2) > 1 { say \"{null} {log}\" }\n}\n",
+    )
+    .unwrap();
+    let report = analyze(&dir.to_string_lossy());
+    assert_eq!(
+        report.count(Severity::Error),
+        0,
+        "{:?}",
+        report
+            .diagnostics
+            .iter()
+            .map(|d| &d.message)
+            .collect::<Vec<_>>()
+    );
+    points(
+        "nobodys",
+        "main {\n  §welcome§(3)\n}\n",
+        "`call welcome(...) -> result: Type` a tool",
+    );
+}
+
+#[test]
+fn a_bracket_left_open_is_what_is_pointed_at() {
+    // The brace of the `if`, not that of `main`: the last `}` stands where
+    // `main` begins.
+    points(
+        "a-brace",
+        "main(n: Int = 1) {\n  if n == 1 §{§\n    say \"x\"\n}\n",
+        "this `{` is never closed",
+    );
+    points(
+        "the-last-brace",
+        "main(n: Int = 1) §{§\n  if n == 1 {\n    say \"x\"\n  }\n",
+        "this `{` is never closed",
+    );
+    points(
+        "a-parenthesis",
+        "main {\n  let x = §(§1 + 2 }\n",
+        "this `(` is never closed (expected `)`, found `}`)",
+    );
+    points(
+        "a-line-below",
+        "main {\n  let x = (1 + 2\n  §say§ \"{x}\"\n}\n",
+        "expected `)`, found `say` (the `(` of line 2 is still open)",
+    );
+    points(
+        "a-call-below",
+        "main {\n  let x = range(1, 2\n  §let§ y = 3\n}\n",
+        "found `let` (the `(` of line 2 is still open)",
+    );
+    points(
+        "one-too-many",
+        "main {\n  let x = (1 + 2)§)§\n}\n",
+        "this `)` closes nothing",
+    );
+    points(
+        "a-brace-too-many",
+        "main { say \"x\" }\n§}§\n",
+        "this `}` closes nothing",
+    );
+    points(
+        "after-the-end",
+        "main {\n  say \"x\"\n}\n  §say§ \"y\"\n}\n",
+        "a `}` above closed the workflow too soon",
+    );
+}
+
+#[test]
+fn a_line_left_unfinished_is_not_read_into_the_next_one() {
+    points(
+        "a-let",
+        "main {\n  let x =\n  §say§ \"x\"\n}\n",
+        "expected a value, found `say`",
+    );
+    points(
+        "a-sum",
+        "main {\n  let x = 1 +\n  §return§ \"x\"\n}\n",
+        "expected a value, found `return`",
+    );
+    points(
+        "two-lets",
+        "main {\n  let x =\n  §let§ y = 1\n}\n",
+        "expected a value, found `let`",
+    );
+}
+
+#[test]
+fn a_text_left_open_is_pointed_at_where_it_opens() {
+    points(
+        "a-quote",
+        "main {\n  let x = §\"§abc\n  say \"{x}\"\n  say \"y\"\n}\n",
+        "unterminated string: no `\"` closes this text on its line",
+    );
+    // What is odd further down is odd because of it.
+    points(
+        "odd-below",
+        "main {\n  let x = §\"§abc\n  say \"don't\"\n}\n",
+        "unterminated string",
+    );
+    points(
+        "the-last-one",
+        "main {\n  say §\"§abc\n}\n",
+        "unterminated string",
+    );
+    points(
+        "three-quotes",
+        "main {\n  say §\"\"\"§abc\n}\n",
+        "closed with three",
+    );
+    points(
+        "an-escape",
+        "main {\n  say \"a §\\d§ b\"\n}\n",
+        "unknown escape",
+    );
+    // A text that does hold several lines is one, whatever is wrong below.
+    points(
+        "several-lines",
+        "main {\n  let x = \"a\n b\"\n  let y = 1§;§\n}\n",
+        "unexpected character `;`",
+    );
+}
+
+#[test]
+fn what_is_wrong_inside_a_text_is_pointed_at_in_the_text() {
+    points(
+        "a-value",
+        "main(n: Int = 1) {\n  say \"é {n +§}§ and {n}\"\n}\n",
+        "found the end of `{n +}`",
+    );
+    points(
+        "a-character",
+        "main(n: Int = 1) {\n  say \"{n} {n §;§ 2}\"\n}\n",
+        "unexpected character `;`",
+    );
+    points(
+        "a-habit",
+        "main(n: Int = 1) {\n  say \"{n} {n > 1 §?§ 2 : 3}\"\n}\n",
+        "an `if` gives a value",
+    );
+    points(
+        "a-line-of-several",
+        "main(n: Int = 1) {\n  say \"\"\"\n    one\n    two {n *§*§ 2}\n  \"\"\"\n}\n",
+        "a power is `n.pow(2)`",
+    );
+    points(
+        "a-text-in-a-text",
+        "main(n: Int = 1) {\n  say \"a {\"b {n *§*§ 2}\"}\"\n}\n",
+        "a power is `n.pow(2)`",
+    );
+}
+
+/// Every form an answer gives, in programs the compiler accepts.
+#[test]
+fn every_form_the_compiler_answers_with_is_one_it_accepts() {
+    let dir = scratch("forms");
+    std::fs::create_dir_all(dir.join("tasks")).unwrap();
+    std::fs::write(
+        dir.join("tasks/email.leash"),
+        "public fn send(n: Int) -> Int { n }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" on fail { retry 2 notify owner "x" abort } }
+tools shop {
+  url: "http://shop.invalid"
+  tool ping(input: Int) -> Text "Says that it is there."
+}
+signal answered: Int
+type Lead { name: Text, note: Text? }
+impl Lead { fn label(self) -> Text { self.name } }
+fn most() -> Int { 30 }
+fn twice(n: Int) -> Int { n * 2 }
+task welcome(name: Text) -> note: Text { goal: "greet {name}" ensure note.words < 30 else "short" }
+workflow count(n: Int) -> Int { return n }
+
+main(n: Int = 5, xs: List<Int> = [1, 2], kind: Text = "a", late: Bool = false, m: Map<Text, Int>) {
+  agent: a
+  for x in xs { say "{x}" }
+  tries = repeat until n > 3 { yield n }
+  match kind { "a" => { say "a" }, _ => { say "b" } }
+  let next = n + 1
+  let when = if late { "soon" } else { "now" }
+  if n > 9 { fail "nothing to send" } else if n > 8 { say "x" }
+  ensure n > 0 else "n is over zero"
+  let inside = 0 < n && n < 10 || !late
+  let one = [xs.at(1), n.pow(2), most(), twice(n), tasks::email::send(n)] + [xs.len]
+  let more = xs.map(x => x + 1)
+  let held = xs.contains(n)
+  let found = m.get("key")
+  let up = kind.upper
+  let nothing: Text? = none
+  let lead = Lead { name: "x", note: none }
+  run welcome(kind) -> note
+  run count(n) -> counted
+  call ping(input: n) -> pong: Text
+  emit answered(n)
+  wait 5m
+  wait for signal answered timeout 3d -> answer
+  spawn count(n) -> child
+  start count(n) -> job
+  await job -> counted_too
+  return "{note} {lead.label()}"
+}
+"#,
+    )
+    .unwrap();
+    let report = analyze(&dir.to_string_lossy());
+    let errors: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| format!("{}:{}: {}", d.line, d.column, d.message))
+        .collect();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// `(did you mean ...)` is a fix an editor offers: here it puts the type
+/// right in one move.
+#[test]
+fn an_editor_is_told_the_place_and_offered_the_fix() {
+    let dir = scratch("editor");
+    let main = "main(name: String = \"a\") {\n  say name\n}\n";
+    std::fs::write(dir.join("main.leash"), main).unwrap();
+    let uri = leash::lsp::uri_of(&dir.join("main.leash"));
+    let ask = |id: u32, method: &str, params: serde_json::Value| {
+        let body =
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
+        format!("Content-Length: {}\r\n\r\n{body}", body.len())
+    };
+    let range = json!({"start": {"line": 0, "character": 11}, "end": {"line": 0, "character": 17}});
+    let input = ask(1, "initialize", json!({"capabilities": {}}))
+        + &ask(
+            2,
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "text": main}}),
+        )
+        + &ask(
+            3,
+            "textDocument/codeAction",
+            json!({"textDocument": {"uri": uri}, "range": range, "context": {"diagnostics": [
+                {"range": range, "message": "type `String` is not declared (did you mean `Text`?)"}
+            ]}}),
+        )
+        + &ask(4, "shutdown", json!(null))
+        + &ask(5, "exit", json!(null));
+    use std::io::Write;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .arg("lsp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let out = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.contains("type `String` is not declared (did you mean `Text`?)"),
+        "{out}"
+    );
+    assert!(out.contains("\"newText\":\"Text\""), "{out}");
+}

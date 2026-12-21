@@ -445,7 +445,7 @@ A platform where anyone can hire an employee has thousands of tenants, and
 most of them have nothing to do at most moments of most schedules. Two words
 at the end of a schedule keep that from costing anything:
 
-```leash
+```leash,fragment
 workflow inbox_sweep() -> Text {
   access { run: [owner] }
   notes { last: Text = "" }

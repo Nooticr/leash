@@ -230,7 +230,7 @@ main {
 ```
 
 ```text
-main.leash:2:3: expected a value, found 5m
+main.leash:2:15: `5m` is a time, and no value: it stands where a step or a setting waits, `wait 5m`
 ```
 
 It is written where a step or a setting waits or keeps something:

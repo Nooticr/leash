@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
 
+pub(crate) mod habits;
 mod kept;
 mod sandbox;
 
@@ -48,6 +49,14 @@ pub struct Parser<'s> {
     /// a name of its own.
     out_types: Vec<Type>,
     returned: usize,
+    /// Where the last value read ended: what follows it on its line, when
+    /// nothing can, was meant to go on with it.
+    value_end: usize,
+    /// Where the text read last begins in the source: the values written in
+    /// it are found again from there.
+    str_at: usize,
+    /// The source is a value written inside a text, between its braces.
+    in_text: bool,
 }
 
 /// The name `lead?.company` gives the lead while it reads its field: one
@@ -690,27 +699,7 @@ pub fn parse_module<'a>(
         resolve,
         &Default::default(),
     );
-    let mut p = Parser {
-        src,
-        toks,
-        pos: 0,
-        line_off,
-        blocks: 0,
-        explore: (None, None),
-        named: None,
-        named_at: None,
-        uses_hub: false,
-        chained: None,
-        resolve,
-        str_locals,
-        last_str: None,
-        type_params: vec![],
-        self_ty: None,
-        applied: Default::default(),
-        queued: vec![],
-        out_types: vec![],
-        returned: 0,
-    };
+    let mut p = Parser::new(src, toks, line_off, resolve, str_locals);
     p.file()
 }
 
@@ -718,27 +707,7 @@ pub fn parse_module<'a>(
 /// members: ["employees/care"] outside: [payment_confirmed] }`.
 pub fn parse_workspace(src: &str) -> PResult<WorkspaceDecl> {
     let (toks, str_locals) = named(lex(src)?, None, &Default::default());
-    let mut p = Parser {
-        src,
-        toks,
-        pos: 0,
-        line_off: 0,
-        blocks: 0,
-        explore: (None, None),
-        named: None,
-        named_at: None,
-        uses_hub: false,
-        chained: None,
-        resolve: None,
-        str_locals,
-        last_str: None,
-        type_params: vec![],
-        self_ty: None,
-        applied: Default::default(),
-        queued: vec![],
-        out_types: vec![],
-        returned: 0,
-    };
+    let mut p = Parser::new(src, toks, 0, None, str_locals);
     let mut w = WorkspaceDecl {
         line: p.line(),
         ..Default::default()
@@ -870,6 +839,38 @@ type LimitScope = (
 type FailSection = (Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>);
 
 impl<'s> Parser<'s> {
+    fn new(
+        src: &'s str,
+        toks: Vec<Token>,
+        line_off: usize,
+        resolve: Option<&'s Resolve<'s>>,
+        str_locals: StrLocals,
+    ) -> Parser<'s> {
+        Parser {
+            src,
+            toks,
+            pos: 0,
+            line_off,
+            blocks: 0,
+            explore: (None, None),
+            named: None,
+            named_at: None,
+            uses_hub: false,
+            chained: None,
+            resolve,
+            str_locals,
+            last_str: None,
+            type_params: vec![],
+            self_ty: None,
+            applied: Default::default(),
+            queued: vec![],
+            out_types: vec![],
+            returned: 0,
+            value_end: 0,
+            str_at: 0,
+            in_text: false,
+        }
+    }
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
     }
@@ -883,6 +884,7 @@ impl<'s> Parser<'s> {
         let t = self.toks[self.pos].tok.clone();
         if matches!(t, Tok::Str(_)) {
             self.last_str = self.str_locals.get(&self.toks[self.pos].start).cloned();
+            self.str_at = self.toks[self.pos].start;
         }
         if self.pos < self.toks.len() - 1 {
             self.pos += 1;
@@ -890,11 +892,7 @@ impl<'s> Parser<'s> {
         t
     }
     fn err<T>(&self, msg: &str) -> PResult<T> {
-        Err(format!(
-            "line {}: {msg}, found {}",
-            self.line(),
-            describe(self.peek())
-        ))
+        self.expected(msg)
     }
     fn is_sym(&self, s: &str) -> bool {
         matches!(self.peek(), Tok::Sym(x) if *x == s)
@@ -909,6 +907,10 @@ impl<'s> Parser<'s> {
     fn expect_sym(&mut self, s: &str) -> PResult<()> {
         if self.eat_sym(s) {
             Ok(())
+        } else if let Some(meant) = self.after_value() {
+            self.stop(meant)
+        } else if matches!(s, ")" | "]" | "}") {
+            self.expected_in(&format!("expected `{s}`"), true)
         } else {
             self.err(&format!("expected `{s}`"))
         }
@@ -1739,9 +1741,7 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 f.eval_templates.push(self.eval_template()?);
             } else {
-                return self.err(
-                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main`, `test` or `eval`",
-                );
+                return self.no_item();
             }
         }
         if self.uses_hub && !f.tools.iter().any(|e| e.hub) {
@@ -5566,6 +5566,9 @@ impl<'s> Parser<'s> {
 
     fn ty(&mut self) -> PResult<Type> {
         let t = self.ty_solid()?;
+        if self.is_sym("[") && matches!(self.peek_n(1), Tok::Sym("]")) {
+            return self.stop("a list is written with the type of its items, `List<Int>`");
+        }
         if self.is_sym("??") {
             return Err(format!(
                 "line {}: a type is optional or it is not: one `?`",
@@ -5603,6 +5606,9 @@ impl<'s> Parser<'s> {
                 ));
             }
             return Ok(Type::Tuple(parts));
+        }
+        if self.is_sym("[") {
+            return self.stop("a list is written with the type of its items, `List<Int>`");
         }
         let line = self.line();
         let name = self.ident()?;
@@ -5827,7 +5833,10 @@ impl<'s> Parser<'s> {
                             break;
                         }
                     }
-                    None | Some(Tok::Eof) => return self.err("`main(` is not closed"),
+                    None | Some(Tok::Eof) => {
+                        self.pos = self.toks.len() - 1;
+                        return self.expected("expected `)`");
+                    }
                     _ => {}
                 }
                 i += 1;
@@ -7646,9 +7655,7 @@ impl<'s> Parser<'s> {
         } else if self.eat_kw("continue") {
             Ok(Step::Continue(line))
         } else {
-            self.err(
-                "expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...)",
-            )
+            self.no_step()
         }
     }
 
@@ -9453,6 +9460,7 @@ impl<'s> Parser<'s> {
         while self.eat_sym("||") {
             left = Expr::Binary(Box::new(left), "||", Box::new(self.and()?));
         }
+        self.value_end = self.pos;
         Ok(left)
     }
 
@@ -9620,6 +9628,12 @@ impl<'s> Parser<'s> {
                     } else if matches!(self.peek(), Tok::Ident(_))
                         && matches!(self.peek_n(1), Tok::Sym(":"))
                     {
+                        // `xs.map(lambda x: x + 1)`: what was read as a value
+                        // is no name of the program's, but a word of Python.
+                        if matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "lambda") {
+                            self.pos -= 1;
+                            return self.no_lambda("lambda");
+                        }
                         return Err(format!(
                             "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",
                             self.line()
@@ -9685,6 +9699,7 @@ impl<'s> Parser<'s> {
 
     fn primary(&mut self) -> PResult<Expr> {
         let line = self.line();
+        self.a_value_can_begin()?;
         match self.peek().clone() {
             Tok::Int(n) => {
                 self.bump();
@@ -9741,9 +9756,8 @@ impl<'s> Parser<'s> {
                 self.expect_sym("}")?;
                 Ok(Expr::Struct(String::new(), items))
             }
-            Tok::Dec(d) => Err(format!(
-                "line {}: `{d}`: decimal numbers are not part of the language: use whole numbers",
-                self.line()
+            Tok::Dec(d) => self.stop(&format!(
+                "`{d}`: decimal numbers are not part of the language: use whole numbers"
             )),
             Tok::Sym("[") => {
                 self.bump();
@@ -9867,7 +9881,7 @@ impl<'s> Parser<'s> {
                 }
                 Ok(Expr::Var(name))
             }
-            _ => self.err("expected a value"),
+            _ => self.no_value(),
         }
     }
 
@@ -9894,37 +9908,7 @@ impl<'s> Parser<'s> {
                 return Err(format!("line {line}: unclosed `{{` in string"));
             };
             let inner = &rest[i + 1..i + j];
-            let hidden = self.last_str.clone().unwrap_or_default();
-            let (toks, _) = named(
-                lex(inner).map_err(|e| format!("line {line}: in string: {e}"))?,
-                self.resolve,
-                &hidden,
-            );
-            let mut p = Parser {
-                src: inner,
-                toks,
-                pos: 0,
-                line_off: line.saturating_sub(1),
-                blocks: 0,
-                explore: (None, None),
-                named: None,
-                named_at: None,
-                uses_hub: false,
-                chained: None,
-                resolve: self.resolve,
-                str_locals: Default::default(),
-                last_str: None,
-                type_params: vec![],
-                self_ty: None,
-                applied: Default::default(),
-                queued: vec![],
-                out_types: vec![],
-                returned: 0,
-            };
-            let e = p.expr()?;
-            if !matches!(p.peek(), Tok::Eof) {
-                return Err(format!("line {line}: cannot read `{{{inner}}}` in string"));
-            }
+            let e = self.value_in_text(inner, line)?;
             if !lit.is_empty() {
                 out.push(Part::Lit(plain(&std::mem::take(&mut lit))));
             }
@@ -9936,6 +9920,46 @@ impl<'s> Parser<'s> {
             out.push(Part::Lit(plain(&lit)));
         }
         Ok(out)
+    }
+
+    /// `lead.name` of `"Bonjour {lead.name}"`: what stands between the
+    /// braces, read as the value it is.
+    fn value_in_text(&self, inner: &str, line: usize) -> PResult<Expr> {
+        let read = || {
+            let toks = lex(inner).map_err(|e| {
+                let why = e.split_once(": ").map_or(e.as_str(), |(_, why)| why);
+                crate::fault::said_of(line, why)
+            })?;
+            let hidden = self.last_str.clone().unwrap_or_default();
+            let (toks, _) = named(toks, self.resolve, &hidden);
+            let mut p = Parser::new(
+                inner,
+                toks,
+                line.saturating_sub(1),
+                self.resolve,
+                Default::default(),
+            );
+            p.in_text = true;
+            let e = p.expr()?;
+            match (p.peek(), p.after_value()) {
+                (Tok::Eof, _) => Ok(e),
+                (_, Some(meant)) => p.stop(meant),
+                _ => p.stop(&format!("cannot read `{{{inner}}}` in string")),
+            }
+        };
+        read().inspect_err(|_| {
+            // Its place is one of the text it is written in: at the first
+            // braces that hold it, one of a `\{` left aside.
+            let from = self.src.get(self.str_at..).unwrap_or("");
+            let held = format!("{{{inner}}}");
+            let at = from
+                .match_indices(&held)
+                .map(|(i, _)| i)
+                .find(|i| !from[..*i].ends_with('\\'));
+            if let Some(i) = at {
+                crate::fault::inside(self.src, self.str_at + i + 1);
+            }
+        })
     }
 }
 
