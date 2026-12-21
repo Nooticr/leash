@@ -69,6 +69,7 @@ pub mod natsauth;
 pub mod net;
 pub mod offered;
 pub mod offers;
+pub mod on_model;
 pub mod once;
 pub mod org;
 pub mod packages;
@@ -164,6 +165,9 @@ pub struct Program {
     pub files: Vec<String>,
     /// The directory the program lives in: where its `tools.lock` is.
     pub root: PathBuf,
+    /// The model `--model` put its agents on (`on_model::put_on`): an earlier
+    /// version a run resumes on is put on it too, not on the model it names.
+    pub on_model: Option<String>,
 }
 
 pub(crate) fn locate(err: &str, files: &[String]) -> String {
@@ -1804,6 +1808,7 @@ impl Program {
             plan: plan::plan_hash(src),
             files: vec![],
             root: PathBuf::new(),
+            on_model: None,
         })
     }
 
@@ -1850,6 +1855,7 @@ impl Program {
             ),
             files,
             root,
+            on_model: None,
         })
     }
 

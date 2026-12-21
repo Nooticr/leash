@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`leash serve --model` and `leash run --model`: the whole application on a model of this
+  machine.** As `leash eval --model` did for evals: every agent that asks a provider's model
+  (`anthropic`, `openai`) is put on a model of the hub served on this machine
+  (`hub::text("owner/name", "Q8_0")`), any server that speaks OpenAI's chat completions
+  (`http://127.0.0.1:8080/v1`, asked with no key), or another model of its provider, without a
+  line of the program changed. The server says how many agents moved as it starts. A run that
+  resumes after a restart on the version it began on is put on the same model (before, it asked
+  the provider its version names: a rehearsal with no paid key failed with HTTP 401 on the first
+  turn after a restart).
 - **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
   failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
   no item after them is begun, `loop.tripped` is written and the run fails, saying how many items

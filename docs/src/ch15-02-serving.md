@@ -73,6 +73,19 @@ leash: serving 2 workflow(s) on http://127.0.0.1:7700  plan 96105fc3e128  runs i
   models' words on the live feed as they are written; **`--transport`**
   connects a member of a workspace to the others
   ([NATS and several machines](ch16-02-nats.md)).
+- **`--model MODEL`** puts every agent that asks a provider's model
+  (`anthropic`, `openai`) on one model while the server runs, without
+  changing a line of the program: a model of this machine
+  (`--model hub::text::qwen3_1_7b`, or any `hub::text("owner/name",
+  "Q8_0")`, served by the engine as for `provider: local`), any server that
+  speaks OpenAI's chat completions (`--model http://127.0.0.1:8080/v1`,
+  asked with no key), or another model of the same provider
+  (`--model claude-haiku-5-5`). A rehearsal of the whole application with no
+  paid key, or a machine with no way out. The server says what moved as it
+  starts (`leash: --model ...: 12 agent(s) on ...`); `leash run --model`
+  does the same for one run, and `leash eval --model` for the evals.
+  Restart a server on the same `--model`: the runs it resumes are played on
+  the agents it holds now.
 
 ## Starting a run
 

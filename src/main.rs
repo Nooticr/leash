@@ -87,6 +87,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                        one line an event
                 [--unchecked fail]     end in failure (4) when the run took a text no check read
                 [--background yes]     start it and return at once
+                [--model MODEL]        every agent that asks a provider's model (anthropic,
+                                       openai) on MODEL instead: a model of this machine
+                                       (hub::text::qwen3_1_7b, or any hub::text(...) as an agent writes it),
+                                       an OpenAI-compatible server (http://host:port/v1), or
+                                       another name of the same provider
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
@@ -178,7 +183,9 @@ const USAGE: &str = "leash: a workflow language for agents
                [--transport nats://host:4222] [--max-runs N] [--shard i/n] [--max-connections 1024]
                [--drain-timeout 25] [--log text|json] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
-               [--tls-cert cert.pem --tls-key key.pem]
+               [--tls-cert cert.pem --tls-key key.pem] [--model MODEL]
+                                         --model: every agent that asks a provider's model on
+                                         MODEL, as `leash run --model` says, while it serves;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -3061,39 +3068,8 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         return Ok(0);
     }
     if let Some(m) = flags.get("model") {
-        // The price goes with the model: an agent put on another model is
-        // priced as an agent of the program that is on that model already,
-        // and is not priced at all where none is (its old price would count
-        // the new model's tokens at the old model's rates).
-        let priced = program
-            .file
-            .agents
-            .iter()
-            .find(|a| &a.model == m && a.price.is_some())
-            .map(|a| (a.price.clone(), a.cached_price));
-        let mut unpriced = vec![];
-        for a in &mut program.file.agents {
-            if matches!(a.provider.as_str(), "anthropic" | "openai") && &a.model != m {
-                a.model = m.clone();
-                match &priced {
-                    Some((p, c)) => {
-                        a.price = p.clone();
-                        a.cached_price = *c;
-                    }
-                    None => {
-                        if a.price.take().is_some() {
-                            unpriced.push(format!("`{}`", a.name));
-                        }
-                        a.cached_price = None;
-                    }
-                }
-            }
-        }
-        if !unpriced.is_empty() {
-            eprintln!(
-                "--model {m}: no agent of the program is on it with a `price`, so the money of {} is not counted",
-                unpriced.join(", ")
-            );
+        for line in leash::on_model::put_on(&mut program, m)? {
+            eprintln!("{line}");
         }
     }
     if let Some(m) = program.missing_keys() {
@@ -4170,6 +4146,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             }
             None => program,
         },
+        None => program,
+    };
+    // `--model`: the run on one model, every agent that asks a provider's.
+    let program = match flags.get("model") {
+        Some(m) => {
+            let mut p = program;
+            for line in leash::on_model::put_on(&mut p, m)? {
+                eprintln!("{line}");
+            }
+            p
+        }
         None => program,
     };
     // After the program: a workflow's name, and inputs written `name=value`.
@@ -5822,7 +5809,14 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     if leash::workspace::is_workspace(path) {
         return cmd_serve_workspace(path, flags);
     }
-    let program = load(path)?;
+    let mut program = load(path)?;
+    // `--model`: every agent that asks a provider's model on this one, for
+    // as long as this server runs (a rehearsal on a model of this machine).
+    if let Some(m) = flags.get("model") {
+        for line in leash::on_model::put_on(&mut program, m)? {
+            println!("leash: {line}");
+        }
+    }
     // Found now, by whoever starts the server, not by the first run at night.
     if let Some(m) = program.missing_keys() {
         return Err(m);

@@ -739,3 +739,40 @@ fn the_command_line_plays_lists_moves_and_prunes_versions() {
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("already on this version"), "{said}");
 }
+
+/// `--model` (a rehearsal on a model of this machine, no paid key): a run
+/// that resumes on the version it began on, after a restart, asks the model
+/// the server was put on, not the provider its version names. Found live: a
+/// run stopped mid-turn by a restart came back on its own version and asked
+/// the paid provider, with no key (HTTP 401).
+#[test]
+fn a_run_resumed_on_its_own_version_is_on_the_model_the_server_was_put_on() {
+    let with_agent = |ret: &str| {
+        format!(
+            "agent big {{ provider: anthropic  model: \"paid-model\" }}\n{}",
+            src("on_end", "closing", "stopped", ASK, ret)
+        )
+    };
+    let at = place("on-model");
+    at.write(&with_agent("\"ONE\""));
+    let p1 = at.load();
+    let j = at.journal("r1");
+    let host = Rec::default();
+    assert!(matches!(play(&p1, &j, &host), Outcome::Waiting));
+    // The program changes while the run waits; the server comes back on it,
+    // put on a model of this network.
+    at.write(&with_agent("\"TWO\""));
+    let mut p2 = at.load();
+    assert_ne!(p1.plan, p2.plan);
+    leash::on_model::put_on(&mut p2, "http://127.0.0.1:9/v1").unwrap();
+    let old = leash::versions::on(&p2, &j).unwrap().unwrap();
+    assert_eq!(old.plan, p1.plan, "the run stays on its own version");
+    let big = old.file.agents.iter().find(|a| a.name == "big").unwrap();
+    assert_eq!(big.provider, "openai", "{big:?}");
+    assert_eq!(big.url.as_deref(), Some("http://127.0.0.1:9/v1"));
+    // Without --model, the version is as it was written.
+    let p3 = at.load();
+    let plain = leash::versions::on(&p3, &j).unwrap().unwrap();
+    let big = plain.file.agents.iter().find(|a| a.name == "big").unwrap();
+    assert_eq!(big.provider, "anthropic");
+}
