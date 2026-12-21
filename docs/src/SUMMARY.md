@@ -59,6 +59,7 @@
   - [Memory and sessions](ch12-01-memory.md)
   - [Knowledge](ch12-02-knowledge.md)
   - [Notes and carried work](ch12-03-notes.md)
+  - [Locks and unique ids](ch12-04-locks.md)
 - [Modules and workspaces](ch13-00-modules.md)
   - [Files and modules](ch13-01-files.md)
   - [Workspaces and the organisation](ch13-02-workspaces.md)

@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 98] = [
+pub const EVENT_KINDS: [&str; 103] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -123,6 +123,11 @@ pub const EVENT_KINDS: [&str; 98] = [
     "watch.done",
     "metric.posted",
     "note.written",
+    "uuid.made",
+    "lock.waiting",
+    "lock.taken",
+    "lock.timeout",
+    "lock.released",
     "queue.put",
     "queue.taken",
     "queue.looked",
@@ -273,6 +278,14 @@ pub fn check(f: &File) -> Vec<String> {
         for n in &set.notes {
             c.ty(&n.ty, n.line);
         }
+    }
+    for l in &f.locks {
+        for (_, t) in &l.params {
+            c.ty(t, l.line);
+        }
+    }
+    for (line, m) in crate::lock::check(f) {
+        c.err(line, m);
     }
     for (line, m) in crate::memory::check(f) {
         c.err(line, m);
@@ -2098,11 +2111,12 @@ impl<'a> Checker<'a> {
     /// can end: through a field that may be none, a list, or a shape of an
     /// enum that does not hold it. One that cannot has no value at all.
     fn recursive_types(&mut self) {
-        fn ends(t: &Type, done: &HashSet<&str>) -> bool {
+        // A name no type has is an error of its own (`ty`), and no ring.
+        fn ends(t: &Type, done: &HashSet<&str>, f: &File) -> bool {
             match t {
                 Type::List(_) | Type::Map(_) | Type::Optional(_) => true,
-                Type::Tuple(parts) => parts.iter().all(|p| ends(p, done)),
-                Type::Named(n) => done.contains(n.as_str()),
+                Type::Tuple(parts) => parts.iter().all(|p| ends(p, done, f)),
+                Type::Named(n) => done.contains(n.as_str()) || f.type_decl(n).is_none(),
                 _ => true,
             }
         }
@@ -2112,7 +2126,9 @@ impl<'a> Checker<'a> {
         loop {
             let before = done.len();
             for t in &self.f.types {
-                let all = |fields: &[(String, Type)]| fields.iter().all(|(_, ty)| ends(ty, &done));
+                let all = |fields: &[(String, Type)]| {
+                    fields.iter().all(|(_, ty)| ends(ty, &done, self.f))
+                };
                 let can = if !t.choices.is_empty() {
                     true
                 } else if !t.variants.is_empty() {
@@ -2448,6 +2464,10 @@ impl<'a> Checker<'a> {
                 }
                 Step::If(i) => out.extend(i.bind.clone()),
                 Step::Repeat(r) => out.extend(r.bind.clone()),
+                Step::Hold(h) => out.extend(h.bind.clone()),
+                Step::Uuid(u) => {
+                    out.insert(u.name.clone());
+                }
                 _ => {}
             }
             for b in s.blocks() {
@@ -3051,6 +3071,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             flow_names(b, out);
@@ -3091,6 +3112,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             names(b, tasks, asks);
@@ -3236,6 +3258,11 @@ impl<'a> Checker<'a> {
                             near(q, self.f.queues.iter().map(|x| x.name.as_str()))
                         ),
                     ),
+                    TestStep::GivenHeld(on, time, line) => {
+                        for m in crate::lock::given_wrong(self.f, on, time.as_deref()) {
+                            self.err(*line, format!("test \"{}\": {m}", t.name));
+                        }
+                    }
                     TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
                         self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
                     }
@@ -3457,6 +3484,9 @@ impl<'a> Checker<'a> {
                         values.push((e, t.line))
                     }
                     TestStep::GivenKept(_, k, e) => values.extend([(k, t.line), (e, t.line)]),
+                    TestStep::GivenHeld(on, _, line) => {
+                        values.extend(on.args.iter().map(|a| (a, *line)))
+                    }
                     TestStep::GivenQueue(_, e, line)
                     | TestStep::Signal(_, e, line)
                     | TestStep::Tenant(_, Some(e), line) => values.push((e, *line)),
@@ -3939,6 +3969,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             collect(b, out);
@@ -3958,6 +3989,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        self.held_out(&b.steps);
         self.steps(&b.steps, scopes, &inh, false);
         let returns = b.steps.iter().any(|s| matches!(s, Step::Return(..)));
         match &w.out_name {
@@ -3972,6 +4004,67 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         self.around = around;
+    }
+
+    /// A `yield` in a `hold` with no name goes to the block around it: one that
+    /// stands in the workflow itself has nobody to hand a value to.
+    fn held_out(&mut self, steps: &[Step]) {
+        let nameless = |s: &&Step| matches!(s, Step::Hold(h) if h.bind.is_none());
+        for s in steps.iter().filter(nameless) {
+            for b in s.blocks() {
+                for y in b {
+                    if let Step::Yield(_, line) = y {
+                        self.err(
+                            *line,
+                            "this `hold` yields a value: give it a name (`name = hold ...`)".into(),
+                        );
+                    }
+                }
+                self.held_out(b);
+            }
+        }
+    }
+
+    fn hold(&mut self, h: &'a Hold, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        for a in h.on.iter().flat_map(|o| &o.args) {
+            self.names(a, scopes, &mut vec![], h.line);
+        }
+        for b in std::iter::once(&h.steps).chain(&h.els) {
+            // The lock is let go of as its steps end: the workflow goes on
+            // to its one `return`, after it.
+            let end = b.iter().position(|s| matches!(s, Step::Return(..)));
+            if let Some(Step::Return(e, line)) = end.map(|i| &b[i]) {
+                self.names(e, scopes, &mut vec![], *line);
+                self.err(*line, "`return` inside a `hold`: a workflow returns at its end (use `yield` to hand a value out: `name = hold ...`)".into());
+            }
+            let b = &b[..end.unwrap_or(b.len())];
+            // Without an `else` its steps are always played, or the workflow
+            // fails: what they make stays. With one, either side may be.
+            if h.els.is_none() {
+                self.steps(b, scopes, inh, true);
+            } else {
+                scopes.push(HashSet::new());
+                self.steps(b, scopes, inh, true);
+                scopes.pop();
+            }
+        }
+        if let Some(b) = &h.bind {
+            if !std::iter::once(&h.steps)
+                .chain(&h.els)
+                .all(|s| yields(s, true))
+            {
+                let both = if h.els.is_some() {
+                    ", and one in its `else`"
+                } else {
+                    ""
+                };
+                self.err(
+                    h.line,
+                    format!("`{b} = hold ...` needs a `yield` among its steps{both}"),
+                );
+            }
+            self.bind(scopes, b, h.line);
+        }
     }
 
     fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, inh: &Inherited<'a>, in_for: bool) {
@@ -4196,6 +4289,8 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &a.out_name, a.line);
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
+                Step::Hold(h) => self.hold(h, scopes, inh),
+                Step::Uuid(u) => self.bind(scopes, &u.name, u.line),
                 Step::Let(name, e, line, ty) => {
                     if let Some(t) = ty {
                         self.ty(t, *line);
@@ -4543,7 +4638,6 @@ impl<'a> Checker<'a> {
                 }
                 Step::If(i) => {
                     self.names(&i.cond, scopes, &mut vec![], i.line);
-                    let yields = |b: &[Step]| b.iter().any(|s| matches!(s, Step::Yield(..)));
                     for branch in [&i.then, &i.els] {
                         // What a branch produces exists only if it was taken:
                         // it stays inside, and comes out through `yield`.
@@ -4553,12 +4647,12 @@ impl<'a> Checker<'a> {
                     }
                     match &i.bind {
                         Some(b) => {
-                            if !yields(&i.then) || !yields(&i.els) {
+                            if !yields(&i.then, true) || !yields(&i.els, true) {
                                 self.err(i.line, format!("`{b} = if ...` needs a `yield` in both branches, and an `else`"));
                             }
                             self.bind(scopes, b, i.line);
                         }
-                        None if yields(&i.then) || yields(&i.els) => self.err(
+                        None if yields(&i.then, false) || yields(&i.els, false) => self.err(
                             i.line,
                             "this `if` yields a value: give it a name (`name = if ...`)".into(),
                         ),
@@ -4594,7 +4688,7 @@ impl<'a> Checker<'a> {
                     // The condition is read at the end of a round, with what it produced.
                     self.names(&r.until, scopes, &mut vec![], r.line);
                     scopes.pop();
-                    let yields = r.steps.iter().any(|s| matches!(s, Step::Yield(..)));
+                    let yields = yields(&r.steps, false);
                     match &r.bind {
                         Some(b) => {
                             if !yields {
@@ -4632,7 +4726,7 @@ impl<'a> Checker<'a> {
                     self.leave.pop();
                     self.loops.pop();
                     scopes.pop();
-                    if f.bind.is_some() && !f.steps.iter().any(|s| matches!(s, Step::Yield(..))) {
+                    if f.bind.is_some() && !yields(&f.steps, false) {
                         self.err(
                             f.line,
                             "this `for` is assigned to a name but never yields".into(),
@@ -5994,6 +6088,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             targets(b, out);

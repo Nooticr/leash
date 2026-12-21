@@ -632,6 +632,29 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     t.close(s, ts);
                 }
             }
+            // From when a `hold` found its lock taken to when it had it, or
+            // gave up: a step may wait for it more than once.
+            "lock.waiting" => {
+                let parent = t.owner(addr);
+                let locks = d["locks"].as_array().into_iter().flatten();
+                let locks: Vec<&str> = locks.filter_map(Value::as_str).collect();
+                let round = d["round"].to_string();
+                let s = t.span(
+                    &["lock", addr, &round],
+                    Some(parent),
+                    format!("lock {}", locks.join(", ")),
+                    1,
+                    ts,
+                );
+                t.attr(s, "leash.lock.held_by", crate::lock::who(&d["by"]));
+                t.waits.insert(format!("lock {addr} {round}"), s);
+            }
+            "lock.taken" | "lock.timeout" => {
+                if let Some(&s) = t.waits.get(&format!("lock {addr} {}", d["round"])) {
+                    t.close(s, ts);
+                    t.attr(s, "leash.lock.taken", json!(kind == "lock.taken"));
+                }
+            }
             "run.done" => {
                 t.close(root, ts);
                 t.attr(root, "leash.run.status", "done");

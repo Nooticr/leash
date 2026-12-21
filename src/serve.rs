@@ -58,6 +58,10 @@ struct Server {
     /// cancelled) has nothing more for the sweeper; it is dropped, and the
     /// tick costs the runs still going, not every journal ever kept.
     watch: Mutex<HashSet<String>>,
+    /// The runs parked on a lock (`hold`): under which name each waits on
+    /// the board, and the run. Looked at as soon as a run here lets go of
+    /// one, and every second (`look_at_locks`).
+    for_locks: Mutex<std::collections::BTreeMap<String, String>>,
     /// If set, every call to the server's own routes must carry it as a
     /// bearer token.
     token: Option<String>,
@@ -926,6 +930,7 @@ fn build_for(
         starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
         watch: Mutex::new(HashSet::new()),
+        for_locks: Mutex::new(Default::default()),
         token,
         counter: AtomicU64::new(0),
         keys,
@@ -1175,6 +1180,11 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         } else {
             lock(&sweeper.watch).insert(id.clone());
         }
+        // Those that wait for a lock are looked at together, below: each on
+        // its own, most would be played to go on waiting.
+        if let Ok(s) = &status {
+            parked_on_locks(sweeper, &id, s);
+        }
         let waiting = status.is_ok_and(|s| {
             if let Some(state) = s["state"].as_str() {
                 crate::serve_ops::run_state(&journal, state);
@@ -1192,9 +1202,51 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
             spawn_run(sweeper, id, None);
         }
     }
+    look_at_locks(sweeper);
     let watched = lock(&sweeper.watch).len();
     crate::serve_ops::swept(st.reported, watched, full);
     st.reported = watched;
+}
+
+/// Notes which locks a run that is not being played waits for.
+fn parked_on_locks(server: &Arc<Server>, id: &str, status: &Value) {
+    let mut parked = lock(&server.for_locks);
+    parked.retain(|_, run| run != id);
+    if lock(&server.active).contains(id) {
+        return;
+    }
+    let holds = status["waits_lock"].as_array().into_iter().flatten();
+    parked.extend(holds.filter_map(|w| Some((w["hold"].as_str()?.to_string(), id.to_string()))));
+}
+
+/// Of the runs parked on a lock, plays those that would have it now, in one
+/// look at the board for all of them. The others keep their place in line.
+fn look_at_locks(server: &Arc<Server>) {
+    let parked = lock(&server.for_locks).clone();
+    if parked.is_empty() || crate::serve_ops::draining() {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let op = crate::keep::Op::Lock(crate::lock::Lop::Ready {
+        ids: parked.keys().cloned().collect(),
+        next: now + crate::lock::PARKED,
+    });
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    match crate::board::kept(&board, "", &op, now) {
+        Ok(go) => {
+            for hold in go
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if let Some(run) = parked.get(hold) {
+                    spawn_run(server, run.clone(), None);
+                }
+            }
+        }
+        Err(m) => eprintln!("leash: the runs that wait for a lock were not looked at: {m}"),
+    }
 }
 
 /// What the clock remembers of one tenant between its ticks.
@@ -1552,6 +1604,15 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             }
         }
     });
+    // What another process lets go of (`leash run`, another replica on the
+    // same folder) says nothing here: the board does.
+    if !file.locks.is_empty() {
+        let locks = root.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            looked_after(&locks).iter().for_each(look_at_locks);
+        });
+    }
     if file
         .workflows
         .iter()
@@ -2385,7 +2446,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
             respond(&stream, 200, &json!({"runs": list}))
         }
-        (_, ["notes", ..] | ["carried", ..]) => {
+        (_, ["notes", ..] | ["carried", ..] | ["locks", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
             let (status, body) = crate::keep_admin::route(
@@ -3482,6 +3543,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
     if !lock(&server.active).insert(id.clone()) {
         return;
     }
+    lock(&server.for_locks).retain(|_, run| *run != id);
     let server = server.clone();
     std::thread::spawn(move || {
         let path = format!("{}/{id}.jsonl", server.runs);
@@ -3527,6 +3589,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
+                let freed = server.clone();
                 // The version it began on: a run is played where it began,
                 // and its hooks with it.
                 let program = match on_version(&server, &path) {
@@ -3574,6 +3637,15 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let written_from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let run = engine
                     .starter(who.as_deref())
+                    // One that waits long for a lock leaves its place to
+                    // others: the sweeper comes back to it.
+                    .parked_after(5_000)
+                    // And a lock let go of is somebody else's at once.
+                    .on_event(move |ev| {
+                        if ev["kind"] == "lock.released" {
+                            look_at_locks(&freed);
+                        }
+                    })
                     .journal(&path)
                     .board(crate::board::FileBoard(
                         std::path::Path::new(&server.runs).join("board.json"),
@@ -3635,6 +3707,12 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     continue;
                 }
                 active.remove(&id);
+                drop(active);
+                if !server.program.file.locks.is_empty() {
+                    if let Ok(s) = crate::status(&path) {
+                        parked_on_locks(&server, &id, &s);
+                    }
+                }
                 return;
             }
         }

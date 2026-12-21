@@ -623,6 +623,8 @@ test "a note that is too long goes up to the owner" {
 
 - `given name = value` sets a value of the run's context (`use context`),
   one of the team's figures, or a note, as it stands when the run begins.
+- `given account("A") held` says that another run holds a [lock](ch12-04-locks.md#testing)
+  as the run begins (`held shared`, `held for 5m`);
 - `given refund("A-17") = "refunded"` says that a tool done `once by` an
   input was done for that value before the run, with that answer: the run
   is given it and sends nothing (`expect event once.found`;

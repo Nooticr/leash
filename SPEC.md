@@ -7257,6 +7257,145 @@ list another run is changing; no workflow reads another's own notes (what
 they share is declared as shared notes, or goes through a figure, a signal
 or a queue); and an item cannot be taken without being counted.
 
+### What one run does at a time: `lock` and `hold`
+
+Runs of one program are played side by side: two signals, a schedule and a
+person, a hundred items a desk handed out. Some of what they do must not be
+done by two of them at once: move the money of one account, deploy, write a
+page both read first. A `lock`, declared at the top of a file, says what; a
+`hold` takes it for the steps of its block.
+
+```
+lock account(id: Text)          // one for each account
+lock deploy                     // one for the whole program
+lock gpu at most 2              // two runs at a time, and a third waits
+
+workflow transfer(from: Text, to: Text, cents: Int) -> Text {
+  hold account(from), account(to) {
+    call balance(account: from) -> has: Int
+    ensure has >= cents else "{from} has {has}"
+    call move(from: from, to: to, cents: cents) -> receipt: Text
+  }
+  return receipt
+}
+```
+
+- **A lock** has a name and may have a key, of one value or several, each a
+  `Text`, an `Int` or a type of a few texts: `account("A-17")` and
+  `account("B-02")` are two locks, and two runs may hold one each. `at most
+  2` lets that many hold it at once (a lock that says nothing: one).
+- **`hold account(id) { ... }`** waits until nobody else holds the lock, plays
+  the block, and lets go as it ends, whichever way: its last step, a `break`,
+  a `yield`, a step that fails, a run that is cancelled or stopped. A name the
+  block makes is read after it. `return` inside a `hold` is refused: what is
+  handed out is written after the block, where nothing is held.
+- **`said = hold ...`** (with a `let` or without) is what its steps `yield`,
+  as for an `if`: every block has one, the `else` too. With no name, a
+  `yield` in a `hold` is that of the loop or the `if` around it.
+- **`hold prices shared { ... }`** holds it with whoever else holds it
+  `shared`, and with nobody who does not: many runs read, one writes alone.
+  A lock of `at most N` is not held `shared`: all who hold it are alike.
+- **Several at once.** `hold account(a), account(b) { ... }` takes all of them
+  in one move, or waits holding none. Two that come to one (`a == b`) are one.
+- **How long.** A `hold` waits an hour, or as long as `within` says (`within
+  10m`; `within 0s` tries once). Not had in time, the step fails and says who
+  holds it, or the `else` is played: `hold deploy within 0s { ... } else { say
+  "another run deploys" }`. With an `else`, a name made in either block stays
+  in it.
+- **First come, first served.** A run that finds the lock taken keeps its
+  place, and who comes later does not go before it: a run that reads does not
+  pass one that waits to write.
+
+**Nobody waits for ever for each other.** A `hold` inside another takes only
+locks declared after those held around it, and the compiler says so,
+through what the block `run`s, `start`s, nests or offers an agent as a tool
+too:
+
+```
+lock account(id: Text)
+lock deploy
+
+hold deploy { hold account(id) { ... } }   // refused: `account` is declared before `deploy`
+hold account(a) { hold account(b) { ... } }   // refused: take both at once
+```
+
+Two runs that take two locks in two orders would each hold what the other
+waits for; in one order, they cannot. What the compiler does not see is a
+wait for something other than a lock: a `hold` around an `ask` or a `wait for
+signal` keeps every other run out until the answer comes, so ask first and
+hold after.
+
+**A run that dies holds what it held.** There is no lease, on purpose: a lock
+that lets go by itself after a time lets go under a run that is merely slow,
+and then two do at once what one was to do. The run played again (`leash
+serve` does it at its start, or `leash run --journal`) is told by the board
+that it holds the lock still, goes on inside the block and lets go at its
+end. For one that will never be played again, a person says so: `leash locks
+<program> release account A-17`. A run that finds its lock was let go of so
+asks for it again, on record, before it plays the rest of the block.
+
+**On record.** `lock.waiting` (which locks, who holds them, until when),
+`lock.taken`, `lock.timeout` and `lock.released` are lines of the journal, at
+the step's own address. A finished run played again asks the board nothing. A
+wait is not a run standing still for nothing: under `leash serve`, a run that
+has waited five seconds is parked, gives its place among the runs played at
+once to another, and goes on when the lock is let go of. `leash status` says
+what a run waits for and who holds it (`waits_lock` in its JSON), and `leash
+trace` gives the wait a span.
+
+| | Command line | Server |
+|---|---|---|
+| locks held and waited for, by which run, since when | `leash locks <program>` | `GET /locks` |
+| let go of one whose run is gone | `leash locks <program> release NAME [KEY...]` | `POST /locks/{name}/release` `{"key": [...]}` |
+
+Locks are kept on the board, beside the notes: every process that shares the
+runs folder shares them (`leash run`, `leash serve`), and each tenant has its
+own. Programs on machines that share no folder share no lock: NATS carries
+their signals, and not the board. What only one of them is to do, give to one
+of them. What two *steps* of one run do side by side (`for … parallel`,
+`parallel`) takes turns by them too. A package may not declare one: a lock is
+the program's.
+
+**In a test**, `given account("A-17") held` says that another run holds it as
+the run begins, `held shared` that it only reads, `held for 5m` that it lets
+go after that time (which goes by with a `later`):
+
+```
+test "a transfer waits for the account" {
+  run transfer(from: "A", to: "B", cents: 500)
+  given account("A") held for 5m
+  tool balance returns 900
+  tool move returns "ok"
+  later 10m
+  expect event lock.waiting
+  expect result == "ok"
+}
+```
+
+`lock`, `hold`, `held` and `shared` are words of their place: a value may
+still have each for its name.
+
+What needs no lock: a figure or a note that runs add to (`note sent += 1`
+counts every one), work that one of several runs is to take (a `queue` gives
+each item to one), and a tool call that must not be done twice (`once`).
+
+### A name nobody else has: `uuid()`
+
+`let id = uuid()` makes a version 7 UUID (`01890a5d-ac96-774b-bcce-b302099a8057`):
+random, and beginning with the time to the millisecond, so that ids sort by
+when they were made. It is a `Text`, for what is sent outside with a name of its own: an order, a file, a
+request another system is to know again.
+
+It is a step, not a function: the id is written on the journal (`uuid.made`)
+and a run played again reads the same one, so what was sent under it before a
+crash is found under it after. That is why it is written in a `let` of its
+own, and refused inside an `fn`, a rule or another value. In a test it is the
+same each time the test is played, and differs from one step to another. A
+program that has an `fn uuid` of its own keeps it.
+
+To name a thing by what it *is*, so that two runs come to the same name, use
+its key (`"{store}-{day}"`) and not an id.
+
 ### What is remembered of each subject: `memory`
 
 A note belongs to a workflow, and a queue holds work. What a program learns

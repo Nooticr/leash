@@ -1643,6 +1643,9 @@ impl<'s> Parser<'s> {
                     evidence,
                     line,
                 });
+            } else if self.is_kw("lock") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `lock account(id: Text)`, `lock deploy`, `lock gpu at most 2`
+                self.lock_decl(&mut f)?;
             } else if self.is_kw("notes")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{"))
@@ -3734,6 +3737,57 @@ impl<'s> Parser<'s> {
         Ok(args)
     }
 
+    /// `account("A-17") held`, `deploy held shared for 5m`, after `given`;
+    /// nothing is read, and `false` said, when it is something else.
+    #[inline(never)]
+    fn given_held(&mut self, steps: &mut Vec<TestStep>) -> PResult<bool> {
+        let (start, line) = (self.pos, self.line());
+        if !matches!(self.peek(), Tok::Ident(_))
+            || !matches!(self.peek_n(1), Tok::Ident(w) if w == "held")
+        {
+            // A lock with its key: `held` follows the `)` that closes it.
+            if !matches!(self.peek(), Tok::Ident(_)) || !matches!(self.peek_n(1), Tok::Sym("(")) {
+                return Ok(false);
+            }
+            let mut depth = 0;
+            let end = self.toks[self.pos + 1..].iter().position(|t| {
+                match t.tok {
+                    Tok::Sym("(") => depth += 1,
+                    Tok::Sym(")") => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            let after = end
+                .and_then(|e| self.toks.get(start + e + 2))
+                .map(|t| &t.tok);
+            if !matches!(after, Some(Tok::Ident(w)) if w == "held") {
+                return Ok(false);
+            }
+        }
+        let lock = self.ident()?;
+        let mut args = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+        }
+        self.expect_kw("held")?;
+        let shared = self.eat_kw("shared");
+        let time = if self.eat_kw("for") {
+            Some(self.duration("`held for`")?)
+        } else {
+            None
+        };
+        let on = HoldOn { lock, args, shared };
+        steps.push(TestStep::GivenHeld(on, time, line));
+        Ok(true)
+    }
+
     fn test(&mut self) -> PResult<TestDecl> {
         let line = self.line();
         self.bump();
@@ -3771,6 +3825,11 @@ impl<'s> Parser<'s> {
                     let q = self.ident()?;
                     self.bump();
                     t.steps.push(TestStep::GivenQueue(q, self.expr()?, line));
+                    continue;
+                }
+                // `given account("A-17") held`, `given prices held shared for
+                // 5m`: a lock another run holds.
+                if self.given_held(&mut t.steps)? {
                     continue;
                 }
                 let mut n = self.ident()?;
@@ -7562,6 +7621,8 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 def: self.fingerprint(start),
             }))
+        } else if self.is_kw("hold") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.step_hold(None, n, line)
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
             self.step_propose(n, line)
         } else if self.is_kw("note")
@@ -7625,10 +7686,14 @@ impl<'s> Parser<'s> {
             Ok(Step::Parallel(steps, line))
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
-            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
+            && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
+                || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold"))
         {
             let bind = self.ident()?;
             self.bump();
+            if self.is_kw("hold") {
+                return self.step_hold(Some(bind), n, line);
+            }
             if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
                 return Ok(Step::Let(bind, self.expr()?, line, None));
             }
@@ -7708,7 +7773,8 @@ impl<'s> Parser<'s> {
         if matches!(self.peek_n(1), Tok::Sym("="))
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
                 || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
-                    && self.holds_steps(self.pos + 2)))
+                    && self.holds_steps(self.pos + 2))
+                || self.holds_a_lock(self.pos + 2))
         {
             return self.step(n);
         }
@@ -7720,6 +7786,26 @@ impl<'s> Parser<'s> {
             None
         };
         self.expect_sym("=")?;
+        if let Some(made) = self.let_made(&name, &ty, start, n, line)? {
+            return Ok(*made);
+        }
+        Ok(Step::Let(name, self.expr()?, line, ty))
+    }
+
+    /// `let name = ...` where what is named is made by a step of its own: a
+    /// file of the hub, a `uuid()`, what a queue says. Out of line, and handed
+    /// back in a box: `step_let` is on the stack while any value is read.
+    #[inline(never)]
+    fn let_made(
+        &mut self,
+        name: &str,
+        ty: &Option<Type>,
+        start: usize,
+        n: &mut usize,
+        line: usize,
+    ) -> PResult<Option<Box<Step>>> {
+        let name = name.to_string();
+        let some = |s: Step| Ok(Some(Box::new(s)));
         // `let model = await huggingface::download("owner/name", "q4")`:
         // a call to the hub, made once and kept in the journal.
         let hub = |t: &Tok| matches!(t, Tok::Ident(h) if h.starts_with("huggingface::") || h.starts_with("hub::"));
@@ -7732,14 +7818,14 @@ impl<'s> Parser<'s> {
             // with what the catalogue says of the model.
             let m = self.hub_model()?;
             self.uses_hub = true;
-            return Ok(Step::Call(CallStep {
+            return some(Step::Call(CallStep {
                 tool: "download".into(),
                 args: vec![
                     ("repo".into(), Expr::Lit(Value::from(m.repo))),
                     ("file".into(), Expr::Lit(Value::from(m.file))),
                 ],
                 out_name: name,
-                out_type: ty.unwrap_or(Type::Text),
+                out_type: ty.clone().unwrap_or(Type::Text),
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -7761,11 +7847,30 @@ impl<'s> Parser<'s> {
             };
             self.expect_sym(")")?;
             self.uses_hub = true;
-            return Ok(Step::Call(CallStep {
+            return some(Step::Call(CallStep {
                 tool: "download".into(),
                 args: vec![("repo".into(), repo), ("file".into(), file)],
                 out_name: name,
-                out_type: ty.unwrap_or(Type::Text),
+                out_type: ty.clone().unwrap_or(Type::Text),
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let id = uuid()`: made once, and read back like any other step;
+        // unless the program has a `uuid` of its own.
+        if matches!(ty, None | Some(Type::Text))
+            && self.is_kw("uuid")
+            && matches!(self.peek_n(1), Tok::Sym("("))
+            && matches!(self.peek_n(2), Tok::Sym(")"))
+            && !self.goes_on(3)
+            && !self.has_fn("uuid")
+        {
+            for _ in 0..3 {
+                self.bump();
+            }
+            return some(Step::Uuid(Uuid {
+                name,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -7783,7 +7888,7 @@ impl<'s> Parser<'s> {
             for _ in 0..4 {
                 self.bump();
             }
-            return Ok(Step::Keep(Keep {
+            return some(Step::Keep(Keep {
                 op: KeepOp::Count { queue, bind: name },
                 line,
                 num: next_num(n),
@@ -7803,7 +7908,7 @@ impl<'s> Parser<'s> {
             self.bump();
             let key = self.expr()?;
             self.expect_sym(")")?;
-            return Ok(Step::Keep(Keep {
+            return some(Step::Keep(Keep {
                 op: KeepOp::Look {
                     queue,
                     key,
@@ -7814,7 +7919,7 @@ impl<'s> Parser<'s> {
                 def: self.fingerprint(start),
             }));
         }
-        Ok(Step::Let(name, self.expr()?, line, ty))
+        Ok(None)
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -7962,6 +8067,116 @@ impl<'s> Parser<'s> {
             steps,
             line,
             num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// `lock account(id: Text)`, `lock deploy`, `lock gpu at most 2`.
+    fn lock_decl(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let mut params = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                let p = self.ident()?;
+                self.expect_sym(":")?;
+                params.push((p, self.ty()?));
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+        }
+        let mut most = None;
+        if self.is_kw("at") && matches!(self.peek_n(1), Tok::Ident(w) if w == "most") {
+            self.bump();
+            self.bump();
+            let n = self.int()?;
+            if n < 1 {
+                return Err(format!(
+                    "line {line}: `at most {n}`: nobody could ever hold `{name}`; say how many runs may at once, 1 or more"
+                ));
+            }
+            most = Some(n);
+        }
+        f.locks.push(LockDecl {
+            name,
+            params,
+            most,
+            line,
+        });
+        Ok(())
+    }
+
+    /// Whether a `hold` begins here, and not a value named `hold` with the next
+    /// step below it.
+    fn holds_a_lock(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(h), Some(l))
+            if matches!(&h.tok, Tok::Ident(k) if k == "hold")
+                && matches!(l.tok, Tok::Ident(_))
+                && h.line == l.line)
+    }
+
+    /// `hold account(id), prices shared within 10m { ... } else { ... }`.
+    #[inline(never)]
+    fn step_hold(&mut self, bind: Option<String>, n: &mut usize, line: usize) -> PResult<Step> {
+        // `name = hold`: the name is part of what the step is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.bump();
+        let num = next_num(n);
+        let mut on = vec![];
+        loop {
+            let lock = self.ident()?;
+            let mut args = vec![];
+            if self.eat_sym("(") {
+                while !self.is_sym(")") {
+                    args.push(self.expr()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym(")")?;
+            }
+            let shared = self.eat_kw("shared");
+            on.push(HoldOn { lock, args, shared });
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        let within = if self.eat_kw("within") {
+            match self.bump() {
+                Tok::Dur(d) => Some(d),
+                _ => {
+                    return Err(format!(
+                        "line {line}: `within` says how long to wait for the lock: `within 30s`, `within 10m`, or `within 0s` to go on at once"
+                    ))
+                }
+            }
+        } else {
+            None
+        };
+        if !self.is_sym("{") {
+            return self.expected("expected `{` and the steps played while the lock is held (`hold account(id) { ... }`, `hold prices shared { ... }`, `hold deploy within 10m { ... }`)");
+        }
+        let steps = self.block(n)?;
+        let else_line = if self.is_kw("else") { self.line() } else { 0 };
+        let els = if self.eat_kw("else") {
+            Some(self.block(n)?)
+        } else {
+            None
+        };
+        Ok(Step::Hold(Hold {
+            bind,
+            on,
+            within,
+            steps,
+            els,
+            line,
+            else_line,
+            num,
+            // The whole of it: played again with other steps in it, it holds
+            // its locks again.
             def: self.fingerprint(start),
         }))
     }
@@ -8627,6 +8842,33 @@ impl<'s> Parser<'s> {
                 matches!(&w[0].tok, Tok::Ident(k) if k == "queue")
                     && matches!(&w[1].tok, Tok::Ident(q) if q == name)
                     && w[2].tok == Tok::Sym(":")
+            })
+    }
+
+    /// Whether the token `k` further on, on the line of the one before it,
+    /// goes on with a value: `uuid().upper`, `uuid() + "x"`.
+    fn goes_on(&self, k: usize) -> bool {
+        self.toks.get(self.pos + k).map(|t| t.line)
+            == self.toks.get(self.pos + k - 1).map(|t| t.line)
+            && matches!(self.peek_n(k), Tok::Sym(s) if matches!(*s,
+                "." | "?." | "+" | "-" | "*" | "/" | "%" | "??" | "==" | "!="
+                | "<" | ">" | "<=" | ">=" | "&&" | "||" | "["))
+    }
+
+    /// Whether the file being read has a function `name`: one it writes, or
+    /// one it takes from another (`use ids { uuid }`).
+    fn has_fn(&self, name: &str) -> bool {
+        let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
+        self.toks
+            .windows(2)
+            .any(|w| is(&w[0].tok, "fn") && is(&w[1].tok, name))
+            || self.toks.iter().enumerate().any(|(i, t)| {
+                is(&t.tok, "use")
+                    && matches!(self.toks.get(i + 2), Some(b) if b.tok == Tok::Sym("{"))
+                    && self.toks[i + 2..]
+                        .iter()
+                        .take_while(|t| t.tok != Tok::Sym("}"))
+                        .any(|t| is(&t.tok, name))
             })
     }
 

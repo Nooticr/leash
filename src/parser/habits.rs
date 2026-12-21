@@ -11,14 +11,14 @@ use super::*;
 use crate::fault;
 
 /// The first words of the steps, for one that is a letter or two away.
-const STEPS: [&str; 24] = [
+const STEPS: [&str; 25] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
-    "fail", "workflow", "post",
+    "fail", "workflow", "post", "hold",
 ];
 
 /// The first words of what a file declares, for the same.
-const ITEMS: [&str; 25] = [
+const ITEMS: [&str; 26] = [
     "import",
     "let",
     "agent",
@@ -44,10 +44,17 @@ const ITEMS: [&str; 25] = [
     "memory",
     "knowledge",
     "queue",
+    "lock",
 ];
 
 const NO_COMMENT_BLOCK: &str =
     "there is no `/* ... */`: a comment begins with `//` and ends with its line";
+
+/// How several runs are kept from doing the same thing at once.
+const ONE_AT_A_TIME: &str = "to do something one run at a time, declare `lock account(id: Text)` at the top of a file, and put the steps in `hold account(id) { ... }`";
+
+/// How a name nobody else has is made.
+const AN_ID: &str = "an id nobody else has is made by a step of its own, `let id = uuid()`";
 
 /// What a name of another language is called here, as a value: read after
 /// "is read before anything produces it".
@@ -68,6 +75,28 @@ pub(crate) fn called(name: &str) -> Option<String> {
     if matches!(name, "str" | "String" | "string") {
         return Some(": any value is written in a text as `\"{x}\"`".into());
     }
+    // `Uuid::new_v4()`, `threading.Lock()`: by the last word too.
+    let last = name.rsplit("::").next().unwrap_or(name);
+    let first = name.split("::").next().unwrap_or(name);
+    match (first, last) {
+        ("uuid" | "Uuid" | "UUID" | "ulid", _)
+        | (_, "uuid4" | "uuidv4" | "uuid7" | "uuidv7" | "randomUUID" | "nanoid" | "guid") => {
+            return Some(format!(": {AN_ID}"))
+        }
+        ("HashMap" | "Map" | "Dict" | "dict" | "BTreeMap", _) => {
+            return Some(
+                ": a map is written `Map {}`, or `Map { \"nord\": 1200 }` with what it holds"
+                    .into(),
+            )
+        }
+        ("HashSet" | "Set" | "set", _) => {
+            return Some(": a set is a list that holds nothing twice, `xs.unique`".into())
+        }
+        ("Mutex" | "RwLock" | "RWLock" | "Lock" | "RLock" | "Semaphore", _) => {
+            return Some(format!(": {ONE_AT_A_TIME}"))
+        }
+        _ => {}
+    }
     let method = crate::members::named(name)?;
     Some(format!(": it is asked of the value, `x.{method}`"))
 }
@@ -81,7 +110,24 @@ pub(crate) fn a_type(name: &str) -> Option<String> {
         | "u32" | "u64" | "usize" => meant("Int"),
         "Boolean" | "boolean" | "bool" => meant("Bool"),
         "Array" | "array" | "Vec" | "list" => meant("List"),
-        "Dict" | "dict" | "HashMap" | "Record" | "map" => meant("Map"),
+        "Dict" | "dict" | "HashMap" | "BTreeMap" | "Record" | "map" => meant("Map"),
+        "Set" | "HashSet" | "BTreeSet" | "set" => {
+            Some(": a set is a list that holds nothing twice, `List<Text>` and `xs.unique`".into())
+        }
+        "Uuid" | "UUID" | "uuid" => {
+            Some(": an id is a `Text`, made by a step of its own, `let id = uuid()`".into())
+        }
+        "Mutex" | "RwLock" | "RWLock" | "Lock" | "RLock" | "Semaphore" => {
+            Some(format!(": {ONE_AT_A_TIME}"))
+        }
+        "Channel" | "Sender" | "Receiver" => Some(
+            ": a run tells others of something with a `signal`, and leaves them work in a `queue`"
+                .into(),
+        ),
+        "Atomic" | "AtomicInt" | "AtomicU64" | "AtomicI64" | "AtomicInteger" | "Counter" => Some(
+            ": a number several runs add to is a note, and `note sent += 1` counts every one"
+                .into(),
+        ),
         "url" | "URL" | "Uri" | "URI" => meant("Url"),
         "Float" | "float" | "Double" | "double" | "Decimal" | "decimal" | "f32" | "f64" => {
             Some(": numbers are whole, `Int` (an amount of money is held in cents)".into())
@@ -307,6 +353,11 @@ impl Parser<'_> {
                 ),
                 _ => "`let` is followed by a name: `let name = ...`".into(),
             },
+            "lock" | "mutex" | "acquire" | "synchronized" => ONE_AT_A_TIME.into(),
+            "unlock" | "release" => format!(
+                "there is no `{w}`: a lock is let go of where the block of its `hold` ends, whichever way it ends"
+            ),
+            "uuid" => format!("`uuid()` gives a value: {AN_ID}"),
             // A step begun as it should be, and written another way.
             "call" => "`call` is written `call tool(input: value) -> name: Type`".into(),
             "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`".into(),
@@ -435,6 +486,9 @@ impl Parser<'_> {
                 "there is no `{w}`: every `.leash` file of the program's folder is read with it, and what `tasks/email.leash` makes public is `tasks::email::send`"
             ),
             "pub" | "export" => format!("`{w}` is written `public`"),
+            "mutex" | "rwlock" | "semaphore" => format!(
+                "`{w}` is written `lock`: `lock account(id: Text)`, or `lock gpu at most 2`, held in a workflow by `hold account(id) {{ ... }}`"
+            ),
             _ if STEPS.contains(&w) && !ITEMS.contains(&w) => format!(
                 "`{w}` is a step, and stands in a workflow: `main {{ {w} ... }}`. If it does, a `}}` above closed the workflow too soon"
             ),

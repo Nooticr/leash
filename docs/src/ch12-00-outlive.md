@@ -27,8 +27,9 @@ The constructs, by what they hold:
 | `knowledge` | text the program answers from: policies, a handbook | the program's files, or a tool |
 | `notes` | what a workflow knows of its own past runs | one workflow |
 | `queue` | work not yet done, carried to a later run | the program |
+| `lock` | what one run does at a time, and who does it now | the program |
 
-This chapter has three sections:
+This chapter has four sections:
 
 - [Memory and sessions](ch12-01-memory.md): what a support desk remembers of
   each customer and each conversation, read before the model is asked and
@@ -39,6 +40,8 @@ This chapter has three sections:
   cited by id so that a check can hold the answer to what it was given.
 - [Notes and carried work](ch12-03-notes.md): what a workflow notes for its
   next run, and a durable queue of work that a later run picks up.
+- [Locks and unique ids](ch12-04-locks.md): how runs played at once keep from
+  doing the same thing together, and how each names what it makes.
 
 The first two sections follow
 [`examples/memory`](https://github.com/nooticr/leash/tree/main/examples/memory/),

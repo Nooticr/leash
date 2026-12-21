@@ -38,8 +38,8 @@ impl Format {
 }
 
 /// The order kinds are shown in on a page.
-const KINDS: [&str; 15] = [
-    "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "rubric", "agent",
+const KINDS: [&str; 16] = [
+    "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "lock", "rubric", "agent",
     "tools", "api", "db", "schedule", "role",
 ];
 
@@ -342,6 +342,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         if let Some(p) = &s.priority {
             items[at].facts.push(("priority".into(), p.clone()));
         }
+    }
+    for l in &f.locks {
+        add(&mut items, "lock", &l.name, l.line, Cut::Header);
     }
     for r in &f.rubrics {
         add(&mut items, "rubric", &r.name, r.line, Cut::Whole);
@@ -1284,6 +1287,7 @@ fn plural(kind: &str) -> String {
         "enum" => "Enums",
         "trait" => "Traits",
         "signal" => "Signals",
+        "lock" => "Locks",
         "rubric" => "Rubrics",
         "agent" => "Agents",
         "tools" => "Tool sets",

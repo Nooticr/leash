@@ -192,6 +192,22 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         ),
         ("caret", "let y = n §^§ 2", "a power is `n.pow(2)`"),
         ("dollar", "say §$§n", "read by its name alone"),
+        (
+            "lock",
+            "§lock§ account { say \"x\" }",
+            "put the steps in `hold account(id) { ... }`",
+        ),
+        (
+            "acquire",
+            "§acquire§(account)",
+            "declare `lock account(id: Text)` at the top of a file",
+        ),
+        (
+            "unlock",
+            "§unlock§ account",
+            "let go of where the block of its `hold` ends",
+        ),
+        ("uuid-step", "§uuid§() -> id", "`let id = uuid()`"),
     ] {
         in_main(name, step, why);
     }
@@ -245,6 +261,36 @@ fn a_file_that_declares_as_another_language_does_is_answered_too() {
             "has a `?` after its type",
         ),
         (
+            "mutex",
+            "§mutex§ account",
+            "`mutex` is written `lock`: `lock account(id: Text)`",
+        ),
+        (
+            "a-mutex",
+            "type Desk { m: §Mutex§ }",
+            "type `Mutex` is not declared: to do something one run at a time",
+        ),
+        (
+            "a-set",
+            "type Desk { m: §Set§<Text> }",
+            "`List<Text>` and `xs.unique`",
+        ),
+        (
+            "a-uuid",
+            "type Desk { m: §Uuid§ }",
+            "an id is a `Text`, made by a step of its own, `let id = uuid()`",
+        ),
+        (
+            "a-channel",
+            "type Desk { m: §Channel§ }",
+            "with a `signal`, and leaves them work in a `queue`",
+        ),
+        (
+            "a-counter",
+            "type Desk { m: §AtomicInt§ }",
+            "`note sent += 1` counts every one",
+        ),
+        (
             "a-list-after",
             "fn f(n: Int§[§]) -> Int { 1 }",
             "`List<Int>`",
@@ -267,6 +313,7 @@ fn a_file_that_declares_as_another_language_does_is_answered_too() {
         ("bool", "Bool"),
         ("Array<Int>", "List"),
         ("Dict<Text, Int>", "Map"),
+        ("HashMap<Text, Int>", "Map"),
     ] {
         let bare = theirs.split('<').next().unwrap();
         let marked = theirs.replacen(bare, &format!("§{bare}§"), 1);
@@ -301,6 +348,24 @@ fn a_value_or_a_method_by_its_name_elsewhere_is_named_as_it_is_here() {
             "(did you mean `upper`?)",
         ),
         ("push", "let y = xs§.push§(3)", "`xs + [x]`"),
+        (
+            "new-map",
+            "let y = §HashMap§()",
+            "a map is written `Map {}`",
+        ),
+        ("new-set", "let y = §set§(xs)", "`xs.unique`"),
+        (
+            "new-lock",
+            "let y = §Mutex§()",
+            "declare `lock account(id: Text)` at the top of a file",
+        ),
+        ("uuid4", "let y = §uuid4§()", "`let id = uuid()`"),
+        ("uuid-path", "let y = §uuid::v4§()", "`let id = uuid()`"),
+        (
+            "uuid-inside",
+            "say \"{§uuid§()}\"",
+            "a step of its own, `let id = uuid()`",
+        ),
     ] {
         in_main(name, step, why);
     }
@@ -499,6 +564,8 @@ tools shop {
   tool ping(input: Int) -> Text "Says that it is there."
 }
 signal answered: Int
+lock account(id: Text)
+lock gpu at most 2
 type Lead { name: Text, note: Text? }
 impl Lead { fn label(self) -> Text { self.name } }
 fn most() -> Int { 30 }
@@ -508,6 +575,14 @@ workflow count(n: Int) -> Int { return n }
 
 main(n: Int = 5, xs: List<Int> = [1, 2], kind: Text = "a", late: Bool = false, m: Map<Text, Int>) {
   agent: a
+  notes { sent: Int = 0 }
+  let id = uuid()
+  hold account(id) { let held_by = "{id}" }
+  hold gpu { say held_by }
+  note sent += 1
+  let none_yet: Map<Text, Int> = Map {}
+  let prices = Map { "nord": 1200 }
+  let once: List<Int> = xs.unique
   for x in xs { say "{x}" }
   tries = repeat until n > 3 { yield n }
   match kind { "a" => { say "a" }, _ => { say "b" } }

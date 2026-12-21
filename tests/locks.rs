@@ -1,0 +1,1224 @@
+//! `lock account(id: Text)` and `hold account(id) { ... }`: what one run does
+//! at a time. Played on a real board file, with real journals, by several
+//! runs at once, as the command line and the server do.
+
+use leash::board::{Board, FileBoard};
+use leash::host::{open_spec, Call, Host, Stopper, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program};
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PROGRAM: &str = r#"
+use roles { owner }
+
+api bank {
+  url: "http://bank.invalid"
+  tool enter(place: Text) -> Text  once post "/enter"  "Goes in, works, and comes out."
+}
+
+lock account(id: Text)
+lock prices
+lock gpu at most 2
+
+workflow pay(id: Text) -> Text {
+  hold account(id) {
+    call enter(place: id) -> said: Text
+  }
+  return said
+}
+
+workflow pay_twice(id: Text) -> Text {
+  hold account(id) {
+    call enter(place: id) -> once: Text
+    call enter(place: id) -> said: Text
+  }
+  return said
+}
+
+workflow move_money(from: Text, to: Text) -> Text {
+  hold account(from), account(to) {
+    call enter(place: "both") -> said: Text
+  }
+  return said
+}
+
+workflow read_prices() -> Text {
+  hold prices shared {
+    call enter(place: "readers") -> said: Text
+  }
+  return said
+}
+
+workflow write_prices() -> Text {
+  hold prices {
+    call enter(place: "writer") -> said: Text
+  }
+  return said
+}
+
+workflow train() -> Text {
+  hold gpu {
+    call enter(place: "gpu") -> said: Text
+  }
+  return said
+}
+
+workflow try_pay(id: Text) -> Text {
+  notes { last: Text = "" }
+  hold account(id) within 0s {
+    call enter(place: id) -> said: Text
+    note last = "paid"
+  } else {
+    note last = "busy"
+  }
+  return last
+}
+
+workflow now_or_not(id: Text) -> Text {
+  let said = hold account(id) within 0s {
+    call enter(place: id) -> answer: Text
+    yield "{answer}, now"
+  } else {
+    yield "not now"
+  }
+  return said
+}
+
+workflow soon(id: Text) -> Text {
+  hold account(id) within 1s {
+    call enter(place: id) -> said: Text
+  }
+  return said
+}
+
+workflow asks(id: Text) -> Text {
+  hold account(id) {
+    ask owner -> ok: Approval { label: "Pay?" }
+    call enter(place: id) -> said: Text
+  }
+  return said
+}
+
+workflow first(ids: List<Text>) -> List<Text> {
+  paid = for id in ids {
+    hold account(id) {
+      call enter(place: id) -> said: Text
+      yield said
+      break
+    }
+  }
+  return paid
+}
+
+workflow aside(ids: List<Text>) -> List<Text> {
+  let paid = for id in ids isolated as apart {
+    hold account(id) within 0s {
+      ensure id != "bad" else "a bad one"
+      call enter(place: id) -> said: Text
+      yield said
+    }
+  }
+  ask owner -> ok: Approval { label: "On?" }
+  return paid + apart.map(x => "{x.0}: {x.1}")
+}
+
+workflow every(ids: List<Text>) -> List<Text> {
+  paid = for id in ids parallel 8 {
+    hold account(id) {
+      call enter(place: id) -> said: Text
+      yield said
+    }
+  }
+  return paid
+}
+"#;
+
+/// Where the runs go in: how many are in each place now, and the most there
+/// ever were at once.
+#[derive(Clone, Default)]
+struct Bank {
+    inside: Arc<Mutex<std::collections::HashMap<String, (usize, usize)>>>,
+    entered: Arc<AtomicUsize>,
+    stays_ms: u64,
+    fails: Arc<Mutex<bool>>,
+    stops: Option<Stopper>,
+    /// Held up inside until this many are in the place at once.
+    together: usize,
+}
+
+impl Bank {
+    fn most(&self, place: &str) -> usize {
+        self.inside.lock().unwrap().get(place).map_or(0, |p| p.1)
+    }
+    fn now(&self, place: &str) -> usize {
+        self.inside.lock().unwrap().get(place).map_or(0, |p| p.0)
+    }
+}
+
+impl Host for Bank {
+    fn turn(&mut self, _: &TurnRequest) -> Result<Turn, String> {
+        Err("no model in this test".into())
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, args: &Value) -> Result<Value, String> {
+        let place = args["place"].as_str().unwrap_or("").to_string();
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut all = self.inside.lock().unwrap();
+            let p = all.entry(place.clone()).or_default();
+            p.0 += 1;
+            p.1 = p.1.max(p.0);
+        }
+        if let Some(s) = &self.stops {
+            s.stop("owner", "enough");
+        }
+        let began = Instant::now();
+        while self.most(&place) < self.together && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(self.stays_ms));
+        self.inside.lock().unwrap().get_mut(&place).unwrap().0 -= 1;
+        if *self.fails.lock().unwrap() {
+            return Err("the bank is shut".into());
+        }
+        Ok(json!(format!("in {place}")))
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        None
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        Some(Box::new(self.clone()))
+    }
+}
+
+/// The board of the runs, counting what is asked of it.
+struct Counted(FileBoard, Arc<AtomicUsize>);
+
+impl Board for Counted {
+    fn read(&self) -> Result<Map<String, Value>, String> {
+        self.0.read()
+    }
+    fn post(
+        &self,
+        key: &str,
+        name: &str,
+        add: bool,
+        v: &Value,
+        from: &Value,
+    ) -> Result<Value, String> {
+        self.0.post(key, name, add, v, from)
+    }
+    fn keep(
+        &self,
+        f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.keep(f)
+    }
+}
+
+struct Office {
+    dir: PathBuf,
+    program: Program,
+    asked: Arc<AtomicUsize>,
+}
+
+impl Office {
+    fn new(name: &str) -> Office {
+        let dir = std::env::temp_dir().join(format!("leash-locks-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Office {
+            dir,
+            program: Program::parse(PROGRAM).unwrap_or_else(|e| panic!("{}", e.join("\n"))),
+            asked: Default::default(),
+        }
+    }
+    fn journal(&self, run: &str) -> String {
+        self.dir
+            .join(format!("{run}.jsonl"))
+            .to_string_lossy()
+            .into()
+    }
+    fn engine(&self, bank: &Bank, run: &str) -> Engine<'_> {
+        let mut e = Engine::new(&self.program, bank.clone())
+            .journal(&self.journal(run))
+            .board(Counted(
+                FileBoard(self.dir.join("board.json")),
+                self.asked.clone(),
+            ));
+        if let Some(s) = &bank.stops {
+            e = e.stopper(s);
+        }
+        e
+    }
+    fn go(&self, bank: &Bank, run: &str, workflow: &str, inputs: Value) -> Outcome {
+        self.played(self.engine(bank, run), workflow, inputs)
+    }
+    fn played(&self, e: Engine<'_>, workflow: &str, inputs: Value) -> Outcome {
+        e.run(Some(workflow), &inputs, &json!({}), "owner")
+            .unwrap()
+            .outcome
+    }
+    /// The runs, each in a thread of its own, all at once.
+    fn at_once(&self, bank: &Bank, runs: &[(&str, Value)]) -> Vec<Outcome> {
+        std::thread::scope(|s| {
+            let all: Vec<_> = runs
+                .iter()
+                .enumerate()
+                .map(|(i, (w, v))| s.spawn(move || self.go(bank, &format!("{w}{i}"), w, v.clone())))
+                .collect();
+            all.into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    }
+    fn events(&self, run: &str, kind: &str) -> Vec<Value> {
+        std::fs::read_to_string(self.journal(run))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|e| e["kind"].as_str().unwrap().starts_with(kind))
+            .collect()
+    }
+    fn kinds(&self, run: &str) -> Vec<String> {
+        let all = self.events(run, "lock.");
+        all.iter()
+            .map(|e| e["kind"].as_str().unwrap()[5..].to_string())
+            .collect()
+    }
+    fn held(&self) -> Value {
+        leash::keep_admin::locks(&FileBoard(self.dir.join("board.json"))).unwrap()
+    }
+    fn whole(&self, run: &str) {
+        let a = self.program.audit(&self.journal(run)).unwrap();
+        assert!(
+            a.problems.is_empty() && a.remaining.is_empty(),
+            "{:?} {:?}",
+            a.problems,
+            a.remaining
+        );
+    }
+}
+
+fn done(o: Outcome) -> Value {
+    match o {
+        Outcome::Done(v) => v,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn failed(o: Outcome) -> String {
+    match o {
+        Outcome::Failed(m) => m,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn bank(stays_ms: u64) -> Bank {
+    Bank {
+        stays_ms,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn one_run_at_a_time_for_each_key() {
+    let o = Office::new("mutex");
+    let b = bank(20);
+    let mut runs: Vec<(&str, Value)> = vec![("pay", json!({"id": "A"})); 6];
+    runs.extend(vec![("pay", json!({"id": "B"})); 3]);
+    for out in o.at_once(&b, &runs) {
+        done(out);
+    }
+    assert_eq!((b.most("A"), b.most("B")), (1, 1));
+    assert_eq!(b.entered.load(Ordering::SeqCst), 9);
+    assert_eq!(o.held(), json!([]));
+    o.whole("pay3");
+}
+
+/// `both` holds A and B; a run for A, and one for B, wait for it. It is told
+/// the two in either order, and nobody waits for ever.
+#[test]
+fn two_locks_are_taken_together() {
+    let o = Office::new("both");
+    let b = bank(5);
+    let mut runs = vec![];
+    for _ in 0..4 {
+        runs.push(("move_money", json!({"from": "A", "to": "B"})));
+        runs.push(("move_money", json!({"from": "B", "to": "A"})));
+        runs.push(("pay", json!({"id": "A"})));
+    }
+    // One account twice is one lock.
+    runs.push(("move_money", json!({"from": "A", "to": "A"})));
+    for out in o.at_once(&b, &runs) {
+        done(out);
+    }
+    assert_eq!((b.most("both"), b.most("A")), (1, 1));
+    assert_eq!(o.held(), json!([]));
+}
+
+#[test]
+fn readers_read_together_and_a_writer_writes_alone() {
+    let o = Office::new("rw");
+    let mut readers = bank(30);
+    // Each reader stays until three are in at once: one at a time, they
+    // would never leave.
+    readers.together = 3;
+    let writers = bank(10);
+    std::thread::scope(|s| {
+        let (o, readers, writers) = (&o, &readers, &writers);
+        for i in 0..3 {
+            s.spawn(move || done(o.go(readers, &format!("r{i}"), "read_prices", json!({}))));
+        }
+        for i in 0..3 {
+            s.spawn(move || {
+                while readers.most("readers") < 3 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                done(o.go(writers, &format!("w{i}"), "write_prices", json!({})));
+                assert_eq!(readers.now("readers"), 0);
+            });
+        }
+    });
+    assert_eq!(readers.most("readers"), 3);
+    assert_eq!(writers.most("writer"), 1);
+}
+
+#[test]
+fn so_many_at_once_and_no_more() {
+    let o = Office::new("gpu");
+    let mut b = bank(10);
+    b.together = 2;
+    for out in o.at_once(&b, &vec![("train", json!({})); 6]) {
+        done(out);
+    }
+    assert_eq!(b.most("gpu"), 2);
+}
+
+#[test]
+fn not_had_in_time() {
+    let o = Office::new("late");
+    let b = bank(0);
+    // A run that asks a person while it holds the account.
+    assert!(matches!(
+        o.go(&b, "asks", "asks", json!({"id": "A"})),
+        Outcome::Waiting
+    ));
+    assert_eq!(o.held()[0]["lock"], "account(\"A\")");
+    assert_eq!(o.held()[0]["held"][0]["by"], "asks");
+    // With an `else`, that is what is played; played again, the same.
+    assert_eq!(done(o.go(&b, "try", "try_pay", json!({"id": "A"}))), "busy");
+    assert_eq!(o.kinds("try"), ["timeout"]);
+    o.whole("try");
+    assert_eq!(done(o.go(&b, "try", "try_pay", json!({"id": "A"}))), "busy");
+    for _ in 0..2 {
+        let said = o.go(&b, "now", "now_or_not", json!({"id": "A"}));
+        assert_eq!(done(said), "not now");
+    }
+    // Another account is not the same lock.
+    assert_eq!(
+        done(o.go(&b, "tryB", "try_pay", json!({"id": "B"}))),
+        "paid"
+    );
+    for _ in 0..2 {
+        let said = o.go(&b, "nowB", "now_or_not", json!({"id": "B"}));
+        assert_eq!(done(said), "in B, now");
+    }
+    // Without one, the step fails, and says who has it.
+    let m = failed(o.go(&b, "soon", "soon", json!({"id": "A"})));
+    assert!(
+        m.contains("not had within 1s: run ")
+            && m.contains("(`asks`) holds `account(\"A\")` since"),
+        "{m}"
+    );
+    assert_eq!(o.kinds("soon"), ["waiting", "timeout"]);
+    // Nobody is left in line, and the run that asked still has it.
+    assert_eq!(o.held()[0]["waiting"], json!([]));
+    leash::answer(&o.journal("asks"), "1.2", "approve", None, "owner").unwrap();
+    assert_eq!(done(o.go(&b, "asks", "asks", json!({}))), "in A");
+    assert_eq!(o.kinds("asks"), ["taken", "released"]);
+    assert_eq!(o.held(), json!([]));
+    // Freed, the run that failed has still failed, for the same reason.
+    assert_eq!(failed(o.go(&b, "soon", "soon", json!({}))), m);
+    assert_eq!(o.kinds("soon"), ["waiting", "timeout"]);
+}
+
+#[test]
+fn whichever_way_the_block_ends_it_is_let_go_of() {
+    let o = Office::new("ends");
+    let b = bank(0);
+    // `break` leaves the loop around it.
+    assert_eq!(
+        done(o.go(&b, "first", "first", json!({"ids": ["A", "B"]}))),
+        json!(["in A"])
+    );
+    assert_eq!(o.held(), json!([]));
+    // It fails.
+    *b.fails.lock().unwrap() = true;
+    failed(o.go(&b, "fails", "pay", json!({"id": "A"})));
+    assert_eq!(o.kinds("fails"), ["taken", "released"]);
+    assert_eq!(o.held(), json!([]));
+    // Played again it fails the same way, and takes nothing for it.
+    *b.fails.lock().unwrap() = false;
+    let m = failed(o.go(&b, "fails", "pay", json!({})));
+    assert!(m.contains("the bank is shut"), "{m}");
+    assert_eq!(o.kinds("fails"), ["taken", "released"]);
+    // It is told to stop while it holds it.
+    let mut stopped = bank(0);
+    stopped.stops = Some(Stopper::new());
+    let out = o.go(&stopped, "stopped", "pay_twice", json!({"id": "A"}));
+    assert!(matches!(out, Outcome::Cancelled(_)), "{out:?}");
+    assert_eq!(o.held(), json!([]));
+    let out = o.go(&b, "stopped", "pay_twice", json!({}));
+    assert!(matches!(out, Outcome::Cancelled(_)), "{out:?}");
+    assert_eq!(o.kinds("stopped"), ["taken", "released"]);
+}
+
+/// An item set aside for a failure under a lock, or for the lock itself, is
+/// set aside the same way when the run goes on another day.
+#[test]
+fn an_item_that_failed_fails_the_same_way_again() {
+    let o = Office::new("aside");
+    let b = bank(0);
+    assert!(matches!(
+        o.go(&b, "asks", "asks", json!({"id": "B"})),
+        Outcome::Waiting
+    ));
+    let ids = json!({"ids": ["A", "bad", "B"]});
+    assert!(matches!(o.go(&b, "aside", "aside", ids), Outcome::Waiting));
+    let lock = |k: &str| o.events("aside", k).len();
+    let was = (
+        lock("lock.taken"),
+        lock("lock.released"),
+        lock("lock.timeout"),
+    );
+    assert_eq!(was, (2, 2, 1));
+    // `B` is free by now, and the item that did not have it still did not.
+    leash::answer(&o.journal("asks"), "1.2", "approve", None, "owner").unwrap();
+    done(o.go(&b, "asks", "asks", json!({})));
+    let ask = leash::pending(&o.journal("aside")).unwrap()[0]["data"]["id"].clone();
+    leash::answer(
+        &o.journal("aside"),
+        ask.as_str().unwrap(),
+        "approve",
+        None,
+        "owner",
+    )
+    .unwrap();
+    let went_in = b.entered.load(Ordering::SeqCst);
+    let out = done(o.go(&b, "aside", "aside", json!({})));
+    assert_eq!(out[0], "in A");
+    assert!(out[1].as_str().unwrap().contains("a bad one"), "{out}");
+    assert!(
+        out[2].as_str().unwrap().contains("not had within 0s"),
+        "{out}"
+    );
+    assert_eq!(b.entered.load(Ordering::SeqCst), went_in);
+    assert_eq!(
+        was,
+        (
+            lock("lock.taken"),
+            lock("lock.released"),
+            lock("lock.timeout")
+        )
+    );
+}
+
+/// The process died inside the block: the lock is still its own. Nobody else
+/// has it, and played again the run goes on where it was.
+#[test]
+fn a_run_cut_short_holds_what_it_held() {
+    let o = Office::new("crash");
+    let b = bank(0);
+    done(o.go(&b, "a", "pay", json!({"id": "A"})));
+    let text = std::fs::read_to_string(o.journal("a")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = lines.iter().position(|l| l.contains("lock.taken")).unwrap() + 1;
+    std::fs::write(o.journal("a"), lines[..cut].join("\n") + "\n").unwrap();
+    let run = o.events("a", "run.started")[0]["data"]["id"].clone();
+    let addr = o.events("a", "lock.taken")[0]["addr"].clone();
+    let held = json!({"id": format!("{}:{}", run.as_str().unwrap(), addr.as_str().unwrap()), "run": run, "by": "pay", "shared": false, "at": 1});
+    let mut board: Value =
+        serde_json::from_str(&std::fs::read_to_string(o.dir.join("board.json")).unwrap()).unwrap();
+    board["kept"]["locks"]["held"] = json!({"account(\"A\")": [held]});
+    std::fs::write(o.dir.join("board.json"), board.to_string()).unwrap();
+
+    assert_eq!(done(o.go(&b, "b", "try_pay", json!({"id": "A"}))), "busy");
+    assert_eq!(done(o.go(&b, "a", "pay", json!({}))), "in A");
+    assert_eq!(o.kinds("a"), ["taken", "released"]);
+    assert_eq!(o.held(), json!([]));
+
+    // Freed by a person meanwhile, it takes it again: on record.
+    std::fs::write(o.journal("a"), lines[..cut].join("\n") + "\n").unwrap();
+    std::fs::write(o.dir.join("board.json"), board.to_string()).unwrap();
+    let keyed = |k: &str| {
+        leash::keep_admin::lock_free(
+            &o.program.file,
+            &FileBoard(o.dir.join("board.json")),
+            "account",
+            &[k.to_string()],
+        )
+        .unwrap()
+    };
+    assert_eq!(keyed("B")["released"], 0);
+    assert_eq!(keyed("A")["runs"], json!([run]));
+    assert_eq!(done(o.go(&b, "a", "pay", json!({}))), "in A");
+    assert_eq!(o.kinds("a"), ["taken", "released", "taken", "released"]);
+    assert_eq!(o.events("a", "lock.released")[0]["data"]["lost"], true);
+}
+
+/// A run that has ended is read back, and the board is asked nothing of its
+/// locks: another run may hold them by now.
+#[test]
+fn a_run_that_has_ended_takes_nothing_again() {
+    let o = Office::new("replay");
+    let b = bank(0);
+    done(o.go(&b, "a", "pay", json!({"id": "A"})));
+    assert!(matches!(
+        o.go(&b, "asks", "asks", json!({"id": "A"})),
+        Outcome::Waiting
+    ));
+    let (before, went_in) = (o.held(), b.entered.load(Ordering::SeqCst));
+    let began = Instant::now();
+    assert_eq!(done(o.go(&b, "a", "pay", json!({}))), "in A");
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert_eq!(o.held(), before);
+    assert_eq!(b.entered.load(Ordering::SeqCst), went_in);
+}
+
+/// Told not to stay, a run that waits is parked: its journal says for what,
+/// its place in the line is kept, and played again it goes on.
+#[test]
+fn a_run_that_waits_long_is_parked() {
+    let o = Office::new("parked");
+    let b = bank(0);
+    assert!(matches!(
+        o.go(&b, "asks", "asks", json!({"id": "A"})),
+        Outcome::Waiting
+    ));
+    let parked = || o.played(o.engine(&b, "p").parked_after(0), "pay", json!({"id": "A"}));
+    assert!(matches!(parked(), Outcome::Waiting));
+    let s = leash::status(&o.journal("p")).unwrap();
+    assert_eq!(s["state"], "waiting");
+    assert_eq!(s["waits_lock"][0]["locks"], json!(["account(\"A\")"]));
+    assert_eq!(s["waits_lock"][0]["by"][0]["by"], "asks");
+    assert!(s["wakes_at"].is_u64());
+    // It came first: the lock is free, and one that comes now waits.
+    leash::answer(&o.journal("asks"), "1.2", "approve", None, "owner").unwrap();
+    done(o.go(&b, "asks", "asks", json!({})));
+    assert_eq!(done(o.go(&b, "try", "try_pay", json!({"id": "A"}))), "busy");
+    assert_eq!(done(parked()), "in A");
+    assert_eq!(o.kinds("p"), ["waiting", "taken", "released"]);
+    let s = leash::status(&o.journal("p")).unwrap();
+    assert_eq!(
+        (&s["state"], &s["waits_lock"]),
+        (&json!("done"), &json!([]))
+    );
+    // The wait is a span of the trace, from when it began to when it was over.
+    let trace = leash::trace::otlp(&leash::trace::read(&o.journal("p")).unwrap(), "leash").unwrap();
+    let spans = trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let wait = spans
+        .iter()
+        .find(|s| s["name"] == "lock account(\"A\")")
+        .unwrap();
+    let held_by = json!({"key": "leash.lock.taken", "value": {"boolValue": true}});
+    assert!(
+        wait["attributes"].as_array().unwrap().contains(&held_by),
+        "{wait}"
+    );
+    assert!(wait["endTimeUnixNano"].as_str() > wait["startTimeUnixNano"].as_str());
+}
+
+/// Who runs a workflow waits for what it takes: whether it is run, started
+/// or offered to an agent as a tool.
+#[test]
+fn the_order_of_the_locks_is_held_through_what_a_block_plays() {
+    let program = |first: &str, second: &str, steps: &str| {
+        let src = format!(
+            r#"lock {first}
+lock {second}
+agent a {{ provider: http url: "http://agent.invalid" }}
+
+/// Pays an account.
+public workflow pay(id: Text) -> Text {{
+  hold account(id) {{ say "in" }}
+  return "x"
+}}
+
+main {{
+  agent: a
+  hold deploy {{
+    {steps}
+  }}
+  return "x"
+}}
+"#
+        );
+        match Program::parse(&src) {
+            Ok(_) => "nothing".into(),
+            Err(e) => e.join("\n"),
+        }
+    };
+    let (account, deploy) = ("account(id: Text)", "deploy");
+    for steps in [
+        "run pay(\"a\") -> x",
+        "start pay(\"a\") -> job\n await job -> x",
+        "task t -> out: Text { goal: \"pay\" tools: [pay] ensure out != \"\" else \"empty\" }",
+    ] {
+        assert_eq!(program(deploy, account, steps), "nothing", "{steps}");
+        let said = program(account, deploy, steps);
+        let why = "`account` is taken by `pay`, played here, while `deploy` is held";
+        assert!(said.contains(why), "{steps}\n  says: {said}");
+    }
+    // A run of its own: this one does not wait for it.
+    assert_eq!(
+        program(account, deploy, "spawn pay(\"a\") -> child"),
+        "nothing"
+    );
+}
+
+/// The items of one run are no less apart than two runs are.
+#[test]
+fn items_side_by_side_take_turns() {
+    let o = Office::new("items");
+    let b = bank(5);
+    let ids = ["A", "A", "B", "A", "B", "A"];
+    let out = done(o.go(&b, "every", "every", json!({ "ids": ids })));
+    assert_eq!(out.as_array().unwrap().len(), 6);
+    assert_eq!((b.most("A"), b.most("B")), (1, 1));
+    assert_eq!(o.held(), json!([]));
+    o.whole("every");
+}
+
+// ---- in the language: tests, and what the compiler refuses ----
+
+fn tested(src: &str) {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{}: {:?}", t.name, t.failures);
+    }
+}
+
+#[test]
+fn a_test_says_what_another_run_holds() {
+    tested(
+        r#"
+type Side = "left" | "right"
+lock account(id: Text)
+lock belt(line: Int, side: Side)
+lock deploy
+lock gpu at most 2
+
+workflow pay(id: Text) -> Text {
+  hold account(id) within 10m {
+    let said = "paid {id}"
+  }
+  return said
+}
+
+workflow turn(side: Side) -> Text {
+  let line = 3
+  said = if side == "left" {
+    hold belt(line, side) within 0s { yield "turned" } else { yield "in use" }
+  } else {
+    yield "no"
+  }
+  return said
+}
+
+workflow look() -> Text {
+  hold deploy shared { say "looks" }
+  hold gpu { say "trains" }
+  return "ok"
+}
+
+test "nobody holds it" {
+  run pay(id: "A")
+  expect result == "paid A"
+  expect event lock.taken
+  expect event lock.released
+}
+
+test "somebody does" {
+  given account("A") held
+  run pay(id: "A")
+  expect waiting
+  expect event lock.waiting
+}
+
+test "somebody holds another" {
+  given account("B") held
+  run pay(id: "A")
+  expect result == "paid A"
+}
+
+test "for less time than it waits" {
+  given account("A") held for 5m
+  run pay(id: "A")
+  later 5m
+  expect result == "paid A"
+}
+
+test "for longer" {
+  given account("A") held
+  run pay(id: "A")
+  later 10m
+  expect failed
+  expect event lock.timeout
+}
+
+test "its else" {
+  given belt(3, "left") held
+  run turn(side: "left")
+  expect result == "in use"
+}
+
+test "the other side" {
+  given belt(3, "right") held
+  run turn(side: "left")
+  expect result == "turned"
+}
+
+test "who reads reads with who reads, and one of two is free" {
+  given deploy held shared
+  given gpu held
+  run look()
+  expect result == "ok"
+}
+
+test "nobody reads while it is written" {
+  given deploy held
+  run look()
+  expect waiting
+}
+
+test "none of two is free" {
+  given gpu held
+  given gpu held
+  run look()
+  expect waiting
+}
+"#,
+    );
+}
+
+fn refused(steps: &str) -> String {
+    let src = format!(
+        r#"type Shop {{ name: Text }}
+lock account(id: Text)
+lock prices
+lock gpu at most 2
+
+workflow inner() -> Int {{
+  hold account("x") {{ say "in" }}
+  return 1
+}}
+
+workflow w(id: Text, n: Int) -> Text {{
+{steps}
+  return "b"
+}}
+"#
+    );
+    match Program::parse(&src) {
+        Ok(_) => "nothing".into(),
+        Err(e) => e.join("\n"),
+    }
+}
+
+#[test]
+fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
+    for (steps, says) in [
+        ("hold account(id) { say \"x\" }", "nothing"),
+        ("hold account(id) { hold prices { say \"x\" } }", "nothing"),
+        ("hold account(id), account(\"b\") { say \"x\" }", "nothing"),
+        (
+            "hold acount(id) { say \"x\" }",
+            "no lock `acount` (did you mean `account`?)",
+        ),
+        (
+            "hold deploy { say \"x\" }",
+            "it is declared at the top of a file, `lock deploy`",
+        ),
+        (
+            "hold account { say \"x\" }",
+            "held by its key (id): 1 value, and got 0",
+        ),
+        ("hold prices(id) { say \"x\" }", "lock `prices` has no key"),
+        (
+            "hold account(n) { say \"x\" }",
+            "`id` of `account` is an Int, where a Text is expected",
+        ),
+        ("hold gpu shared { say \"x\" }", "held by up to 2 at once"),
+        (
+            "hold prices, prices { say \"x\" }",
+            "it is one lock, named once",
+        ),
+        (
+            "hold prices { hold account(id) { say \"x\" } }",
+            "`account` is declared before `prices`",
+        ),
+        (
+            "hold prices { run inner() -> k }",
+            "`account` is taken by `inner`, played here",
+        ),
+        (
+            "hold account(id) { hold account(\"b\") { say \"x\" } }",
+            "`hold account(a), account(b) { ... }`",
+        ),
+        (
+            "hold account(id) { run inner() -> k }",
+            "it would wait for itself",
+        ),
+        ("hold prices { return \"a\" }", "`return` inside a `hold`"),
+        (
+            "hold prices { yield 1 }",
+            "give it a name (`name = hold ...`)",
+        ),
+        ("k = hold prices { yield 1 }\n say \"{k + 1}\"", "nothing"),
+        (
+            "let k = hold prices { yield 1 }\n say \"{k + 1}\"",
+            "nothing",
+        ),
+        (
+            "k = hold prices { yield id }\n say \"{k + 1}\"",
+            "cannot add a Text and an Int",
+        ),
+        (
+            "k = hold prices { say \"x\" }",
+            "`k = hold ...` needs a `yield` among its steps",
+        ),
+        (
+            "k = hold prices { yield 1 } else { say \"x\" }",
+            "and one in its `else`",
+        ),
+        (
+            "k = hold prices { yield 1 } else { yield id }\n say \"{k + 1}\"",
+            "one `yield` of `k` gives an Int, another a Text",
+        ),
+        (
+            "hold prices { let z = 1 } else { let z = 2 }\n say \"{z}\"",
+            "`z` is read before",
+        ),
+        (
+            "hold prices within soon { say \"x\" }",
+            "`within` says how long",
+        ),
+        (
+            "hold prices say \"x\"",
+            "the steps played while the lock is held",
+        ),
+    ] {
+        let got = refused(steps);
+        assert!(got.contains(says), "{steps}\n  says: {got}\n  not:  {says}");
+    }
+    for (src, says) in [
+        ("lock a\nlock a", "lock `a` is declared twice"),
+        ("lock a at most 0", "nobody could ever hold `a`"),
+        (
+            "type S { n: Text }\nlock a(s: S)",
+            "a Text, an Int or one of a few texts, not S",
+        ),
+        ("lock a(x: Text, x: Text)", "two values named `x`"),
+    ] {
+        let e = Program::parse(src).map(|_| ()).unwrap_err().join("\n");
+        assert!(e.contains(says), "{src}\n  says: {e}");
+    }
+}
+
+/// `lock` and `hold` are words of their own only where they say so.
+#[test]
+fn both_words_are_still_names() {
+    tested(
+        r#"
+fn lock(x: Int) -> Int = x + 1
+workflow w(hold: Int) -> Int {
+  let lock = lock(hold)
+  return lock + hold
+}
+test "t" { run w(hold: 1)  expect result == 3 }
+"#,
+    );
+}
+
+// ---- uuid ----
+
+#[test]
+fn a_uuid_is_made_once() {
+    let src = r#"
+use roles { owner }
+workflow w() -> Text {
+  let id = uuid()
+  ask owner -> ok: Approval { label: "?" }
+  let other: Text = uuid()
+  return "{id} {other}"
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let dir = std::env::temp_dir().join(format!("leash-uuid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let play = |run: &str| {
+        let j = dir.join(run).to_string_lossy().to_string();
+        let go = || {
+            Engine::new(&p, Bank::default())
+                .journal(&j)
+                .run(None, &json!({}), &json!({}), "owner")
+                .unwrap()
+                .outcome
+        };
+        assert!(matches!(go(), Outcome::Waiting));
+        let text = std::fs::read_to_string(&j).unwrap();
+        let made = text.lines().find(|l| l.contains("uuid.made")).unwrap();
+        let made: Value = serde_json::from_str(made).unwrap();
+        leash::answer(&j, "1.2", "approve", None, "owner").unwrap();
+        let out = done(go()).as_str().unwrap().to_string();
+        assert!(
+            out.starts_with(made["data"]["value"].as_str().unwrap()),
+            "read back"
+        );
+        assert_eq!(done(go()), out.as_str());
+        let a = p.audit(&j).unwrap();
+        assert!(a.problems.is_empty() && a.remaining.is_empty());
+        out
+    };
+    let (a, b) = (play("a.jsonl"), play("b.jsonl"));
+    let mut all: Vec<&str> = a.split(' ').chain(b.split(' ')).collect();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 4, "{all:?}");
+}
+
+#[test]
+fn in_a_test_a_uuid_is_the_same_each_time() {
+    let src = r#"
+workflow w() -> List<Text> {
+  ids = for x in [1, 2] {
+    let id = uuid()
+    yield id
+  }
+  return ids
+}
+test "t" { run w()  expect result.unique.length == 2  expect result[0] == "nothing" }
+"#;
+    let said = || {
+        let p = Program::parse(&src.replace("result[0]", "result.first")).unwrap();
+        format!("{:?}", p.test()[0].failures)
+    };
+    assert_eq!(said(), said());
+}
+
+#[test]
+fn a_program_with_a_uuid_of_its_own_keeps_it() {
+    tested(
+        r#"
+fn uuid() -> Text = "mine"
+workflow w() -> Text {
+  let id = uuid()
+  return id
+}
+test "t" { run w()  expect result == "mine" }
+"#,
+    );
+}
+
+// ---- `leash serve`, and processes that die ----
+
+#[cfg(unix)]
+mod served {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+
+    const SERVED: &str = r#"
+use roles { owner }
+lock account(id: Text)
+
+workflow pay(id: Text = "A") -> Text {
+  access { run: [owner]  decide: [owner] }
+  hold account(id) {
+    wait 1s
+    let said = "paid {id}"
+  }
+  return said
+}
+
+workflow asks(id: Text = "A") -> Text {
+  access { run: [owner]  decide: [owner] }
+  hold account(id) {
+    ask owner -> ok: Approval { label: "Pay?" }
+  }
+  return "asked"
+}
+"#;
+
+    struct Killed(Child);
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn project(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("leash-lockserve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.leash"), SERVED).unwrap();
+        dir
+    }
+
+    fn leash(dir: &PathBuf) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.current_dir(dir)
+            .env_remove("LEASH_TOKEN")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        c
+    }
+
+    fn call(method: &str, url: &str, body: Value) -> Value {
+        let r = ureq::request(method, url)
+            .timeout(Duration::from_secs(20))
+            .send_string(&body.to_string());
+        let r = match r {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => panic!("{url}: {e}"),
+        };
+        serde_json::from_str(&r.into_string().unwrap()).unwrap_or(Value::Null)
+    }
+
+    fn until<T>(secs: u64, what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+        let began = Instant::now();
+        loop {
+            if let Some(v) = f() {
+                return v;
+            }
+            assert!(began.elapsed().as_secs() < secs, "never: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Nine runs of one second each, for one account, at once: most are
+    /// parked long before their turn, and each is woken as the one before it
+    /// lets go, not at the server's next sweep, half a minute away.
+    #[test]
+    fn a_server_plays_the_next_as_the_lock_is_let_go_of() {
+        let dir = project("next");
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = |p: &str| format!("http://127.0.0.1:{port}{p}");
+        let _server = Killed(
+            leash(&dir)
+                .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
+                .spawn()
+                .unwrap(),
+        );
+        until(20, "up", || {
+            ureq::get(&url("/health")).call().is_ok().then_some(())
+        });
+        let start = |w: &str| {
+            let v = call("POST", &url("/runs"), json!({"workflow": w, "as": "owner"}));
+            v["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{v}"))
+                .to_string()
+        };
+        let began = Instant::now();
+        let runs: Vec<String> = (0..9).map(|_| start("pay")).collect();
+        let state = |id: &String| {
+            let v = call("GET", &url(&format!("/runs/{id}")), json!({}));
+            v["state"].as_str().unwrap_or("").to_string()
+        };
+        until(25, "all paid", || {
+            runs.iter().all(|r| state(r) == "done").then_some(())
+        });
+        assert!(began.elapsed() >= Duration::from_secs(9), "one at a time");
+        let parked = runs.iter().filter(|r| {
+            let text = std::fs::read_to_string(dir.join(format!("runs/{r}.jsonl"))).unwrap();
+            text.contains("lock.waiting")
+        });
+        assert_eq!(parked.count(), 8);
+        assert_eq!(call("GET", &url("/locks"), json!({}))["locks"], json!([]));
+
+        // One that asks holds it until it is answered, or a person frees it.
+        let asks = start("asks");
+        until(10, "it asks", || (state(&asks) == "waiting").then_some(()));
+        let next = start("pay");
+        until(10, "it waits", || (state(&next) == "waiting").then_some(()));
+        let locks = call("GET", &url("/locks"), json!({}));
+        assert_eq!(locks["locks"][0]["held"][0]["by"], "asks", "{locks}");
+        assert_eq!(locks["locks"][0]["waiting"][0]["by"], "pay", "{locks}");
+        let v = call(
+            "POST",
+            &url("/locks/account/release"),
+            json!({"key": ["A"]}),
+        );
+        assert_eq!(v["released"], 1, "{v}");
+        until(15, "it is paid", || (state(&next) == "done").then_some(()));
+    }
+
+    /// Killed while it holds the lock, a run holds it still: nobody goes in
+    /// after half a payment. Played again, it ends and lets go.
+    #[test]
+    fn a_process_that_is_killed_keeps_its_lock_for_the_run() {
+        let dir = project("killed");
+        let run = |j: &str| {
+            let mut c = leash(&dir);
+            c.args([
+                "run",
+                ".",
+                "--workflow",
+                "pay",
+                "--as",
+                "owner",
+                "--journal",
+                j,
+            ]);
+            c
+        };
+        let journal = dir.join("runs/a.jsonl");
+        std::fs::create_dir_all(dir.join("runs")).unwrap();
+        let mut a = Killed(run("runs/a.jsonl").spawn().unwrap());
+        until(20, "it holds it", || {
+            let text = std::fs::read_to_string(&journal).unwrap_or_default();
+            text.contains("wait.started").then_some(())
+        });
+        a.0.kill().unwrap();
+        a.0.wait().unwrap();
+        let locks = || {
+            let out = leash(&dir)
+                .args(["locks", ".", "--runs", "runs"])
+                .stdout(Stdio::piped())
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        assert!(
+            locks().contains("account(\"A\")\n    held by run "),
+            "{}",
+            locks()
+        );
+        let mut b = Killed(run("runs/b.jsonl").spawn().unwrap());
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(b.0.try_wait().unwrap().is_none(), "it waits");
+        assert!(run("runs/a.jsonl").status().unwrap().success());
+        let ended = until(20, "b has its turn", || b.0.try_wait().unwrap());
+        assert!(ended.success());
+        assert!(locks().contains("no lock is held"), "{}", locks());
+    }
+}

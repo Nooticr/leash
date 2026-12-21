@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **What one run does at a time: `lock` and `hold`.** `lock account(id: Text)` at the top of a file,
+  and `hold account(id) { ... }` in a workflow: the block is played by one run at a time for each
+  account, whichever process plays it (the lock is on the board, in the runs folder). `lock gpu at most 2`
+  lets two hold it; `hold prices shared { ... }` lets everyone who reads in together, and whoever
+  writes alone; `hold account(a), account(b)` takes both or neither; `within 10m` says how long to
+  wait (an hour, unsaid), and `else { ... }` what to do instead. `said = hold ... { yield ... }`
+  hands a value out, as an `if` does. The lock is let go of whichever way the block ends. Runs have
+  it in the order they came. Two runs cannot wait for each other for ever: a `hold` inside another
+  takes only locks declared after it, and `leash check` says so, through what the block runs too. A
+  run that dies holds its locks until it is played again, or until a person lets go of them (`leash
+  locks <program> release NAME [KEY]`, `POST /locks/{name}/release`); `leash locks` and `GET /locks`
+  show who holds what and who waits. Under `leash serve` a run that waits is parked after five
+  seconds and gives its place to another. `lock.waiting`, `lock.taken`, `lock.timeout` and
+  `lock.released` are on the journal, in `leash status` and in `leash trace`. In a test, `given
+  account("A") held [shared] [for 5m]`. `lock` and `hold` are still names a program may use.
+  `examples/locks`, and a chapter of the book.
+- **A name nobody else has: `let id = uuid()`.** A version 7 UUID, written on the journal: a run
+  played again reads the same one, so what was sent under it before a crash is found under it
+  after. It is a step, and refused inside an `fn` or another value; in a test it is the same each
+  time. A program with an `fn uuid` of its own keeps it.
+- **`HashMap`, `Mutex`, `RwLock`, `Semaphore`, `Set`, `Uuid`, `Channel` and `AtomicInt`** are answered
+  with what Leash has for each (`Map`, `lock` and `hold`, `.unique`, `uuid()`, a `signal` or a
+  `queue`, `note x += 1`), as types and where they are called.
+- **A field of a type nobody declared is said to be that, and nothing more.** `type Desk { m: Mutex }`
+  was also refused as a type that "contains itself with no way to end", first.
 - **A program that cannot be read is refused at the right place, with what to write instead.** The
   mark under a syntax error stands under the very characters the reader stopped on. Before, it was
   put under the first word of the line that the message happened to quote: `0 < n < 10` had its

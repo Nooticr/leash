@@ -54,6 +54,7 @@ pub mod learn;
 pub mod lexer;
 pub mod link;
 pub mod live;
+pub mod lock;
 pub mod lsp;
 pub mod machine;
 pub mod made;
@@ -108,6 +109,7 @@ pub mod travel;
 pub mod types;
 pub mod unchecked;
 pub mod unsaid;
+pub mod uuid;
 pub mod versions;
 pub mod view;
 pub mod web;
@@ -1240,6 +1242,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
         merged.queues.extend(f.queues);
+        merged.locks.extend(f.locks);
         merged.shared_notes.extend(f.shared_notes);
         for (mine, theirs, what) in [
             (
@@ -1430,6 +1433,7 @@ fn package_file(
         .map(|m| (m.line, "a `memory`"))
         .or(f.sessions.first().map(|s| (s.line, "a `session`")))
         .or(f.queues.first().map(|q| (q.line, "a `queue`")))
+        .or(f.locks.first().map(|l| (l.line, "a `lock`")))
         .or(f.shared_notes.first().map(|n| (n.line, "shared `notes`")))
         .or(f.knowledge.first().map(|k| (k.line, "`knowledge`")));
     if let Some((line, what)) = held {
@@ -2080,6 +2084,7 @@ pub struct Engine<'a> {
     keep_version: bool,
     no_sleep: bool,
     who: Option<String>,
+    stay_ms: Option<u64>,
     frozen: Option<u64>,
     /// The tenant the run is for, and its profile when the operator already
     /// read it (the server does, before it accepts a run).
@@ -2108,6 +2113,7 @@ impl<'a> Engine<'a> {
             keep_version: true,
             no_sleep: false,
             who: None,
+            stay_ms: None,
             frozen: None,
             tenant: None,
             profile: None,
@@ -2150,6 +2156,14 @@ impl<'a> Engine<'a> {
     /// starter` tells people apart by. Without one the person is the role.
     pub fn starter(mut self, who: Option<&str>) -> Self {
         self.who = who.filter(|w| !w.is_empty()).map(String::from);
+        self
+    }
+
+    /// How long a run that waits for a lock (`hold`) stays in this process
+    /// (an hour, unsaid). Past that it is parked on its journal, as one that
+    /// waits for a person is, and goes on when it is played again.
+    pub fn parked_after(mut self, ms: u64) -> Self {
+        self.stay_ms = Some(ms);
         self
     }
 
@@ -2471,6 +2485,9 @@ impl<'a> Engine<'a> {
         ));
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
         rt.who = self.who.clone();
+        if let Some(ms) = self.stay_ms {
+            rt.stay_ms = ms;
+        }
         rt.tenant = tenant_id;
         rt.profile = profile;
         rt.frozen = self.frozen;
@@ -2862,6 +2879,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .into_iter()
         .chain(waits_for.iter().filter_map(|w| w["until"].as_u64()))
         .min();
+    // So does a wait for a lock; the run goes on before that, when the lock
+    // is let go of.
+    let waits_lock = lock::open_waits(&j.events);
+    let wakes_at = wakes_at
+        .into_iter()
+        .chain(waits_lock.iter().filter_map(|w| w["until"].as_u64()))
+        .min();
     if run == "running" && (!pending.is_empty() || wakes_at.is_some()) {
         run = "waiting";
     }
@@ -3022,7 +3046,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
-        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for,
+        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for, "waits_lock": waits_lock,
         "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
         "unchecked": unchecked, "calls": calls, "branches": branches,

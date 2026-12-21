@@ -378,6 +378,20 @@ impl<'a> Marker<'a> {
                     self.steps(&w.look, addr, entered && here, looped);
                 }
                 Step::Seq(list) => self.steps(list, addr, entered, looped),
+                Step::Hold(h) => {
+                    let a = num(h.num);
+                    let (had, late) = (
+                        self.ix.has(&a, "lock.taken"),
+                        self.ix.has(&a, "lock.timeout"),
+                    );
+                    self.mark(key(h, STEP), had);
+                    self.mark(key(h, TIMEOUT), late);
+                    self.steps(&h.steps, addr, entered && had, looped);
+                    if let Some(els) = &h.els {
+                        self.steps(els, addr, entered && late, looped);
+                    }
+                }
+                Step::Uuid(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Parallel(list, _) => self.steps(list, addr, entered, looped),
                 Step::If(i) => {
                     let taken = self.ix.taken.get(&(addr.to_string(), i.seq as u64));
@@ -614,6 +628,23 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&w.look, policy, in_loop);
                 }
                 Step::Seq(list) | Step::Parallel(list, _) => self.steps(list, policy, in_loop),
+                Step::Hold(h) => {
+                    let what = format!("hold `{}`", h.names());
+                    self.push(key(h, STEP), false, what.clone(), h.line);
+                    self.steps(&h.steps, policy, in_loop);
+                    if let Some(els) = &h.els {
+                        self.push(
+                            key(h, TIMEOUT),
+                            true,
+                            format!("the `else` of {what}: it was always had in time"),
+                            h.else_line,
+                        );
+                        self.steps(els, policy, in_loop);
+                    }
+                }
+                Step::Uuid(u) => {
+                    self.push(key(u, STEP), false, format!("let `{}`", u.name), u.line)
+                }
                 Step::If(i) => {
                     // An `if` the compiler wrote, whose condition is no
                     // condition: no way of its is a choice of the program.
