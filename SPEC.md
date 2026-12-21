@@ -7839,7 +7839,11 @@ skill, or read that file of it.
 `leash test` plays them all. A test cannot pass by accident:
 
 - it is refused at compile time if it names a task, a tool, an input, a step or
-  an event that does not exist;
+  an event that does not exist, or if a value written in it reads a name that
+  does not stand there. What `run`, `given`, `signal`, `answer ... provide` and
+  `returns` of a tool are given is written out (it reads the imported texts and
+  the agents, and nothing of the run); the `when` of a tool reads the call's
+  arguments; and a line of a task reads what the task can read;
 - it fails if a task ran without the test saying what it does, or if one of its
   answers was never asked for: an `answer` no question took, a `task` line
   that never answered (the task never ran, or other lines answered every

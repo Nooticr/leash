@@ -20,6 +20,11 @@
   value in a `test` (`run main(message: not)`), which `leash check` let through and `leash test`
   always failed, is now refused by both. `tests/habits.rs` holds each answer to its place, and each
   form an answer gives to the compiler.
+- **A name nobody declared is refused in a `test` too.** `run main(message: nonsense)` passed
+  `leash check` and failed in `leash test`, or never, where the line it stood on answered no call.
+  Every value a test writes (the inputs of `run`, `given`, `signal`, `tenant`, `answer ... provide`,
+  what a `tool` or a `task` line returns, calls and asks in its `when`) is now read where it stands,
+  marked under the name, with what can be read there or the name it resembles.
 - **An `isolated` loop may have a breaker.** `trip 5` after `isolated as lost` takes five items
   failing in a row for a cause every item meets (a service down, a key revoked), not each item's:
   no item after them is begun, `loop.tripped` is written and the run fails, saying how many items

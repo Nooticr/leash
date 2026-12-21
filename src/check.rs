@@ -49,7 +49,13 @@ struct Checker<'a> {
     /// for a `for` or a `repeat` it may leave, or why it may not (a
     /// `parallel` block, a `for ... parallel`, a `follow`).
     leave: Vec<Option<&'static str>>,
+    /// Where each task stands, by its name: what can be read there, and the
+    /// loops around. A test's `task` lines read the same.
+    stands: HashMap<&'a str, Vec<Stand>>,
 }
+
+/// What can be read where a task stands, and the loops around it.
+type Stand = (Scopes, Vec<(HashSet<String>, bool)>);
 
 type Scopes = Vec<HashSet<String>>;
 
@@ -196,6 +202,7 @@ pub fn check(f: &File) -> Vec<String> {
         handed: HashSet::new(),
         loops: vec![],
         leave: vec![],
+        stands: HashMap::new(),
     };
     for e in &f.tools {
         for n in &e.names {
@@ -398,6 +405,8 @@ pub fn check(f: &File) -> Vec<String> {
         };
         c.workflow(w, &mut scopes, inh);
     }
+    // After the workflows: a script reads what stands where its task does.
+    c.test_names();
     c.cycles();
     c.errs.extend(crate::offered::cycles(f));
     c.errs
@@ -3410,6 +3419,145 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Every name a value of a test reads is one it can read there. Found
+    /// only when the test is played, a name nobody declared would fail it
+    /// far from where it is written, or never: a `tool` line may answer no
+    /// call.
+    fn test_names(&mut self) {
+        let f = self.f;
+        (self.around, self.handed) = ((vec![], false), HashSet::new());
+        // What a value written out in a test can name: the imported texts,
+        // and an agent, which is its name.
+        let plain: HashSet<String> = f
+            .texts
+            .iter()
+            .map(|t| t.name.clone())
+            .chain(f.agents.iter().map(|a| a.name.clone()))
+            .collect();
+        let made = crate::made::test_tasks(f);
+        for t in &f.tests {
+            let written = |x: &str| {
+                format!(
+                    ": a text is written in quotes, `\"{x}\"`, and nothing of the run is read here"
+                )
+            };
+            let mut values: Vec<(&Expr, usize)> = vec![];
+            for (name, e) in &t.args {
+                let of = f
+                    .workflow(&t.workflow)
+                    .and_then(|w| w.params.iter().find(|p| &p.name == name));
+                // One that is an agent was looked at with the inputs.
+                if of.is_some_and(|p| p.ty != Type::Agent) {
+                    values.push((e, t.line));
+                }
+            }
+            for s in &t.steps {
+                match s {
+                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e)) => {
+                        values.push((e, t.line))
+                    }
+                    TestStep::GivenKept(_, k, e) => values.extend([(k, t.line), (e, t.line)]),
+                    TestStep::GivenQueue(_, e, line)
+                    | TestStep::Signal(_, e, line)
+                    | TestStep::Tenant(_, Some(e), line) => values.push((e, *line)),
+                    TestStep::Tool(n, e, when) => {
+                        values.push((e, t.line));
+                        let Some(when) = when else { continue };
+                        // The arguments of the call, by name: those of the
+                        // tool's contract, or whichever it is called with.
+                        let mut known = plain.clone();
+                        let takes: Vec<&str> = match f.contract(n) {
+                            Some(c) => c.inputs.iter().map(|(n, _)| n.as_str()).collect(),
+                            None => {
+                                let mut read = vec![];
+                                crate::expr::reads(when, &mut vec![], &mut read);
+                                known.extend(read);
+                                vec![]
+                            }
+                        };
+                        known.extend(takes.iter().map(|n| n.to_string()));
+                        let said = format!(
+                            ": the `when` of a tool reads what it is called with ({})",
+                            takes.join(", ")
+                        );
+                        self.test_reads(t, when, t.line, &[(vec![known], vec![])], |_| {
+                            said.clone()
+                        });
+                    }
+                    TestStep::Task(n, attempts, when) => {
+                        // A task an agent makes stands where it is made: no
+                        // line of the program says what is read there.
+                        if made.contains(n) {
+                            continue;
+                        }
+                        let Some(mut stands) = self.stands.get(n.as_str()).cloned() else {
+                            continue;
+                        };
+                        for (scopes, _) in &mut stands {
+                            scopes.push(plain.clone());
+                        }
+                        let given = attempts
+                            .iter()
+                            .flat_map(|a| {
+                                let args = a.calls.iter().flat_map(|(_, args)| args);
+                                args.map(|(_, e)| e).chain(&a.returns)
+                            })
+                            .chain(when);
+                        for e in given {
+                            self.test_reads(t, e, t.line, &stands, |_| {
+                                format!(": a line of `{n}` reads what the task can read where it stands")
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let here = [(vec![plain.clone()], vec![])];
+            for (e, line) in values {
+                self.test_reads(t, e, line, &here, written);
+            }
+        }
+    }
+
+    /// A value of a test read where it stands, or in one of the places it
+    /// may (two tasks of one name): it is refused when it reads in none.
+    /// `why` is said of a name nothing resembles.
+    fn test_reads(
+        &mut self,
+        t: &TestDecl,
+        e: &Expr,
+        line: usize,
+        places: &[Stand],
+        why: impl Fn(&str) -> String,
+    ) {
+        let before = std::mem::take(&mut self.errs);
+        let mut first: Option<Vec<String>> = None;
+        for (scopes, loops) in places {
+            self.loops = loops.clone();
+            self.names(e, scopes, &mut vec![], line);
+            let found = std::mem::take(&mut self.errs);
+            if found.is_empty() {
+                first = None;
+                break;
+            }
+            first.get_or_insert(found);
+        }
+        self.loops = vec![];
+        self.errs = before;
+        for m in first.into_iter().flatten() {
+            let at = format!("line {line}: ");
+            let m = m.strip_prefix(&at).unwrap_or(&m);
+            let m = match m.split_once(" is read before anything produces it") {
+                Some((name, "")) => {
+                    format!("{name} is not defined here{}", why(name.trim_matches('`')))
+                }
+                Some((name, hint)) => format!("{name} is not defined here{hint}"),
+                None => m.to_string(),
+            };
+            self.err(line, format!("test \"{}\": {m}", t.name));
+        }
+    }
+
     /// A failure policy must end with a human hearing about it.
     /// The agents a task would go round for ever: each one's own `on fail`
     /// hands it to the next, and the last hands it back to the first.
@@ -4981,6 +5129,10 @@ impl<'a> Checker<'a> {
         let kept_pushed = !kept_names.is_empty();
         if kept_pushed {
             scopes.push(kept_names);
+        }
+        if !self.f.tests.is_empty() {
+            let here = (scopes.clone(), self.loops.clone());
+            self.stands.entry(&t.name).or_default().push(here);
         }
         // What the engine tells a task beside its goal, the goal may say
         // itself, by name: `{checks}`, the task's checks in words, and
