@@ -469,6 +469,14 @@ workflow inbox_sweep() -> Text {
   `today`, the workflow's notes and the shared sets; the compiler refuses
   anything else, since nothing else exists before a run.
 
+A tenant whose profile cannot be read at a moment (its profile tool refuses
+its key, or does not answer) has each schedule with a `when` passed over, and
+counted. The server says so once for the tenant, with the reason, not once for
+each schedule at each moment. It says it again only if the reason changes, and
+once more when the profile can be read again. The `default` tenant of a server
+that serves many is often one of these: it asks with the operator's key, which
+a platform's profile tool does not take.
+
 `GET /tenants/acme/schedules` says Acme's own next moment, its `offset_ms`
 and its `when`. One clock, one sweeper and one look at carried work serve all
 the tenants: a tenant costs no thread.

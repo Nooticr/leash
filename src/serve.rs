@@ -1219,6 +1219,12 @@ struct ClockState {
     /// The schedules whose `when` could not be read, by the reason: said
     /// once until the reason changes.
     when_said: std::collections::HashMap<(String, usize), String>,
+    /// Why the tenant's profile could not be read, as last said: one line for
+    /// the tenant, not one for each of its schedules that reads the profile,
+    /// said again only when the reason changes, and once when it is read again.
+    profile_said: Option<String>,
+    /// How the tenant is named in what its clock says (`[tenant acme] `).
+    tag: String,
 }
 
 impl ClockState {
@@ -1247,6 +1253,8 @@ impl ClockState {
             previous: Default::default(),
             unserved,
             when_said: Default::default(),
+            profile_said: None,
+            tag: tag.to_string(),
         }
     }
 }
@@ -1349,6 +1357,29 @@ fn clock_tick(
                 });
                 let board =
                     crate::board::FileBoard(std::path::Path::new(&clock.runs).join("board.json"));
+                // A profile that cannot be read is the tenant's: said once for
+                // it, and every schedule whose `when` reads it is passed over.
+                match p {
+                    Err(m) => {
+                        if st.profile_said.as_ref() != Some(m) {
+                            eprintln!(
+                                "leash: {}its profile cannot be read, so its schedules with a `when` are passed over until it can (said once): {m}",
+                                st.tag
+                            );
+                            st.profile_said = Some(m.clone());
+                        }
+                        PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    Ok(_) => {
+                        if st.profile_said.take().is_some() {
+                            eprintln!(
+                                "leash: {}its profile is read again: its schedules' `when` are read again",
+                                st.tag
+                            );
+                        }
+                    }
+                }
                 let held = p.clone().and_then(|p| {
                     crate::schedule::holds(&clock.program.file, w, s, &p, Some(&board), now)
                 });

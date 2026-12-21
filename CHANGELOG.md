@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A tenant whose profile cannot be read is said once, not once per schedule.** Each
+  schedule whose `when` reads the profile printed a line of its own ("its `when` cannot be read,
+  the moment of … is passed over: …"), and printed it again after each restart. A server that serves tenants also keeps the
+  `default` one, which asks a platform's profile tool with the operator's key and is refused, so
+  its log carried a line per schedule (a demo's dozen; a platform's hundreds). The clock now says
+  once for the tenant that its profile cannot be read and why, and again only when the reason
+  changes or the profile is read again. The moments are still passed over and counted
+  (`leash_schedule_passed_over_total`).
 - **A run that is going is read by the id it names itself by in its calls.** A run a signal or
   a schedule began is listed by its journal (`gather-…`, `sig-…`, `sched-…`), and its tool calls
   name it by the id on its first line (`_meta.leash.run`). `GET /runs/{id}` answered "no such
