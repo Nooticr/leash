@@ -13,7 +13,7 @@ network.
 
 ## Installing with the installer
 
-The current release of Leash, **v2.7.0**, ships a binary for **Linux on
+The current release of Leash, **v2.8.0**, ships a binary for **Linux on
 x86_64 and on ARM (aarch64)**. On such a machine, run this in a terminal:
 
 ```bash
@@ -75,7 +75,7 @@ The variables go before `sh`: `curl ... | LEASH_VERSION=1.0.0 sh`.
 ### Other platforms
 
 The installer already knows the names of the macOS archives
-(`x86_64-apple-darwin`, `aarch64-apple-darwin`), but v2.7.0 does not ship
+(`x86_64-apple-darwin`, `aarch64-apple-darwin`), but v2.8.0 does not ship
 them yet. On a Mac the installer stops with a message that names the archive
 it could not find; build from source instead, as described below.
 
@@ -108,7 +108,7 @@ otherwise refuses. `LEASH_HOME`, `LEASH_VERSION` and `LEASH_DOWNLOAD_URL`
 work as on Linux. Saved as a file, the script takes the same options as
 switches: `.\install.ps1 -NoModifyPath`.
 
-The Windows archive (`x86_64-pc-windows-msvc`) is not part of v2.7.0 either;
+The Windows archive (`x86_64-pc-windows-msvc`) is not part of v2.8.0 either;
 until it is, build from source.
 
 ### Without the installer
@@ -152,7 +152,7 @@ leash --version
 ```
 
 ```text
-leash 2.7.0 (1f7a55d4c 2026-12-16)
+leash 2.8.0 (25ac5bc78 2026-12-22)
 ```
 
 The line holds the version, and in brackets the commit the binary was

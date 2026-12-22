@@ -1,7 +1,35 @@
 # Changelog
 
-## Unreleased
+## 2.8.0 (2026-12-22)
 
+Many runs at once, kept apart: `lock` and `hold` say what one run does at a
+time, `uuid()` names a thing for good, a tenant's runs wait their turn, and
+each tenant may have a token of its own on `leash serve`, over HTTPS. A
+program that computes over long lists no longer pays for their length at each
+step. A program that cannot be read is told what to write instead, and tests
+are stepped through with a debugger. 2.7.0 was never published: its changes,
+below, come with this one.
+
+To know before changing over:
+
+- Every process that shares a runs folder is upgraded together, never one at
+  a time: an older one and a newer one do not wait for each other's writes.
+- A run past its tenant's `concurrent` is accepted and waits, where it was
+  answered 429.
+- `leash check` refuses some programs it let through: a name nobody declared,
+  or a reserved word used as a value, in a `test`; a type with a method of its
+  own beside a trait's default method of the same name.
+- A value with more than 2 000 others inside one another does not leave the
+  expression that made it.
+
+- **A chain of methods, a lambda in a lambda, a walk down a tree: no thread for each item.** What a
+  method is asked of, is given, and asks of each item (`x => …`) was worked out by the engine's own
+  recursion, on a thread of its own from the fourth level: `leads.filter(…).sort_by(…).take(100)`
+  started one for each of the leads. It is played by the evaluator's stack like the rest: that
+  chain over 10 000 records took 670 ms and takes 42, and lambdas three deep, 1.26 s and 14 ms.
+- **An `fn` that calls itself in a method's argument is no longer stopped at 200 deep**
+  (`kids.map(k => walk(k))`, `f(n - 1).map(…)`): it is held to `limit depth`, as any call. A default
+  that asks for itself (`fn f(n: Int = f())`) still is, and the error says so.
 - **An `fn` that walks a list costs the list's length once, not at each call.** A value inside an
   expression is shared, where it was copied each time a name was read, a list cut (`.skip`, `.take`,
   `.slice`), added to (`+`), handed to a call or held to its type. A walk down 8 000 items took 1.8 s
