@@ -1,0 +1,561 @@
+//! What someone who knows another language writes, and what Leash writes
+//! instead.
+//!
+//! A step or a value that cannot be read is most often neither a slip of the
+//! hand nor something Leash lacks: it is `while`, `x = x + 1`, `a and b`,
+//! `xs[0]`. A list of the words that may stand there does not help whoever
+//! wrote it. Each of these is answered with the form Leash has for the same
+//! thing. `tests/habits.rs` holds each form said here to the compiler.
+
+use super::*;
+use crate::fault;
+
+/// The first words of the steps, for one that is a letter or two away.
+const STEPS: [&str; 25] = [
+    "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
+    "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
+    "fail", "workflow", "post", "hold",
+];
+
+/// The first words of what a file declares, for the same.
+const ITEMS: [&str; 26] = [
+    "import",
+    "let",
+    "agent",
+    "tools",
+    "handlers",
+    "use",
+    "type",
+    "enum",
+    "rule",
+    "fn",
+    "trait",
+    "impl",
+    "task",
+    "workflow",
+    "main",
+    "test",
+    "eval",
+    "policy",
+    "team",
+    "signal",
+    "public",
+    "private",
+    "memory",
+    "knowledge",
+    "queue",
+    "lock",
+];
+
+const NO_COMMENT_BLOCK: &str =
+    "there is no `/* ... */`: a comment begins with `//` and ends with its line";
+
+/// How several runs are kept from doing the same thing at once.
+const ONE_AT_A_TIME: &str = "to do something one run at a time, declare `lock account(id: Text)` at the top of a file, and put the steps in `hold account(id) { ... }`";
+
+/// How a name nobody else has is made.
+const AN_ID: &str = "an id nobody else has is made by a step of its own, `let id = uuid()`";
+
+/// What a name of another language is called here, as a value: read after
+/// "is read before anything produces it".
+pub(crate) fn value(name: &str) -> Option<String> {
+    let meant = |w: &str| Some(format!(" (did you mean `{w}`?)"));
+    match name {
+        "null" | "Null" | "NULL" | "nil" | "None" | "undefined" => meant("none"),
+        "True" | "TRUE" => meant("true"),
+        "False" | "FALSE" => meant("false"),
+        "or" => Some(": `or` is written `||`".into()),
+        _ => None,
+    }
+}
+
+/// The same for a call: read after "no rule, `fn` or shape of an enum has
+/// that name".
+pub(crate) fn called(name: &str) -> Option<String> {
+    if matches!(name, "str" | "String" | "string") {
+        return Some(": any value is written in a text as `\"{x}\"`".into());
+    }
+    // `Uuid::new_v4()`, `threading.Lock()`: by the last word too.
+    let last = name.rsplit("::").next().unwrap_or(name);
+    let first = name.split("::").next().unwrap_or(name);
+    match (first, last) {
+        ("uuid" | "Uuid" | "UUID" | "ulid", _)
+        | (_, "uuid4" | "uuidv4" | "uuid7" | "uuidv7" | "randomUUID" | "nanoid" | "guid") => {
+            return Some(format!(": {AN_ID}"))
+        }
+        ("HashMap" | "Map" | "Dict" | "dict" | "BTreeMap", _) => {
+            return Some(
+                ": a map is written `Map {}`, or `Map { \"nord\": 1200 }` with what it holds"
+                    .into(),
+            )
+        }
+        ("HashSet" | "Set" | "set", _) => {
+            return Some(": a set is a list that holds nothing twice, `xs.unique`".into())
+        }
+        ("Mutex" | "RwLock" | "RWLock" | "Lock" | "RLock" | "Semaphore", _) => {
+            return Some(format!(": {ONE_AT_A_TIME}"))
+        }
+        _ => {}
+    }
+    let method = crate::members::named(name)?;
+    Some(format!(": it is asked of the value, `x.{method}`"))
+}
+
+/// The same for a type: read after "is not declared".
+pub(crate) fn a_type(name: &str) -> Option<String> {
+    let meant = |w: &str| Some(format!(" (did you mean `{w}`?)"));
+    match name {
+        "String" | "string" | "str" | "Str" | "text" => meant("Text"),
+        "Integer" | "integer" | "int" | "Number" | "number" | "Long" | "long" | "i32" | "i64"
+        | "u32" | "u64" | "usize" => meant("Int"),
+        "Boolean" | "boolean" | "bool" => meant("Bool"),
+        "Array" | "array" | "Vec" | "list" => meant("List"),
+        "Dict" | "dict" | "HashMap" | "BTreeMap" | "Record" | "map" => meant("Map"),
+        "Set" | "HashSet" | "BTreeSet" | "set" => {
+            Some(": a set is a list that holds nothing twice, `List<Text>` and `xs.unique`".into())
+        }
+        "Uuid" | "UUID" | "uuid" => {
+            Some(": an id is a `Text`, made by a step of its own, `let id = uuid()`".into())
+        }
+        "Mutex" | "RwLock" | "RWLock" | "Lock" | "RLock" | "Semaphore" => {
+            Some(format!(": {ONE_AT_A_TIME}"))
+        }
+        "Channel" | "Sender" | "Receiver" => Some(
+            ": a run tells others of something with a `signal`, and leaves them work in a `queue`"
+                .into(),
+        ),
+        "Atomic" | "AtomicInt" | "AtomicU64" | "AtomicI64" | "AtomicInteger" | "Counter" => Some(
+            ": a number several runs add to is a note, and `note sent += 1` counts every one"
+                .into(),
+        ),
+        "url" | "URL" | "Uri" | "URI" => meant("Url"),
+        "Float" | "float" | "Double" | "double" | "Decimal" | "decimal" | "f32" | "f64" => {
+            Some(": numbers are whole, `Int` (an amount of money is held in cents)".into())
+        }
+        "Optional" | "Option" | "Maybe" => {
+            Some(": a value that may be none has a `?` after its type, as in `Text?`".into())
+        }
+        _ => None,
+    }
+}
+
+impl Parser<'_> {
+    /// The error `message`, about the token being read.
+    pub(super) fn stop<T>(&self, message: &str) -> PResult<T> {
+        let t = &self.toks[self.pos];
+        Err(fault::at(self.src, (t.start, t.end), self.line(), message))
+    }
+
+    /// `expected ...`, and what is there instead. When the file ends, or a
+    /// bracket closes another than the last one opened, what is wrong is the
+    /// one left open: it is what is said, and where.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn expected<T>(&self, expected: &str) -> PResult<T> {
+        self.expected_in(expected, false)
+    }
+
+    /// The same where a bracket may be what is wrong (`within`): one opened
+    /// on a line above and still open is said too.
+    pub(super) fn expected_in<T>(&self, expected: &str, within: bool) -> PResult<T> {
+        let here = &self.toks[self.pos];
+        // `main { ... }` is given a `return ""` before its `}`, which nobody
+        // wrote: what is there is the brace.
+        let tok = match &here.tok {
+            Tok::Ident(_) | Tok::Str(_) if self.written() == "}" => &Tok::Sym("}"),
+            t => t,
+        };
+        let found = match tok {
+            Tok::Eof if self.in_text => format!("the end of `{{{}}}`", self.src),
+            t => describe(t),
+        };
+        let closer = match *tok {
+            Tok::Sym(c @ (")" | "]" | "}")) => Some(c),
+            _ => None,
+        };
+        if closer.is_some() || matches!(tok, Tok::Eof) {
+            let open = open_at(self.src, here.start);
+            let ends = |t: &Token| closer.is_none_or(|c| closes(&t.tok) == Some(c));
+            let last = open.last();
+            if let (Some(c), false) = (closer, open.iter().any(ends)) {
+                return self.stop(&format!(
+                    "this `{c}` closes nothing: whatever was opened above it is closed already"
+                ));
+            }
+            if let Some(o) = last.filter(|o| closer.is_none() || !ends(o)) {
+                return Err(fault::at(
+                    self.src,
+                    (o.start, o.end),
+                    o.line + self.line_off,
+                    &format!(
+                        "this {} is never closed ({expected}, found {found})",
+                        describe(&o.tok)
+                    ),
+                ));
+            }
+        }
+        let still = open_at(self.src, here.start)
+            .pop()
+            .filter(|o| within && closes(&o.tok) != Some("}") && o.line < here.line)
+            .map(|o| {
+                format!(
+                    " (the {} of line {} is still open)",
+                    describe(&o.tok),
+                    o.line
+                )
+            })
+            .unwrap_or_default();
+        self.stop(&format!("{expected}, found {found}{still}"))
+    }
+
+    /// Whether a value ended just before the token being read, on its line:
+    /// that token was meant to go on with it.
+    fn after_a_value(&self) -> bool {
+        self.value_end == self.pos
+            && self.pos > 0
+            && self.toks[self.pos - 1].line == self.toks[self.pos].line
+    }
+
+    /// What was meant by the token after a value, where the value cannot go
+    /// on with it.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn after_value(&self) -> Option<&'static str> {
+        if !self.after_a_value() {
+            return None;
+        }
+        let last_of_line = self
+            .toks
+            .get(self.pos + 1)
+            .is_none_or(|t| t.line > self.toks[self.pos].line);
+        Some(match self.peek() {
+            Tok::Ident(w) => match w.as_str() {
+                "and" => "`and` is written `&&`",
+                "or" => "`or` is written `||`",
+                "is" => "two values are compared with `==`",
+                "in" => "whether a list or a text holds a value is `xs.contains(x)`",
+                "then" | "do" => "what is done stands between braces, `{ ... }`",
+                _ => return None,
+            },
+            Tok::Sym("=") => "two values are compared with `==`; `=` gives a name its value",
+            Tok::Sym("==" | "!=" | "<" | ">" | "<=" | ">=") => {
+                "one comparison at a time: `0 < n && n < 10`"
+            }
+            Tok::Sym("?") => {
+                "there is no `a ? b : c`: an `if` gives a value, `if late { \"soon\" } else { \"now\" }`"
+            }
+            Tok::Sym("[") => {
+                "an item of a list is `xs.at(1)`, counted from 1, and a value of a map `m.get(\"key\")`"
+            }
+            Tok::Sym(":") if last_of_line => "what is done stands between braces, `{ ... }`",
+            _ => return None,
+        })
+    }
+
+    /// Where a value was expected and something else is there.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn no_value<T>(&self) -> PResult<T> {
+        let before = self.pos.checked_sub(1).map(|i| &self.toks[i].tok);
+        let meant = match (before, self.peek()) {
+            (Some(Tok::Sym("+")), Tok::Sym("+")) => {
+                "there is no `++`: a name keeps its value, and `let next = n + 1` names another"
+            }
+            (Some(Tok::Sym("*")), Tok::Sym("*")) => "there is no `**`: a power is `n.pow(2)`",
+            (Some(Tok::Sym("/")), Tok::Sym("*")) => NO_COMMENT_BLOCK,
+            (Some(Tok::Sym("=" | "==" | "!=")), Tok::Sym("=")) => {
+                "two values are compared with `==` or `!=`, and no third `=`"
+            }
+            (_, Tok::Sym("|" | "||")) => {
+                "what is made of each item is written `x => ...`, as in `xs.map(x => x + 1)`"
+            }
+            (_, Tok::Sym("->")) => {
+                "what is made of each item is written with `=>`, as in `xs.map(x => x + 1)`"
+            }
+            (_, Tok::Dur(d)) if crate::expr::duration_ms(d).is_some() => {
+                return self.stop(&format!(
+                    "`{d}` is a time, and no value: it stands where a step or a setting waits, `wait {d}`"
+                ))
+            }
+            _ => return self.expected_in("expected a value", true),
+        };
+        self.stop(meant)
+    }
+
+    /// Where a step was expected and something else is there.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn no_step<T>(&self) -> PResult<T> {
+        if let Some(meant) = self.after_value() {
+            return self.stop(meant);
+        }
+        let next = self.peek_n(1);
+        let w = match self.peek() {
+            Tok::Ident(_) => self.written(),
+            Tok::Sym("/") if matches!(next, Tok::Sym("*")) => return self.stop(NO_COMMENT_BLOCK),
+            Tok::Sym(",") => return self.stop("no `,` stands between two steps: one to a line"),
+            Tok::Str(_) | Tok::Int(_) => {
+                return self.stop(
+                    "a value is not a step: `say \"...\"` writes it, `let name = ...` names it",
+                )
+            }
+            Tok::Eof | Tok::Sym("}" | ")" | "]") => return self.expected("expected a step"),
+            _ => return self.expected(&a_step()),
+        };
+        let meant: String = match w {
+            // Whatever the word, it names a value, or something declared.
+            _ if matches!(next, Tok::Sym("=")) && !STEPS.contains(&w) => format!(
+                "`{w} = ...` is no step: a name is made by `let {w} = ...`, once, and is never given another value"
+            ),
+            _ if matches!(next, Tok::Sym("(")) && self.declared_as().is_some() => self.a_call(w),
+            "while" | "until" | "loop" | "do" => format!(
+                "there is no `{w}`: `repeat until <condition> {{ ... }}` goes round until it holds, `for x in xs {{ ... }}` goes over a list"
+            ),
+            "foreach" => "a list is gone over with `for x in xs { ... }`".into(),
+            "switch" | "case" | "when" => format!(
+                "there is no `{w}`: `match kind {{ \"a\" => {{ ... }}, _ => {{ ... }} }}` chooses by a value"
+            ),
+            "elif" | "elsif" | "elseif" => format!("`{w}` is written `else if`"),
+            "try" | "catch" | "except" | "finally" => format!(
+                "there is no `{w}`: what a failure leads to is written in the workflow's `on fail {{ ... }}`"
+            ),
+            "throw" | "raise" | "panic" => {
+                format!("there is no `{w}`: `fail \"why\"` ends the run, and says why")
+            }
+            "assert" | "require" => {
+                format!("`{w}` is no step: `ensure n > 0 else \"n is over zero\"` holds a run to a condition")
+            }
+            "print" | "println" | "printf" | "puts" | "echo" | "log" => {
+                format!("`{w}` is no step: `say \"...\"` writes a line")
+            }
+            "say" if matches!(next, Tok::Sym("(")) => {
+                "`say` takes no brackets: `say \"...\"`".into()
+            }
+            "notify" => "`notify` is no step, but an action of a hook or an `on fail`: `say` tells whoever follows the run, `ask` asks a person".into(),
+            "retry" | "abort" | "escalate" | "backoff" => {
+                format!("`{w}` is no step, but an action of an `on fail {{ ... }}`")
+            }
+            "fn" | "type" | "enum" | "rule" | "trait" | "impl" | "test" | "eval" | "policy" => {
+                format!("`{w}` is declared at the top of a file, outside `main` and every workflow")
+            }
+            "def" | "function" | "func" | "fun" => {
+                format!("there is no `{w}`: an `fn` is declared at the top of a file, outside `main` and every workflow")
+            }
+            "var" | "val" | "const" | "mut" => {
+                format!("there is no `{w}`: `let name = ...` gives a name its value, once")
+            }
+            "let" => match next {
+                Tok::Ident(m) if matches!(m.as_str(), "mut" | "var" | "const") => {
+                    format!("there is no `let {m}`: a name is given its value once, and never another")
+                }
+                Tok::Ident(n) => format!(
+                    "`let` gives a name its value where it makes it: `let {n} = ...`"
+                ),
+                _ => "`let` is followed by a name: `let name = ...`".into(),
+            },
+            "lock" | "mutex" | "acquire" | "synchronized" => ONE_AT_A_TIME.into(),
+            "unlock" | "release" => format!(
+                "there is no `{w}`: a lock is let go of where the block of its `hold` ends, whichever way it ends"
+            ),
+            "uuid" => format!("`uuid()` gives a value: {AN_ID}"),
+            // A step begun as it should be, and written another way.
+            "call" => "`call` is written `call tool(input: value) -> name: Type`".into(),
+            "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`".into(),
+            "wait" => "`wait` is given a time, `wait 5m`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
+            "emit" => "`emit` is written `emit signal(value)`".into(),
+            "spawn" => "`spawn` is written `spawn workflow(value) -> name`".into(),
+            "start" => "`start` is written `start workflow(value) -> job`, and `await job -> name` takes what it gives".into(),
+            _ => match next {
+                Tok::Sym("+=") => self.no_change(w),
+                Tok::Sym("-" | "*" | "/" | "+")
+                    if matches!(self.peek_n(2), Tok::Sym("=" | "+" | "-")) =>
+                {
+                    self.no_change(w)
+                }
+                Tok::Sym("(") => self.a_call(w),
+                Tok::Sym(".") => format!(
+                    "a value is not a step: `say` writes it, and `let name = {w}...` names what it gives"
+                ),
+                _ if STEPS.contains(&w) => return self.expected(&a_step()),
+                _ if self.after_a_value() => return self.expected(&a_step()),
+                _ => return self.expected(&format!("{}{}", a_step(), slip(w, &STEPS))),
+            },
+        };
+        self.stop(&meant)
+    }
+
+    fn no_change(&self, name: &str) -> String {
+        format!("`{name}` keeps the value it was given: `let next = {name} + 1` names another")
+    }
+
+    /// The token being read, as the source writes it: in a module, a name is
+    /// read by its full path.
+    fn written(&self) -> &str {
+        let t = &self.toks[self.pos];
+        &self.src[t.start..t.end]
+    }
+
+    /// The word this file declares the name being read with (`task`, `fn`).
+    fn declared_as(&self) -> Option<&str> {
+        self.toks
+            .windows(2)
+            .find_map(|t| match (&t[0].tok, &t[1].tok) {
+                (Tok::Ident(k), n)
+                    if n == self.peek()
+                        && matches!(k.as_str(), "task" | "workflow" | "fn" | "rule") =>
+                {
+                    Some(k.as_str())
+                }
+                _ => None,
+            })
+    }
+
+    /// `welcome(name)` on a line of its own: how what it names is played.
+    fn a_call(&self, name: &str) -> String {
+        match self.declared_as() {
+            Some("task" | "workflow") => {
+                format!("`{name}(...)` is played by `run`: `run {name}(...) -> result`")
+            }
+            Some(_) => {
+                format!("`{name}(...)` gives a value, and is not a step: `let result = {name}(...)`")
+            }
+            None => format!("`{name}(...)` is not a step: `run {name}(...) -> result` plays a task or a workflow, `call {name}(...) -> result: Type` a tool, and `let result = {name}(...)` names what an `fn` gives"),
+        }
+    }
+
+    /// Refuses a word that stands for no value where one is read: how what
+    /// it was written for is said, or that the line above is not finished.
+    /// Only words no program can name something with: `function` and `lambda`
+    /// may be an `fn` of its own. It answers with nothing larger than an
+    /// error: it is asked at each value of a value, on whatever stack is left.
+    #[inline(never)]
+    pub(super) fn a_value_can_begin(&self) -> PResult<()> {
+        let Tok::Ident(w) = self.peek() else {
+            return Ok(());
+        };
+        let next = self.peek_n(1);
+        match w.as_str() {
+            "not" => self.stop("`not` is written `!`, as in `!done`"),
+            "and" => self.stop("`and` is written `&&`"),
+            "fn" if matches!(next, Tok::Sym("(")) => self.no_lambda(w),
+            "return" | "yield" | "let" | "else" => self.no_value(),
+            // `let x =`, and `say "hello"` on the next line.
+            _ if crate::names::NOT_A_VALUE.contains(&w.as_str())
+                && self.pos > 0
+                && self.toks[self.pos - 1].line < self.toks[self.pos].line
+                && self.toks[(self.pos + 1).min(self.toks.len() - 1)].line
+                    == self.toks[self.pos].line
+                && matches!(next, Tok::Ident(_) | Tok::Str(_)) =>
+            {
+                self.no_value()
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// `fn(x) { x + 1 }`, `lambda x: x + 1`: what is made of each item.
+    pub(super) fn no_lambda<T>(&self, word: &str) -> PResult<T> {
+        self.stop(&format!(
+            "`{word}` stands for no value: what is made of each item is written `x => ...`, as in `xs.map(x => x + 1)`"
+        ))
+    }
+
+    /// Where a file was to declare something and something else is there.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn no_item<T>(&self) -> PResult<T> {
+        const EXPECTED: &str = "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main`, `test` or `eval`";
+        let w = match self.peek() {
+            Tok::Ident(_) => self.written(),
+            Tok::Sym("/") if matches!(self.peek_n(1), Tok::Sym("*")) => {
+                return self.stop(NO_COMMENT_BLOCK)
+            }
+            _ => return self.expected(EXPECTED),
+        };
+        let meant = match w {
+            "def" | "function" | "func" | "fun" => {
+                format!("`{w}` is written `fn`: `fn twice(n: Int) -> Int {{ n * 2 }}`")
+            }
+            "class" | "struct" | "interface" | "record" => format!(
+                "`{w}` is written `type`: `type Lead {{ name: Text }}`, with its methods in `impl Lead {{ ... }}`"
+            ),
+            "var" | "val" | "const" => format!(
+                "there is no `{w}`: a value for the whole file is an `fn` that takes nothing, `fn most() -> Int {{ 30 }}`"
+            ),
+            "from" | "include" | "require" | "using" => format!(
+                "there is no `{w}`: every `.leash` file of the program's folder is read with it, and what `tasks/email.leash` makes public is `tasks::email::send`"
+            ),
+            "pub" | "export" => format!("`{w}` is written `public`"),
+            "mutex" | "rwlock" | "semaphore" => format!(
+                "`{w}` is written `lock`: `lock account(id: Text)`, or `lock gpu at most 2`, held in a workflow by `hold account(id) {{ ... }}`"
+            ),
+            _ if STEPS.contains(&w) && !ITEMS.contains(&w) => format!(
+                "`{w}` is a step, and stands in a workflow: `main {{ {w} ... }}`. If it does, a `}}` above closed the workflow too soon"
+            ),
+            _ => return self.expected(&format!("{EXPECTED}{}", slip(w, &ITEMS))),
+        };
+        self.stop(&meant)
+    }
+}
+
+fn a_step() -> String {
+    "expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...)".into()
+}
+
+/// " (did you mean `return`?)", for a word long enough that a letter or two
+/// apart is no chance.
+fn slip(word: &str, known: &[&str]) -> String {
+    if word.chars().count() < 4 {
+        return String::new();
+    }
+    crate::check::near(word, known.iter().copied())
+}
+
+fn closes(open: &Tok) -> Option<&'static str> {
+    match open {
+        Tok::Sym("(") => Some(")"),
+        Tok::Sym("[") => Some("]"),
+        Tok::Sym("{") => Some("}"),
+        _ => None,
+    }
+}
+
+/// The brackets left open where the text is read up to `until`, the last
+/// one opened at the end. Where the text itself ends there, that one is the
+/// brace someone forgot: one below which a `}` stands further left than the
+/// line that opened it closed the brace above it instead. The text is read
+/// again, for the parser takes tokens out of its own and puts some in.
+fn open_at(src: &str, until: usize) -> Vec<Token> {
+    let Ok(toks) = lex(src) else {
+        return vec![];
+    };
+    let margin = |t: &Token| {
+        let row = &src[src[..t.start].rfind('\n').map_or(0, |i| i + 1)..];
+        row.len() - row.trim_start_matches([' ', '\t']).len()
+    };
+    let mut open: Vec<Token> = vec![];
+    let mut forgotten: Option<Token> = None;
+    let mut row = 0;
+    for t in toks.iter().take_while(|t| t.start < until) {
+        if closes(&t.tok).is_some() {
+            open.push(t.clone());
+        } else if let Some(last) = open.last().filter(|o| closes(&o.tok) == sym_of(&t.tok)) {
+            if t.line > row && margin(t) < margin(last) && forgotten.is_none() {
+                forgotten = Some(last.clone());
+            }
+            open.pop();
+        }
+        row = t.line;
+    }
+    if until >= src.len() && !open.is_empty() {
+        open.extend(forgotten);
+    }
+    open
+}
+
+fn sym_of(t: &Tok) -> Option<&'static str> {
+    match t {
+        Tok::Sym(s) => Some(s),
+        _ => None,
+    }
+}

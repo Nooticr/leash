@@ -115,7 +115,7 @@ pub(crate) fn eval_with(
         scopes: &scopes,
         agents: &[],
     };
-    expr::eval(e, &env, &mut Vec::new(), host)
+    expr::eval(e, &env, &[], host)
 }
 
 impl TestHost<'_> {
@@ -1070,6 +1070,31 @@ pub fn run_test_debugged<'f>(
         if let TestStep::GivenQueue(q, e, line) = s {
             if let Err(m) = given_queue(file, &*board, q, e, start) {
                 fail(&mut report, format!("line {line}: given queue {q}: {m}"));
+            }
+        }
+    }
+    // The locks another run holds before this one, for ever or for a time.
+    for s in &test.steps {
+        if let TestStep::GivenHeld(on, time, line) = s {
+            let key: Result<Vec<Value>, String> = on
+                .args
+                .iter()
+                .map(|e| eval_in(file, e, &Value::Null))
+                .collect();
+            let held = key.and_then(|key| {
+                let until = time.as_deref().and_then(crate::expr::duration_ms);
+                let op = crate::lock::Lop::Given {
+                    slot: crate::lock::slot(&on.lock, &key),
+                    shared: on.shared,
+                    until: until.map(|ms| start + ms as u64),
+                };
+                crate::board::kept(&*board, "", &crate::keep::Op::Lock(op), start)
+            });
+            if let Err(m) = held {
+                fail(
+                    &mut report,
+                    format!("line {line}: given {} held: {m}", on.lock),
+                );
             }
         }
     }

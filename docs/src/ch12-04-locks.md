@@ -1,0 +1,389 @@
+# Locks and unique ids
+
+A program that serves many customers plays many runs at once: a signal begins
+one, a schedule another, and `leash serve` plays them side by side. Most of the
+time they do not meet. Two things go wrong when they do:
+
+- two runs **do the same thing at the same time**: both read a balance of 500,
+  both find it enough, and both spend it;
+- two runs **give the same name** to two different things, or one run gives a
+  second name to the same thing after a crash.
+
+A *lock* answers the first: what is done while a run holds it is done by one
+run at a time. `uuid()` answers the second. This section builds a workflow
+that credits an account, first safely, then without making anyone wait who
+need not. The full desk is
+[`examples/locks`](https://github.com/nooticr/leash/tree/main/examples/locks/).
+
+## One run at a time
+
+*Listing 12-21: an account credited by one run at a time (main.leash)*
+
+```leash
+use roles { owner }
+
+lock account(id: Text)
+
+workflow credit(id: Text, cents: Int) -> Text {
+  let ref = uuid()
+  hold account(id) {
+    say "{cents} cents to {id}"
+    wait 5s
+  }
+  return "{ref}"
+}
+```
+
+`lock account(id: Text)` stands at the top of the file and says what there is
+to hold. `hold account(id) { ... }` is a step: it waits until no other run
+holds `account` for this `id`, plays its block, and lets go. The `wait 5s`
+stands for the work: a call to a bank, a page rewritten by a model.
+
+Started twice in two terminals, a second apart, the second run waits:
+
+```bash
+$ leash run . credit id=A-17 cents=500 --journal runs/r1.jsonl
+$ leash run . credit id=A-17 cents=250 --journal runs/r2.jsonl
+$ leash locks .
+```
+
+```text
+account("A-17")
+    held by run 1a29a7ab683-137b-0 (credit) since 2026-12-21T21:21:03Z
+    waited for by run 1a29a7abb32-137e-0 (credit) since 2026-12-21T21:21:04Z
+```
+
+Its journal says for whom it waited, and when its turn came:
+
+```text
+#3    1.1           ref              uuid.made           01a29a7a-bb33-7f07-9a23-86b5f5f9be68
+#4    1.2           account          lock.waiting        account("A-17"): run 1a29a7ab683-137b-0 (`credit`) holds `account("A-17")` since 2026-12-21T21:21:03Z
+#5    1.2           account          lock.taken          account("A-17")
+#6    1.3           say              said                250 cents to A-17
+#7    1.4           wait             wait.started        for 5s
+#8    1.4           wait             wait.done           
+#9    1.2           account          lock.released       account("A-17")
+```
+
+A third run that credits `B-02` does not wait at all: `account("A-17")` and
+`account("B-02")` are two locks. A hundred accounts are credited by a hundred
+runs at once, and no account by two.
+
+The locks are kept with the runs, in `runs/board.json`. Every process that
+shares the runs folder shares them; two machines with no folder in common do
+not, even when [NATS](ch16-02-nats.md) carries signals between them.
+
+### Declaring a lock
+
+```leash,fragment
+lock <name>[(<key>: <type>, ...)] [at most <N>]
+```
+
+- With no key (`lock deploy`), there is one lock for the whole program.
+- A key says which one is held. It is a `Text`, an `Int`, or a type of a few
+  texts, and there may be several (`lock seat(show: Text, row: Int)`).
+- `at most 2` lets two runs hold it at once. Use it for what has room for a
+  few: a machine with two GPUs, a service that takes five calls at a time.
+
+### Holding it
+
+```leash,fragment
+[<name> =] hold <lock>[(<key>, ...)] [shared], ... [within <duration>] {
+  ...
+} [else {
+  ...
+}]
+```
+
+The lock is let go of when the block ends, **whichever way** it ends: at its
+last step, at a `break`, when a step in it fails, when the run is stopped.
+There is no step to let go of it, and so none to forget.
+
+A name the block makes can be read after it. The work that needs the lock
+stays inside, and what only uses its result goes after, where nobody waits for
+it:
+
+```leash,fragment
+hold account(id) {
+  call balance(customer: id) -> owed: Int
+}
+say "{owed} cents"        // the lock is free again
+```
+
+## When it cannot be had
+
+A `hold` waits an hour, unless `within` says how long. Then the step fails,
+and says who holds the lock. Where there is something else to do, an `else`
+says what. `within 0s` does not wait at all:
+
+*Listing 12-22: a deployment that steps aside (main.leash)*
+
+```leash
+use roles { owner }
+
+lock deploy
+
+workflow release(version: Text) -> Text {
+  let said = hold deploy within 0s {
+    say "deploying {version}"
+    yield "{version} is out"
+  } else {
+    yield "another run deploys: {version} is not out"
+  }
+  return said
+}
+
+test "nobody else deploys" {
+  run release(version: "1.4") as owner
+  expect result == "1.4 is out"
+}
+
+test "another run deploys" {
+  run release(version: "1.4") as owner
+  given deploy held
+  expect result == "another run deploys: 1.4 is not out"
+}
+```
+
+A `hold` hands a value out as an [`if`](ch03-05-control-flow.md) does: each
+block `yield`s, and the `hold` has a name. With an `else`, a name made inside
+either block stays inside, since only one of the two is played.
+
+## Many readers, one writer
+
+Runs that only *read* a thing do not disturb each other. What they must not
+meet is a run that changes it. `shared` says that a run only reads:
+
+*Listing 12-23: a price list read by many and changed by one (main.leash)*
+
+```leash
+use roles { owner }
+
+lock prices
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool price(item: Text) -> Int  get "/prices/{item}"  "What an item costs, in cents."
+  tool set_price(item: Text, cents: Int) -> Text  put "/prices/{item}"  "Change what an item costs."
+}
+
+workflow basket(items: List<Text>) -> Int {
+  hold prices shared {
+    costs = for item in items {
+      call price(item: item) -> cents: Int
+      yield cents
+    }
+  }
+  return costs.sum
+}
+
+workflow reprice(item: Text, cents: Int) -> Text {
+  hold prices {
+    call set_price(item: item, cents: cents) -> said: Text
+  }
+  return said
+}
+```
+
+Any number of `basket` runs hold `prices` together. A `reprice` waits until
+they are done and is then alone, so no basket is made of half the old prices
+and half the new. Runs are served in the order they came: a `basket` that
+arrives after a waiting `reprice` waits behind it, so that the one that writes
+has its turn however many read.
+
+## Two locks at once
+
+A transfer touches two accounts. Both are taken in one step:
+
+```leash,fragment
+hold account(from), account(to) {
+  ...
+}
+```
+
+The run has both, or waits holding neither. Taking one inside the other is
+refused:
+
+*Listing 12-24: a lock taken inside itself (main.leash)*
+
+```leash,fails
+use roles { owner }
+
+lock account(id: Text)
+
+workflow transfer(from: Text, to: Text) -> Text {
+  hold account(from) {
+    hold account(to) {
+      say "moving"
+    }
+  }
+  return "moved"
+}
+```
+
+```text
+main.leash:7:10: `account` is taken while this run holds `account`: it would wait for itself. To hold two of them, take both at once: `hold account(a), account(b) { ... }`
+```
+
+The reason is another run that transfers the other way at the same moment: each
+would hold one account and wait for the other, and neither would ever go on.
+That is a *deadlock*. The compiler rules it out for every lock: a `hold` inside
+another may only take locks **declared after** those it is inside of, and this is
+checked through the workflows it runs, starts, or gives an agent as a tool.
+
+What the compiler cannot see is a wait for something else. A `hold` around an
+`ask` keeps every other run out until a person answers, which may be tomorrow.
+Ask first, and hold for what follows the answer.
+
+## When a run dies
+
+A run that is killed inside its block has let go of nothing:
+
+```bash
+$ leash run . credit id=A-17 cents=500 --journal runs/r1.jsonl
+Killed
+$ leash locks .
+```
+
+```text
+account("A-17")
+    held by run 1a29a7b1dd9-138d-0 (credit) since 2026-12-21T21:21:29Z
+```
+
+That is on purpose. Nobody knows how far it went, and a lock that let go of
+itself after some minutes would also let go under a run that is only slow. The
+run is played again (`leash serve` does that when it starts), finds that it
+still holds the lock, finishes the block, and lets go:
+
+```bash
+$ leash run . credit --journal runs/r1.jsonl
+```
+
+```text
+-- resuming: 6 event(s) already in the journal
+#7    1.4           wait             wait.done           
+#8    1.2           account          lock.released       account("A-17")
+#9    1             credit           workflow.done       
+#10   1             credit           run.done            01a29a7b-1dda-7a34-8970-47edb19c4333
+-- done
+"01a29a7b-1dda-7a34-8970-47edb19c4333"
+```
+
+For a run that will never be played again, a person lets go of its lock with
+`leash locks . release account A-17`, once they have looked at what it did.
+
+Under `leash serve`, a run that waits for a lock does not take up a place. After
+five seconds it is parked, or at once if another run waits for the place, and it
+goes on when the lock is let go of. `leash status` says what it waits for, and who
+holds it; [Serving](ch15-02-serving.md#who-holds-what-locks) shows the same over
+HTTP.
+
+## A name nobody else has: `uuid()`
+
+`let ref = uuid()` makes an id no other run makes, on any machine:
+`01a29a7a-bb33-7f07-9a23-86b5f5f9be68`. It is a `Text`. It begins with the time
+it was made, to the millisecond, so ids sort in the order of those times.
+
+Look at the journal of the run that was killed: the id it had before is the id
+it returned after. `uuid()` is a **step**. The id is written on the journal
+when it is made, and read back when the run is played again. A bank that was
+sent `ref` before the crash is sent the same `ref` after it, and can tell that
+it is the same payment.
+
+That is also why it stands alone, in a `let`:
+
+*Listing 12-25: an id made inside a function (main.leash)*
+
+```leash,fails
+use roles { owner }
+
+fn order_name(store: Text) -> Text { "{store}-{uuid()}" }
+
+workflow order(store: Text) -> Text {
+  return order_name(store)
+}
+```
+
+```text
+main.leash:3:48: `uuid(...)`: no rule, `fn` or shape of an enum has that name: an id nobody else has is made by a step of its own, `let id = uuid()`
+```
+
+A function always gives the same answer for the same values, which an id that
+is new each time cannot. Make it in the workflow, and hand it to the function.
+
+Where two runs should come to the *same* name (the report of Tuesday, whoever
+makes it), do not use an id: name the thing by what it is, `"{store}-{day}"`.
+
+## Testing
+
+`given account("A") held` says that another run holds the lock as the test
+begins; `held shared`, that it only reads; `held for 5m`, that it lets go after
+that long, which a `later` lets go by:
+
+*Listing 12-26: a run that has to wait (main.leash)*
+
+```leash
+use roles { owner }
+
+lock account(id: Text)
+
+workflow credit(id: Text, cents: Int) -> Text {
+  hold account(id) within 10m {
+    say "{cents} cents to {id}"
+  }
+  return "credited"
+}
+
+test "it waits, and has it" {
+  run credit(id: "A", cents: 500) as owner
+  given account("A") held for 5m
+  later 6m
+  expect event lock.waiting
+  expect result == "credited"
+}
+
+test "it gives up after ten minutes" {
+  run credit(id: "A", cents: 500) as owner
+  given account("A") held
+  later 11m
+  expect failed
+}
+```
+
+In a test, `uuid()` gives the same id every time the test is played, so a
+[snapshot](ch14-01-tests.md#snapshots-expect-snapshot) of a result that holds
+one does not change.
+
+## Which one to use
+
+If you know these from another language, this is what each is called here:
+
+| Elsewhere | In Leash |
+|---|---|
+| mutex | `lock account(id: Text)` and `hold account(id) { ... }` |
+| read-write lock | the same `lock`, held `shared` by those who read |
+| semaphore | `lock gpu at most 2` |
+| try-lock | `hold deploy within 0s { ... } else { ... }` |
+| hash map, dictionary | [`Map<Text, T>`](std/map.md) |
+| set | a `List`, with [`.unique`](std/list.md) |
+| atomic counter | a note or a figure: `note sent += 1` ([Notes](ch12-03-notes.md)), `post sent += 1` ([Figures](ch11-04-figures.md)) |
+| channel | a `signal` to tell others something ([Signals](ch11-01-signals.md)), a `queue` to leave them work ([Carried work](ch12-03-notes.md)) |
+| UUID | `let id = uuid()` |
+
+Often the lock is not what you need. Additions made with `+=` all count,
+without one. A `queue` gives each item to one run. And a tool call that must not
+be repeated is a tool marked [`once`](ch08-01-declaring.md). A lock is for
+several steps that must be done together, with nobody else in between.
+
+## Summary
+
+The chapter in a few lines: a program keeps what it learns of each subject
+in a **memory**, the turns of a conversation in a **session**, the text it
+answers from as **knowledge**, a workflow's own past in **notes**, and
+unfinished work in a **queue**. A **lock** keeps runs from doing one thing at
+the same time, and `uuid()` names what a run makes. Each is typed, each is on
+the journal, and none lets two runs overwrite each other in silence. A run
+played again reads what it read the first time.
+
+The next chapter, [Modules and workspaces](ch13-00-modules.md), splits a
+program into files, and joins several programs into one organisation.

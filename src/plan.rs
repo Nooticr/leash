@@ -207,6 +207,41 @@ fn letter(addr: &str, idx: &str) -> char {
     (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char
 }
 
+/// `hold account(id) { ... } else { ... }`: what is played while the locks
+/// are held, and what is instead when they cannot be had in time.
+fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
+    let within = h.within.as_deref().unwrap_or(crate::lock::PATIENCE);
+    let mut n = Node::new(
+        format!("{addr}.{}{idx}", h.num),
+        &format!("hold {}", h.names()),
+        "hold",
+        "hold    ",
+        format!("waits for it at most {within}"),
+        depth,
+        h.line,
+    )
+    .with(
+        "locks",
+        json!(h.on.iter().map(|o| o.lock.as_str()).collect::<Vec<_>>()),
+    )
+    .with("within", json!(within));
+    n.children = steps(f, &h.steps, addr, depth + 1, idx, agent);
+    if let Some(els) = &h.els {
+        let mut other = Node::new(
+            format!("{addr}{idx}"),
+            "else",
+            "branch",
+            "",
+            String::new(),
+            depth,
+            h.else_line,
+        );
+        other.children = steps(f, els, addr, depth + 1, idx, agent);
+        n.children.push(other);
+    }
+    n
+}
+
 fn steps(
     f: &File,
     list: &[Step],
@@ -324,6 +359,16 @@ fn steps(
                 out.push(n);
             }
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
+            Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
+            Step::Uuid(u) => out.push(Node::new(
+                at(u.num),
+                &u.name,
+                "uuid",
+                "uuid    ",
+                "a name nothing else has, made once".into(),
+                depth,
+                u.line,
+            )),
             Step::Let(..) | Step::Fail(..) => {}
             Step::Say(say) => out.push(Node::new(
                 at(say.num),
@@ -616,10 +661,11 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = vec![];
     for e in events {
         let state = match e["kind"].as_str().unwrap_or("") {
-            "wait.started" => "waiting",
-            "follow.started" | "watch.looked" | "follow.looked" => "running",
+            "wait.started" | "lock.waiting" => "waiting",
+            "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
             "call.done" | "said" | "signal.emitted" | "wait.done" | "run.spawned"
-            | "metric.posted" | "note.written" | "follow.done" | "watch.done" => "done",
+            | "metric.posted" | "note.written" | "follow.done" | "watch.done" | "lock.released"
+            | "lock.timeout" | "uuid.made" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

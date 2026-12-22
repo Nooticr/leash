@@ -96,6 +96,10 @@ through all of it with real output.
   resumed run skips what the journal already holds.
 - **A finished run can be proved.** `leash audit` reads a journal against the plan
   and says whether every step was played, in order.
+- **Runs that would meet take turns.** `lock account(id: Text)` and `hold account(id)
+  { ... }`: one run at a time for each account, whichever process plays it; many
+  readers and one writer, or at most two at once, by a word more. `uuid()` names what a
+  run makes, and gives the same name when the run is played again.
 - **People and access are in the program.** Who starts a run, who watches it and
   who decides is written next to the steps.
 - **Tests and evals are in the language.** `leash test` plays the whole loop with no

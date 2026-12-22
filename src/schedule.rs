@@ -425,7 +425,7 @@ impl<'a> Asked<'a> {
             for n in decls {
                 let v = match held.get(&n.name) {
                     Some(h) if !h["value"].is_null() => h["value"].clone(),
-                    _ => crate::expr::eval(&n.default, &env, &mut vec![], &mut crate::host::NoHost)
+                    _ => crate::expr::eval(&n.default, &env, &[], &mut crate::host::NoHost)
                         .map_err(|m| format!("note `{}`: its start: {m}", n.name))?,
                 };
                 out.insert(n.name.clone(), v);
@@ -466,7 +466,7 @@ impl<'a> Asked<'a> {
             agents: &[],
         };
         let src = &self.s.cond_src;
-        match crate::expr::eval(cond, &env, &mut vec![], &mut crate::host::NoHost) {
+        match crate::expr::eval(cond, &env, &[], &mut crate::host::NoHost) {
             Ok(Value::Bool(b)) => Ok(b),
             Ok(v) => Err(format!("`when {src}` gives {v}, not true or false")),
             Err(m) => Err(format!("`when {src}`: {m}")),

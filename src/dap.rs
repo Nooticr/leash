@@ -881,7 +881,7 @@ fn evaluate(session: &Session, text: &str) -> Result<Value, String> {
         scopes: &s.scopes,
         agents: &s.agents,
     };
-    let v = crate::expr::eval(&e, &env, &mut Vec::new(), &mut crate::host::NoHost)?;
+    let v = crate::expr::eval(&e, &env, &[], &mut crate::host::NoHost)?;
     let var = variable(&mut st, "", &v);
     Ok(json!({"result": var["value"], "type": var["type"],
         "variablesReference": var["variablesReference"]}))

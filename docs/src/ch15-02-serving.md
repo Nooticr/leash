@@ -69,7 +69,9 @@ leash: serving 2 workflow(s) on http://127.0.0.1:7700  plan 96105fc3e128  runs i
   machine and says so when it starts (`no LEASH_TOKEN: open to anyone who
   can reach it`).
 - **`--max-runs N`** plays at most N runs at once, the others waiting in a
-  fair queue ([Tenants](ch15-04-tenants.md)); **`--stream yes`** sends the
+  fair queue ([Tenants](ch15-04-tenants.md)); a run parked until a person
+  answers, a signal comes, a [lock](ch12-04-locks.md) is free or a `wait` of
+  more than an hour is over is not one of the N; **`--stream yes`** sends the
   models' words on the live feed as they are written; **`--transport`**
   connects a member of a workspace to the others
   ([NATS and several machines](ch16-02-nats.md)).
@@ -328,6 +330,63 @@ The answer is the run, now `cancelled`, with `"cancelled": {"by": "shop",
 with `"cancelling": true` when another process plays it and has yet to get
 there, and `409` with the run as it ended when it had already ended.
 
+## Who holds what: `/locks`
+
+A program whose runs [take turns](ch12-04-locks.md) has one more thing to
+watch: a run that waits because another holds its lock. Here is one, served:
+
+*Listing 15-3a: a credit that a person approves (credit/main.leash)*
+
+```leash
+use roles { owner }
+
+lock account(id: Text)
+
+workflow credit(id: Text, cents: Int) -> Text {
+  let ref = uuid()
+  hold account(id) {
+    ask owner -> ok: Approval { label: "Credit this account?"  show: cents }
+    say "{cents} cents to {id}"
+  }
+  return ref
+}
+```
+
+Two runs are begun for account `A-17`. The first asks its owner; the second
+waits for the first. `GET /locks` is `leash locks` over HTTP:
+
+```bash
+curl -H "Authorization: Bearer s3cret" localhost:7700/locks
+```
+
+```text
+{"locks":[{"lock":"account(\"A-17\")","held":[{"run":"1a29b74827a-181d-0","by":"credit","shared":false,"since":"2026-12-22T01:53:53Z"}],"waiting":[{"run":"1a29b748726-181d-1","by":"credit","since":"2026-12-22T01:53:54Z"}]}]}
+```
+
+`run` is the id the run gives itself, which `GET /runs/{id}` reads as well as
+the one `POST /runs` answered. The run that waits is `waiting`, and
+`waits_lock` in it says for which lock, who holds it, and until when it waits
+(an hour, or what its `within` says).
+
+The program asks its question *inside* the `hold`, so the second run waits for
+as long as the owner takes. That is a mistake the compiler does not see: move
+the `ask` above the `hold`, and only the credit itself is done one at a time.
+
+When the run that holds a lock will never go on, a person lets go of it:
+
+```bash
+curl -H "Authorization: Bearer s3cret" -X POST \
+  localhost:7700/locks/account/release -d '{"key": ["A-17"]}'
+```
+
+```text
+{"lock":"account(\"A-17\")","released":1,"runs":["1a29b74827a-181d-0"]}
+```
+
+The run that waited goes on. Look first at what the other had done: one that is
+only slow is then inside its block with somebody else. A lock with no key takes
+no body.
+
 ## Health and readiness
 
 Two routes need no token, for a load balancer or an orchestrator:
@@ -377,6 +436,8 @@ curl localhost:7700/ready
 | `POST /runs/{id}/answers` | `{ask, answer, value, edits, as, always, when}` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
+| `GET /locks` | the locks held and waited for: by which run, since when |
+| `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |
 | `GET /versions` | the versions kept, the runs on each, which can be pruned |
 | `GET /rules`, `POST /rules/{name}` | the rules the owner can adjust |
 | `GET /tenants`, `GET /tenants/{id}` | the tenants, their runs and quotas |
@@ -465,7 +526,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   and one line for each request with its `request_id`, `status` and `ms`.
 - **Replicas.** Several servers may share one folder of runs: a run is
   walked by one of them at a time, whichever answers the call, and run ids,
-  idempotency keys and endpoint ids are the same on all. Each counts its
+  idempotency keys and endpoint ids are the same on all. A
+  [lock](ch12-04-locks.md) held on one is held on all. Each counts its
   own `--max-runs` and metrics. See SPEC.md §12, "In production", for what
   the folder must be. Each server looks every 30 seconds at the runs it
   knows are not over (a question's timeout, a `wait`), and at every

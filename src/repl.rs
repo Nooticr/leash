@@ -42,14 +42,15 @@ Nothing here reaches a model, a tool or a person: a task, a workflow, an
 
 /// Words that begin a declaration at the top of a file, when a name (or a
 /// brace) follows them.
-const DECLARES: [&str; 19] = [
+const DECLARES: [&str; 20] = [
     "fn", "type", "enum", "trait", "impl", "public", "rule", "rules", "rubric", "workflow", "task",
-    "agent", "signal", "notes", "queue", "use", "test", "eval", "team",
+    "agent", "signal", "notes", "queue", "lock", "use", "test", "eval", "team",
 ];
 
 /// Steps that reach outside: a model, a tool, a person, another run.
-const REACHES: [&str; 11] = [
+const REACHES: [&str; 12] = [
     "run", "call", "ask", "task", "follow", "emit", "wait", "post", "spawn", "start", "await",
+    "hold",
 ];
 
 /// Steps that only mean something inside a workflow.
@@ -161,6 +162,7 @@ fn reaching(word: &str) -> String {
         "ask" => "`ask` puts a question to a person".into(),
         "task" => "a `task` is done by a model".into(),
         "wait" => "`wait` waits on time or a signal".into(),
+        "hold" => "`hold` waits for a lock that other runs take".into(),
         _ => format!("`{word}` reaches outside the engine"),
     }
 }
@@ -506,9 +508,8 @@ impl Session {
                     out.push(format!("error: {msg}"));
                     if !text.trim().is_empty() {
                         out.push(format!("  | {text}"));
-                        let found = crate::analyze::quoted_columns(text, &msg).or_else(|| {
-                            crate::analyze::quoted_columns(text, &msg.replace("(...)", ""))
-                        });
+                        let found = crate::fault::within(text, &msg)
+                            .or_else(|| crate::analyze::quoted_columns(text, &msg));
                         if let Some((from, to)) = found {
                             out.push(format!(
                                 "  | {}{}",
@@ -542,7 +543,12 @@ impl Session {
                 Some((Part::Wrapper, _)) | None if file.is_some() && line > 0 => {
                     out.push(format!("error: {}:{line}: {msg}", file.unwrap_or_default()))
                 }
-                _ => out.push(format!("error: {msg}")),
+                // What is typed is followed by a line of its own here, which
+                // whoever typed it does not see.
+                _ => out.push(format!(
+                    "error: {}",
+                    msg.replace("found `return`", "found the end of the line")
+                )),
             }
         }
         out.join("\n")

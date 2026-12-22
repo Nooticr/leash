@@ -352,6 +352,11 @@ pub fn seal(file: &mut File) {
                 }
                 Step::For(f) => steps(&mut f.steps, types),
                 Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
+                Step::Hold(_) => {
+                    for b in s.blocks_mut() {
+                        steps(b, types);
+                    }
+                }
                 Step::Repeat(r) => steps(&mut r.steps, types),
                 Step::Follow(f) => steps(&mut f.steps, types),
                 Step::If(i) => {
@@ -497,6 +502,21 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                 places(file, &i.els, addr, idx, out);
             }
             Step::Parallel(list, _) | Step::Seq(list) => places(file, list, addr, idx, out),
+            Step::Hold(h) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", h.num),
+                    (format!("hold {}", h.names()), h.def),
+                );
+                for b in s.blocks() {
+                    places(file, b, addr, idx, out);
+                }
+            }
+            Step::Uuid(u) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", u.num),
+                    (format!("let {}", u.name), u.def),
+                );
+            }
             Step::Ensure(en, _, seq, def) => {
                 out.insert(
                     format!("{addr}{idx}#{seq}"),
@@ -589,6 +609,11 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
                 points(file, &i.els, addr, idx, out);
             }
             Step::Parallel(list, _) | Step::Seq(list) => points(file, list, addr, idx, out),
+            Step::Hold(_) => {
+                for b in s.blocks() {
+                    points(file, b, addr, idx, out);
+                }
+            }
             _ => {}
         }
     }

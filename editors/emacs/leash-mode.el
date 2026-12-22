@@ -180,7 +180,8 @@ punctuation."
   "Words that declare something run: a function name follows.")
 
 (defconst leash--structure-words
-  '("agent" "tools" "api" "handlers" "skill" "package" "workspace" "type" "enum" "trait" "signal")
+  '("agent" "tools" "api" "handlers" "skill" "package" "workspace" "lock" "type" "enum" "trait"
+    "signal")
   "Words that declare something of a kind: a type name follows.")
 
 (defconst leash--keywords
@@ -189,10 +190,10 @@ punctuation."
     ;; control
     "if" "else" "match" "then" "otherwise" "when" "for" "in" "parallel"
     "repeat" "up" "to" "until" "return" "yield" "await" "fail" "abort"
-    "retry" "wait" "break" "continue"
+    "retry" "wait" "break" "continue" "hold"
     ;; modifiers
     "verified" "only" "once" "idempotent" "retries" "untrusted" "acts" "reads" "require" "total"
-    "local" "within" "most" "per" "metric" "target"
+    "local" "within" "most" "per" "metric" "target" "shared" "held"
     ;; actions and clauses
     "run" "call" "start" "spawn" "ask" "expose" "ensure" "forbid" "disclose"
     "persona" "check" "judge" "learns" "teaches" "told" "must" "should" "by"

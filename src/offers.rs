@@ -44,19 +44,19 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 32] = [
+const TOP: [&str; 33] = [
     "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
     "db", "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public",
     "private", "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox",
-    "package", "shift",
+    "package", "lock", "shift",
 ];
 
 /// The words that begin a line of a workflow.
-const STEPS: [&str; 32] = [
+const STEPS: [&str; 33] = [
     "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail", "emit",
     "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield", "agent",
     "agents", "access", "budget", "schedule", "expose", "before", "after", "on", "break",
-    "continue",
+    "continue", "hold",
 ];
 
 /// The words that begin a line of a test.
@@ -1097,6 +1097,12 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
         "emit" => {
             for s in &f.signals {
                 out.add(&s.name, EVENT, &format!("signal: {}", type_name(&s.ty)));
+            }
+            return out.0;
+        }
+        "hold" => {
+            for l in &f.locks {
+                out.add(&l.name, VARIABLE, &format!("lock {}", l.shown()));
             }
             return out.0;
         }

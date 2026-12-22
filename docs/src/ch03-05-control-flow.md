@@ -658,7 +658,8 @@ of recursion you met in [Functions](ch03-03-functions.md#recursion)); the
 
 ## Why there is no `while`
 
-Leash has no `while` loop, and the compiler does not know the word:
+Leash has no `while` loop, and the compiler answers one with the two loops
+there are:
 
 *Listing 3-53: a `while` loop (balance/main.leash)*
 
@@ -673,7 +674,7 @@ main(balance_cents: Int = 10000, monthly_cents: Int = 3000) {
 ```
 
 ```text
-main.leash:3:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+main.leash:3:3: there is no `while`: `repeat until <condition> { ... }` goes round until it holds, `for x in xs { ... }` goes over a list
        3 |   while left > 0 {
          |   ^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes

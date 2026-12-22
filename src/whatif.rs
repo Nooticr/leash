@@ -903,7 +903,7 @@ fn weigh(
             scopes: &[],
             agents: &[],
         };
-        match expr::eval(cond, &env, &mut Vec::new(), &mut crate::host::NoHost) {
+        match expr::eval(cond, &env, &[], &mut crate::host::NoHost) {
             Ok(Value::Bool(true)) => {}
             Ok(_) => return refused(format!("gate `{src}` does not hold"), unknown),
             Err(e) => {

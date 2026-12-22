@@ -80,15 +80,16 @@ main {
 ```
 
 ```text
-main.leash:5:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `total_cents`
+main.leash:5:3: `total_cents = ...` is no step: a name is made by `let total_cents = ...`, once, and is never given another value
        5 |   total_cents = total_cents + 500
          |   ^^^^^^^^^^^
 not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
 1 error(s): nothing was run
 ```
 
-Leash has no assignment. A workflow is a list of steps, and a line that
-starts with a name is not one of them. Nor can you make the name again with a
+Leash has no assignment, and the compiler says what a name is made by
+instead. A workflow is a list of steps, and a line that gives a name another
+value is not one of them. Nor can you make the name again with a
 second `let`, as Rust's shadowing would allow:
 
 *Listing 3-3: giving the same name twice (shop/main.leash)*

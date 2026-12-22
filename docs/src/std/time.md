@@ -230,7 +230,7 @@ main {
 ```
 
 ```text
-main.leash:2:3: expected a value, found 5m
+main.leash:2:15: `5m` is a time, and no value: it stands where a step or a setting waits, `wait 5m`
 ```
 
 It is written where a step or a setting waits or keeps something:
@@ -245,10 +245,11 @@ It is written where a step or a setting waits or keeps something:
 | `schedule every`, `watch … every` | `schedule every 6h as owner` | [Watchers and follow-ups](../ch11-03-watchers.md) |
 | `on signal … gather` | `gather 2m` | [Signals](../ch11-01-signals.md) |
 | `defer … for` | `defer q item for 1d` | [Notes and carried work](../ch12-03-notes.md) |
+| `hold … within` | `hold account(id) within 10m { … }` | [Locks and unique ids](../ch12-04-locks.md) |
 | a workflow's `budget` | `budget { credits: 20  time: 10m }` | [Declaring a workflow](../ch04-01-declaring.md) |
 | a tool's or remote agent's `timeout:` | `timeout: 30s` | [Declaring tools](../ch08-01-declaring.md) |
 | a policy's `approve … timeout`, `limit … per`, `keep`, `redact … after` | `keep journals 90d` | [Approvals and gates](../ch09-02-approvals.md) |
-| a test's `later` | `later 3d` | [Tests](../ch14-01-tests.md) |
+| a test's `later`, and a lock `held for` | `later 3d`, `given account("A") held for 5m` | [Tests](../ch14-01-tests.md) |
 
 A waiting run costs nothing: the engine writes down where it stopped and
 comes back when the time is up, whether the process was restarted or not.
