@@ -3537,6 +3537,11 @@ two is kept, and the journal says what it falls short of (`should.unmet`, and
 ends a run. The condition is a computation: no `check`, no `judge`. A task
 needs an `ensure` beside it, and it is written in a task only.
 
+The engine has one of its own: a text of a result that says the task again
+beside a result that stands (a note that begins as the goal does) is asked
+about and kept the same way. A result that is nothing but its task, a place
+left to fill in (`<note>`) and what the agent is told are refused.
+
 **Example.**
 
 ```leash

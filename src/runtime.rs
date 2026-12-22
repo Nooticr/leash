@@ -252,13 +252,43 @@ struct Unmet {
     by: i64,
 }
 
+/// What of a result is its task said again (`own_words`).
+enum Own {
+    /// It is not a result, or must not go out: refused.
+    Refused(String),
+    /// A text of it is worded as its task: asked about once more, and kept.
+    Wording(Vec<Unmet>),
+}
+
+/// A text of a result that says its task again, as what it falls short of.
+fn echo(shown: &str, what: &str, text: &str) -> Unmet {
+    Unmet {
+        src: format!("`{shown}` says what was found or done, not {what} again"),
+        why: format!(" (it says {})", expr::short(&Value::from(text), 80)),
+        by: 0,
+    }
+}
+
+/// How many values a result holds, whatever they are nested in.
+fn leaves(v: &Value) -> usize {
+    match v {
+        Value::Null => 0,
+        Value::Array(items) => items.iter().map(leaves).sum(),
+        Value::Object(m) => m.values().map(leaves).sum(),
+        _ => 1,
+    }
+}
+
 /// How the engine's answer begins when it asks once more.
 const AGAIN: &str = "Almost: everything required holds, and one more pass is asked for.";
 
-/// Whether the last thing said to the agent asks it once more for what a
-/// `should` of its task says.
+/// How it begins when what was handed in does not have its form.
+const FORM: &str = "Not taken yet, for its form alone:";
+
+/// Whether the last thing said to the agent asks it once more for its
+/// result: for what a `should` of its task says, or for its form.
 pub(crate) fn asked_again(messages: &[Msg]) -> bool {
-    matches!(messages.last(), Some(Msg::ToolResults(r)) if r.iter().any(|r| r.content.starts_with(AGAIN)))
+    matches!(messages.last(), Some(Msg::ToolResults(r)) if r.iter().any(|r| r.content.starts_with(AGAIN) || r.content.starts_with(FORM)))
 }
 
 /// Why a rule of the policy held a call back.
@@ -6780,8 +6810,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         tools.push(ToolSpec {
             name: "submit".into(),
             description: format!(
-                "Hand in the result of this task. Call it once, when `{}` is ready.",
-                t.out_name
+                "Hand in the result of this task. Call it once, when `{}` is ready.{}",
+                t.out_name,
+                expr::as_object(&t.out_name, &t.out_type, self.file)
             ),
             schema: json!({
                 "type": "object",
@@ -7423,6 +7454,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
 
+        // Whether this attempt was asked to put the form of its result right.
+        let mut formal = false;
         for turn in 0..max_turns {
             // Told to stop: no model is asked for a run that is ending.
             if self.halted().is_some() {
@@ -7760,6 +7793,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut certain = false;
             let mut calc_now = false;
             let mut submitted = None;
+            // The result as the agent sent it, before it was read.
+            let mut sent_as: Option<Value> = None;
             // The calls that handed it in, to be answered if it is asked for
             // once more.
             let mut handed_in: Vec<(String, String)> = vec![];
@@ -7904,10 +7939,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // name around it. It is still judged by its type and by
                     // every `ensure`: reading it is not accepting it.
                     handed_in.push((call.id.clone(), call.name.clone()));
-                    submitted = Some(match call.args.get(&t.out_name) {
-                        Some(v) => v.clone(),
-                        None => call.args.clone(),
-                    });
+                    submitted = Some(expr::handed_in(
+                        &call.args,
+                        &t.out_name,
+                        &t.out_type,
+                        self.file,
+                    ));
+                    sent_as = call.args.get(&t.out_name).cloned();
                     continue;
                 }
                 // A tool that exists nowhere is a model's invention, not an
@@ -8823,10 +8861,55 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
             }
             if let Some(handed) = submitted {
+                // A record sent as text (its JSON, or the parts of a tool
+                // call) is that record, when it is one of the type.
+                let handed = expr::read_as(&handed, &t.out_type, self.file).unwrap_or(handed);
+                if let Some(was) = sent_as.filter(|was| was.is_string() || !handed_in.is_empty()) {
+                    if was != handed {
+                        self.emit(
+                            a,
+                            p,
+                            "output.fixed",
+                            attempt,
+                            json!({"from": was, "to": handed, "by": "the engine: a record sent as text"}),
+                        );
+                    }
+                }
                 let output = self.fixed(t, handed.clone(), a, p, attempt);
+                // A field left out or a wrong shape says nothing of the work:
+                // it is asked to be put right here, once an attempt, before
+                // it costs one.
+                if !formal
+                    && self.picking.kept.is_none()
+                    && !handed_in.is_empty()
+                    && turn + 1 < max_turns
+                {
+                    if let Some(why) = self.misshapen(t, &output) {
+                        formal = true;
+                        self.emit(
+                            a,
+                            p,
+                            "output.rejected",
+                            attempt,
+                            json!({"reason": why, "again": true}),
+                        );
+                        let said = self.form_said(t, a, &why, &handed);
+                        for (id, name) in handed_in {
+                            results.push(ToolResult {
+                                id,
+                                name,
+                                content: said.clone(),
+                                is_error: true,
+                                media: vec![],
+                            });
+                        }
+                        messages.push(Msg::ToolResults(results));
+                        continue;
+                    }
+                }
                 return match self.validate(t, Some(agent), &output, a, p, attempt) {
                     Ok(()) => {
-                        let unmet = self.unmet(t, &output);
+                        let unmet = self.unmet(t, Some(agent), &output);
                         if let Some(k) = self.picking.kept.take() {
                             // The better of the two: what it falls short of,
                             // then by how much. (A model asked to shorten
@@ -10160,44 +10243,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         n: u32,
     ) -> Result<(), String> {
-        if let Err(m) = conform(v, &t.out_type, self.file) {
-            let m = format!(
-                "`{}` is not a {}: {m}",
-                t.out_name,
-                expr::type_name(&t.out_type)
-            );
-            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
-            return Err(m);
-        }
-        // A text with nothing in it is not a result: the task is tried again
-        // here, where the agent can be told, and not found empty three steps
-        // on by a check that can only fail the run.
-        if !t.allow_empty
-            && matches!(
-                t.out_type,
-                Type::Text
-                    | Type::Url
-                    | Type::Audio
-                    | Type::Image
-                    | Type::Video
-                    | Type::Document
-                    | Type::Model3D
-                    | Type::File
-            )
-            && v.as_str().is_some_and(|s| s.trim().is_empty())
-        {
-            let m = format!(
-                "`{}` is empty: hand in the text itself, not an empty one",
-                t.out_name
-            );
+        if let Some(m) = self.misshapen(t, v) {
             self.emit(a, p, "output.rejected", n, json!({"reason": m}));
             return Err(m);
         }
         // The task said again is not its result: a model that hands in its
         // own instructions has done nothing, whatever the checks then read.
-        if let Some(m) = self.own_words(t, agent, v) {
-            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
-            return Err(m);
+        let mut worded = vec![];
+        match self.own_words(t, agent, v) {
+            Some(Own::Refused(m)) => {
+                self.emit(a, p, "output.rejected", n, json!({"reason": m}));
+                return Err(m);
+            }
+            // Said beside what a check refuses, and refusing nothing alone.
+            Some(Own::Wording(w)) => worded = w,
+            None => {}
         }
         self.scopes.push(HashMap::from([
             (
@@ -10313,14 +10373,85 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if failed.is_empty() {
             Ok(())
         } else {
+            failed.extend(
+                worded
+                    .iter()
+                    .map(|w| format!("and it had better be so: {}{}", w.src, w.why)),
+            );
             Err(failed.join("; "))
         }
     }
 
-    /// The `should`s of a task that this result does not meet.
-    fn unmet(&mut self, t: &'a Task, v: &Value) -> Vec<Unmet> {
+    /// Why a result does not have the form of the task's type: every field
+    /// that is missing or of another type, or a text with nothing in it.
+    fn misshapen(&self, t: &Task, v: &Value) -> Option<String> {
+        let faults = expr::misfits(v, &t.out_type, self.file);
+        if faults.is_empty() {
+            return empty_text(t, v);
+        }
+        Some(format!(
+            "`{}` is not a {}: {}",
+            t.out_name,
+            expr::type_name(&t.out_type),
+            faults.join("; ")
+        ))
+    }
+
+    /// What the agent reads when its result does not have its form: what is
+    /// wrong, what it handed in, and what it had handed in before, when that
+    /// had it. (A model refused for a word in one field handed the rest in
+    /// again without the field, and the run ended there.)
+    fn form_said(&self, t: &Task, a: &str, why: &str, handed: &Value) -> String {
+        let mut said = format!("{FORM} {}.", expr::one_line(why));
+        let given = handed.to_string();
+        if given.len() <= 8000 {
+            said.push_str(&format!("\nYou handed in (as JSON): {given}"));
+        }
+        if let Some(before) = self.whole_before(t, a) {
+            said.push_str(&format!(
+                "\nAn earlier attempt of yours had the form (as JSON; it was refused for something else): {before}\nTake from it what is missing here."
+            ));
+        }
+        said.push_str(&format!(
+            "\nKeep what you have and put this right alone: hand `{}` in again, whole, with `submit`.",
+            t.out_name
+        ));
+        said
+    }
+
+    /// The last result of an earlier attempt of this task that had the form
+    /// of its type, as the agent wrote it.
+    fn whole_before(&self, t: &Task, a: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .filter(|e| e["addr"] == a)
+                .skip_while(|e| e["kind"] != "task.attempt_failed")
+                .filter(|e| e["kind"] == "agent.turn")
+                .flat_map(|e| e["data"]["reply"]["calls"].as_array().into_iter().flatten())
+                .filter(|c| c["name"] == "submit")
+                .filter_map(|c| {
+                    let v = expr::handed_in(&c["args"], &t.out_name, &t.out_type, self.file);
+                    let v = expr::read_as(&v, &t.out_type, self.file).unwrap_or(v);
+                    (conform(&v, &t.out_type, self.file).is_ok() && empty_text(t, &v).is_none())
+                        .then_some(v)
+                })
+                .next()
+                .filter(|v| v.to_string().len() <= 40_000)
+        })
+    }
+
+    /// What this result does not meet and is not refused for: the `should`s
+    /// of its task, and a text of it that says the task again.
+    fn unmet(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Vec<Unmet> {
+        // What a person wrote is worded as they please.
+        let mut out = match agent.and_then(|a| self.own_words(t, Some(a), v)) {
+            Some(Own::Wording(w)) => w,
+            _ => vec![],
+        };
         if !t.ensures.iter().any(Ensure::soft) {
-            return vec![];
+            return out;
         }
         self.scopes.push(HashMap::from([
             (
@@ -10329,7 +10460,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ),
             (t.out_name.clone(), v.clone()),
         ]));
-        let mut out = vec![];
         for en in &t.ensures {
             let Ensure::Should(e, src, _) = en else {
                 continue;
@@ -10527,12 +10657,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
-    /// Why a result is the task itself said again, if it is: one of its
-    /// texts is the goal, a check, what the agent is told, the place the
-    /// engine left for it (`<text>`), or its own name. Seen with models
-    /// under a billion weights, and with larger ones on a bad day; none of
-    /// it is ever a result, so no program has to write a check for it.
-    fn own_words(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Option<String> {
+    /// What of a result is the task itself said again: a text of it is the
+    /// goal, a check, what the agent is told, the place the engine left for
+    /// it (`<text>`), or its own name. Seen with models under a billion
+    /// weights, and with larger ones on a bad day, so no program has to
+    /// write a check for it.
+    ///
+    /// Two of these are refused wherever they stand, for what would go out
+    /// with them: a place left to fill in, and what the agent is told. The
+    /// others are refused when they are all there is. In one text beside
+    /// others that are a result ("I read the whole pipeline with one ...",
+    /// in a side note), or before an answer, they are a matter of wording:
+    /// asked about once more, as a `should` is, and kept.
+    fn own_words(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Option<Own> {
         let mut found = vec![];
         expr::texts(v, &t.out_type, self.file, &mut vec![], &mut found);
         if found.is_empty() {
@@ -10577,12 +10714,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             self.scopes.push(written);
-            let said = close(&self.render(&t.goal));
+            let said = self.render(&t.goal);
             self.scopes.pop();
             said
         } else {
             String::new()
         };
+        let in_goal: std::collections::HashSet<String> =
+            expr::bare(&goal).split(' ').map(str::to_string).collect();
+        let goal = close(&goal);
         let goal = Some(goal).filter(|g| g.split(' ').count() >= 4);
         // A model that says its task again begins as the task begins: the
         // first six words the program wrote there, found in a result, are
@@ -10603,6 +10743,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let words = self.said_before(en, &t.out_name);
             own.push((expr::bare(&words), "one of its checks"));
         }
+        let checks = own.len();
         for told in agent.iter().flat_map(|a| a.system.iter()) {
             own.push((expr::bare(told), "what its agent is told"));
         }
@@ -10611,7 +10752,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             own.push((expr::bare(&told), "what its agent is told"));
         }
         own.push(("what you can read".into(), "the engine's own words"));
+        // Nothing but texts, and each of them the task said again: there is
+        // no result here.
+        let mut whole_said: Option<String> = None;
+        let mut only = leaves(v) == found.len();
+        let mut wording: Vec<Unmet> = vec![];
         for (at, text) in found {
+            if text.trim().is_empty() {
+                continue;
+            }
             let name = match at.last() {
                 Some(last) if last.parse::<usize>().is_err() => last.clone(),
                 _ => t.out_name.clone(),
@@ -10621,27 +10770,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect::<Vec<_>>()
                 .join(".");
             if goal.as_ref().is_some_and(|g| *g == close(&text)) {
-                return Some(format!(
+                whole_said.get_or_insert(format!(
                     "`{shown}` is its goal said again, not a result: write the result itself"
                 ));
+                wording.push(echo(&shown, "its goal", &text));
+                continue;
             }
             let said = expr::bare(&text);
             if let Some(o) = opening
                 .as_ref()
                 .filter(|o| format!(" {said} ").contains(*o))
             {
-                return Some(format!(
-                    "`{shown}` says its goal again (\"{}...\"), not a result: write the result itself",
-                    o.trim()
-                ));
+                if said.split(' ').all(|w| in_goal.contains(w)) {
+                    whole_said.get_or_insert(format!(
+                        "`{shown}` says its goal again (\"{}...\"), not a result: write the result itself",
+                        o.trim()
+                    ));
+                } else {
+                    only = false;
+                }
+                wording.push(echo(&shown, "its goal", o.trim()));
+                continue;
             }
             // One word may be a result and a check at once (`"yes"`): a
             // text of several is not there by chance.
             let several = said.contains(' ');
-            if let Some((_, what)) = own.iter().find(|(o, _)| several && *o == said) {
-                return Some(format!(
+            if let Some(k) = own.iter().position(|(o, _)| several && *o == said) {
+                let what = own[k].1;
+                let m = format!(
                     "`{shown}` is {what} said again, not a result: write the result itself"
-                ));
+                );
+                // What an agent is told does not go out as its work.
+                if k >= checks {
+                    return Some(Own::Refused(m));
+                }
+                whole_said.get_or_insert(m);
+                wording.push(echo(&shown, what, &text));
+                continue;
             }
             let whole = text.trim();
             let inside = whole
@@ -10655,19 +10820,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if places.contains(&inside.as_str())
                     || inside.split(' ').any(|w| names.iter().any(|n| n == w))
                 {
-                    return Some(format!(
+                    return Some(Own::Refused(format!(
                         "`{shown}` is a place left to fill in (`{whole}`), not a result: write the result itself"
-                    ));
+                    )));
                 }
             }
             if said == expr::bare(&name) && !said.is_empty() {
-                return Some(format!(
+                whole_said.get_or_insert(format!(
                     "`{shown}` is its own name (\"{}\"), not a result: write the result itself",
                     text.trim()
                 ));
+                wording.push(echo(&shown, "its own name", &text));
+                continue;
             }
+            only = false;
         }
-        None
+        match whole_said {
+            Some(m) if only => Some(Own::Refused(m)),
+            _ if wording.is_empty() => None,
+            _ => Some(Own::Wording(wording)),
+        }
     }
 
     /// In a test, once a task's result has passed: wrong results made from
@@ -10992,7 +11164,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // run says it at its end.
         let unread = self.unchecked(t, agent, &v);
         // What it was kept without: said on the record, one line for each.
-        let unmet = self.unmet(t, &v);
+        let unmet = self.unmet(t, agent, &v);
         for u in &unmet {
             self.emit(
                 a,
@@ -11647,6 +11819,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
     }
+}
+
+/// Why a text with nothing in it is not a result, where the task's is one:
+/// the task is tried again there, where the agent can be told, and not found
+/// empty three steps on by a check that can only fail the run.
+fn empty_text(t: &Task, v: &Value) -> Option<String> {
+    let text = matches!(
+        t.out_type,
+        Type::Text
+            | Type::Url
+            | Type::Audio
+            | Type::Image
+            | Type::Video
+            | Type::Document
+            | Type::Model3D
+            | Type::File
+    );
+    (!t.allow_empty && text && v.as_str().is_some_and(|s| s.trim().is_empty())).then(|| {
+        format!(
+            "`{}` is empty: hand in the text itself, not an empty one",
+            t.out_name
+        )
+    })
 }
 
 /// What the agent reads when it is asked once more: what its result falls

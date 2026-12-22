@@ -13,6 +13,21 @@
   bound on a text's words or characters, an agent is told a length to write (`write about 320
   words` for 400). An attempt refused as too long is given back to the next one, which is told to
   shorten it: starting from nothing, a model wrote another as long, or longer.
+- **A wording is no reason to lose a result.** A correct result of four creators was refused for a
+  side note that began as its goal does; the next attempt left the note out, and the run died. The
+  task said again is now refused when it is all there is. In one text beside a result, or before an
+  answer, it is asked about once more in the same conversation, then kept and journaled, as a
+  `should` is. A place left to fill in (`<note>`) and what the agent is told are refused in any
+  field, as before.
+- **A form is put right without spending an attempt.** A result with a field missing or of another
+  type, or an empty text, is given back once an attempt, in the same conversation, with every fault
+  at once, what was handed in, and the last result of an earlier attempt that had the form
+  (`output.rejected`, `again: true`).
+- **A record sent as text is read.** Its JSON in a string, or the parts of a tool call written out
+  (`<parameter name="note">...`), for the whole result or a field of it, is taken when it then has
+  exactly the type declared; `output.fixed` says it was repaired. When it cannot be, the agent is
+  told to "send an object with the fields ..., not text". `submit` now says that a record is one
+  JSON object, with its fields.
 - **A skill's file asked for in the place of its skill.** `read_skill_file` answered "There is no
   skill `procedure.md`" to a model that passed the file as the skill. The one file it can mean is
   read; the two tools name the skills and their files, and so does a refusal.

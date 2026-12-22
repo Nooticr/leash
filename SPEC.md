@@ -4108,18 +4108,29 @@ language makes a check easy to write. Three things are there so that it is
 also a good one.
 
 **The engine refuses what is never a result.** Before any `ensure`, in every
-program, a text that is the task said again is refused: an attempt like
-another (`output.rejected`), told to the next one.
+program, a result that is nothing but the task said again is refused: an
+attempt like another (`output.rejected`), told to the next one.
 
 | Handed in | Refused as |
 |---|---|
 | the task's goal, word for word, or a text that holds its first six words | its goal said again |
 | one of its `ensure`, as it is written or in its `else` words | one of its checks said again |
-| the `system` of its agent, or its own | what its agent is told |
-| `<text>`, `<note>`, `<Ana's note>` | a place left to fill in |
+| the `system` of its agent, or its own (in any field) | what its agent is told |
+| `<text>`, `<note>`, `<Ana's note>` (in any field) | a place left to fill in |
 | `reason`, for the field `reason` | its own name |
 
-Each text of a record is read this way on its own. Left alone: a goal that
+Each text of a record is read this way on its own, and what is refused is
+what must not go out: a place left to fill in, and what the agent is told,
+wherever they stand; the others when they are all there is, every text of the
+result the task said again and no other value beside them. **Beside a result,
+or before an answer, the task said again is a matter of wording**: a side note
+that begins "I read the whole pipeline with one ..." once cost a run the four
+creators it stood next to. It is treated as a `should` is: when every `ensure`
+holds, the agent is asked once more in the same conversation (`should.asked`),
+then the better of the two is kept, with a `should.unmet` line and `unmet` on
+`task.done`. It refuses nothing and spends no attempt.
+
+Left alone: a goal that
 is only a value (`goal: "{text}"`: a task may have to give back what it
 read), a goal of fewer than four words (`goal: "Welcome {name}"` has
 "Welcome, Ana!" for its result), a check one word long (`"yes"`), and one of
@@ -8983,7 +8994,20 @@ model turn at a time.
    (`egress` and `deny ... to tool`, `tool.denied`) and the gates
    (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
-3. The model calls `submit`. The engine compares the output with its type (a
+3. The model calls `submit`. A record, or a list of them, that comes as a
+   text is read as what it is: the text holds its JSON, or is made only of the
+   parts of a tool call (`<parameter name="note">...`, one for each field, the
+   closing tags all there or left out). So is a field of a record. It is taken
+   only when it then has exactly the type declared, each field once and none
+   the type does not name; `output.fixed` says it was repaired (`by`, `from`,
+   `to`), and every check runs on it as on any other.
+   A result that does not have its form (a field missing or of another type,
+   an empty text) is asked to be put right **once an attempt, in the same
+   conversation**: the agent is told every fault, what it handed in, and the
+   last result of an earlier attempt that had the form (`output.rejected` with
+   `again: true`). It is a turn and no attempt, and is not asked of an agent
+   with no turn left. The form still wrong, the attempt has failed.
+   The engine compares the output with its type (a
    text with nothing in it is not a result, whatever the checks say, and
    neither is the task said again: §5), then evaluates each `ensure`. All that fails is reported at once, with what was
    measured (`line.words is 7`, `tag is "Founded"`), and for a check over a

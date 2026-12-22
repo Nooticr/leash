@@ -271,6 +271,15 @@ service refuses, a figure that is a safety rule.
 A text an `ensure` refuses as too long is treated with the same care: the next
 attempt is shown it and told to shorten it, not to write another.
 
+## A result in the wrong form
+
+A field left out says nothing of the work. When a result does not have its
+type, the agent is told what is wrong and asked to put that right, once an
+attempt, in the same conversation: no attempt is spent. A record that comes as
+a text, its JSON or the parts of a tool call written out, is read as the
+record when it then has exactly the type; the journal says so
+(`output.fixed`), and your checks run on it as on any other.
+
 ## What a run says it did not check
 
 A check is exact about what it reads and silent about the rest:

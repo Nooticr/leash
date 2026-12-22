@@ -1889,6 +1889,9 @@ pub fn fmt_event(ev: &Value) -> String {
                     .join("; "))
                 .unwrap_or_default()
         ),
+        "output.fixed" if d["by"].is_string() => {
+            format!("repaired by {}: {}", s(&d["by"]), short(&d["to"], 60))
+        }
         "should.unmet" => format!("kept, though not met: {}{}", s(&d["should"]), s(&d["why"])),
         "task.done" => format!("by {}  {}", s(&d["by"]), short(&d["output"], 60)),
         "ask.waiting" => format!(
