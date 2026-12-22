@@ -234,6 +234,29 @@ struct Picking {
     kept: Option<Kept>,
 }
 
+/// One `notify` of a workflow's `on fail`, for a step that failed under it.
+/// Those words are the workflow's: a step set aside by an `isolated` loop
+/// leaves the workflow going, so they are held, and said if it fails itself.
+#[derive(Debug)]
+struct Word {
+    /// Which hook on the stack it is of, and which of its actions.
+    hook: usize,
+    act: usize,
+    /// The step that failed: of several, the last in the plan's order speaks.
+    step: String,
+    role: String,
+    message: String,
+    /// Said already, by a step no loop set aside.
+    said: bool,
+}
+
+/// Whether the steps of a workflow read what an `isolated` loop set aside.
+/// The tree is read as it is written out, where a name that is read is a
+/// `Var` whatever it stands in: only asked once something failed.
+fn reads_losses(wf: &Workflow, name: &str) -> bool {
+    !name.starts_with('_') && format!("{:?}", wf.body).contains(&format!("Var({name:?})"))
+}
+
 /// The items of queues a run took, by the queue and the item's id: those a
 /// loop began, and those that failed in a loop that goes on without them.
 #[derive(Debug, Default)]
@@ -1041,6 +1064,12 @@ pub struct Runtime<'a, 'h> {
     judged: i64,
     /// Whether a person has been told or asked about this run going wrong.
     told: Arc<AtomicBool>,
+    /// How many hooks stand outside the innermost `isolated` loop being
+    /// played: those of the workflows that go on without the item. None
+    /// outside such a loop.
+    apart: Option<usize>,
+    /// What the `on fail` of a workflow had to say of steps that failed.
+    words: Vec<Word>,
     /// What the run did with the items it took from queues: said of each
     /// when the run fails.
     hands: Arc<Mutex<Hands>>,
@@ -1149,6 +1178,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
+            apart: None,
+            words: vec![],
             hands: Arc::default(),
             halt: Default::default(),
             winding: false,
@@ -1415,6 +1446,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
+            apart: self.apart,
+            words: vec![],
             hands: self.hands.clone(),
             halt: self.halt.clone(),
             winding: self.winding,
@@ -3295,6 +3328,70 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
     }
 
+    /// The words of an `on fail`, once a task is out of attempts under it.
+    /// `acts` may stand in a hook of a workflow outside an `isolated` loop:
+    /// that workflow goes on, so they wait for its end.
+    fn fail_words(
+        &mut self,
+        acts: &'a [Action],
+        told: Option<&HashMap<String, Value>>,
+        addr: &str,
+        path: &str,
+    ) {
+        let of = self.hooks.iter().rposition(|h| match h {
+            Hook::OnFail(all, _) => all.as_ptr_range().contains(&acts.as_ptr()),
+            _ => false,
+        });
+        let held = of.is_some_and(|h| self.apart.is_some_and(|n| h < n));
+        for act in acts {
+            let Action::Notify(role, msg) = act else {
+                continue;
+            };
+            let message = self.render_with(msg, told);
+            if !held {
+                self.note(addr, path, role, &message);
+                self.heard();
+            }
+            if let Some(hook) = of {
+                self.words.push(Word {
+                    hook,
+                    act: act as *const Action as usize,
+                    step: addr.to_string(),
+                    role: role.clone(),
+                    message,
+                    said: !held,
+                });
+            }
+        }
+    }
+
+    /// A workflow ended: if it failed, what its `on fail` held back is said
+    /// now, each of its notices once; otherwise it never was true.
+    fn say_held(&mut self, hook: usize, failed: bool, addr: &str, path: &str) {
+        let (mut own, rest): (Vec<Word>, Vec<Word>) = std::mem::take(&mut self.words)
+            .into_iter()
+            .partition(|w| w.hook >= hook);
+        self.words = rest;
+        if !failed {
+            return;
+        }
+        // `1.9` before `1.10`: by their numbers, not as texts.
+        own.sort_by_key(|w| -> Vec<u64> {
+            w.step
+                .split(|c: char| !c.is_ascii_digit())
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        });
+        let mut done: Vec<usize> = own.iter().filter(|w| w.said).map(|w| w.act).collect();
+        for w in own.iter().rev() {
+            if !done.contains(&w.act) {
+                done.push(w.act);
+                self.note(addr, path, &w.role, &w.message);
+                self.heard();
+            }
+        }
+    }
+
     fn note_deciders(&mut self, addr: &str, path: &str, message: &str) {
         for role in self.decide.last().cloned().unwrap_or_default() {
             self.note(addr, path, &role, message);
@@ -3524,6 +3621,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Waiting) => {}
             Err(Stop::Cancelled) => {}
         }
+        self.say_held(
+            hooks_len,
+            matches!(result, Err(Stop::Failed(_))),
+            addr,
+            path,
+        );
         // A workflow that only waits has not ended: neither hook fires yet.
         let end = match &result {
             Ok(v) => Some(json!({"status": "done", "output": v})),
@@ -3594,10 +3697,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
-        match self.debug.clone() {
+        // However these steps end, what stands around them is as it was.
+        let apart = self.apart;
+        let r = match self.debug.clone() {
             None => self.steps_played(steps, addr, path, idx),
             Some(d) => self.steps_debugged(&*d, steps, addr, path, idx),
-        }
+        };
+        self.apart = apart;
+        r
     }
 
     /// The same, one step at a time, with the debugger told before and
@@ -4310,7 +4417,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
-                        drop(workers);
+                        let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
+                        self.words.extend(words);
                         drop(forks);
                         made.extend(
                             slots
@@ -4630,6 +4738,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // `isolated`: the items that failed and were set aside.
                     let mut aside: Vec<(usize, String, &'static str)> = vec![];
                     let isolated = f.isolated.is_some();
+                    let around = self.apart;
+                    if isolated {
+                        self.apart = Some(self.hooks.len());
+                    }
                     // When the failures are the loop's and not an item's.
                     let breaker = Mutex::new(Breaker::new(f.trip));
                     // How many items a trip kept from beginning, and (side
@@ -4818,7 +4930,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
-                        drop(workers);
+                        let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
+                        self.words.extend(words);
                         drop(forks);
                         // Played again after a trip: the items begun then,
                         // so that what is said of the trip is said the same.
@@ -4949,6 +5062,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             return Err(Stop::Cancelled);
                         }
                     }
+                    self.apart = around;
                     let out = self.yields.pop().unwrap();
                     if !aside.is_empty() && !held.is_empty() {
                         let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
@@ -5017,7 +5131,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     if !ok {
                         let m = format!("ensure failed: {}{}", en.src(), self.said(en));
-                        self.note_deciders(&a, path, &m);
+                        // In an `isolated` loop the item is set aside with
+                        // this reason, and the run goes on.
+                        if self.apart.is_none() {
+                            self.note_deciders(&a, path, &m);
+                        }
                         return Err(Stop::Failed(m));
                     }
                 }
@@ -5080,8 +5198,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// An `isolated` loop's end: what failed is put on record (once, by the
-    /// item), told to those who decide, and given to the program by the name
-    /// the loop was written with, as (position, reason) in the list's order.
+    /// item) and given to the program by the name the loop was written with,
+    /// as (position, reason) in the list's order. A program that reads that
+    /// name has the failures in hand; when none does, those who decide are
+    /// told how many there were, in words that need no program to read.
     fn set_aside(
         &mut self,
         f: &For,
@@ -5100,23 +5220,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"seq": f.seq, "item": i, "reason": why, "of": count, "kind": kind}),
             );
         }
-        if !aside.is_empty() {
-            let said: Vec<String> = aside
-                .iter()
-                .map(|(i, why, _)| {
-                    format!(
-                        "item {} ({})",
-                        i + 1,
-                        expr::short(&Value::from(why.clone()), 160)
-                    )
-                })
-                .collect();
+        let in_hand = self
+            .flows
+            .last()
+            .and_then(|wf| self.file.workflow(wf))
+            .is_some_and(|wf| reads_losses(wf, name));
+        if !aside.is_empty() && !in_hand {
             let message = format!(
-                "{} of {count} items of `for {}` (line {}) failed and were set aside: {}",
+                "{} of {count} could not be done and {} left out; the run went on without {}",
                 aside.len(),
-                f.var,
-                f.line,
-                said.join("; ")
+                if aside.len() == 1 { "was" } else { "were" },
+                if aside.len() == 1 { "it" } else { "them" },
             );
             let mut roles = self.decide.last().cloned().unwrap_or_default();
             if roles.is_empty() && !self.role.is_empty() {
@@ -6264,13 +6378,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Out of attempts: from here a human hears about it.
                 if !notified.contains(&key) {
                     notified.push(key);
-                    for act in xpolicy {
-                        if let Action::Notify(role, msg) = act {
-                            let m = self.render_with(msg, told_with.as_ref());
-                            self.note(&a, &p, role, &m);
-                            self.heard();
-                        }
-                    }
+                    self.fail_words(xpolicy, told_with.as_ref(), &a, &p);
                 }
                 let Some((role, msg, choices)) = xpolicy.iter().find_map(|x| match x {
                     Action::Ask(r, m, c) => Some((r, m, c)),

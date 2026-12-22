@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A run that goes on no longer says that it stopped.** A step that failed in an `isolated` loop
+  played the workflow's own `on fail`: the owner read "the daily run stopped before its note", once
+  for each such step, of a run that ended well. The `notify` of a workflow's `on fail` is now held
+  back in such a loop and said once if the workflow itself fails; its `retry` applies as before, and
+  a `notify` written on the task or its agent is said as it is. The engine's own "2 of 4 items of
+  `for n` (line 9) failed and were set aside: ..." is no longer sent when the program reads the
+  losses (`isolated as lost`, and `lost` somewhere); when it does not, it says how many were left
+  out, without names or lines of the program. `item.failed` holds the details, as before.
 - **Work a run fails on no longer begins it again without end.** An item whose run failed was ready
   again at once: a workflow with `on ready` began on it four times in fourteen minutes, each time
   paid for, and `for f in fixes.ready limit 1` never reached the items behind it. It now waits,

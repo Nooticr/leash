@@ -79,7 +79,7 @@ test "the second thread cannot be answered" {
   expect done
   expect result == "t1: ok; t3: ok; t4: ok | t2"
   expect event item.failed in main
-  expect event notify.sent in main
+  expect event notify.sent in reply
 }
 test "none fails" {
   run main() as owner

@@ -4731,16 +4731,30 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
 - An item that fails (a task out of attempts, a person's no to an `ask` or
   an `autonomy: ask` task, a `fail "..."`, a workflow's `ensure` that does not
   hold) is **set aside**: what it had yielded is dropped, the other items go
-  on, and a `parallel` loop does not stop beginning new ones. Each item's own
-  `on fail` still plays first, so the people it names are told as before.
+  on, and a `parallel` loop does not stop beginning new ones. The `on fail`
+  written on the task, or of its agent, still plays first, so the people it
+  names are told as before.
+- An `on fail` written on the **workflow** around the loop speaks for the
+  workflow. Its `retry` (and `escalate`, and a question it asks) applies to a
+  step of the loop as to any other; its `notify` is held back while the
+  workflow goes on, since "the daily run stopped" is not true of a run that
+  did not. If the workflow itself then fails, each such `notify` is said
+  once, with the reason of the last step it was held for; if it ends well,
+  never. A workflow that an item of the loop runs (`run review(x)`) and that
+  fails is a workflow that failed: its own `on fail` is said. An `ensure` of
+  the loop's steps that does not hold is a reason in `lost`, and no notice.
 - The loop gives `handled` what the items that did not fail yielded, in the
   order of the list, and `lost` (a `List<(Int, Text)>`) the position of each
   one that did, **numbered from 1 as `.at(n)` takes it**, with its reason. The
   name after `as` is required: a loop that sets items aside says where they
   go, and `leash analyze` says when nothing reads it.
-- It is on record and told: one `item.failed` in the journal for each, and one
-  `notify.sent` to those who decide (the run's starter where nobody is named)
-  saying how many of the items failed and why. A run that set items aside
+- It is on record: one `item.failed` in the journal for each, with its reason.
+  A program that reads `lost` has the failures in hand, and says of them what
+  it has to: nothing is sent. When none of its steps reads it, one
+  `notify.sent` goes to those who decide (the run's starter where nobody is
+  named), in plain words (`2 of 5 could not be done and were left out; the
+  run went on without them`): what failed, where and why is in the journal. A
+  run that set items aside
   is `done`: its audit does not owe what a set-aside item did not do (the
   `item.failed` says why). A loop where every item was set aside gives an
   empty `handled` and a `lost` as long as the list.
@@ -11213,7 +11227,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
   failure from one every item will meet only when the loop says `trip`, and
   then only by counting: a rule of thumb, not a diagnosis. A loop that says
   nothing pays for every item while a service is down, and ends `done` with
-  them all in `lost` (the owner is told how many). A service down for one
+  them all in `lost` (the owner is told how many, if the program does not read it). A service down for one
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
   row fail the run. In a `parallel` loop a slow item near the front of

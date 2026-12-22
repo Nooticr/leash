@@ -3938,7 +3938,11 @@ yields, in the order of the list, whatever order they finish in.
   The loop gives what the others yielded, and `lost` is a
   `List<(Int, Text)>`: the position (from 1) and the reason of each failed
   item. `with kind` adds the [failure kind](#failure-kinds) as a third part.
-  A limit of the run, or a stop, still ends the run.
+  A limit of the run, or a stop, still ends the run. The `notify` of an `on
+  fail` written on the workflow is held back in such a loop, and said once
+  if the workflow itself fails; one written on the task is said as it is. A
+  program that never reads `lost` has the number of failures sent to those
+  who decide.
 - `trip`: when failures are the loop's and not an item's: `trip N` in a
   row, `trip P%` of the items that ended (once five have). When it trips,
   no item after is begun, `loop.tripped` is written and the run fails.

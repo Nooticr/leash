@@ -421,16 +421,22 @@ $ leash run .
 #7    1.1[1]        who[1]           tool.denied         crm.find is not connected in this run
 #8    1             main             item.failed         `call find`: http://127.0.0.1:9/v2/contacts/ana%40nord.example could not be reached
 #9    1             main             item.failed         `call find`: not connected in this run (http://127.0.0.1:9/v2/contacts/ana%40nord.e
-#10   1             main             notify.sent         -> owner: 2 of 2 items of `for e` (line 9) failed and were set aside: item 1 (`call
-#11   1             main             workflow.done       
-#12   1             main             run.done            0 found, 2 set aside
+#10   1             main             workflow.done       
+#11   1             main             run.done            0 found, 2 set aside
 -- done
 "0 found, 2 set aside"
 ```
 
 The first call reached for the server and found nothing (line 5). The second
-never left the engine (line 7). The loop set both items aside, and the owner
-was told (line 10): a failure that a loop absorbs still reaches someone.
+never left the engine (line 7). The loop set both items aside, and the
+program says so itself, since it reads `lost`. Had it not, the owner would
+have been told how many were left out: a failure that a loop absorbs still
+reaches someone.
+
+The `on fail` of the workflow around such a loop speaks for the workflow. A
+step of the loop is retried as it says, but its `notify` ("the daily run
+stopped") waits: it is said once, if the run itself then fails, and not at
+all if it ends well. A `notify` written on the task is said as it stands.
 
 This holds for one run. The next run tries the tool again: by then someone
 may have started its server. The journal holds `tool.broken`, so a run that
