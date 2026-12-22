@@ -8,6 +8,15 @@
 - **A run's status says when each step ran.** `leash status --format json` and `GET /runs/{id}`
   give each step's `started_at` and, once it ended, `ended_at`. An application that draws a
   run's steps had only how long each took (`ms`), and no time to show beside it.
+- **A model a tenant chooses: `choices`.** An agent's model was the program's for every client,
+  so a platform whose customers pick one had to ignore it. An agent may now say which models and
+  which depths of thinking stand in place of its own (`choices { model: ["a", "b"]  thinking:
+  [low, high] }`), and the operator sets a tenant's among them (`PUT /tenants/{id}/agents`). No
+  tenant names a provider, an address or a key. The run writes the choice on its first line and
+  keeps it to its end, and each turn is counted at the price of the model asked. A program that
+  says no `choices` is played as before.
+- **A shift's quiet hours.** `"quiet": {"from": "20:00", "to": "07:00"}` in a tenant's shift holds
+  back what falls in them to their end, once for each schedule and in the order of the day.
 - **A tenant's own hours: `shift`.** A schedule was the program's alone: a client who wanted its
   analyst at 9:15, in New York, not on Sundays, or not tomorrow, had no way to say so. A program
   now names the hours a part of it works (`shift pricing cron "30 7 * * *"`), a schedule begins at

@@ -2427,6 +2427,14 @@ impl<'s> Parser<'s> {
                 a.cached_price = cached;
                 continue;
             }
+            if key == "choices" && self.is_sym("{") {
+                if a.choices.is_some() {
+                    return Err(format!("line {line}: agent `{}` has two `choices`", a.name));
+                }
+                a.choices = Some((self.agent_choices()?, line));
+                self.eat_sym(",");
+                continue;
+            }
             // `on fail { retry 2  notify owner "..."  abort }`: what happens
             // when a task this agent performs is out of attempts.
             if key == "on" && self.is_kw("fail") {
@@ -2704,14 +2712,14 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
-                                "price", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
+                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
                             ]
                             .into_iter()
                         )
@@ -2996,6 +3004,37 @@ impl<'s> Parser<'s> {
     /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
     /// tokens; `cached: "0.40"` for an input token read back from the
     /// provider's cache.
+    /// `{ model: ["claude-a", "claude-b"]  thinking: [low, high] }`: what a
+    /// tenant may choose for an agent.
+    fn agent_choices(&mut self) -> PResult<crate::choice::Offered> {
+        let line = self.line();
+        self.expect_sym("{")?;
+        let mut o = crate::choice::Offered::default();
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match key.as_str() {
+                "model" => {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        o.models.push(self.string()?);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                }
+                "thinking" => o.thinking = self.ident_list()?,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `choices` takes `model` and `thinking`, not `{key}`"
+                    ))
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(o)
+    }
+
     fn price(&mut self) -> PResult<(i64, i64, String, Option<i64>)> {
         let line = self.line();
         self.expect_sym("{")?;

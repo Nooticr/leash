@@ -3123,6 +3123,10 @@ pub struct AgentDecl {
     /// a Claude model's own share of the input price, and the whole input
     /// price for any other model.
     pub cached_price: Option<i64>,
+    /// `choices { model: ["claude-a", "claude-b"]  thinking: [low, high] }`:
+    /// what a tenant may choose for this agent in place of its own
+    /// (`choice.rs`), and the line it is written on.
+    pub choices: Option<(crate::choice::Offered, usize)>,
     /// How the model asks for a tool: `native` (the provider's own tool
     /// calls) or `json` (one JSON object in its answer, read by the engine),
     /// for small models and servers that have no tool calls of their own.
@@ -4173,6 +4177,9 @@ impl AgentDecl {
         if !writes(self, "price") {
             self.price = base.price.clone();
             self.cached_price = base.cached_price;
+        }
+        if !writes(self, "choices") {
+            self.choices = base.choices.clone();
         }
         if !writes(self, "on") {
             self.on_fail = base.on_fail.clone();
