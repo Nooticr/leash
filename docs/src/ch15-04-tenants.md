@@ -491,7 +491,7 @@ Acme wants its pricing analyst at 9:15, in New York, and not on Sundays. The
 program names the hours each part of it works, and says which schedules are
 part of them:
 
-```leash
+```leash,fragment
 shift pricing cron "30 7 * * *"
 
 workflow pricing_day() -> Text {
