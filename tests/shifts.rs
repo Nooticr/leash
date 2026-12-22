@@ -527,7 +527,7 @@ workflow daily() -> Text {
     let d = dir("served");
     std::fs::write(d.join("main.leash"), src).unwrap();
     std::fs::create_dir_all(d.join("tenants")).unwrap();
-    let tenants = ["moved", "skipped", "off", "days", "back"];
+    let tenants = ["moved", "skipped", "off", "days", "back", "again"];
     for t in tenants {
         std::fs::write(
             d.join("tenants").join(format!("{t}.json")),
@@ -547,7 +547,7 @@ workflow daily() -> Text {
         v
     };
     let (h, m) = time.split_once(':').unwrap();
-    for t in ["moved", "skipped", "back"] {
+    for t in ["moved", "skipped", "back", "again"] {
         let v = put(&server, t, json!({"time": time, "zone": zone}));
         assert_eq!(v["shifts"][0]["own"]["time"], json!(time), "{v}");
         assert_eq!(server.schedule(t, "daily")["next_ms"], json!(first));
@@ -619,7 +619,10 @@ workflow daily() -> Text {
     sleep_until(first + 3_000);
     let server = Server::start(&d, &runs);
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while begun(&runs, "moved").is_empty() || begun(&runs, "back").is_empty() {
+    while ["moved", "back", "again"]
+        .iter()
+        .any(|t| begun(&runs, t).is_empty())
+    {
         assert!(
             std::time::Instant::now() < deadline,
             "the moment missed while the server was down was not made up for"
@@ -644,6 +647,23 @@ workflow daily() -> Text {
         server.schedule("moved", "daily")["next_ms"],
         json!(first + 60_000 + DAY)
     );
+    // The same change, with the day's run asked for again: it is to come at
+    // the new minute, and told again the same hours change nothing more.
+    let (code, v) = (0..2)
+        .map(|_| {
+            server.call(
+                "PUT",
+                "/tenants/again/shifts",
+                Some(json!({"shifts": {"analyst": {"time": after, "zone": zone}}, "again": true})),
+            )
+        })
+        .last()
+        .unwrap();
+    assert_eq!(code, 200, "{v}");
+    let next = server.schedule("again", "daily");
+    assert_eq!(next["next_ms"], json!(first + 60_000), "{next}");
+    let first_run = begun(&runs, "again")[0].clone();
+    assert_eq!(next["next_run"], json!(format!("{first_run}-again1")));
     // A run that has begun is not skipped.
     let (code, v) = server.call(
         "POST",
@@ -655,6 +675,15 @@ workflow daily() -> Text {
     let server = Server::start(&d, &runs);
     sleep_until(first + 60_000 + 12_000);
     assert_eq!(begun(&runs, "moved"), [id], "the day's run began twice");
+    // Kept across the server killed and started, and begun once.
+    assert_eq!(
+        begun(&runs, "again"),
+        [first_run.clone(), format!("{first_run}-again1")]
+    );
+    assert_eq!(
+        server.schedule("again", "daily")["next_ms"],
+        json!(first + 60_000 + DAY)
+    );
     assert_eq!(begun(&runs, "back").len(), 1);
     for t in ["skipped", "off", "days"] {
         assert!(begun(&runs, t).is_empty(), "{t}: {:?}", begun(&runs, t));

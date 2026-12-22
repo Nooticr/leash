@@ -15,7 +15,8 @@
 //! A moment keeps the name of the one the program wrote (the run's id), so a
 //! change of hours moves a day's run and never adds a second one: a run that
 //! began at 7:30 is not begun again when the shift is moved to 9:15 the same
-//! day, and a moment skipped stays skipped wherever it is moved to.
+//! day, unless the operator says so with the change (`"again": true`), and a
+//! moment skipped stays skipped wherever it is moved to.
 
 use crate::ast::{File, Schedule, ShiftDecl, When, Workflow};
 use crate::schedule::{self, Cron};
@@ -250,6 +251,10 @@ impl Own {
 pub struct Shifts {
     pub own: BTreeMap<String, Own>,
     pub skipped: BTreeMap<String, i64>,
+    /// The runs of a day begun before its hours were moved later that day,
+    /// where the operator asked for the day's run again: how many times, and
+    /// when it was asked.
+    pub again: BTreeMap<String, (u32, i64)>,
 }
 
 impl Shifts {
@@ -272,6 +277,11 @@ impl Shifts {
         for (id, at) in v["skipped"].as_object().into_iter().flatten() {
             s.skipped.insert(id.clone(), at.as_i64().unwrap_or(0));
         }
+        for (id, x) in v["again"].as_object().into_iter().flatten() {
+            let times = x[0].as_u64().and_then(|n| u32::try_from(n).ok());
+            s.again
+                .insert(id.clone(), (times.unwrap_or(1), x[1].as_i64().unwrap_or(0)));
+        }
         Ok(s)
     }
 
@@ -293,11 +303,13 @@ impl Shifts {
     /// a reader never sees half of it.
     pub fn keep(&mut self, folder: &Path, now: i64) -> Result<(), String> {
         self.skipped.retain(|_, at| *at > now - SKIP_KEPT_MS);
+        self.again.retain(|_, (_, at)| *at > now - SKIP_KEPT_MS);
         let said = |e: std::io::Error| format!("shifts: cannot keep them: {e}");
         std::fs::create_dir_all(folder).map_err(said)?;
         let tmp = folder.join(format!("{FILE}.tmp"));
         let mut v = self.json();
         v["skipped"] = json!(self.skipped);
+        v["again"] = json!(self.again);
         crate::private::write(&tmp, v.to_string()).map_err(said)?;
         std::fs::File::open(&tmp)
             .and_then(|f| f.sync_all())
@@ -308,6 +320,57 @@ impl Shifts {
             let _ = d.sync_all();
         }
         Ok(())
+    }
+
+    /// The run a moment begins: its own, or the one after it where the day's
+    /// is to begin again.
+    pub fn run(&self, m: Moment) -> Moment {
+        match self.again.get(&m.run) {
+            Some((n, _)) => Moment {
+                run: format!("{}-again{n}", m.run),
+                ..m
+            },
+            None => m,
+        }
+    }
+
+    /// Takes the hours `own`. For each shift moved by it, the shift's own run
+    /// of the day that has begun (`begun`, by its id) and whose moment is now
+    /// to come begins again there. Not what follows it in the shift, nor a
+    /// shift that had no hours set before: nothing of it was moved.
+    pub fn moved(
+        &mut self,
+        own: BTreeMap<String, Own>,
+        file: &File,
+        tenant: &str,
+        now: i64,
+        begun: impl Fn(&str) -> bool,
+    ) {
+        let before = std::mem::replace(&mut self.own, own);
+        let hours_of = |o: &Own| (o.time, o.cron.clone(), o.every.clone(), o.zone.clone());
+        let mut again = vec![];
+        for w in &file.workflows {
+            for (i, s) in w.body.schedules.iter().enumerate() {
+                let Some(name) = s.shift.as_ref().filter(|_| s.at_shift) else {
+                    continue;
+                };
+                let (Some(old), Some(new)) = (before.get(name), self.own.get(name)) else {
+                    continue;
+                };
+                if hours_of(old) == hours_of(new) {
+                    continue;
+                }
+                let coming = hours(file, w, i, s, self, tenant);
+                for m in coming.following(now, now + 86_400_000, 100) {
+                    let times = self.again.get(&m.run).map_or(0, |(n, _)| *n);
+                    let key = m.run.clone();
+                    if begun(&self.run(m).run) {
+                        again.push((key, (times + 1, now)));
+                    }
+                }
+            }
+        }
+        self.again.extend(again);
     }
 
     /// `{"shifts": {...}}`, as `PUT` takes it.
