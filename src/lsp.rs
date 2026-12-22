@@ -302,6 +302,11 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
                 return Some((format!("signal {}: {}", s.name, type_name(&s.ty)), s.line));
             }
         }
+        for l in &f.locks {
+            if is(&l.name, exact) {
+                return Some((format!("lock {}", l.shown()), l.line));
+            }
+        }
     }
     None
 }

@@ -456,3 +456,60 @@ test "snapshots" {
         (field_expression
           value: (identifier)
           field: (field_identifier))))))
+
+============================================================
+A lock, and what is done while it is held
+============================================================
+
+lock account(id: Text)
+lock gpu at most 2
+
+main {
+  hold account(id) within 10m {
+    let ref = uuid()
+  } else {
+    say "later"
+  }
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier)))))
+  (clause
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier)
+    (integer))
+  (clause
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)))
+        (identifier)
+        (duration)
+        (block
+          (let_statement
+            (identifier)
+            (call_expression
+              (identifier)
+              (arguments))))
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (string
+              (string_content))))))))

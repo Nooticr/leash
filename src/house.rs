@@ -483,6 +483,7 @@ fn probe(file: &File) -> Vec<String> {
     p.eval_templates.clear();
     p.team = None;
     p.queues.clear();
+    p.locks.clear();
     p.autonomy_rules.clear();
     p.policy.clear();
     p.policy_gates.clear();

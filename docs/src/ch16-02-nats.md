@@ -282,7 +282,11 @@ a run lives in its member's folder, which must survive. It does not make an
 journal and the member's own listeners have begun, and the others hear it a
 moment later. And since the emitting run no longer knows what its signal
 began elsewhere, the receiver says where each run came from: `leash status`
-on it reads `signal order_paid, from member finance`. Between machines, keep
+on it reads `signal order_paid, from member finance`. It carries no
+[lock](ch12-04-locks.md): `hold account(id)` keeps out the runs that share
+the member's folder, and not another member's. What one of them alone is to
+do, give to one member, and have the others ask it with a signal. Between
+machines, keep
 clocks within seconds of each other: a signal's moment is read on the
 receiver's clock.
 

@@ -1,5 +1,6 @@
-//! What a person does with notes and carried work: `leash notes`, `leash
-//! carried`, and the server's `/notes` and `/carried` routes. Both go
+//! What a person does with notes, carried work and locks: `leash notes`,
+//! `leash carried`, `leash locks`, and the server's `/notes`, `/carried` and
+//! `/locks` routes. Both go
 //! through the same few functions, so that they cannot disagree.
 
 use crate::ast::File;
@@ -501,11 +502,114 @@ pub fn route(
             ))
         }
         ("DELETE", ["carried", q, id]) => ok(act(file, board, q, id, "drop", true, "")),
+        ("GET", ["locks"]) => ok(locks(board).map(|l| json!({"locks": l}))),
+        ("POST", ["locks", name, "release"]) => {
+            let key: Option<Vec<String>> = match body.get("key") {
+                None => Some(vec![]),
+                Some(k) => k
+                    .as_array()
+                    .map(|k| k.iter().map(crate::expr::text).collect()),
+            };
+            match key {
+                Some(key) => ok(lock_free(file, board, name, &key)),
+                None => {
+                    failed("the body is {\"key\": [\"A-17\"]}, or {} for a lock with no key".into())
+                }
+            }
+        }
         _ => (404, json!({"error": "no such route"})),
     }
 }
 
+// ---- the locks runs hold ----
+
+fn lock_op(board: &dyn Board, op: crate::lock::Lop) -> Result<Value, String> {
+    crate::board::kept(board, "", &Op::Lock(op), now())
+}
+
+/// The locks held and waited for now: `[{lock, held, waiting}]`.
+pub fn locks(board: &dyn Board) -> Result<Value, String> {
+    lock_op(board, crate::lock::Lop::All)
+}
+
+/// Lets go of a lock whose run will not: one that died and that nobody will
+/// play again. `key` is written as a person writes it, `A-17` or `17`.
+pub fn lock_free(
+    file: &File,
+    board: &dyn Board,
+    name: &str,
+    key: &[String],
+) -> Result<Value, String> {
+    let l = file.lock(name).ok_or_else(|| {
+        let hint = crate::check::near(name, file.locks.iter().map(|l| l.name.as_str()));
+        format!("the program has no lock `{name}`{hint}")
+    })?;
+    if key.len() != l.params.len() {
+        let names: Vec<&str> = l.params.iter().map(|p| p.0.as_str()).collect();
+        return Err(if names.is_empty() {
+            format!("`{name}` has no key: it is one lock for the whole program")
+        } else {
+            format!(
+                "`{name}` is held by its key: say which one ({})",
+                names.join(", ")
+            )
+        });
+    }
+    let key = key.iter().zip(&l.params).map(|(k, (p, ty))| match ty {
+        crate::ast::Type::Int => k
+            .parse::<i64>()
+            .map(Value::from)
+            .map_err(|_| format!("`{p}` of `{name}` is a number, not {k}")),
+        _ => Ok(Value::from(k.as_str())),
+    });
+    let slot = crate::lock::slot(name, &key.collect::<Result<Vec<_>, _>>()?);
+    lock_op(board, crate::lock::Lop::Free { slot })
+}
+
 // ---- the command line ----
+
+pub fn locks_command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, String> {
+    let shared = |h: &Value| if h["shared"] == true { " shared" } else { "" };
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    match args {
+        [] => {
+            let all = locks(board)?;
+            let all = all.as_array().map(Vec::as_slice).unwrap_or(&[]);
+            if all.is_empty() {
+                println!("no lock is held, and none is waited for");
+            }
+            for l in all {
+                println!("{}", s(&l["lock"]));
+                for (list, does) in [("held", "held"), ("waiting", "waited for")] {
+                    for h in l[list].as_array().into_iter().flatten() {
+                        println!(
+                            "    {does}{} by run {} ({}) since {}",
+                            shared(h),
+                            s(&h["run"]),
+                            s(&h["by"]),
+                            s(&h["since"])
+                        );
+                    }
+                }
+            }
+        }
+        [release, name, key @ ..] if release == "release" => {
+            let r = lock_free(file, board, name, key)?;
+            let runs: Vec<String> = r["runs"].as_array().into_iter().flatten().map(s).collect();
+            if runs.is_empty() {
+                println!("{} was not held", s(&r["lock"]));
+            } else {
+                println!(
+                    "{} is free (it was held by run {})",
+                    s(&r["lock"]),
+                    runs.join(", ")
+                );
+            }
+        }
+        _ => return Err("usage: leash locks <program> [release NAME [KEY]]".into()),
+    }
+    Ok(0)
+}
 
 fn print_notes(file: &File, n: &Value) {
     for (wf, list) in n.as_object().into_iter().flatten() {

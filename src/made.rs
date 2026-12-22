@@ -203,8 +203,8 @@ fn besides(f: &File) -> Vec<&'static str> {
     say(!f.egress.is_empty(), "`egress`");
     say(!f.signals.is_empty(), "a `signal`");
     say(
-        !f.queues.is_empty() || !f.shared_notes.is_empty(),
-        "a queue or shared notes",
+        !f.queues.is_empty() || !f.shared_notes.is_empty() || !f.locks.is_empty(),
+        "a queue, shared notes or a lock",
     );
     say(
         f.tenant.is_some() || f.quota.is_some(),
@@ -387,6 +387,10 @@ impl Walk<'_> {
                 Step::Keep(k) => self.err(
                     k.line,
                     "a workflow written by an agent keeps nothing beyond the run: no notes or queues".into(),
+                ),
+                Step::Hold(h) => self.err(
+                    h.line,
+                    "a workflow written by an agent holds no lock: it would keep the runs of the program waiting".into(),
                 ),
                 Step::Post(p) => self.err(
                     p.line,

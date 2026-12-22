@@ -102,6 +102,12 @@ fn member_json(m: &Member) -> Value {
         "queues": f.queues.iter().map(|q| json!({
             "name": q.name, "type": crate::expr::type_name(&q.ty), "by": q.by, "owner": q.owner,
         })).collect::<Vec<_>>(),
+        // What one run does at a time.
+        "locks": f.locks.iter().map(|l| json!({
+            "name": l.name,
+            "key": l.params.iter().map(|(n, t)| json!([n, crate::expr::type_name(t)])).collect::<Vec<_>>(),
+            "at_most": l.most,
+        })).collect::<Vec<_>>(),
         // Notes several workflows keep, and which read them.
         "shared_notes": f.shared_notes.iter().map(|n| json!({
             "name": n.name,
@@ -226,6 +232,27 @@ pub fn text(ws: &Workspace) -> String {
                 q["owner"]
                     .as_str()
                     .map(|o| format!(", owned by {o}"))
+                    .unwrap_or_default()
+            ));
+        }
+        for l in m["locks"].as_array().into_iter().flatten() {
+            let key: Vec<&str> = l["key"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|k| k[0].as_str())
+                .collect();
+            out.push_str(&format!(
+                "  lock:      {}{}{}\n",
+                l["name"].as_str().unwrap_or(""),
+                if key.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (by {})", key.join(", "))
+                },
+                l["at_most"]
+                    .as_i64()
+                    .map(|n| format!(", at most {n}"))
                     .unwrap_or_default()
             ));
         }

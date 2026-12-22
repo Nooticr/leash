@@ -147,7 +147,8 @@ idea each: [workflows](ch04-00-workflows.md) and their plans,
 [custom types](ch07-00-custom-types.md), [tools](ch08-00-tools.md),
 [people and approvals](ch09-00-people.md), [failures](ch10-00-failures.md),
 [teams, signals and waiting](ch11-00-teams.md),
-[what outlives a run](ch12-00-outlive.md), and
+[what outlives a run](ch12-00-outlive.md) (with the
+[locks](ch12-04-locks.md) that keep many runs from meeting), and
 [modules and workspaces](ch13-00-modules.md).
 
 **Shipping.** [Chapter 14](ch14-00-testing.md) is about tests, which play a

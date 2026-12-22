@@ -292,6 +292,25 @@ impl Walker<'_> {
                         .unwrap_or(inner);
                 }
                 Step::Seq(list) => after = self.steps(list, addr, idx, after),
+                Step::Hold(h) => {
+                    let a = format!("{addr}.{}{idx}", h.num);
+                    // Not had in time: its `else` was played instead.
+                    let late = self
+                        .at
+                        .contains_key(&(a.clone(), "lock.timeout".to_string()));
+                    let kind = if late { "lock.timeout" } else { "lock.taken" };
+                    let name = format!("hold {}", h.names());
+                    after = self.step(&a, &name, kind, after).unwrap_or(after);
+                    let played = match &h.els {
+                        Some(els) if late => els,
+                        _ => &h.steps,
+                    };
+                    after = self.steps(played, addr, idx, after);
+                }
+                Step::Uuid(u) => {
+                    let a = format!("{addr}.{}{idx}", u.num);
+                    after = self.step(&a, &u.name, "uuid.made", after).unwrap_or(after);
+                }
                 Step::Let(..) | Step::Fail(..) => {}
                 Step::Say(say) => {
                     let a = format!("{addr}.{}{idx}", say.num);

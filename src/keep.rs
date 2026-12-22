@@ -455,12 +455,15 @@ pub enum Op {
     },
     /// What a program remembers of each subject (`memory.rs`).
     Memory(crate::memory::Mop),
+    /// The locks runs hold (`lock.rs`).
+    Lock(crate::lock::Lop),
 }
 
 impl Op {
     fn changes(&self) -> bool {
         match self {
             Op::Memory(m) => m.changes(),
+            Op::Lock(l) => l.changes(),
             Op::Notes { .. } | Op::Items { .. } | Op::Status { .. } | Op::Figures { .. } => false,
             _ => true,
         }
@@ -1033,7 +1036,9 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             log(it, now, run, to, reason);
             Ok(json!({"id": id, "state": to}))
         }
+        Op::Lock(l) => Ok(crate::lock::run(m, l, now)),
         Op::Release { run, why } => {
+            crate::lock::run_over(m, run);
             let mut n = 0;
             let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
             for q in queues {

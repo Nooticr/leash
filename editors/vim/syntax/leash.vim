@@ -22,7 +22,7 @@ syn case match
 
 " Declarations: the word, then the name it declares.
 syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tenant eval nextgroup=leashFuncName skipwhite
-syn keyword leashStructure   agent tools api handlers skill workspace package nextgroup=leashTypeName skipwhite
+syn keyword leashStructure   agent tools api handlers skill workspace package lock nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     impl
 syn keyword leashStructure   team policy
@@ -39,10 +39,10 @@ syn keyword leashSelf        self Self
 " Control: the steps of a workflow.
 syn keyword leashConditional if else match then otherwise when
 syn keyword leashRepeat      for in parallel repeat up to until break continue
-syn keyword leashStatement   return yield await fail abort retry wait
+syn keyword leashStatement   return yield await fail abort retry wait hold
 
 " Modifiers.
-syn keyword leashModifier    verified only once idempotent retries untrusted acts reads require total local within most per metric target
+syn keyword leashModifier    verified only shared held once idempotent retries untrusted acts reads require total local within most per metric target
 
 " Actions and clauses.
 syn keyword leashKeyword     run call start spawn ask expose ensure forbid disclose persona check judge learns teaches told must should by emit post notify escalate backoff fails schedule cron every zone shift overlap on before after gate approve approves limit log expect cancel given returns calls called as allow deny quorum starter queued asked edits who clock mask egress spotlight quarantined pii secret datamark delimit cascade sample best picks trusted snapshot unsure with quota goal

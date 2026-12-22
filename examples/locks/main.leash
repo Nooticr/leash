@@ -1,0 +1,138 @@
+// What one run does at a time, while many are played at once.
+//
+// A shop's desk is asked for refunds by many runs side by side: a signal
+// each, a hundred on a bad day. Three things must not be done by two of them
+// at once, and each is a lock:
+//
+//   account   the money of one customer: one run at a time for each customer,
+//             and as many customers at once as there are runs
+//   prices    the price list: every run reads it together, and the one that
+//             writes it is alone
+//   printer   a machine that takes two jobs at a time
+//
+// Each refund has an id of its own (`uuid()`), which the bank is given: a run
+// that is cut short and played again sends the same one.
+//
+//   leash test  examples/locks
+//   leash locks examples/locks --runs runs                   # who holds what
+//   leash locks examples/locks release account C-1           # its run is gone
+
+use roles { owner }
+
+lock account(customer: Text)
+lock prices
+lock printer at most 2
+
+api bank {
+  url: "https://api.bank.example/v1"
+  key: BANK_TOKEN
+  tool balance(customer: Text) -> Int  get "/customers/{customer}/balance"  "What the shop owes a customer, in cents."
+  tool refund(customer: Text, cents: Int, ref: Text) -> Text  once by ref post "/refunds"  "Give a customer money back."
+}
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool price(item: Text) -> Int  get "/prices/{item}"  "What an item costs, in cents."
+  tool set_price(item: Text, cents: Int) -> Text  put "/prices/{item}"  "Change what an item costs."
+  tool print(text: Text) -> Text  post "/print"  "Print a slip."
+}
+
+/// Gives back what an item cost, once the customer's account is this run's.
+workflow give_back(customer: Text, item: Text) -> Text {
+  let ref = uuid()
+  // Many read the list together, and nobody changes it meanwhile.
+  hold prices shared {
+    call price(item: item) -> cents: Int
+  }
+  // What is read here is still true when the money moves.
+  hold account(customer) {
+    call balance(customer: customer) -> owed: Int
+    ensure owed >= cents else "{customer} is owed {owed}, and {item} costs {cents}"
+    call refund(customer: customer, cents: cents, ref: ref) -> receipt: Text
+  }
+  hold printer within 10m {
+    call print(text: "{receipt}: {cents} cents") -> slip: Text
+  } else {
+    say "the printer is busy: no slip for {customer}"
+  }
+  return receipt
+}
+
+/// Changes a price while no refund reads it, or says that it cannot now.
+workflow reprice(item: Text, cents: Int) -> Text {
+  let answer = hold prices within 0s {
+    call set_price(item: item, cents: cents) -> said: Text
+    yield "changed: {said}"
+  } else {
+    yield "not now: the list is in use"
+  }
+  return answer
+}
+
+test "a refund waits for the account, and then goes through" {
+  run give_back(customer: "C-1", item: "kettle") as owner
+  given account("C-1") held for 5m
+  tool price returns 3900
+  tool balance returns 9000
+  tool refund returns "R-7"
+  tool print returns "ok"
+  later 10m
+  expect done
+  expect event lock.waiting
+  expect result == "R-7"
+}
+
+test "another customer's refund is in nobody's way" {
+  run give_back(customer: "C-2", item: "kettle") as owner
+  given account("C-1") held
+  tool price returns 3900
+  tool balance returns 9000
+  tool refund returns "R-8"
+  tool print returns "ok"
+  expect done
+}
+
+test "an account that stays taken is not waited for all day" {
+  run give_back(customer: "C-1", item: "kettle") as owner
+  given account("C-1") held
+  tool price returns 3900
+  later 2h
+  expect failed
+  expect event lock.timeout
+}
+
+test "no slip when both printers are busy, and the refund stands" {
+  run give_back(customer: "C-1", item: "kettle") as owner
+  given printer held
+  given printer held
+  tool price returns 3900
+  tool balance returns 9000
+  tool refund returns "R-9"
+  later 1h
+  expect done
+  expect event lock.timeout
+  expect result == "R-9"
+}
+
+test "readers read together" {
+  run give_back(customer: "C-1", item: "kettle") as owner
+  given prices held shared
+  tool price returns 3900
+  tool balance returns 9000
+  tool refund returns "R-10"
+  tool print returns "ok"
+  expect done
+}
+
+test "a price is not changed under a refund that reads it" {
+  run reprice(item: "kettle", cents: 4500) as owner
+  given prices held shared
+  expect result == "not now: the list is in use"
+}
+
+test "a price is changed when nobody reads the list" {
+  run reprice(item: "kettle", cents: 4500) as owner
+  tool set_price returns "4500"
+  expect result == "changed: 4500"
+}

@@ -177,6 +177,14 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             Step::Parallel(list, _) | Step::Seq(list) => {
                 out.extend(steps(f, list, addr, idx, depth))
             }
+            Step::Hold(h) => {
+                let mut n = Node::new(format!("{addr}.{}{idx}", h.num), "hold", Kind::Wait);
+                n.note = h.names();
+                out.push(n);
+                for b in s.blocks() {
+                    out.extend(steps(f, b, addr, idx, depth));
+                }
+            }
             Step::If(i) => {
                 out.extend(steps(f, &i.then, addr, idx, depth));
                 out.extend(steps(f, &i.els, addr, idx, depth));
@@ -385,12 +393,12 @@ impl View {
                 st.status = Status::Running;
                 st.started.get_or_insert(ts);
             }
-            "workflow.done" | "call.done" | "wait.done" => {
+            "workflow.done" | "call.done" | "wait.done" | "lock.taken" | "lock.timeout" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;
                 st.ended = Some(ts);
             }
-            "wait.started" => {
+            "wait.started" | "lock.waiting" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Running;
                 st.attempt = st.attempt.max(1);

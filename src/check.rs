@@ -6,6 +6,7 @@
 const ROUND_COUNTER: &str = "\u{0}round";
 
 use crate::ast::*;
+use crate::parser::habits;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
@@ -48,7 +49,13 @@ struct Checker<'a> {
     /// for a `for` or a `repeat` it may leave, or why it may not (a
     /// `parallel` block, a `for ... parallel`, a `follow`).
     leave: Vec<Option<&'static str>>,
+    /// Where each task stands, by its name: what can be read there, and the
+    /// loops around. A test's `task` lines read the same.
+    stands: HashMap<&'a str, Vec<Stand>>,
 }
+
+/// What can be read where a task stands, and the loops around it.
+type Stand = (Scopes, Vec<(HashSet<String>, bool)>);
 
 type Scopes = Vec<HashSet<String>>;
 
@@ -83,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 99] = [
+pub const EVENT_KINDS: [&str; 104] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -116,6 +123,11 @@ pub const EVENT_KINDS: [&str; 99] = [
     "watch.done",
     "metric.posted",
     "note.written",
+    "uuid.made",
+    "lock.waiting",
+    "lock.taken",
+    "lock.timeout",
+    "lock.released",
     "queue.put",
     "queue.taken",
     "queue.looked",
@@ -196,6 +208,7 @@ pub fn check(f: &File) -> Vec<String> {
         handed: HashSet::new(),
         loops: vec![],
         leave: vec![],
+        stands: HashMap::new(),
     };
     for e in &f.tools {
         for n in &e.names {
@@ -266,6 +279,14 @@ pub fn check(f: &File) -> Vec<String> {
         for n in &set.notes {
             c.ty(&n.ty, n.line);
         }
+    }
+    for l in &f.locks {
+        for (_, t) in &l.params {
+            c.ty(t, l.line);
+        }
+    }
+    for (line, m) in crate::lock::check(f) {
+        c.err(line, m);
     }
     for (line, m) in crate::memory::check(f) {
         c.err(line, m);
@@ -398,6 +419,8 @@ pub fn check(f: &File) -> Vec<String> {
         };
         c.workflow(w, &mut scopes, inh);
     }
+    // After the workflows: a script reads what stands where its task does.
+    c.test_names();
     c.cycles();
     c.errs.extend(crate::offered::cycles(f));
     c.errs
@@ -1349,7 +1372,7 @@ impl<'a> Checker<'a> {
                     scopes: &[],
                     agents: &[],
                 };
-                match crate::expr::eval(def, &env, &mut Vec::new(), &mut crate::host::NoHost) {
+                match crate::expr::eval(def, &env, &[], &mut crate::host::NoHost) {
                     Ok(v) => {
                         if let Err(m) = crate::expr::conform(&v, &p.ty, self.f) {
                             self.err(
@@ -1937,7 +1960,8 @@ impl<'a> Checker<'a> {
                 let (base, args) = self.f.applied[n].clone();
                 match self.f.type_decl(&base).filter(|d| d.origin.is_none()) {
                     None => {
-                        let hint = near(&base, self.types.iter().copied());
+                        let hint = habits::a_type(&base)
+                            .unwrap_or_else(|| near(&base, self.types.iter().copied()));
                         self.err(line, format!("type `{base}` is not declared{hint}"))
                     }
                     Some(d) if d.params.is_empty() => self.err(
@@ -1960,7 +1984,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Named(n) if !self.types.contains(n.as_str()) => {
-                let hint = near(n, self.types.iter().copied());
+                let hint = habits::a_type(n).unwrap_or_else(|| near(n, self.types.iter().copied()));
                 if self.f.trait_decl(n).is_some() {
                     self.err(
                         line,
@@ -2088,11 +2112,12 @@ impl<'a> Checker<'a> {
     /// can end: through a field that may be none, a list, or a shape of an
     /// enum that does not hold it. One that cannot has no value at all.
     fn recursive_types(&mut self) {
-        fn ends(t: &Type, done: &HashSet<&str>) -> bool {
+        // A name no type has is an error of its own (`ty`), and no ring.
+        fn ends(t: &Type, done: &HashSet<&str>, f: &File) -> bool {
             match t {
                 Type::List(_) | Type::Map(_) | Type::Optional(_) => true,
-                Type::Tuple(parts) => parts.iter().all(|p| ends(p, done)),
-                Type::Named(n) => done.contains(n.as_str()),
+                Type::Tuple(parts) => parts.iter().all(|p| ends(p, done, f)),
+                Type::Named(n) => done.contains(n.as_str()) || f.type_decl(n).is_none(),
                 _ => true,
             }
         }
@@ -2102,7 +2127,9 @@ impl<'a> Checker<'a> {
         loop {
             let before = done.len();
             for t in &self.f.types {
-                let all = |fields: &[(String, Type)]| fields.iter().all(|(_, ty)| ends(ty, &done));
+                let all = |fields: &[(String, Type)]| {
+                    fields.iter().all(|(_, ty)| ends(ty, &done, self.f))
+                };
                 let can = if !t.choices.is_empty() {
                     true
                 } else if !t.variants.is_empty() {
@@ -2438,6 +2465,10 @@ impl<'a> Checker<'a> {
                 }
                 Step::If(i) => out.extend(i.bind.clone()),
                 Step::Repeat(r) => out.extend(r.bind.clone()),
+                Step::Hold(h) => out.extend(h.bind.clone()),
+                Step::Uuid(u) => {
+                    out.insert(u.name.clone());
+                }
                 _ => {}
             }
             for b in s.blocks() {
@@ -3041,6 +3072,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             flow_names(b, out);
@@ -3081,6 +3113,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             names(b, tasks, asks);
@@ -3226,6 +3259,11 @@ impl<'a> Checker<'a> {
                             near(q, self.f.queues.iter().map(|x| x.name.as_str()))
                         ),
                     ),
+                    TestStep::GivenHeld(on, time, line) => {
+                        for m in crate::lock::given_wrong(self.f, on, time.as_deref()) {
+                            self.err(*line, format!("test \"{}\": {m}", t.name));
+                        }
+                    }
                     TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
                         self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
                     }
@@ -3418,6 +3456,148 @@ impl<'a> Checker<'a> {
             } else {
                 seen.insert(file, (test, line));
             }
+        }
+    }
+
+    /// Every name a value of a test reads is one it can read there. Found
+    /// only when the test is played, a name nobody declared would fail it
+    /// far from where it is written, or never: a `tool` line may answer no
+    /// call.
+    fn test_names(&mut self) {
+        let f = self.f;
+        (self.around, self.handed) = ((vec![], false), HashSet::new());
+        // What a value written out in a test can name: the imported texts,
+        // and an agent, which is its name.
+        let plain: HashSet<String> = f
+            .texts
+            .iter()
+            .map(|t| t.name.clone())
+            .chain(f.agents.iter().map(|a| a.name.clone()))
+            .collect();
+        let made = crate::made::test_tasks(f);
+        for t in &f.tests {
+            let written = |x: &str| {
+                format!(
+                    ": a text is written in quotes, `\"{x}\"`, and nothing of the run is read here"
+                )
+            };
+            let mut values: Vec<(&Expr, usize)> = vec![];
+            for (name, e) in &t.args {
+                let of = f
+                    .workflow(&t.workflow)
+                    .and_then(|w| w.params.iter().find(|p| &p.name == name));
+                // One that is an agent was looked at with the inputs.
+                if of.is_some_and(|p| p.ty != Type::Agent) {
+                    values.push((e, t.line));
+                }
+            }
+            for s in &t.steps {
+                match s {
+                    TestStep::Given(_, e) | TestStep::Answer(_, _, Some(e)) => {
+                        values.push((e, t.line))
+                    }
+                    TestStep::GivenKept(_, k, e) => values.extend([(k, t.line), (e, t.line)]),
+                    TestStep::GivenHeld(on, _, line) => {
+                        values.extend(on.args.iter().map(|a| (a, *line)))
+                    }
+                    TestStep::GivenQueue(_, e, line)
+                    | TestStep::Signal(_, e, line)
+                    | TestStep::Tenant(_, Some(e), line) => values.push((e, *line)),
+                    TestStep::Tool(n, e, when) => {
+                        values.push((e, t.line));
+                        let Some(when) = when else { continue };
+                        // The arguments of the call, by name: those of the
+                        // tool's contract, or whichever it is called with.
+                        let mut known = plain.clone();
+                        let takes: Vec<&str> = match f.contract(n) {
+                            Some(c) => c.inputs.iter().map(|(n, _)| n.as_str()).collect(),
+                            None => {
+                                let mut read = vec![];
+                                crate::expr::reads(when, &mut vec![], &mut read);
+                                known.extend(read);
+                                vec![]
+                            }
+                        };
+                        known.extend(takes.iter().map(|n| n.to_string()));
+                        let said = format!(
+                            ": the `when` of a tool reads what it is called with ({})",
+                            takes.join(", ")
+                        );
+                        self.test_reads(t, when, t.line, &[(vec![known], vec![])], |_| {
+                            said.clone()
+                        });
+                    }
+                    TestStep::Task(n, attempts, when) => {
+                        // A task an agent makes stands where it is made: no
+                        // line of the program says what is read there.
+                        if made.contains(n) {
+                            continue;
+                        }
+                        let Some(mut stands) = self.stands.get(n.as_str()).cloned() else {
+                            continue;
+                        };
+                        for (scopes, _) in &mut stands {
+                            scopes.push(plain.clone());
+                        }
+                        let given = attempts
+                            .iter()
+                            .flat_map(|a| {
+                                let args = a.calls.iter().flat_map(|(_, args)| args);
+                                args.map(|(_, e)| e).chain(&a.returns)
+                            })
+                            .chain(when);
+                        for e in given {
+                            self.test_reads(t, e, t.line, &stands, |_| {
+                                format!(": a line of `{n}` reads what the task can read where it stands")
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let here = [(vec![plain.clone()], vec![])];
+            for (e, line) in values {
+                self.test_reads(t, e, line, &here, written);
+            }
+        }
+    }
+
+    /// A value of a test read where it stands, or in one of the places it
+    /// may (two tasks of one name): it is refused when it reads in none.
+    /// `why` is said of a name nothing resembles.
+    fn test_reads(
+        &mut self,
+        t: &TestDecl,
+        e: &Expr,
+        line: usize,
+        places: &[Stand],
+        why: impl Fn(&str) -> String,
+    ) {
+        let before = std::mem::take(&mut self.errs);
+        let mut first: Option<Vec<String>> = None;
+        for (scopes, loops) in places {
+            self.loops = loops.clone();
+            self.names(e, scopes, &mut vec![], line);
+            let found = std::mem::take(&mut self.errs);
+            if found.is_empty() {
+                first = None;
+                break;
+            }
+            first.get_or_insert(found);
+        }
+        self.loops = vec![];
+        self.errs = before;
+        for m in first.into_iter().flatten() {
+            let at = format!("line {line}: ");
+            let m = m.strip_prefix(&at).unwrap_or(&m);
+            let m = match m.split_once(" is read before anything produces it") {
+                Some((name, "")) => {
+                    format!("{name} is not defined here{}", why(name.trim_matches('`')))
+                }
+                Some((name, hint)) => format!("{name} is not defined here{hint}"),
+                None => m.to_string(),
+            };
+            self.err(line, format!("test \"{}\": {m}", t.name));
         }
     }
 
@@ -3802,6 +3982,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             collect(b, out);
@@ -3821,6 +4002,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        self.held_out(&b.steps);
         self.steps(&b.steps, scopes, &inh, false);
         let returns = b.steps.iter().any(|s| matches!(s, Step::Return(..)));
         match &w.out_name {
@@ -3835,6 +4017,67 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         self.around = around;
+    }
+
+    /// A `yield` in a `hold` with no name goes to the block around it: one that
+    /// stands in the workflow itself has nobody to hand a value to.
+    fn held_out(&mut self, steps: &[Step]) {
+        let nameless = |s: &&Step| matches!(s, Step::Hold(h) if h.bind.is_none());
+        for s in steps.iter().filter(nameless) {
+            for b in s.blocks() {
+                for y in b {
+                    if let Step::Yield(_, line) = y {
+                        self.err(
+                            *line,
+                            "this `hold` yields a value: give it a name (`name = hold ...`)".into(),
+                        );
+                    }
+                }
+                self.held_out(b);
+            }
+        }
+    }
+
+    fn hold(&mut self, h: &'a Hold, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        for a in h.on.iter().flat_map(|o| &o.args) {
+            self.names(a, scopes, &mut vec![], h.line);
+        }
+        for b in std::iter::once(&h.steps).chain(&h.els) {
+            // The lock is let go of as its steps end: the workflow goes on
+            // to its one `return`, after it.
+            let end = b.iter().position(|s| matches!(s, Step::Return(..)));
+            if let Some(Step::Return(e, line)) = end.map(|i| &b[i]) {
+                self.names(e, scopes, &mut vec![], *line);
+                self.err(*line, "`return` inside a `hold`: a workflow returns at its end (use `yield` to hand a value out: `name = hold ...`)".into());
+            }
+            let b = &b[..end.unwrap_or(b.len())];
+            // Without an `else` its steps are always played, or the workflow
+            // fails: what they make stays. With one, either side may be.
+            if h.els.is_none() {
+                self.steps(b, scopes, inh, true);
+            } else {
+                scopes.push(HashSet::new());
+                self.steps(b, scopes, inh, true);
+                scopes.pop();
+            }
+        }
+        if let Some(b) = &h.bind {
+            if !std::iter::once(&h.steps)
+                .chain(&h.els)
+                .all(|s| yields(s, true))
+            {
+                let both = if h.els.is_some() {
+                    ", and one in its `else`"
+                } else {
+                    ""
+                };
+                self.err(
+                    h.line,
+                    format!("`{b} = hold ...` needs a `yield` among its steps{both}"),
+                );
+            }
+            self.bind(scopes, b, h.line);
+        }
     }
 
     fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, inh: &Inherited<'a>, in_for: bool) {
@@ -4059,6 +4302,8 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &a.out_name, a.line);
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
+                Step::Hold(h) => self.hold(h, scopes, inh),
+                Step::Uuid(u) => self.bind(scopes, &u.name, u.line),
                 Step::Let(name, e, line, ty) => {
                     if let Some(t) = ty {
                         self.ty(t, *line);
@@ -4406,7 +4651,6 @@ impl<'a> Checker<'a> {
                 }
                 Step::If(i) => {
                     self.names(&i.cond, scopes, &mut vec![], i.line);
-                    let yields = |b: &[Step]| b.iter().any(|s| matches!(s, Step::Yield(..)));
                     for branch in [&i.then, &i.els] {
                         // What a branch produces exists only if it was taken:
                         // it stays inside, and comes out through `yield`.
@@ -4416,12 +4660,12 @@ impl<'a> Checker<'a> {
                     }
                     match &i.bind {
                         Some(b) => {
-                            if !yields(&i.then) || !yields(&i.els) {
+                            if !yields(&i.then, true) || !yields(&i.els, true) {
                                 self.err(i.line, format!("`{b} = if ...` needs a `yield` in both branches, and an `else`"));
                             }
                             self.bind(scopes, b, i.line);
                         }
-                        None if yields(&i.then) || yields(&i.els) => self.err(
+                        None if yields(&i.then, false) || yields(&i.els, false) => self.err(
                             i.line,
                             "this `if` yields a value: give it a name (`name = if ...`)".into(),
                         ),
@@ -4457,7 +4701,7 @@ impl<'a> Checker<'a> {
                     // The condition is read at the end of a round, with what it produced.
                     self.names(&r.until, scopes, &mut vec![], r.line);
                     scopes.pop();
-                    let yields = r.steps.iter().any(|s| matches!(s, Step::Yield(..)));
+                    let yields = yields(&r.steps, false);
                     match &r.bind {
                         Some(b) => {
                             if !yields {
@@ -4495,7 +4739,7 @@ impl<'a> Checker<'a> {
                     self.leave.pop();
                     self.loops.pop();
                     scopes.pop();
-                    if f.bind.is_some() && !f.steps.iter().any(|s| matches!(s, Step::Yield(..))) {
+                    if f.bind.is_some() && !yields(&f.steps, false) {
                         self.err(
                             f.line,
                             "this `for` is assigned to a name but never yields".into(),
@@ -4992,6 +5236,10 @@ impl<'a> Checker<'a> {
         let kept_pushed = !kept_names.is_empty();
         if kept_pushed {
             scopes.push(kept_names);
+        }
+        if !self.f.tests.is_empty() {
+            let here = (scopes.clone(), self.loops.clone());
+            self.stands.entry(&t.name).or_default().push(here);
         }
         // What the engine tells a task beside its goal, the goal may say
         // itself, by name: `{checks}`, the task's checks in words, and
@@ -5560,7 +5808,7 @@ impl<'a> Checker<'a> {
                         .map(String::as_str)
                         .chain(locals.iter().map(String::as_str))
                         .collect();
-                    let mut hint = near(n, known.into_iter());
+                    let mut hint = habits::value(n).unwrap_or_else(|| near(n, known.into_iter()));
                     // An agent, as a value, is written with its brackets.
                     if self.f.agent(n).is_some() {
                         hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
@@ -5634,6 +5882,9 @@ impl<'a> Checker<'a> {
                                         .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
                                 ),
                         );
+                        let hint = habits::called(name)
+                            .filter(|_| hint.is_empty())
+                            .unwrap_or(hint);
                         match self.no_shape(name) {
                             Some(why) => self.err(line, why),
                             None => self.err(
@@ -5850,6 +6101,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
                             targets(b, out);

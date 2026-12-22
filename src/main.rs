@@ -218,7 +218,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          by state, and quota used; `check` holds every profile file
                                          to the declaration. `--tenant ID` on status, audit, answer,
                                          cancel, scores, steps, judges, learn, memory, notes, carried,
-                                         emit, tick, rules, team and versions reads that tenant's folder
+                                         locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -291,6 +291,9 @@ const USAGE: &str = "leash: a workflow language for agents
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
                                          `--figures`: time to take and close, reopened, overdue, approvals
+  leash locks  <program> [release NAME [KEY]] [--runs DIR]
+                                         the locks runs hold (`hold`) and wait for, since when; `release`
+                                         lets go of one whose run died and will not be played again
   leash once   <program> [tool] [--runs DIR]
                                          what was done once by an input (`once by`), by which run, and
                                          what it answered; `clear TOOL [VALUE]`: the next run does it again
@@ -561,6 +564,7 @@ fn real_main() -> i32 {
                 | "knowledge"
                 | "rules"
                 | "carried"
+                | "locks"
                 | "once"
                 | "tick"
                 | "org"
@@ -752,12 +756,14 @@ fn real_main() -> i32 {
             let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
             leash::once::command(&program.file, &board, &pos[2..])
         }),
-        Some(c @ ("notes" | "carried")) if pos.len() >= 2 => {
+        Some(c @ ("notes" | "carried" | "locks")) if pos.len() >= 2 => {
             load(&pos[1]).and_then(|program| {
                 let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
                 let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
                 if c == "notes" {
                     leash::keep_admin::notes_command(&program.file, &board, &pos[2..])
+                } else if c == "locks" {
+                    leash::keep_admin::locks_command(&program.file, &board, &pos[2..])
                 } else {
                     let mut args = pos[2..].to_vec();
                     if flags.contains_key("figures") {
@@ -4616,11 +4622,34 @@ fn waiting_for_said(w: &Value) -> String {
     }
 }
 
-fn timer_said(journal: Option<&str>) -> String {
-    let waits = journal
-        .and_then(|j| leash::status(j).ok())
-        .and_then(|s| s["waits_for"].as_array().cloned())
+/// What a run waiting for a lock says: which, who holds it, until when.
+fn waiting_for_lock_said(w: &Value) -> String {
+    let locks = w["locks"].as_array().into_iter().flatten();
+    let locks: Vec<&str> = locks.filter_map(Value::as_str).collect();
+    let until = w["until"]
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
         .unwrap_or_default();
+    format!(
+        "waiting for {} until {until}: {}",
+        locks.join(", "),
+        leash::lock::who(&w["by"])
+    )
+}
+
+fn timer_said(journal: Option<&str>) -> String {
+    let status = journal
+        .and_then(|j| leash::status(j).ok())
+        .unwrap_or_default();
+    let waits = status["waits_for"].as_array().cloned().unwrap_or_default();
+    if let Some(w) = status["waits_lock"].as_array().and_then(|w| w.first()) {
+        return format!(
+            "{}; `leash serve` goes on with it as soon as it is let go of, or play it again with `leash run <program> --journal {}`",
+            waiting_for_lock_said(w),
+            journal.unwrap_or("RUN.jsonl")
+        );
+    }
     if let Some(first) = waits.first() {
         return format!(
             "{}; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal {}`",
@@ -5428,6 +5457,9 @@ fn print_waits(s: &Value) {
         if w["follow"] != true {
             println!("{}", waiting_for_said(w));
         }
+    }
+    for w in s["waits_lock"].as_array().into_iter().flatten() {
+        println!("{}", waiting_for_lock_said(w));
     }
     for f in s["follows"].as_array().into_iter().flatten() {
         let wake = f["wake"]

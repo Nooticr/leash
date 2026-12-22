@@ -97,13 +97,13 @@
     "budget" "by" "call" "called" "calls" "cancel" "cascade" "cases" "change" "changed" "check"
     "close" "context" "cron" "decide" "defer" "deny" "disclose" "edits" "egress" "emit" "emitted" "ensure"
     "eval" "event" "expect" "explore" "expose" "finalize" "follow" "forbid" "from" "gate" "gather"
-    "given" "goal" "handlers" "hour" "idempotent" "injection_scan" "input" "isolated" "journals" "judge"
+    "given" "goal" "handlers" "held" "hold" "hour" "idempotent" "injection_scan" "input" "isolated" "journals" "judge"
     "keep" "knowledge" "knows" "label" "later" "learns" "least" "lessons" "let" "limit" "live" "loaded"
-    "local" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
+    "local" "lock" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
     "note" "notes" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"
     "policy" "post" "price" "private" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
     "reads" "redact" "reject" "remembers" "require" "retries" "returns" "roles" "rubric" "rule" "rules" "run"
-    "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shift" "should" "show" "sign" "signal"
+    "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"
     "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "target"
     "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
     "total" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch"
@@ -177,7 +177,7 @@
   (identifier) @keyword
   .
   (identifier) @module
-  (#any-of? @keyword "tools" "api" "handlers" "queue"))
+  (#any-of? @keyword "tools" "api" "handlers" "queue" "lock" "hold"))
 (clause
   (identifier) @keyword
   .

@@ -1474,6 +1474,15 @@ pub fn key_of(parts: &[&str]) -> u32 {
 pub fn fmt_event(ev: &Value) -> String {
     let d = &ev["data"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let words = |v: &Value| {
+        let all: Vec<&str> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        all.join(", ")
+    };
     let kind = s(&ev["kind"]);
     let detail = match kind.as_str() {
         // A program with no roles is run by nobody in particular.
@@ -1554,6 +1563,20 @@ pub fn fmt_event(ev: &Value) -> String {
             d["chunks"].as_array().map(|c| c.len()).unwrap_or(0),
             short(&d["query"], 40)
         ),
+        "lock.waiting" => format!("{}: {}", words(&d["locks"]), crate::lock::who(&d["by"])),
+        "lock.taken" => words(&d["locks"]),
+        "lock.timeout" => format!("{}: not had within {}", words(&d["locks"]), s(&d["within"])),
+        "lock.released" if d["lost"] == true => {
+            format!(
+                "{}: held no more when the run came back",
+                words(&d["locks"])
+            )
+        }
+        "lock.released" if d["failed"].is_string() => {
+            format!("{}: its steps failed", words(&d["locks"]))
+        }
+        "lock.released" => words(&d["locks"]),
+        "uuid.made" => s(&d["value"]),
         "queue.put" => format!(
             "{} {}: {}{}",
             s(&d["queue"]),

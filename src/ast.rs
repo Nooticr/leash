@@ -719,7 +719,9 @@ impl Step {
                 KeepOp::Look { key, .. } => out.push(key),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
+            Step::Hold(h) => out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut())),
             Step::Wait(_)
+            | Step::Uuid(_)
             | Step::Parallel(..)
             | Step::Seq(_)
             | Step::Break(_)
@@ -737,6 +739,7 @@ impl Step {
             Step::Follow(f) => vec![&mut f.look, &mut f.steps],
             Step::Watch(w) => vec![&mut w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
             _ => vec![],
         }
     }
@@ -2598,6 +2601,83 @@ pub struct Repeat {
     pub def: u32,
 }
 
+/// `lock account(id: Text)`, `lock deploy`, `lock gpu at most 2`: what a run
+/// holds alone, or a few at a time, while it plays some steps (`lock.rs`).
+#[derive(Debug, Clone)]
+pub struct LockDecl {
+    pub name: String,
+    /// What says which one is held: one lock for each account.
+    pub params: Vec<(String, Type)>,
+    /// `at most 2`: how many runs may hold it at once.
+    pub most: Option<i64>,
+    pub line: usize,
+}
+
+impl LockDecl {
+    /// As it is declared, after the word: `account(id: Text)`, `gpu at most 2`.
+    pub fn shown(&self) -> String {
+        let key: Vec<String> = self
+            .params
+            .iter()
+            .map(|(n, t)| format!("{n}: {}", crate::expr::type_name(t)))
+            .collect();
+        let key = match key.is_empty() {
+            true => String::new(),
+            false => format!("({})", key.join(", ")),
+        };
+        let most = self.most.map(|n| format!(" at most {n}"));
+        format!("{}{key}{}", self.name, most.unwrap_or_default())
+    }
+}
+
+/// `hold account(from), prices shared within 10m { ... } else { ... }`: the
+/// steps are played while the run holds every lock named. When it cannot have
+/// them in time, the `else` is played, or the step fails.
+#[derive(Debug, Clone)]
+pub struct Hold {
+    /// `said = hold deploy { ... yield x }`: named for what it hands out.
+    pub bind: Option<String>,
+    pub on: Vec<HoldOn>,
+    /// `within 10m`: how long to wait for them (an hour, unsaid).
+    pub within: Option<String>,
+    pub steps: Vec<Step>,
+    pub els: Option<Vec<Step>>,
+    pub line: usize,
+    /// Where its `else` is written (0 when none is).
+    pub else_line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// One lock a `hold` asks for: `shared` with whoever else only reads.
+#[derive(Debug, Clone)]
+pub struct HoldOn {
+    pub lock: String,
+    pub args: Vec<Expr>,
+    pub shared: bool,
+}
+
+impl Hold {
+    /// The locks by their names, `shared` said: `account, prices shared`.
+    pub fn names(&self) -> String {
+        let each: Vec<String> = self
+            .on
+            .iter()
+            .map(|o| format!("{}{}", o.lock, if o.shared { " shared" } else { "" }))
+            .collect();
+        each.join(", ")
+    }
+}
+
+/// `let id = uuid()`.
+#[derive(Debug, Clone)]
+pub struct Uuid {
+    pub name: String,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
 #[derive(Debug, Clone)]
 // A step is made once, when the program is read, and walked many times: boxing
 // the large variants would cost a pointer chase on every walk for no saving.
@@ -2648,6 +2728,11 @@ pub enum Step {
     Post(Post),
     /// A note written, an item carried, deferred, closed or taken.
     Keep(Keep),
+    /// `hold account(id) { ... }`: steps played while no other run holds the
+    /// same locks.
+    Hold(Hold),
+    /// `let id = uuid()`: a name nothing else has, made once.
+    Uuid(Uuid),
     /// Steps in order, in the scope around them: what runs between a `start`
     /// and its `await`, as one branch of a `Parallel`.
     Seq(Vec<Step>),
@@ -2664,6 +2749,10 @@ impl Step {
             Step::Follow(f) => vec![&f.look, &f.steps],
             Step::Watch(w) => vec![&w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Hold(h) => std::iter::once(&h.steps)
+                .chain(&h.els)
+                .map(Vec::as_slice)
+                .collect(),
             _ => vec![],
         }
     }
@@ -2696,6 +2785,8 @@ impl Step {
             Step::Watch(w) => w.line,
             Step::Post(p) => p.line,
             Step::Keep(k) => k.line,
+            Step::Hold(h) => h.line,
+            Step::Uuid(u) => u.line,
             Step::Seq(steps) => steps.first().map(Step::line).unwrap_or(0),
         }
     }
@@ -2730,9 +2821,25 @@ impl Step {
             Step::Watch(w) => format!("watch {}", w.signal),
             Step::Post(p) => format!("post {}", p.metric),
             Step::Keep(k) => k.label(),
+            Step::Hold(h) => format!("hold {}", h.names()),
+            Step::Uuid(u) => format!("let {}", u.name),
             Step::Seq(_) => "steps".into(),
         }
     }
+}
+
+/// Whether steps hand a value out of the block they stand in: a `yield` of
+/// their own, or of a `hold` among them with no name, which hands on what its
+/// steps do.
+/// `always`: whichever way a `hold` with an `else` goes.
+pub fn yields(steps: &[Step], always: bool) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Yield(..) => true,
+        Step::Hold(h) if h.bind.is_some() => false,
+        Step::Hold(_) if always => s.blocks().into_iter().all(|b| yields(b, true)),
+        Step::Hold(_) => s.blocks().into_iter().any(|b| yields(b, false)),
+        _ => false,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -3489,6 +3596,9 @@ pub enum TestStep {
     /// the item (`state`, `priority`, `due`, `assignee`, `stage`, `next`,
     /// `evidence`, `reopened`, `attempts`, `reason`, `until`, `handoff`).
     GivenQueue(String, Expr, usize),
+    /// `given account("A-17") held`, `given prices held shared for 5m`: a
+    /// lock another run holds before the run, for ever or for a time.
+    GivenHeld(HoldOn, Option<String>, usize),
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
     Signal(String, Expr, usize),
@@ -3699,6 +3809,8 @@ pub struct File {
     pub signals: Vec<SignalDecl>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
+    /// `lock account(id: Text)`: what one run does at a time.
+    pub locks: Vec<LockDecl>,
     /// `notes care { ... }`: notes kept under a name, for every workflow.
     pub shared_notes: Vec<SharedNotes>,
     /// `shift pricing cron "30 7 * * *"`: the hours a tenant may move.
@@ -3787,6 +3899,9 @@ impl File {
     }
     pub fn queue(&self, name: &str) -> Option<&QueueDecl> {
         self.queues.iter().find(|q| q.name == name)
+    }
+    pub fn lock(&self, name: &str) -> Option<&LockDecl> {
+        self.locks.iter().find(|l| l.name == name)
     }
     pub fn memory(&self, name: &str) -> Option<&MemoryDecl> {
         self.memories.iter().find(|m| m.name == name)
