@@ -373,19 +373,32 @@ pub enum Ensure {
     /// when none is named: an agent of the program or a value that holds
     /// one), and what the producing agent is told besides the judge's reason.
     Judge(Vec<Part>, String, Option<JudgeBy>, Option<Vec<Part>>),
+    /// `should note.words <= 400 else "at most 400 words"`: a wish, not a
+    /// condition. The agent is told it with the checks; a result that passes
+    /// every `ensure` and not this is asked for once more, in the same
+    /// conversation, and then taken as it is, which the journal says
+    /// (`should.unmet`). It refuses nothing and spends no attempt.
+    Should(Expr, String, Option<Vec<Part>>),
 }
 
 impl Ensure {
+    /// A `should`: what refuses nothing.
+    pub fn soft(&self) -> bool {
+        matches!(self, Ensure::Should(..))
+    }
     /// What the check means in the program's own words, when it says so.
     pub fn words(&self) -> Option<&[Part]> {
         match self {
-            Ensure::Expr(_, _, Some(words)) | Ensure::Judge(_, _, _, Some(words)) => Some(words),
+            Ensure::Expr(_, _, Some(words))
+            | Ensure::Judge(_, _, _, Some(words))
+            | Ensure::Should(_, _, Some(words)) => Some(words),
             _ => None,
         }
     }
     pub fn src(&self) -> String {
         match self {
             Ensure::Expr(_, s, _) => s.clone(),
+            Ensure::Should(_, s, _) => format!("should {s}"),
             Ensure::Judge(_, s, None, _) => format!("judge \"{s}\""),
             Ensure::Judge(_, _, Some(by), _) if by.rubric.is_some() && by.agents.is_empty() => {
                 format!("judge {}", by.spelled())
@@ -566,7 +579,7 @@ pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
 impl Ensure {
     pub fn exprs_mut<'a>(&'a mut self, out: &mut Vec<&'a mut Expr>) {
         match self {
-            Ensure::Expr(e, _, words) => {
+            Ensure::Expr(e, _, words) | Ensure::Should(e, _, words) => {
                 out.push(e);
                 if let Some(w) = words {
                     parts_mut(w, out);
@@ -1223,6 +1236,9 @@ pub struct QueueDecl {
     pub helpers: Vec<String>,
     /// `at most 3 taken`: how many of its items may be held by runs at once.
     pub wip: Option<i64>,
+    /// `at most 5 attempts`: how many runs may fail on an item before it is
+    /// set aside (`keep::TRIES` when the queue does not say).
+    pub tries: Option<i64>,
     /// `evidence Receipt`: what an item is closed with, when it is not text.
     pub evidence: Option<Type>,
     pub line: usize,

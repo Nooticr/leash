@@ -245,6 +245,43 @@ part is cut here.) Three things to notice:
 A judge's reason, a house rule's refusal and a person's "no" are added to
 the next attempt the same way.
 
+## `should`: better so, and not refused for it
+
+Some conditions are about tidiness: a note for the next step had better stay
+under 400 words, but a good one of 433 is no reason to lose the run. Write
+those with `should`:
+
+```leash,fragment
+task week -> note: Text {
+  goal: "Sum up this week for the team: {report}"
+  ensure note.words >= 10    else "a paragraph at least"
+  should note.words <= 400   else "at most 400 words"
+}
+```
+
+The agent is told both from the start, with a length to aim at below the bound
+(`write about 320 words`). When the note passes every `ensure` and not the
+`should`, the agent is asked once more in the same conversation, its text in
+front of it: what does not hold, what was measured, mend it. That is one turn,
+not an attempt: no tool is called again and `on fail` does not play. Then the
+better of the two is taken, and the journal says what it falls short of
+(`should.unmet`). A length passed by a tenth or less (433 words for 400) is
+taken as it is, and on the record: writing the whole note again costs more than
+the 33 words. Keep `ensure` for what cannot be used otherwise: the length a
+service refuses, a figure that is a safety rule.
+
+A text an `ensure` refuses as too long is treated with the same care: the next
+attempt is shown it and told to shorten it, not to write another.
+
+## A result in the wrong form
+
+A field left out says nothing of the work. When a result does not have its
+type, the agent is told what is wrong and asked to put that right, once an
+attempt, in the same conversation: no attempt is spent. A record that comes as
+a text, its JSON or the parts of a tool call written out, is read as the
+record when it then has exactly the type; the journal says so
+(`output.fixed`), and your checks run on it as on any other.
+
 ## What a run says it did not check
 
 A check is exact about what it reads and silent about the rest:

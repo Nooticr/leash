@@ -296,7 +296,7 @@ test "a value of the wrong type is refused, then the right one taken" {
     then returns { counts: { billing: 3 }, note: "ok" }
   expect done
   expect result == 3
-  expect event task.attempt_failed in count
+  expect event output.rejected in count
 }
 
 test "an empty map is refused by the check" {

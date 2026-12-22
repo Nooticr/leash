@@ -1480,6 +1480,280 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     }
 }
 
+/// What of a value does not have the form of a type: each field missing or
+/// of another type, and not the first alone, so that all can be put right at
+/// once. Empty when `conform` says yes.
+pub fn misfits(v: &Value, t: &Type, f: &File) -> Vec<String> {
+    let Err(whole) = conform(v, t, f) else {
+        return vec![];
+    };
+    let found = match (t, v) {
+        (Type::Named(name), Value::Object(m)) => match f.type_decl(name) {
+            Some(d) if d.variants.is_empty() && d.choices.is_empty() => d
+                .fields
+                .iter()
+                .flat_map(|(field, ty)| match m.get(field) {
+                    Some(x) => misfits(x, ty, f)
+                        .into_iter()
+                        .map(|e| format!("{name}.{field}: {e}"))
+                        .collect(),
+                    None if matches!(ty, Type::Optional(_)) => vec![],
+                    None => vec![format!("{name} has no `{field}`")],
+                })
+                .collect(),
+            _ => vec![],
+        },
+        (Type::List(inner), Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .flat_map(|(i, x)| {
+                misfits(x, inner, f)
+                    .into_iter()
+                    .map(move |e| format!("item {i}: {e}"))
+            })
+            .collect(),
+        (Type::Optional(inner), v) => misfits(v, inner, f),
+        // Told what it got, a model sends the same text again: told what to
+        // send, it sends that.
+        (t, Value::String(_)) => {
+            let (record, a) = match t {
+                Type::List(inner) => (&**inner, "a list of objects, each"),
+                t => (t, "an object"),
+            };
+            match fields_of(record, f) {
+                Some(fields) => {
+                    let names: Vec<String> = fields.iter().map(|(n, _)| format!("`{n}`")).collect();
+                    vec![format!(
+                        "{whole}: send {a} with the fields {}, not text",
+                        names.join(", ")
+                    )]
+                }
+                None => vec![],
+            }
+        }
+        _ => vec![],
+    };
+    if found.is_empty() {
+        vec![whole]
+    } else {
+        found.into_iter().take(12).collect()
+    }
+}
+
+/// What `submit` says of a record it takes: one argument that is an object.
+/// A model that writes its calls as named parts wrote the record's fields as
+/// parts inside the argument, and the whole came as one text.
+pub fn as_object(out: &str, t: &Type, f: &File) -> String {
+    let (record, what) = match t {
+        Type::List(inner) => (&**inner, "a JSON array of objects, each"),
+        t => (t, "one JSON object"),
+    };
+    match fields_of(record, f) {
+        Some(fields) => {
+            let names: Vec<String> = fields.iter().map(|(n, _)| format!("`{n}`")).collect();
+            format!(
+                " `{out}` is {what} with the fields {}: write it as JSON, never as text or tags.",
+                names.join(", ")
+            )
+        }
+        None => String::new(),
+    }
+}
+
+/// A record or a list handed in as a text, read as what it is: the whole
+/// value, or a field of it. Two such texts are known, both from real models:
+/// one that holds the JSON of the value, and one made only of the parts of a
+/// tool call (`<parameter name="note">...`), one for each field. `None` when
+/// nothing was to be read, or when what was read is still not of the type:
+/// only a value of the very type declared is taken, and a text where a text
+/// is asked for stays the text it is.
+pub fn read_as(v: &Value, t: &Type, f: &File) -> Option<Value> {
+    if conform(v, t, f).is_ok() {
+        return None;
+    }
+    let now = read_in(v, t, f);
+    conform(&now, t, f).is_ok().then_some(now)
+}
+
+/// The result among the arguments of `submit`: under its name, or bare. A
+/// call whose first field was written as a part inside the result's text has
+/// the fields after it beside the result: they are put back in it.
+pub fn handed_in(args: &Value, out: &str, t: &Type, f: &File) -> Value {
+    let Some(v) = args.get(out) else {
+        return args.clone();
+    };
+    let (Some(given), Some(text), Some(fields)) = (args.as_object(), v.as_str(), fields_of(t, f))
+    else {
+        return v.clone();
+    };
+    if given.len() < 2 || conform(v, t, f).is_ok() {
+        return v.clone();
+    }
+    let Some(parts) = tagged(text) else {
+        return v.clone();
+    };
+    let beside = given
+        .iter()
+        .filter(|(k, _)| *k != out)
+        .map(|(k, x)| (k.clone(), x.clone()));
+    let all = parts
+        .into_iter()
+        .map(|(k, x)| (k, Value::String(x)))
+        .chain(beside)
+        .collect();
+    match record_of(all, fields, f) {
+        Some(whole) if conform(&whole, t, f).is_ok() => whole,
+        _ => v.clone(),
+    }
+}
+
+fn read_in(v: &Value, t: &Type, f: &File) -> Value {
+    if conform(v, t, f).is_ok() {
+        return v.clone();
+    }
+    match (t, v) {
+        (Type::Optional(inner), v) => read_in(v, inner, f),
+        (_, Value::String(s)) => match serde_json::from_str::<Value>(s.trim()) {
+            Ok(x) if x.is_object() || x.is_array() => {
+                if conform(&x, t, f).is_ok() {
+                    x
+                } else {
+                    v.clone()
+                }
+            }
+            _ => from_parts(s, t, f).unwrap_or_else(|| v.clone()),
+        },
+        (Type::List(inner), Value::Array(items)) => {
+            Value::Array(items.iter().map(|x| read_in(x, inner, f)).collect())
+        }
+        (Type::Named(_), Value::Object(m)) => match fields_of(t, f) {
+            Some(fields) => {
+                let mut m = m.clone();
+                for (field, ty) in fields {
+                    if let Some(x) = m.get(field).map(|x| read_in(x, ty, f)) {
+                        m.insert(field.clone(), x);
+                    }
+                }
+                Value::Object(m)
+            }
+            None => v.clone(),
+        },
+        _ => v.clone(),
+    }
+}
+
+/// The fields of a record type; `None` for any other.
+fn fields_of<'f>(t: &Type, f: &'f File) -> Option<&'f [(String, Type)]> {
+    let Type::Named(name) = t else { return None };
+    let d = f.type_decl(name)?;
+    (d.variants.is_empty() && d.choices.is_empty() && !d.fields.is_empty())
+        .then_some(d.fields.as_slice())
+}
+
+/// A record, or a list of them, from the parts of a tool call written as
+/// text. In a list, a record begins where its first field comes again.
+fn from_parts(text: &str, t: &Type, f: &File) -> Option<Value> {
+    let parts = tagged(text)?
+        .into_iter()
+        .map(|(k, x)| (k, Value::String(x)))
+        .collect::<Vec<_>>();
+    if let Some(fields) = fields_of(t, f) {
+        return record_of(parts, fields, f);
+    }
+    let Type::List(inner) = t else { return None };
+    let fields = fields_of(inner, f)?;
+    let first = parts.first()?.0.clone();
+    let mut records: Vec<Vec<(String, Value)>> = vec![];
+    for part in parts {
+        if part.0 == first {
+            records.push(vec![]);
+        }
+        records.last_mut()?.push(part);
+    }
+    records
+        .into_iter()
+        .map(|r| record_of(r, fields, f))
+        .collect::<Option<Vec<_>>>()
+        .map(Value::Array)
+}
+
+/// A record of these fields: each named by the type, and once. A field that
+/// is not a text is read from the JSON it is written in.
+fn record_of(parts: Vec<(String, Value)>, fields: &[(String, Type)], f: &File) -> Option<Value> {
+    let mut m = Map::new();
+    for (name, v) in parts {
+        let (_, ty) = fields.iter().find(|(n, _)| *n == name)?;
+        let none = matches!(ty, Type::Optional(_)) && v.as_str().is_some_and(|s| s == "null");
+        let v = if none {
+            Value::Null
+        } else if conform(&v, ty, f).is_ok() {
+            v
+        } else {
+            match v.as_str().and_then(|s| serde_json::from_str(s).ok()) {
+                Some(x) if conform(&x, ty, f).is_ok() => x,
+                _ => read_in(&v, ty, f),
+            }
+        };
+        if m.insert(name, v).is_some() {
+            return None;
+        }
+    }
+    Some(Value::Object(m))
+}
+
+/// `<parameter name="note">Recalled...</parameter>`, one after the other and
+/// nothing else: the name and the text of each. The closing tags may be left
+/// out, all of them or the last; closed here and open there, where a part
+/// ends is a guess, and nothing is read.
+fn tagged(text: &str) -> Option<Vec<(String, String)>> {
+    const NAMES: [&str; 2] = ["parameter", "antml:parameter"];
+    // The next opening tag from `at`: where it begins and ends, its name.
+    fn open(text: &str, at: usize) -> Option<(usize, usize, String)> {
+        NAMES
+            .iter()
+            .filter_map(|n| {
+                let tag = format!("<{n} name=\"");
+                let from = at + text[at..].find(&tag)?;
+                let rest = &text[from + tag.len()..];
+                let (name, after) = rest.split_once('"')?;
+                let end = after.strip_prefix('>')?;
+                (!name.is_empty() && !name.contains(['<', '>']))
+                    .then(|| (from, text.len() - end.len(), name.to_string()))
+            })
+            .min_by_key(|x| x.0)
+    }
+    // What closes the call around the parts, left at the end.
+    let mut text = text.trim();
+    let prefix = ["", "antml:"];
+    let ends: Vec<String> = ["invoke", "function_calls"]
+        .iter()
+        .flat_map(|n| prefix.iter().map(move |p| format!("</{p}{n}>")))
+        .collect();
+    while let Some(less) = ends.iter().find_map(|e| text.strip_suffix(e.as_str())) {
+        text = less.trim_end();
+    }
+    let mut parts = vec![];
+    let mut closed = vec![];
+    let mut next = open(text, 0).filter(|(from, ..)| *from == 0);
+    while let Some((_, begins, name)) = next {
+        next = open(text, begins);
+        let ends = next.as_ref().map_or(text.len(), |n| n.0);
+        let mut said = text[begins..ends].trim();
+        let less = NAMES
+            .iter()
+            .find_map(|n| said.strip_suffix(&format!("</{n}>")));
+        closed.push(less.is_some());
+        said = less.unwrap_or(said).trim();
+        if NAMES.iter().any(|n| said.contains(&format!("</{n}>"))) {
+            return None;
+        }
+        parts.push((name, said.to_string()));
+    }
+    let (_, before) = closed.split_last()?;
+    let even = before.iter().all(|c| *c) || closed.iter().all(|c| !*c);
+    even.then_some(parts)
+}
+
 /// Every free text of a value held to a type: where it is (the fields and
 /// places that lead to it) and what it says. One of a few texts (`type
 /// Kind = "bug" | "question"`) is a choice, not a text someone wrote.

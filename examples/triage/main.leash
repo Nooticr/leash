@@ -120,12 +120,12 @@ test "a large refund waits for the owner" {
   expect result == "billing, within 4h: refund of 400 EUR granted to the customer (refund of 400 EUR)"
 }
 
-test "a shape the desk does not have is refused, and the task tried again" {
+test "a shape the desk does not have is refused, and asked for again" {
   run main(subject: "Crash", body: "It crashes on start") as support
   task sort returns { kind: "bug", verdict: { is: "Ignore" } }
     then returns { kind: "bug", verdict: Escalate(to: "engineering", why: "crash on start") }
   expect done
-  expect event task.attempt_failed in sort
+  expect event output.rejected in sort
   expect result == "bug, within 8h: handed to engineering (sent to engineering: crash on start)"
 }
 

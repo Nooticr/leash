@@ -495,13 +495,71 @@ pub fn section(skills: &[&Skill]) -> String {
     out
 }
 
+/// The files an agent can read beside a skill's instructions.
+fn beside(s: &Skill) -> Vec<&str> {
+    s.files
+        .iter()
+        .filter(|f| f.path != "SKILL.md" && f.text.is_some())
+        .map(|f| f.path.as_str())
+        .collect()
+}
+
+/// `The files of each skill: refunds has limits.md, forms/letter.md; ...`: past
+/// forty files, those a skill lists when it is loaded.
+fn every_file(skills: &[&Skill]) -> String {
+    if skills.iter().map(|s| beside(s).len()).sum::<usize>() > 40 {
+        return "`load_skill` lists the files of a skill.".into();
+    }
+    let each: Vec<String> = skills
+        .iter()
+        .map(|s| match beside(s).as_slice() {
+            [] => format!("`{}` has none beside its instructions", s.title),
+            files => format!("`{}` has {}", s.title, files.join(", ")),
+        })
+        .collect();
+    format!("The files of each skill: {}.", each.join("; "))
+}
+
+/// A file asked for under its own name in place of the skill's (`name:
+/// "procedure.md"`), or with the skill's name before it: the one readable file
+/// it can mean, or nothing when it could be two.
+fn meant<'s>(skills: &[&'s Skill], name: &str, path: Option<&str>) -> Option<(&'s Skill, String)> {
+    let mut found: Vec<(&'s Skill, String)> = vec![];
+    let whole = path.map(|p| format!("{name}/{p}"));
+    for said in [Some(name), path, whole.as_deref()].into_iter().flatten() {
+        let Ok(said) = clean(said.trim()) else {
+            continue;
+        };
+        for s in skills {
+            let (own, inside) = match said.split_once('/') {
+                Some((first, rest)) if first == s.title || first == s.name => (true, rest),
+                _ => (false, said.as_str()),
+            };
+            let has = s
+                .files
+                .iter()
+                .any(|f| f.path == inside && f.text.is_some() && (own || f.path != "SKILL.md"));
+            if has && !found.iter().any(|(o, p)| o.name == s.name && p == inside) {
+                found.push((*s, inside.to_string()));
+            }
+        }
+    }
+    match found.len() {
+        1 => found.pop(),
+        _ => None,
+    }
+}
+
 /// The two tools, as the model is shown them.
 pub fn tools(skills: &[&Skill]) -> Vec<(String, String, Value)> {
     let names: Vec<&str> = skills.iter().map(|s| s.title.as_str()).collect();
     vec![
         (
             LOAD.to_string(),
-            "Load the full instructions of one of your skills, by its name.".to_string(),
+            format!(
+                "Load the full instructions of one of your skills, by its name ({}). Do this before you read any of its files.",
+                names.join(", ")
+            ),
             json!({
                 "type": "object",
                 "properties": {"name": {"type": "string", "enum": names, "description": "the skill's name"}},
@@ -511,7 +569,15 @@ pub fn tools(skills: &[&Skill]) -> Vec<(String, String, Value)> {
         ),
         (
             READ.to_string(),
-            "Read one more file of a skill (a reference, a template, an example) that its instructions point to.".to_string(),
+            format!(
+                "Read one more file of a skill (a reference, a template, an example) that its instructions point to. `name` is the skill and `path` the file: {{\"name\": \"{}\", \"path\": \"{}\"}}. {}",
+                skills.first().map_or("", |s| s.title.as_str()),
+                skills
+                    .first()
+                    .and_then(|s| beside(s).first().copied())
+                    .unwrap_or("SKILL.md"),
+                every_file(skills)
+            ),
             json!({
                 "type": "object",
                 "properties": {
@@ -601,14 +667,27 @@ pub fn answer(skills: &[&Skill], tool: &str, args: &Value) -> Result<Read, Strin
             "`{tool}` needs `name`: the name of a skill, as listed"
         ));
     };
-    let Some(skill) = skills.iter().find(|s| s.title == name.trim()) else {
+    let named = skills.iter().find(|s| s.title == name.trim()).copied();
+    let said = obj.get("path").and_then(Value::as_str);
+    let unnamed = if tool == READ && named.is_none() {
+        meant(skills, name, said)
+    } else {
+        None
+    };
+    let Some(skill) = named.or(unnamed.as_ref().map(|(s, _)| *s)) else {
         return Err(format!(
-            "There is no skill `{name}`. Your skills: {}.",
+            "There is no skill `{name}`{}. Your skills: {}. {}",
+            if tool == READ {
+                ": `name` is a skill, and `path` one of its files"
+            } else {
+                ""
+            },
             skills
                 .iter()
                 .map(|s| s.title.as_str())
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
+            every_file(skills)
         ));
     };
     if tool == LOAD {
@@ -635,10 +714,16 @@ pub fn answer(skills: &[&Skill], tool: &str, args: &Value) -> Result<Read, Strin
             content,
         });
     }
-    let Some(path) = obj.get("path").and_then(Value::as_str) else {
-        return Err(format!("`{tool}` needs `path`: a file of the skill"));
+    let path = match (&unnamed, said) {
+        (Some((_, path)), _) => path.clone(),
+        (None, Some(path)) => clean(path)?,
+        (None, None) => {
+            return Err(format!(
+                "`{tool}` needs `path`: a file of the skill. {}",
+                every_file(&[skill])
+            ))
+        }
     };
-    let path = clean(path)?;
     let Some(file) = skill.file(&path) else {
         let readable: Vec<&str> = skill
             .files

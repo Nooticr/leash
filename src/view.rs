@@ -536,6 +536,10 @@ impl View {
                 let st = self.steps.entry(addr).or_default();
                 st.checks.push((s(&d["ensure"]), false, s(&d["why"])));
             }
+            "should.unmet" => {
+                let st = self.steps.entry(addr).or_default();
+                st.checks.push((s(&d["should"]), false, s(&d["why"])));
+            }
             "ask.waiting" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Waiting;

@@ -60,6 +60,7 @@ pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lock;
+pub mod losses;
 pub mod lsp;
 pub mod machine;
 pub mod made;
@@ -2038,6 +2039,15 @@ impl Program {
             .collect()
     }
 
+    /// The `isolated` loops whose losses nothing reads: what `leash check`
+    /// warns of.
+    pub fn loss_warnings(&self) -> Vec<String> {
+        losses::warnings(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
+            .collect()
+    }
+
     /// Where a task that can be tried again is offered a tool that acts and
     /// is not `once`: what `leash check` warns of.
     pub fn retry_warnings(&self) -> Vec<String> {
@@ -3294,6 +3304,7 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 | "tool.returned"
                 | "ensure.passed"
                 | "ensure.failed"
+                | "should.unmet"
                 | "task.done"
                 | "workflow.done"
                 | "ask.answered"
@@ -3333,6 +3344,14 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 add(m, "ms", d["ms"].as_u64().unwrap_or(0));
             }
             "tool.returned" => add(m, "ms", d["ms"].as_u64().unwrap_or(0)),
+            // Kept though it was not met: listed by itself, for the step is done.
+            "should.unmet" => {
+                let r = json!({"should": d["should"], "why": d["why"]});
+                match m["unmet"].as_array_mut() {
+                    Some(all) => all.push(r),
+                    None => m["unmet"] = json!([r]),
+                }
+            }
             "ensure.passed" | "ensure.failed" => {
                 let mut r = json!({"ensure": d["ensure"], "passed": kind == "ensure.passed"});
                 if let Some(why) = d["why"].as_str().filter(|w| !w.is_empty()) {

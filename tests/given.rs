@@ -1533,9 +1533,13 @@ main() {{
     )]);
     let out = run(&p, &mut host, &scratch("chosen-rest.jsonl"), json!({}));
     // `strict` at Nord chose `strict` at Sud, which then read: what it
-    // handed in is not a text, so the run fails, heard through its own words.
+    // handed in is not a text, twice, so the run fails, heard through its own
+    // words.
     assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
-    assert_eq!(host.systems(), ["Strict at Nord.", "Strict at Sud."]);
+    assert_eq!(
+        host.systems(),
+        ["Strict at Nord.", "Strict at Sud.", "Strict at Sud."]
+    );
     accepted(&chosen(&all_strict, by_person));
     // Through a signal, to whoever it begins.
     let signalled = |first: &str| {

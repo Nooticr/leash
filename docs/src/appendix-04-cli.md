@@ -117,6 +117,11 @@ leash: a workflow language for agents
                                          model turns, tokens, money (each currency apart) and tool
                                          calls, the most expensive first. DATE: 2026-03-01 (UTC) or a
                                          duration ago like 7d. Reads journals only; no model is called
+  leash costs  <RUN.jsonl> [--turns yes] [--format text|json|csv]
+                                         what one run spent, step by step, the dearest first: model
+                                         turns, tokens read afresh, written to and read back from the
+                                         provider's cache, tokens written, money. --turns: every turn
+                                         in the order it was taken
   leash scores <program> [--runs DIR] [--format json]
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
@@ -321,7 +326,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | Command | What it does |
 |---|---|
 | `leash new <name>` | a program to start from |
-| `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of). On a program it accepts, it also warns of each task that can be tried again and is offered a tool that acts and is not `once` ([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)) |
+| `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of). On a program it accepts, it also warns of each task that can be tried again and is offered a tool that acts and is not `once` ([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)), and of each `isolated as` loop whose name nothing reads |
 | `leash once <program> [tool]`, `leash once <program> clear <tool> [value]` | what tools done `once by` an input have done (the value, the run, the state, the version, the answer); `clear` forgets one value, or every value of the tool, and the next run that asks does it again. The server: `GET /once[/{tool}]`, `DELETE /once/{tool}[/{value}]` |
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash test [program] [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text (repeated, or `a,b`: any of them), and how many were left out. `--coverage`: what of the plan the tests played, workflow by workflow: the steps never played and the branches never taken (an `if` never true or never false, a `match` arm, a loop never entered, a `break` or `continue` never hit, an `on fail`, `on error` or `on cancel` never played, an approval never answered no, a timeout), each at its file and line, and a total percentage ([Which tests, and what they played](ch14-01-tests.md#which-tests-and-what-they-played)). `json`: the report alone on stdout, the tests on stderr; `--coverage-out FILE` writes it to a file; `--coverage-min N` exits 1 under N percent |
@@ -337,6 +342,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
+| `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused and one proposed change for each group (a computed `ensure`, or a criterion); nothing applies until approved (§9); reads journals, no model unless `--judge` |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |

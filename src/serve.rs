@@ -2273,6 +2273,8 @@ pub struct ReadyHold {
     pub until: u64,
     /// Why the newest failed.
     pub why: String,
+    /// The ids of those runs, as the queues know them.
+    pub runs: Vec<String>,
 }
 
 /// The first wait after a failed run: a minute (`LEASH_READY_HOLD_SECS`
@@ -2324,6 +2326,7 @@ pub fn ready_hold(runs: &std::path::Path, wf: &str) -> Option<ReadyHold> {
     began.sort_by_key(|b| std::cmp::Reverse(b.0));
     let mut failed = 0u32;
     let mut newest: Option<(u64, u64, String)> = None;
+    let mut ids = vec![];
     for (ms, path) in began.iter().take(8) {
         let Ok(st) = crate::status(&path.to_string_lossy()) else {
             break;
@@ -2332,6 +2335,7 @@ pub fn ready_hold(runs: &std::path::Path, wf: &str) -> Option<ReadyHold> {
             break;
         }
         failed += 1;
+        ids.extend(run_id_of(path));
         if newest.is_none() {
             let ended = st["ended_at"].as_u64().unwrap_or(*ms);
             let why = st["reason"]
@@ -2351,7 +2355,18 @@ pub fn ready_hold(runs: &std::path::Path, wf: &str) -> Option<ReadyHold> {
         } else {
             why
         },
+        runs: ids,
     })
+}
+
+/// The id a run's first line gives it: the name the queues know it by.
+fn run_id_of(path: &std::path::Path) -> Option<String> {
+    let mut line = String::new();
+    BufReader::new(std::fs::File::open(path).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    let first: Value = serde_json::from_str(&line).ok()?;
+    first["data"]["id"].as_str().map(String::from)
 }
 
 /// One look at the queues: each workflow with ready work and no run of its
@@ -2401,7 +2416,7 @@ fn begin_ready(
         // Runs it began for this queue that failed one after another hold it
         // back, longer each time, unless work came that they never saw.
         if let Some(h) = ready_hold(runs, &wf) {
-            let fresh = crate::keep::ready_changed(&board, &queue, now) > h.began;
+            let fresh = crate::keep::ready_changed(&board, &queue, now, &h.runs) > h.began;
             if !fresh && now < h.until {
                 if held_said.get(&wf) != Some(&h.failed) {
                     eprintln!(
@@ -3333,7 +3348,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     let hold =
                         ready_hold(std::path::Path::new(&server.runs), &w.name).filter(|h| {
                             now < h.until
-                                && crate::keep::ready_changed(&board, &l.queue, now) <= h.began
+                                && crate::keep::ready_changed(&board, &l.queue, now, &h.runs)
+                                    <= h.began
                         });
                     list.push(json!({
                         "workflow": w.name, "queue": l.queue, "as": l.role,

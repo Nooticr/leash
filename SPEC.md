@@ -1242,6 +1242,10 @@ skills/refunds/
   | `load_skill` | `name` | the instructions of the skill: its SKILL.md after the front matter, and the list of the skill's other text files with their sizes |
   | `read_skill_file` | `name`, `path` | one file of the skill, as it is |
 
+  What the two tools say of themselves names the skills and their files. A
+  file asked for in the place of its skill (`name: "limits.md"`) is read when
+  one file only can be meant; else the answer lists the skills and the files.
+
   `path` is from the skill's folder, written with `/`. It is looked up among
   the files the program holds, so it cannot leave the folder: an absolute
   path, a `..`, a `\` and a file that is not there are refused with what
@@ -3908,6 +3912,7 @@ ensure judge by [expert, critic, checker] quorum 2 "..."       // several do
 ensure judge by [haiku, sonnet] cascade "..."                  // the cheap one first
 ensure judge by expert "..." sample 10%                        // once trusted, one run in ten
 ensure judge by vision "..." with [frame1, frame2]             // a judge that looks
+should leads.len <= 20                                         // asked for once more, never refused
 ```
 
 `judge` is the weakest: a task cannot rest on it alone, and it exists only
@@ -4097,6 +4102,61 @@ first bytes, fails the attempt and says so. A text that is not a picture is
 read as a text, as ever. The task's `agent.turn` names what it was shown
 (`media`, by file name). Recordings, videos, documents and 3D models are
 shown too, each as far as the provider takes it (§3, *Files a model sees*).
+
+**`should`: what is asked for and not refused for.** An `ensure` that fails
+twice ends the task, and often the run with it. That is right for what a
+result must be, and too much for what it had better be: with a real model,
+three runs of four ended on a note of 433 words where 400 were allowed, after
+200 seconds of good work.
+
+```
+task week -> note: Text {
+  goal: "Sum up this week for the team: {report}"
+  ensure note.words >= 10    else "a paragraph at least"
+  should note.words <= 400   else "at most 400 words"
+}
+```
+
+- The agent is told it from the start, after the checks.
+- A result that passes every `ensure` and not every `should` is asked for
+  **once more, in the same conversation** (`should.asked`): the agent reads what
+  is not met and what was measured (`note.words is 533`), and mends the text it
+  has just handed in. It is one turn and no attempt: `on fail` is not touched,
+  no tool is called again.
+- **A length passed by a tenth or less is not asked about**: `note.words <=
+  400` with 433, and never with 441. The whole text would be written once more
+  to lose a few words, and what a model writes is the dearest thing a run pays
+  for: a report of 2,025 words was once written again for a limit of 2,000. It
+  is so of an upper bound on the words of a text, or on the characters of one,
+  the texts of a list too (`tags.all(t => t.words <= 20)`); when something else
+  is not met beside it, the agent is asked, and told of both. It is on the
+  record as below, with `slight: true`. A least length, a count and any other
+  condition have no margin, and neither has an `ensure`.
+- Then a result is taken, whatever came back. Of the two that passed every
+  `ensure`, the one that falls short of the fewest `should`s, and by the least,
+  is kept: a model asked to shorten sometimes writes more. When the agent hands
+  in nothing, or something an `ensure` refuses, or its turns or the budget are
+  spent, the first stands. An agent with one turn left is not asked.
+- What was kept though it was not met is on the record: a `should.unmet` line
+  with the condition and what was measured, and `unmet` on `task.done`.
+
+A `should` is a computation, never a `check` or a `judge` (what a judge would
+rather see is a `should` of a `rubric`). It refuses nothing, so a task
+still says with an `ensure` what "ready" means. It belongs in a task, not among
+a workflow's steps. Use it for tidiness (the length of a note a person or the next
+step reads), and `ensure` where the result cannot be used otherwise: the 160
+characters of an SMS, the length a service refuses, a number that is a safety
+rule. In a test, the next `then returns` of the task's script answers when it
+is asked again; `expect event should.unmet in week` holds when it was kept.
+
+**A length is aimed at below its bound.** A model does not count as it writes:
+told "at most 400 words", it lands on both sides. Beside an upper bound on the
+words of a text (30 or more) or on the characters of one (100 or more), in an
+`ensure` or a `should`, the agent is told a length to write, four fifths of it:
+`note.words <= 400: at most 400 words (write about 320 words)`; between a least
+and a most, it stays above the least. And an attempt refused as too long is
+given back to the next one (`whole`, on its `ensure.failed`), which is told to
+shorten that text and not to write another.
 
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
@@ -4329,18 +4389,29 @@ language makes a check easy to write. Three things are there so that it is
 also a good one.
 
 **The engine refuses what is never a result.** Before any `ensure`, in every
-program, a text that is the task said again is refused: an attempt like
-another (`output.rejected`), told to the next one.
+program, a result that is nothing but the task said again is refused: an
+attempt like another (`output.rejected`), told to the next one.
 
 | Handed in | Refused as |
 |---|---|
 | the task's goal, word for word, or a text that holds its first six words | its goal said again |
 | one of its `ensure`, as it is written or in its `else` words | one of its checks said again |
-| the `system` of its agent, or its own | what its agent is told |
-| `<text>`, `<note>`, `<Ana's note>` | a place left to fill in |
+| the `system` of its agent, or its own (in any field) | what its agent is told |
+| `<text>`, `<note>`, `<Ana's note>` (in any field) | a place left to fill in |
 | `reason`, for the field `reason` | its own name |
 
-Each text of a record is read this way on its own. Left alone: a goal that
+Each text of a record is read this way on its own, and what is refused is
+what must not go out: a place left to fill in, and what the agent is told,
+wherever they stand; the others when they are all there is, every text of the
+result the task said again and no other value beside them. **Beside a result,
+or before an answer, the task said again is a matter of wording**: a side note
+that begins "I read the whole pipeline with one ..." once cost a run the four
+creators it stood next to. It is treated as a `should` is: when every `ensure`
+holds, the agent is asked once more in the same conversation (`should.asked`),
+then the better of the two is kept, with a `should.unmet` line and `unmet` on
+`task.done`. It refuses nothing and spends no attempt.
+
+Left alone: a goal that
 is only a value (`goal: "{text}"`: a task may have to give back what it
 read), a goal of fewer than four words (`goal: "Welcome {name}"` has
 "Welcome, Ana!" for its result), a check one word long (`"yes"`), and one of
@@ -4354,7 +4425,7 @@ checks with no model. What gets through is said, and closing it is a line:
 | So that the text | Write |
 |---|---|
 | is a sentence, not a word or a name | `ensure note.words >= 8` |
-| stops | `ensure note.words <= 40`, or `fix: note.first_words(40)` |
+| stops | `ensure note.words <= 40`, `should note.words <= 400` when a longer one is still good, or `fix: note.first_words(40)` |
 | is not what the task read, given back | `ensure reply.lower != said.lower` |
 | names what it must name | `ensure note.contains(name)`, with a floor on its length |
 | shares a word with what it is about | `ensure summary.split(" ").any(w => w.len > 4 && notes.lower.contains(w.lower))` |
@@ -4941,16 +5012,33 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
 - An item that fails (a task out of attempts, a person's no to an `ask` or
   an `autonomy: ask` task, a `fail "..."`, a workflow's `ensure` that does not
   hold) is **set aside**: what it had yielded is dropped, the other items go
-  on, and a `parallel` loop does not stop beginning new ones. Each item's own
-  `on fail` still plays first, so the people it names are told as before.
+  on, and a `parallel` loop does not stop beginning new ones. The `on fail`
+  written on the task, or of its agent, still plays first, so the people it
+  names are told as before.
+- An `on fail` written on the **workflow** around the loop speaks for the
+  workflow. Its `retry` (and `escalate`, and a question it asks) applies to a
+  step of the loop as to any other; its `notify` is held back while the
+  workflow goes on, since "the daily run stopped" is not true of a run that
+  did not. If the workflow itself then fails, each such `notify` is said
+  once, with the reason of the last step it was held for; if it ends well,
+  never. A workflow that an item of the loop runs (`run review(x)`) and that
+  fails is a workflow that failed: its own `on fail` is said. An `ensure` of
+  the loop's steps that does not hold is a reason in `lost`, and no notice.
 - The loop gives `handled` what the items that did not fail yielded, in the
   order of the list, and `lost` (a `List<(Int, Text)>`) the position of each
   one that did, **numbered from 1 as `.at(n)` takes it**, with its reason. The
   name after `as` is required: a loop that sets items aside says where they
   go, and `leash analyze` says when nothing reads it.
-- It is on record and told: one `item.failed` in the journal for each, and one
-  `notify.sent` to those who decide (the run's starter where nobody is named)
-  saying how many of the items failed and why. A run that set items aside
+- It is on record: one `item.failed` in the journal for each, with its reason.
+  A program that names them has the failures in hand, and says of them what
+  it has to: nothing is sent. A name that begins with `_` (`isolated as
+  _lost`) says that the loss does not matter, and nothing is sent either. A
+  name that no step reads is a loss nobody would hear of: `leash check` warns
+  of it, naming the loop, and a run that loses something there sends one
+  `notify.sent` to those who decide (the run's starter where nobody is
+  named), in plain words (`2 of 5 could not be done and were left out; the
+  run went on without them`). What failed, where and why is in the journal.
+  A run that set items aside
   is `done`: its audit does not owe what a set-aside item did not do (the
   `item.failed` says why). A loop where every item was set aside gives an
   empty `handled` and a `lost` as long as the list.
@@ -6154,6 +6242,12 @@ for` that agent (below).
   is now still has it; `--by version` says which version is the current one.
   A run counts on the day it began (UTC); `--since` and `--until` take a date
   or a duration ago (`7d`), a date for `--until` being included.
+  `leash costs <RUN.jsonl>` is of one run: its steps, the dearest first, with
+  the tokens of each as the provider bills them (read afresh, written to its
+  cache, read back from it, written by the model), the items of a loop counted
+  as one step; `--turns yes` gives every turn in the order it was taken. They
+  are what `agent.turn` holds: `input_tokens`, `cache_write`, `cache_read`,
+  `output_tokens`, `money`.
 
 - **`limit rounds`**, **`limit steps`**, **`limit depth`** are what makes
   computing without a bound safe to leave running: the rounds of a `repeat
@@ -7467,15 +7561,36 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   counting this one) and `f.reason` (the last reason given by whoever carried,
   deferred, closed or let go of it, `""` if none). Each item keeps its last 40
   lines of history (`added`, `deferred`, `taken`, `released`, `done`,
-  `blocked`, `reopened`: when, which run, why), which `leash carried` shows.
+  `blocked`, `reopened`, `failed`, `set aside`: when, which run, why), which `leash carried` shows.
   `f` can be given back to `defer`, `add` and `close` as it is.
 - *Taken, not shared.* Taking an item is one transaction: two runs side by
   side never take the same one, each takes what the other left. A taken item
   is held by the run; one the run does not close is let go as the run ends
-  (done, failed or cancelled), ready again with the reason on its history, its
-  attempts one more. A run parked on a `wait` or a question keeps what it
+  (done or cancelled), ready again with the reason on its history, its
+  attempts one more. One the run failed on waits first (*Failed*, below). A run parked on a `wait` or a question keeps what it
   took. A run that died without ending holds it until it is resumed, or until
   a person says `leash carried <program> fixes release ID`.
+- *Failed.* An item whose run failed is not ready again at once, whatever
+  else is queued: it waits five minutes after the first failure
+  (`LEASH_RETRY_SECS` sets that wait), four times longer after each one more
+  (twenty minutes, an hour and twenty), six hours at most. Ready again, it is
+  taken after every item no run has failed on. After three failed runs, or as
+  many as the queue says (`queue fixes: Fix by store at most 5 attempts`), it
+  is **set aside**: no run takes it and it begins none, until a person says
+  `leash carried <program> fixes ready ID` (or `POST
+  /carried/fixes/ID/ready`). It stays open, and found again it is the same
+  item. The run whose failure sets it aside says so once: a line
+  `queue.aside` (`queue`, `id`, `failed`, `why`), and the people its failure
+  would be told to are told.
+  - What counts is a run that failed with the item in hand and begun: the
+    items behind it in the same `for` are let go, ready, with nothing counted.
+    An item that failed in a loop that is `isolated` counts, though its run
+    went on. A run that is cancelled counts for nothing.
+  - What a program puts back itself (`defer`, `add`), closes or hands over is
+    no failure, and forgets those before.
+  - `f.reason` is the engine's own words. Why the last run failed may quote
+    what someone outside wrote: it is for people (`failure`, in `leash
+    carried` and over HTTP), and no program reads it.
 - *Ready.* An item is ready if it was added, if its moment has come on the
   clock of the run (`leash test` can move it), or if its rule holds when the
   run asks. A rule that fails, or answers something other than true or false,
@@ -7506,7 +7621,8 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *Where an item stands.* `let s = reviews.status(r.id)` reads one item by
   its key, without taking it: `s.state` is a `CarriedState` (`"none"` for an
   item the queue does not have, `"ready"`, `"deferred"`, `"taken"`, `"done"`
-  or `"blocked"`), `s.by` the workflow whose run took, closed or last carried
+  or `"blocked"`), `s.aside` whether it is set aside (its state is then
+  `"deferred"`), `s.by` the workflow whose run took, closed or last carried
   it (`a person` for a person, `""` for none), `s.owner` the queue's owner
   (`""` if it has none), `s.reason` and `s.attempts` as on a taken item. The
   answer is the type `Carried`, which the language declares where a program
@@ -7548,7 +7664,8 @@ item's, and the queue does not write over it (`q.status(key)` still says
 the queue's). What a step says of an item as work is the program's own
 words to the next run, so untrusted text in it is refused as in a field.
 
-- *The order of `.ready`.* The most pressing first (`urgent`, `high`,
+- *The order of `.ready`.* What no run has failed on, then what runs have,
+  the least often first; among these the most pressing first (`urgent`, `high`,
   `normal`, `low`), then the soonest due (none last), then the oldest.
 - *Overdue.* An open item past its `due` is overdue: `f.overdue`,
   `s.overdue`, `leash carried` (`OVERDUE since ...`, and `leash carried
@@ -7607,7 +7724,7 @@ for the next run. One transaction, as taking always is.
 
 **Work figures.** `let w = fixes.figures()` reads, from the queue's items
 and their history, a `CarriedFigures`: `w.open`, `w.ready`, `w.taken`,
-`w.done`, `w.blocked`, `w.overdue`, `w.reopened`, `w.escalated`,
+`w.done`, `w.blocked`, `w.aside`, `w.overdue`, `w.reopened`, `w.escalated`,
 `w.handed_in`, and the mean minutes from carried to taken
 (`w.take_minutes`), to closed (`w.close_minutes`) and from handed to
 accepted (`w.accept_minutes`). A step, a line `queue.counted`, read back
@@ -7621,10 +7738,10 @@ backup and how many nobody answered.
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
 is ready by `add`, by a `defer` whose moment has come, or by a person or the
 application saying so. `leash serve` looks every ten seconds, and begins one
-unless a run it began that way is still going; an item that has been taken
-three times without being closed no longer begins runs (a failing run does
-not begin itself without end: the item waits for the next scheduled or hand-made
-run). An item waiting on a rule does not begin one by itself, since a rule is
+unless a run it began that way is still going. An item a run failed on waits,
+and is set aside after three (*Failed*, above); one that runs that ended well
+have taken three times without closing it or putting it back no longer begins
+runs, and waits for the next scheduled or hand-made run. An item waiting on a rule does not begin one by itself, since a rule is
 asked by a run; the application, which knows when a store is connected, says
 so with `POST /carried/fixes/ID/ready`. The run's first line says what began
 it (`work ready in fixes`, in `leash team`).
@@ -7637,7 +7754,8 @@ four, and so on to an hour at most (`LEASH_READY_HOLD_SECS` sets the first
 wait), counted from the runs that failed in a row, newest first. The hold is
 read from those runs' journals, so a server started again keeps it. Work
 added to the queue, or an item changed, after the last failed run began lets
-the workflow go at once: the runs that failed never saw it. A run that ends
+the workflow go at once: the runs that failed never saw it. (What those runs added or put
+back themselves is not such work.) A run that ends
 in any other way ends the hold. The server says the hold once, with why the
 last run failed and when the next begins, and `GET /listeners` lists each
 `on ready` workflow with its queue, whether work is ready, how many runs
@@ -7653,7 +7771,7 @@ board is `--runs DIR`'s `board.json`.
 | write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
 | queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
-| the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue]` | `GET /carried/{queue}[?state=]` |
+| the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue\|aside]` | `GET /carried/{queue}[?state=]` |
 | work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
@@ -7683,13 +7801,14 @@ fixes has [Fix { ... }, { store: "b", problem: "x", priority: "urgent",
 state: "taken" }]` puts items in a queue as earlier runs left them (a field
 the item's type does not have is what the queue knows of it: `state`,
 `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`,
-`attempts`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
+`attempts`, `failed`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
 accept_by: "...", done_by: "...", accepted: true }`); a `later 2d` the
 run never waited for is time that goes by after it ends, and a handoff
 whose time passes escalates; an `expect`
 reads each note as the run left it, each set of shared notes as a record of
 its notes, and each queue as a
-list of its items (their fields, with `id`, `state`, `attempts`, `reason`,
+list of its items (their fields, with `id`, `state`, `attempts`, `failed`,
+`aside`, `reason`,
 what each is as work, `accepted`, `escalated`, `refused`, `handed_by`, and
 `history`, the list of what it went through):
 `expect fixes.first.state == "done"`, `expect pricing.first.history ==
@@ -8454,9 +8573,9 @@ expert picks 2 "why"` (the candidate's number among those that passed, from 1);
 and `trusted t` (or `trusted t since 3`) says before the run that the sampled
 checks of task `t` have their record already (and that so many runs have gone
 by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
-`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
+`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
-`output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
+`output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
@@ -9260,7 +9379,36 @@ model turn at a time.
    (`egress` and `deny ... to tool`, `tool.denied`) and the gates
    (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
-3. The model calls `submit`. The engine compares the output with its type (a
+3. The model calls `submit`. A record, or a list of them, that comes as a
+   text is read as what it is: the text holds its JSON, or is made only of the
+   parts of a tool call (`<parameter name="note">...`, one for each field, the
+   closing tags all there or left out). So is a field of a record. It is taken
+   only when it then has exactly the type declared, each field once and none
+   the type does not name; `output.fixed` says it was repaired (`by`, `from`,
+   `to`), and every check runs on it as on any other.
+   A result that does not have its form (a field missing or of another type,
+   an empty text) is asked to be put right **once an attempt, in the same
+   conversation**: the agent is told every fault, what it handed in, and the
+   last result of an earlier attempt that had the form (`output.rejected` with
+   `again: true`). It is a turn and no attempt, and is not asked of an agent
+   with no turn left. The form still wrong, the attempt has failed.
+   **A result written out, and not handed in, is taken.** A model with tools
+   sometimes ends on its finished text and never calls `submit`; told to call
+   it, it writes the whole text again (5,186 tokens, once). For a task whose
+   result is a `Text`, or a record of one `Text` field, that answer is the
+   result (`output.taken`, `from: "the answer's text"`) when all of this holds:
+   it has a hundred words or more; it is not framed as something said to
+   someone (a first paragraph that ends in `:`, a line `---` that sets a word
+   apart from the text, an opening like "Here is" or "Let me", an end that is
+   a question, a mention of `submit` or of the result's name where it opens or
+   closes); it is no call or code block written out; it does not say its task
+   again; every tool the task `requires` has answered; and every `ensure`
+   holds, a `check` or a `judge` among them leaving the matter open. In any
+   doubt it is not taken, and the agent is asked to call `submit`, as for any
+   answer with no call: that costs a turn, and a remark taken for a result
+   would cost the run. Once taken it is a result like another: `fix`, the
+   checks and each `should` apply to it.
+   The engine compares the output with its type (a
    text with nothing in it is not a result, whatever the checks say, and
    neither is the task said again: §5), then evaluates each `ensure`. All that fails is reported at once, with what was
    measured (`line.words is 7`, `tag is "Founded"`), and for a check over a
@@ -9389,6 +9537,23 @@ checks, but not as the list above says:
 
 The same workflows written by hand in Python, which keep nothing, cost 0.0122
 dollar for the loans and 0.0061 for the support.
+
+**Two different steps share almost nothing, and that is left so.** The
+provider keeps a prompt from its first byte on (the tools, then the system
+text, then the messages), and a step's first bytes are its own tools: over
+48 runs of a program of fifteen agents, played by their tests (607 steps
+begun, 13 a run), 4% of what a step's first turn sends stood at the same
+place in an earlier step of its run, though two fifths of it were said somewhere
+in one (the agent's text, the tools of its skills, the facts of the day).
+Two ways to share it were weighed, by arithmetic and not with a model, and
+neither was kept:
+
+| Way | What it saves | Why it is not done |
+|---|---|---|
+| every step of an agent sent the tools of all of them, the engine refusing those a step was not given | next to nothing | a run's thirty tools (8,000 tokens) are then read back on every turn of every step, which costs about what the shared start saves; and a model reads of tools it may not call |
+| the tools of a step told in its conversation, after the start all steps share | 3 to 6% of a run | it rests on a beta of the provider, and what it does to the work is not known |
+
+What a step may call stays what it is sent, and nothing else.
 
 The other providers keep the start of a prompt they have seen without
 being asked, so what they need is a start that does not change: the checks
@@ -10462,7 +10627,7 @@ that holds it.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*) |
+| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*), and each `isolated as` whose name nothing reads |
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
@@ -10483,6 +10648,7 @@ that holds it.
 | `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11), and on a journal that is not chained or not checked; 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
+| `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused, and one proposed change for each group: a computed `ensure`, or a criterion; nothing applies until approved (§9) |
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge, and each criterion, against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9) |
@@ -11539,7 +11705,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
   failure from one every item will meet only when the loop says `trip`, and
   then only by counting: a rule of thumb, not a diagnosis. A loop that says
   nothing pays for every item while a service is down, and ends `done` with
-  them all in `lost` (the owner is told how many). A service down for one
+  them all in `lost` (who decides is told how many only when nothing reads `lost`). A service down for one
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
   row fail the run. In a `parallel` loop a slow item near the front of

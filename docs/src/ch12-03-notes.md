@@ -393,8 +393,9 @@ fixes            2 done
 
 Taking an item is one transaction: two runs side by side never take the same
 one. A taken item is held by its run. One the run does not close is let go
-when the run ends (done, failed or cancelled), ready again, with its attempts
-one more and the reason on its history. A run parked on a `wait` or a
+when the run ends (done or cancelled), ready again, with its attempts
+one more and the reason on its history. One the run failed on waits first
+([below](#work-a-run-fails-on)). A run parked on a `wait` or a
 question keeps what it took. A run that died without ending holds its items
 until it is resumed, or until a person says `leash carried <program> fixes
 release ID`.
@@ -418,14 +419,42 @@ main() {
 main.leash:5:12: `fixes` is read before anything produces it
 ```
 
+### Work a run fails on
+
+An item whose run failed is not ready again at once: it would only fail
+again, and each try is paid for. It waits five minutes after the first
+failure, twenty after the second, and so on, four times longer each time and
+six hours at most. When its time has come it is taken after every item no
+run has failed on, so one that cannot be done does not stand before those
+that can.
+
+After three failed runs it is *set aside*: no run takes it, and it begins
+none. The queue may say another number, after its type:
+
+```leash,fragment
+queue fixes: Fix by store at most 5 attempts
+```
+
+The run that fails for the last time says so once, in its journal
+(`queue.aside`) and to the people its failure is told to. `leash carried .
+fixes aside` lists what is set aside, with why the last run failed; once the
+cause is gone, `leash carried . fixes ready ID` lets it be taken again, from
+the start.
+
+Only a run that failed with the item in hand counts, or an `isolated` loop
+that went on without it. The items behind it in the same loop are let go,
+ready. What the program puts back itself, with `defer` or `add`, is no
+failure, however often it does.
+
 ### Work that begins a run: `on ready`
 
 `on ready fixes as ops`, in the desk, makes a run begin, as `ops`, when the
 queue has an item ready: added, deferred to a moment that came, or made ready
 from outside. `leash serve` looks every ten seconds, and begins one unless a
-run it began that way is still going. An item taken three times without
-being closed no longer begins runs by itself, so a failing run does not
-begin itself without end. An item waiting on a rule does not begin a run,
+run it began that way is still going. An item a run failed on waits, and is
+set aside in the end; one taken three times by runs that ended well and
+neither closed it nor put it back no longer begins runs by itself. So no
+item begins runs without end. An item waiting on a rule does not begin a run,
 since a rule is asked by a run; the application says when it holds, with
 `POST /carried/fixes/ID/ready`.
 
@@ -452,12 +481,12 @@ main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, 
 | | Command line | Server |
 |---|---|---|
 | queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
-| the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` (`overdue` and `aside` too) | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
-its items, each with its fields and `id`, `state`, `attempts` and `reason`.
+its items, each with its fields and `id`, `state`, `attempts`, `failed`, `aside` and `reason`.
 
 ## Work shared by several workflows
 

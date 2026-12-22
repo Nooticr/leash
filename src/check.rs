@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 106] = [
+pub const EVENT_KINDS: [&str; 110] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -106,6 +106,7 @@ pub const EVENT_KINDS: [&str; 106] = [
     "clock.read",
     "rule.proposed",
     "output.fixed",
+    "output.taken",
     "run.migrated",
     "run.spawned",
     "said",
@@ -132,6 +133,7 @@ pub const EVENT_KINDS: [&str; 106] = [
     "lock.released",
     "queue.put",
     "queue.taken",
+    "queue.aside",
     "queue.looked",
     "queue.marked",
     "queue.handed",
@@ -177,6 +179,8 @@ pub const EVENT_KINDS: [&str; 106] = [
     "output.rejected",
     "ensure.passed",
     "ensure.failed",
+    "should.asked",
+    "should.unmet",
     "judge.voted",
     "judge.sampled",
     "task.candidate",
@@ -4945,6 +4949,20 @@ impl<'a> Checker<'a> {
 
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
+            Ensure::Should(e, src, words) => {
+                // Asked of a result already good enough to keep: it costs
+                // nothing but the asking.
+                if crate::expr::has_check(e) {
+                    self.err(
+                        line,
+                        format!("`should {src}` calls a tool: a `should` is worked out from the result alone; what a tool must confirm is an `ensure`"),
+                    );
+                }
+                self.names(e, scopes, &mut vec![], line);
+                if let Some(parts) = words {
+                    self.parts(parts, scopes, line);
+                }
+            }
             Ensure::Expr(e, _, words) => {
                 self.in_ensure = true;
                 self.names(e, scopes, &mut vec![], line);
@@ -5139,13 +5157,23 @@ impl<'a> Checker<'a> {
         // or false), taken as it comes where the task says so: its type is
         // all a check could hold it to, and a check that has the model agree
         // with what the program already knows only costs attempts.
-        if t.ensures.is_empty() && !(t.unchecked_ok && self.closed(&t.out_type, 0)) {
+        // A `should` refuses nothing: beside it, a task says what "ready"
+        // means as any other does.
+        let mut hard = t.ensures.iter().filter(|e| !e.soft()).peekable();
+        let none = hard.peek().is_none();
+        let judges_alone = !none && hard.all(|e| matches!(e, Ensure::Judge(..)));
+        if none && !(t.unchecked_ok && self.closed(&t.out_type, 0)) {
             let closed = self.closed(&t.out_type, 0);
             self.err(
                 t.line,
                 format!(
-                    "task `{}` has no `ensure`: nothing says what \"ready\" means{}",
+                    "task `{}` has no `ensure`: nothing says what \"ready\" means{}{}",
                     t.name,
+                    if t.ensures.is_empty() {
+                        ""
+                    } else {
+                        " (a `should` refuses nothing)"
+                    },
                     if closed {
                         " (its result is choices alone: `unchecked: ok` takes it as it comes)"
                     } else {
@@ -5153,8 +5181,7 @@ impl<'a> Checker<'a> {
                     }
                 ),
             );
-        } else if !t.ensures.is_empty() && t.ensures.iter().all(|e| matches!(e, Ensure::Judge(..)))
-        {
+        } else if judges_alone {
             self.err(
                 t.line,
                 format!(
@@ -5441,6 +5468,7 @@ impl<'a> Checker<'a> {
             && t.ensures.iter().any(|e| match e {
                 Ensure::Judge(..) => true,
                 Ensure::Expr(e, _, _) => crate::expr::has_check(e),
+                Ensure::Should(..) => false,
             })
         {
             self.err(
@@ -5451,7 +5479,7 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
-        if !t.answer_from.is_empty() && t.ensures.is_empty() {
+        if !t.answer_from.is_empty() && t.ensures.iter().all(Ensure::soft) {
             self.err(
                 t.line,
                 format!(

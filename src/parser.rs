@@ -1671,6 +1671,7 @@ impl<'s> Parser<'s> {
                 // items; `helped by care, social`: agents that may add to
                 // them; `at most 3 taken`; `evidence Receipt`. In any order.
                 let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
+                let mut tries = None;
                 loop {
                     if self.is_kw("owned") && owner.is_none() {
                         self.bump();
@@ -1692,18 +1693,21 @@ impl<'s> Parser<'s> {
                             helpers.push(self.ident()?);
                         }
                     } else if self.is_kw("at")
-                        && wip.is_none()
+                        && (wip.is_none() || tries.is_none())
                         && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
                     {
                         self.bump();
                         self.bump();
                         let n = self.int()?;
-                        if !self.eat_kw("taken") || n < 1 {
+                        if n >= 1 && wip.is_none() && self.eat_kw("taken") {
+                            wip = Some(n);
+                        } else if n >= 1 && tries.is_none() && self.eat_kw("attempts") {
+                            tries = Some(n);
+                        } else {
                             return Err(format!(
-                                "line {line}: a queue limits the work in progress: `queue {name}: Item by id at most 3 taken`"
+                                "line {line}: a queue limits the work in progress and how often a run may fail on an item, each once: `queue {name}: Item by id at most 3 taken at most 5 attempts`"
                             ));
                         }
-                        wip = Some(n);
                     } else if self.is_kw("evidence") && evidence.is_none() {
                         self.bump();
                         evidence = Some(self.ty()?);
@@ -1718,6 +1722,7 @@ impl<'s> Parser<'s> {
                     owner,
                     helpers,
                     wip,
+                    tries,
                     evidence,
                     line,
                 });
@@ -2932,7 +2937,9 @@ impl<'s> Parser<'s> {
                     .err("a house rule is judged by the agent it is written for: leave out `by`");
             }
             match &mut en {
-                Ensure::Expr(_, src, _) => *src = format!("{origin}: {src}"),
+                Ensure::Expr(_, src, _) | Ensure::Should(_, src, _) => {
+                    *src = format!("{origin}: {src}")
+                }
                 Ensure::Judge(_, text, ..) => *text = format!("{origin}: {text}"),
             }
             h.checks.push(HouseCheck {
@@ -9928,6 +9935,8 @@ impl<'s> Parser<'s> {
                 });
             } else if self.is_kw("ensure") {
                 t.ensures.push(self.ensure()?);
+            } else if self.is_kw("should") {
+                t.ensures.push(self.should()?);
             } else if self.eat_kw("on") {
                 self.expect_kw("fail")?;
                 let who = format!("task `{}`", t.name);
@@ -9961,6 +9970,7 @@ impl<'s> Parser<'s> {
                             "unchecked",
                             "best",
                             "ensure",
+                            "should",
                             "on",
                         ]
                         .into_iter(),
@@ -9968,7 +9978,7 @@ impl<'s> Parser<'s> {
                     _ => String::new(),
                 };
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }
@@ -9978,7 +9988,7 @@ impl<'s> Parser<'s> {
         }
         // Short, and with no check of its own: it is held to its type and
         // to having something in it. `leash test` says what that lets by.
-        if short && t.ensures.is_empty() {
+        if short && t.ensures.iter().all(Ensure::soft) {
             let out = t.out_name.clone();
             t.ensures.push(Ensure::Expr(
                 Expr::Field(Box::new(Expr::Var(out.clone())), "exists".into()),
@@ -10218,6 +10228,29 @@ impl<'s> Parser<'s> {
             None
         };
         Ok(Ensure::Expr(e, src, says))
+    }
+
+    /// `should note.words <= 400 else "at most 400 words"`: asked for, once
+    /// more if it is not so, and refused never.
+    fn should(&mut self) -> PResult<Ensure> {
+        let line = self.line();
+        self.expect_kw("should")?;
+        if self.is_kw("judge")
+            && (self.is_kw_at(1, "by")
+                || self.is_kw_at(1, "rubric")
+                || matches!(self.peek_n(1), Tok::Str(_)))
+        {
+            return self.err("a `should` of a task is a condition the engine works out (`should note.words <= 400`): what a judge would rather see is a `should` of a `rubric`");
+        }
+        let (e, src) = self.expr_src()?;
+        let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            let raw = self.raw_string()?;
+            Some(self.parts(&raw, line)?)
+        } else {
+            None
+        };
+        Ok(Ensure::Should(e, src, says))
     }
 
     // ---- expressions ----

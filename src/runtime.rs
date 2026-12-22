@@ -228,6 +228,107 @@ struct Picking {
     path: String,
     /// The last check asked was a judge this run was not picked to meet.
     skipped: bool,
+    /// A result that passed every `ensure`, held while the agent is asked
+    /// once more for what a `should` says. Whatever comes of the asking, the
+    /// task has this one.
+    kept: Option<Kept>,
+}
+
+/// One `notify` of a workflow's `on fail`, for a step that failed under it.
+/// Those words are the workflow's: a step set aside by an `isolated` loop
+/// leaves the workflow going, so they are held, and said if it fails itself.
+#[derive(Debug)]
+struct Word {
+    /// Which hook on the stack it is of, and which of its actions.
+    hook: usize,
+    act: usize,
+    /// The step that failed: of several, the last in the plan's order speaks.
+    step: String,
+    role: String,
+    message: String,
+    /// Said already, by a step no loop set aside.
+    said: bool,
+}
+
+/// The items of queues a run took, by the queue and the item's id: those a
+/// loop began, and those that failed in a loop that goes on without them.
+#[derive(Debug, Default)]
+struct Hands {
+    /// The queue behind each name a `for ... in q.ready` takes under.
+    queues: HashMap<String, String>,
+    begun: Vec<(String, String)>,
+    failed: Vec<(String, String)>,
+}
+
+/// The first wait of an item a run failed on: five minutes
+/// (`LEASH_RETRY_SECS` changes it). It is four times longer each time.
+fn retry_first_ms() -> u64 {
+    std::env::var("LEASH_RETRY_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(300)
+        * 1000
+}
+
+/// A result good enough to take, and what it falls short of.
+#[derive(Debug, Clone)]
+struct Kept {
+    output: Value,
+    turns: i64,
+    unmet: Vec<Unmet>,
+}
+
+/// A `should` a result does not meet: as written, what was measured with
+/// what it means in words, and by how much a bound is passed (0 when the
+/// condition has no measure). `slight`: a length passed by a tenth or less,
+/// and nothing else: on the record, and not asked about.
+#[derive(Debug, Clone)]
+struct Unmet {
+    src: String,
+    why: String,
+    by: i64,
+    slight: bool,
+}
+
+/// What of a result is its task said again (`own_words`).
+enum Own {
+    /// It is not a result, or must not go out: refused.
+    Refused(String),
+    /// A text of it is worded as its task: asked about once more, and kept.
+    Wording(Vec<Unmet>),
+}
+
+/// A text of a result that says its task again, as what it falls short of.
+fn echo(shown: &str, what: &str, text: &str) -> Unmet {
+    Unmet {
+        src: format!("`{shown}` says what was found or done, not {what} again"),
+        why: format!(" (it says {})", expr::short(&Value::from(text), 80)),
+        by: 0,
+        slight: false,
+    }
+}
+
+/// How many values a result holds, whatever they are nested in.
+fn leaves(v: &Value) -> usize {
+    match v {
+        Value::Null => 0,
+        Value::Array(items) => items.iter().map(leaves).sum(),
+        Value::Object(m) => m.values().map(leaves).sum(),
+        _ => 1,
+    }
+}
+
+/// How the engine's answer begins when it asks once more.
+const AGAIN: &str = "Almost: everything required holds, and one more pass is asked for.";
+
+/// How it begins when what was handed in does not have its form.
+const FORM: &str = "Not taken yet, for its form alone:";
+
+/// Whether the last thing said to the agent asks it once more for its
+/// result: for what a `should` of its task says, or for its form.
+pub(crate) fn asked_again(messages: &[Msg]) -> bool {
+    matches!(messages.last(), Some(Msg::ToolResults(r)) if r.iter().any(|r| r.content.starts_with(AGAIN) || r.content.starts_with(FORM)))
 }
 
 /// Why a rule of the policy held a call back.
@@ -966,6 +1067,15 @@ pub struct Runtime<'a, 'h> {
     judged: i64,
     /// Whether a person has been told or asked about this run going wrong.
     told: Arc<AtomicBool>,
+    /// How many hooks stand outside the innermost `isolated` loop being
+    /// played: those of the workflows that go on without the item. None
+    /// outside such a loop.
+    apart: Option<usize>,
+    /// What the `on fail` of a workflow had to say of steps that failed.
+    words: Vec<Word>,
+    /// What the run did with the items it took from queues: said of each
+    /// when the run fails.
+    hands: Arc<Mutex<Hands>>,
     /// Whether the run was told to stop, asked at every step.
     halt: crate::host::Halt,
     /// The run is being wound up after a stop: what `on cancel` and `on
@@ -974,6 +1084,8 @@ pub struct Runtime<'a, 'h> {
     /// What each task of the program reads that came in from outside, for
     /// the engine to spotlight: worked out once, when a program asks.
     spots: Arc<std::sync::OnceLock<crate::hardening::Sources>>,
+    /// The lines of the `isolated` loops whose losses nothing reads.
+    unread: Arc<std::sync::OnceLock<std::collections::HashSet<usize>>>,
     /// Where the compiler let untrusted text reach a tool that acts on the
     /// word of a rule: the task or step, and the tool.
     relied: Arc<std::sync::OnceLock<std::collections::HashSet<(usize, String)>>>,
@@ -1073,9 +1185,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
+            apart: None,
+            words: vec![],
+            hands: Arc::default(),
             halt: Default::default(),
             winding: false,
             spots: Default::default(),
+            unread: Default::default(),
             relied: Default::default(),
             debug: None,
             frames: vec![],
@@ -1340,9 +1456,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
+            apart: self.apart,
+            words: vec![],
+            hands: self.hands.clone(),
             halt: self.halt.clone(),
             winding: self.winding,
             spots: self.spots.clone(),
+            unread: self.unread.clone(),
             relied: self.relied.clone(),
             debug: self.debug.clone(),
             frames: self.frames.clone(),
@@ -1371,16 +1491,140 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Outcome::Waiting => None,
         };
         if let (Some(why), Some(board), false) = (why, &self.board, self.run_id.is_empty()) {
+            if let (Some(items), false) = (self.failed_on(&out), self.file.queues.is_empty()) {
+                let mut said = match &out {
+                    Outcome::Failed(m) => json!(expr::short(&json!(expr::one_line(m)), 300)),
+                    _ => json!("it failed in a loop that went on without it"),
+                };
+                crate::redact::value(&mut said);
+                let op = crate::keep::Op::Failed {
+                    run: self.run_id.clone(),
+                    items,
+                    why: said.as_str().unwrap_or("").to_string(),
+                    wait: retry_first_ms(),
+                    tries: self.tries(),
+                };
+                let _ = crate::board::kept(&**board, "", &op, self.clock());
+            }
             if !self.file.queues.is_empty() || !self.file.locks.is_empty() {
                 let op = crate::keep::Op::Release {
                     run: self.run_id.clone(),
                     why: why.to_string(),
+                    idle: matches!(out, Outcome::Done(_)),
                 };
                 let _ = crate::board::kept(&**board, "", &op, self.clock());
             }
             self.meet_over();
         }
         out
+    }
+
+    /// The items a run that is over failed on. It failed: those it had begun
+    /// (the ones behind them in its loop did nothing), or all it holds when
+    /// it had begun none (`Some(None)`). It is done: those that failed in a
+    /// loop that went on without them. `None` for a run that failed on none.
+    #[allow(clippy::type_complexity)]
+    fn failed_on(&self, out: &Outcome) -> Option<Option<Vec<(String, String)>>> {
+        let h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+        match out {
+            Outcome::Failed(_) => Some(Some(h.begun.clone()).filter(|b| !b.is_empty())),
+            Outcome::Done(_) if !h.failed.is_empty() => Some(Some(h.failed.clone())),
+            _ => None,
+        }
+    }
+
+    /// How many runs may fail on an item of each queue.
+    fn tries(&self) -> Vec<(String, u64)> {
+        self.file
+            .queues
+            .iter()
+            .map(|q| {
+                let n = q.tries.map_or(crate::keep::TRIES, |n| n.max(1) as u64);
+                (q.name.clone(), n)
+            })
+            .collect()
+    }
+
+    /// Before the run says it is over: each item this failure sets aside is
+    /// said on the record and to a person, once. No run takes it after this
+    /// one, so no other would say it.
+    fn say_set_aside(&mut self, wf: &Workflow, out: &Outcome) {
+        let (Some(named), Some(board)) = (self.failed_on(out), self.board.clone()) else {
+            return;
+        };
+        let now = self.clock();
+        for (queue, most) in self.tries() {
+            let Ok(items) = crate::board::kept(
+                &*board,
+                "",
+                &crate::keep::Op::Items {
+                    queue: queue.clone(),
+                },
+                now,
+            ) else {
+                continue;
+            };
+            let gone: Vec<String> =
+                crate::keep::failing(&items, &queue, &self.run_id, named.as_deref())
+                    .iter()
+                    .filter(|i| i["failed"].as_u64().unwrap_or(0) + 1 >= most)
+                    .filter_map(|i| i["id"].as_str().map(String::from))
+                    .collect();
+            for id in gone {
+                let why = match out {
+                    Outcome::Failed(m) => expr::short(&json!(expr::one_line(m)), 300),
+                    _ => "it failed in a loop that went on without it".to_string(),
+                };
+                self.emit(
+                    "1",
+                    &wf.name,
+                    "queue.aside",
+                    key_of(&[&queue, &id]),
+                    json!({"queue": queue, "id": id, "failed": most, "why": why}),
+                );
+                let mut roles = heard_roles(self.file, wf);
+                if roles.is_empty() && !self.role.is_empty() {
+                    roles.push(self.role.clone());
+                }
+                for role in roles {
+                    self.note(
+                        "1",
+                        &wf.name,
+                        &role,
+                        &format!("`{id}` of `{queue}` is set aside: {most} run(s) failed on it, the last: {why}. No run takes it until it is made ready again (`leash carried <program> {queue} ready {id}`)"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The items of a queue a loop goes through, by their place in it; empty
+    /// for any other loop.
+    fn in_hand(&self, over: &Expr, items: &[Value]) -> Vec<(String, String)> {
+        let Expr::Var(name) = over else {
+            return vec![];
+        };
+        let h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(q) = h.queues.get(name).and_then(|q| self.file.queue(q)) else {
+            return vec![];
+        };
+        items
+            .iter()
+            .map(|i| {
+                let id = crate::keep::identity(i, &q.by).unwrap_or_default();
+                (q.name.clone(), id)
+            })
+            .collect()
+    }
+
+    /// An item of a queue is begun, in the loop that goes through them.
+    fn begin_item(&self, held: &[(String, String)], i: usize) {
+        if let Some(it) = held.get(i) {
+            let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+            if !h.begun.contains(it) {
+                h.begun.push(it.clone());
+            }
+        }
     }
 
     /// The moment, in milliseconds, as the run sees it.
@@ -1804,6 +2048,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         match result {
             Ok((v, steps)) => {
+                let out = Outcome::Done(v);
+                self.say_set_aside(wf, &out);
+                let Outcome::Done(v) = out else {
+                    unreachable!()
+                };
                 let unread = self.journal.with(|j| crate::unchecked::of(&j.events));
                 self.emit(
                     "1",
@@ -1849,8 +2098,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.note("1", &wf.name, &role, &format!("`{}` failed: {m}", wf.name));
                     }
                 }
+                let out = Outcome::Failed(m.clone());
+                self.say_set_aside(wf, &out);
                 self.emit("1", &wf.name, "run.failed", 0, json!({"reason": m}));
-                Outcome::Failed(m)
+                out
             }
         }
     }
@@ -2030,6 +2281,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let event = k.event();
         // Played already: what it answered is read back, and nothing is
         // written to the store again.
+        if let KeepOp::Take { queue, bind, .. } = &k.op {
+            let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+            h.queues.insert(bind.clone(), queue.clone());
+        }
         if let Some(ev) = self.journal.recorded(&a, event, 0) {
             match &k.op {
                 KeepOp::Note { set, name, .. } => {
@@ -2440,10 +2695,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map_err(&fail)?;
                 let mut ready = vec![];
                 let mut later = 0;
+                let mut aside = 0;
                 let mut unsure = vec![];
                 for it in all.as_array().into_iter().flatten() {
                     let until = it["until"].clone();
                     let go = match it["state"].as_str() {
+                        Some("deferred") if crate::keep::is_aside(it) => {
+                            aside += 1;
+                            continue;
+                        }
                         Some("ready") => true,
                         Some("deferred") => match crate::keep::due(&until, now) {
                             Some(d) => d,
@@ -2508,6 +2768,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut data = json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def});
                 if !escalated.is_empty() {
                     data["escalated"] = json!(escalated);
+                }
+                if aside > 0 {
+                    data["aside"] = json!(aside);
                 }
                 self.emit(&a, &p, event, 0, data);
                 let list: Vec<Value> = taken
@@ -2935,6 +3198,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         !names.iter().any(|n| own.iter().any(|s| s.contains_key(n)))
     }
 
+    /// Whether the words of a check read the same for every item: what they
+    /// say of the result is not known yet, and is named to all alike.
+    fn same_words(&self, en: &Ensure, out: &str) -> bool {
+        en.words().is_none_or(|parts| {
+            parts.iter().all(|p| match p {
+                Part::Lit(_) => true,
+                Part::Expr(e) => {
+                    let mut read = vec![];
+                    expr::reads(e, &mut vec![], &mut read);
+                    read.iter().any(|n| n == out) || self.same_for_items(e)
+                }
+            })
+        })
+    }
+
     /// How a text begins for every item of the loop being played: its own
     /// words, and the values read from outside the loop, up to the first
     /// value that is the item's.
@@ -3105,6 +3383,70 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.trigger ^ key_of(&[to, message]),
             json!({"to": to, "message": message}),
         );
+    }
+
+    /// The words of an `on fail`, once a task is out of attempts under it.
+    /// `acts` may stand in a hook of a workflow outside an `isolated` loop:
+    /// that workflow goes on, so they wait for its end.
+    fn fail_words(
+        &mut self,
+        acts: &'a [Action],
+        told: Option<&HashMap<String, Value>>,
+        addr: &str,
+        path: &str,
+    ) {
+        let of = self.hooks.iter().rposition(|h| match h {
+            Hook::OnFail(all, _) => all.as_ptr_range().contains(&acts.as_ptr()),
+            _ => false,
+        });
+        let held = of.is_some_and(|h| self.apart.is_some_and(|n| h < n));
+        for act in acts {
+            let Action::Notify(role, msg) = act else {
+                continue;
+            };
+            let message = self.render_with(msg, told);
+            if !held {
+                self.note(addr, path, role, &message);
+                self.heard();
+            }
+            if let Some(hook) = of {
+                self.words.push(Word {
+                    hook,
+                    act: act as *const Action as usize,
+                    step: addr.to_string(),
+                    role: role.clone(),
+                    message,
+                    said: !held,
+                });
+            }
+        }
+    }
+
+    /// A workflow ended: if it failed, what its `on fail` held back is said
+    /// now, each of its notices once; otherwise it never was true.
+    fn say_held(&mut self, hook: usize, failed: bool, addr: &str, path: &str) {
+        let (mut own, rest): (Vec<Word>, Vec<Word>) = std::mem::take(&mut self.words)
+            .into_iter()
+            .partition(|w| w.hook >= hook);
+        self.words = rest;
+        if !failed {
+            return;
+        }
+        // `1.9` before `1.10`: by their numbers, not as texts.
+        own.sort_by_key(|w| -> Vec<u64> {
+            w.step
+                .split(|c: char| !c.is_ascii_digit())
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        });
+        let mut done: Vec<usize> = own.iter().filter(|w| w.said).map(|w| w.act).collect();
+        for w in own.iter().rev() {
+            if !done.contains(&w.act) {
+                done.push(w.act);
+                self.note(addr, path, &w.role, &w.message);
+                self.heard();
+            }
+        }
     }
 
     fn note_deciders(&mut self, addr: &str, path: &str, message: &str) {
@@ -3336,6 +3678,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Waiting) => {}
             Err(Stop::Cancelled) => {}
         }
+        self.say_held(
+            hooks_len,
+            matches!(result, Err(Stop::Failed(_))),
+            addr,
+            path,
+        );
         // A workflow that only waits has not ended: neither hook fires yet.
         let end = match &result {
             Ok(v) => Some(json!({"status": "done", "output": v})),
@@ -3406,10 +3754,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
-        match self.debug.clone() {
+        // However these steps end, what stands around them is as it was.
+        let apart = self.apart;
+        let r = match self.debug.clone() {
             None => self.steps_played(steps, addr, path, idx),
             Some(d) => self.steps_debugged(&*d, steps, addr, path, idx),
-        }
+        };
+        self.apart = apart;
+        r
     }
 
     /// The same, one step at a time, with the debugger told before and
@@ -4126,7 +4478,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
-                        drop(workers);
+                        let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
+                        self.words.extend(words);
                         drop(forks);
                         made.extend(
                             slots
@@ -4427,6 +4780,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": f.parallel, "isolated": f.isolated.is_some()}),
                     );
                     let count = items.len();
+                    let held = self.in_hand(&f.iter, &items);
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
                     let width = (f.parallel.unwrap_or(1).max(1) as usize).min(items.len());
@@ -4447,6 +4801,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // `isolated`: the items that failed and were set aside.
                     let mut aside: Vec<(usize, String, &'static str)> = vec![];
                     let isolated = f.isolated.is_some();
+                    let around = self.apart;
+                    if isolated {
+                        self.apart = Some(self.hooks.len());
+                    }
                     // When the failures are the loop's and not an item's.
                     let breaker = Mutex::new(Breaker::new(f.trip));
                     // How many items a trip kept from beginning, and (side
@@ -4496,6 +4854,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
+                        let held = &held;
                         let mut workers: Vec<Runtime> =
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         std::thread::scope(|sc| {
@@ -4551,6 +4910,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                         begun[i].store(true, Ordering::SeqCst);
+                                        w.begin_item(held, i);
                                         w.scopes.push(HashMap::from([(
                                             f.var.clone(),
                                             items[i].clone(),
@@ -4634,7 +4994,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 });
                             }
                         });
-                        drop(workers);
+                        let words: Vec<Word> = workers.into_iter().flat_map(|w| w.words).collect();
+                        self.words.extend(words);
                         drop(forks);
                         // Played again after a trip: the items begun then,
                         // so that what is said of the trip is said the same.
@@ -4686,6 +5047,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut left = HashMap::new();
                         for (i, item) in items.into_iter().enumerate() {
                             begun_at.push(i);
+                            self.begin_item(&held, i);
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
                             self.scopes.push(scope);
@@ -4766,7 +5128,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             return Err(Stop::Cancelled);
                         }
                     }
+                    self.apart = around;
                     let out = self.yields.pop().unwrap();
+                    if !aside.is_empty() && !held.is_empty() {
+                        let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+                        h.failed
+                            .extend(aside.iter().filter_map(|(i, ..)| held.get(*i).cloned()));
+                    }
                     if let Some(name) = &f.isolated {
                         self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &aside);
                     }
@@ -4829,7 +5197,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     if !ok {
                         let m = format!("ensure failed: {}{}", en.src(), self.said(en));
-                        self.note_deciders(&a, path, &m);
+                        // In an `isolated` loop the item is set aside with
+                        // this reason, and the run goes on.
+                        if self.apart.is_none() {
+                            self.note_deciders(&a, path, &m);
+                        }
                         return Err(Stop::Failed(m));
                     }
                 }
@@ -4892,8 +5264,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// An `isolated` loop's end: what failed is put on record (once, by the
-    /// item), told to those who decide, and given to the program by the name
-    /// the loop was written with, as (position, reason) in the list's order.
+    /// item) and given to the program by the name the loop was written with,
+    /// as (position, reason) in the list's order. A program that names them
+    /// has the failures in hand, and one that begins with `_` says that they
+    /// do not matter. Named and read by nothing (`leash check` warns of it),
+    /// they would be lost in silence: those who decide are then told how many
+    /// there were, in words that need no program to read.
     fn set_aside(
         &mut self,
         f: &For,
@@ -4912,23 +5288,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"seq": f.seq, "item": i, "reason": why, "of": count, "kind": kind}),
             );
         }
-        if !aside.is_empty() {
-            let said: Vec<String> = aside
-                .iter()
-                .map(|(i, why, _)| {
-                    format!(
-                        "item {} ({})",
-                        i + 1,
-                        expr::short(&Value::from(why.clone()), 160)
-                    )
-                })
-                .collect();
+        let silent = || {
+            let unread = self.unread.get_or_init(|| {
+                let all = crate::losses::unread(self.file);
+                all.into_iter().map(|(line, _)| line).collect()
+            });
+            !unread.contains(&f.line)
+        };
+        if !aside.is_empty() && !silent() {
             let message = format!(
-                "{} of {count} items of `for {}` (line {}) failed and were set aside: {}",
+                "{} of {count} could not be done and {} left out; the run went on without {}",
                 aside.len(),
-                f.var,
-                f.line,
-                said.join("; ")
+                if aside.len() == 1 { "was" } else { "were" },
+                if aside.len() == 1 { "it" } else { "them" },
             );
             let mut roles = self.decide.last().cloned().unwrap_or_default();
             if roles.is_empty() && !self.role.is_empty() {
@@ -5101,7 +5473,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         output: &Value,
     ) -> (bool, String) {
         match en {
-            Ensure::Expr(e, _, _) => match self.eval_checked(e) {
+            Ensure::Expr(e, _, _) | Ensure::Should(e, _, _) => match self.eval_checked(e) {
                 Ok(Value::Bool(b)) => (b, String::new()),
                 Ok(v) => (false, format!("the condition is {v}, not true or false")),
                 Err(m) => (false, m),
@@ -6127,13 +6499,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Out of attempts: from here a human hears about it.
                 if !notified.contains(&key) {
                     notified.push(key);
-                    for act in xpolicy {
-                        if let Action::Notify(role, msg) = act {
-                            let m = self.render_with(msg, told_with.as_ref());
-                            self.note(&a, &p, role, &m);
-                            self.heard();
-                        }
-                    }
+                    self.fail_words(xpolicy, told_with.as_ref(), &a, &p);
                 }
                 let Some((role, msg, choices)) = xpolicy.iter().find_map(|x| match x {
                     Action::Ask(r, m, c) => Some((r, m, c)),
@@ -6568,8 +6934,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// asked for one turn at a time; each tool it wants is checked against
     /// the task's list and the gates, then called by the runtime, never by
     /// the model. The attempt ends when the model hands in its result.
+    ///
+    /// A result that passes every `ensure` and not every `should` is asked
+    /// for once more, in one turn of the same conversation. Whatever ends
+    /// that turn (no answer, a refusal, the turns or the budget spent), the
+    /// first result stands: a wish never costs the work.
     #[allow(clippy::too_many_arguments)]
     fn attempt(
+        &mut self,
+        t: &'a Task,
+        agent: &AgentDecl,
+        given: &Value,
+        a: &str,
+        p: &str,
+        attempt: u32,
+    ) -> Result<(Value, i64), Fault> {
+        self.picking.kept = None;
+        let done = self.attempt_played(t, agent, given, a, p, attempt);
+        match (done, self.picking.kept.take()) {
+            (
+                Err(Fault::Attempt(..) | Fault::Kinded(..) | Fault::Budget(_) | Fault::Policy(_)),
+                Some(k),
+            ) => Ok((k.output, k.turns)),
+            (done, _) => done,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attempt_played(
         &mut self,
         t: &'a Task,
         agent: &AgentDecl,
@@ -6699,7 +7091,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
             match en {
-                Ensure::Expr(e, _, _) => expr::reads(e, &mut bound, &mut wanted),
+                Ensure::Expr(e, ..) | Ensure::Should(e, ..) => {
+                    expr::reads(e, &mut bound, &mut wanted)
+                }
                 Ensure::Judge(parts, ..) => expr::parts_read(parts, &mut bound, &mut wanted),
             }
         }
@@ -6830,8 +7224,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         tools.push(ToolSpec {
             name: "submit".into(),
             description: format!(
-                "Hand in the result of this task. Call it once, when `{}` is ready.",
-                t.out_name
+                "Hand in the result of this task. Call it once, when `{}` is ready.{}",
+                t.out_name,
+                expr::as_object(&t.out_name, &t.out_type, self.file)
             ),
             schema: json!({
                 "type": "object",
@@ -6998,6 +7393,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // for every item the task is played on: not where a value of this
         // item is written in it, in its condition or in its words.
         let mut contract: Vec<(String, bool)> = vec![];
+        // The same of what a `should` says. It is said after all that the
+        // result must be: what follows its heading reads as a wish.
+        let mut wished: Vec<(String, bool)> = vec![];
         let mut head = String::new();
         if !t.ensures.is_empty() {
             head.push_str(&format!(
@@ -7013,7 +7411,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
             let mut asked = vec![];
-            for en in &t.ensures {
+            for en in t.ensures.iter().filter(|e| !e.soft()) {
                 // A rubric is shown criterion by criterion: what a writer
                 // is told it is judged on is the criteria, not their name.
                 if let Ensure::Judge(_, _, Some(by), _) = en {
@@ -7074,21 +7472,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The check's words may speak of the result, which is not
                 // there yet: it is named, not shown as missing.
                 let words = self.said_before(en, &t.out_name);
-                same &= en.words().is_none_or(|parts| {
-                    parts.iter().all(|p| match p {
-                        Part::Lit(_) => true,
-                        Part::Expr(e) => {
-                            let mut read = vec![];
-                            expr::reads(e, &mut vec![], &mut read);
-                            read.contains(&t.out_name) || self.same_for_items(e)
-                        }
-                    })
-                });
+                same &= self.same_words(en, &t.out_name);
+                let aim = self.aim(t, en, &mut same);
                 if let (true, Some(said)) = (plain, words.strip_prefix(": ")) {
-                    contract.push((format!("\n- {}", expr::one_line(said)), same));
+                    contract.push((format!("\n- {}{aim}", expr::one_line(said)), same));
                     continue;
                 }
-                let mut line = format!("\n- {}", expr::one_line(&format!("{shown}{words}")));
+                let mut line = format!("\n- {}{aim}", expr::one_line(&format!("{shown}{words}")));
                 for value in below {
                     line.push_str(&format!("\n  where {value}"));
                 }
@@ -7111,6 +7501,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     ),
                     true,
                 ));
+            }
+            // What a `should` says, from the start: it is met more often than
+            // mended. That it refuses nothing is not said to the agent.
+            for en in t.ensures.iter().filter(|e| e.soft()) {
+                let Ensure::Should(_, src, _) = en else {
+                    continue;
+                };
+                let words = self.said_before(en, &t.out_name);
+                let mut same = self.same_words(en, &t.out_name);
+                let aim = self.aim(t, en, &mut same);
+                let said = match words.strip_prefix(": ") {
+                    Some(said) if plain => said.to_string(),
+                    _ => format!("{src}{words}"),
+                };
+                wished.push((format!("\n- {}{aim}", expr::one_line(&said)), same));
             }
             // What a type lists is part of the contract, and is said in
             // words where the model reasons: left in the shape alone, a
@@ -7145,36 +7550,44 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // its system text ends with how to answer.
         let checks_apart = !says_checks
             && !plain
-            && contract.iter().any(|(_, same)| *same)
+            && contract.iter().chain(&wished).any(|(_, same)| *same)
             && (agent.provider == "anthropic" || agent.provider == "openai")
             && agent.does.is_none()
             && agent.tool_calls.is_none();
-        let told = |same: bool| -> String {
-            contract
-                .iter()
-                .filter(|(_, s)| *s == same)
+        let told = |of: &[(String, bool)], same: Option<bool>| -> String {
+            of.iter()
+                .filter(|(_, s)| same.is_none_or(|same| *s == same))
                 .map(|(line, _)| line.as_str())
                 .collect()
         };
-        let whole: String = contract.iter().map(|(line, _)| line.as_str()).collect();
-        let system = if checks_apart {
-            format!("{system}\n\n{}{}", head.trim_start(), told(true))
-                .trim_start()
-                .to_string()
-        } else {
-            system
+        let must = |same: Option<bool>| match told(&contract, same) {
+            lines if lines.is_empty() => lines,
+            lines => format!("{head}{lines}"),
         };
+        let should = |same: Option<bool>| match told(&wished, same) {
+            lines if lines.is_empty() => lines,
+            lines => format!("\n\nAnd `{}` should be so:{lines}", t.out_name),
+        };
+        let mut system = system;
         if checks_apart {
-            let own = told(false);
-            if !own.is_empty() {
+            let kept = must(Some(true));
+            let all = format!("{kept}{}", should(Some(true)));
+            system = format!("{system}\n\n{}", all.trim_start())
+                .trim_start()
+                .to_string();
+            let own = told(&contract, Some(false));
+            if kept.is_empty() {
+                prompt.push_str(&must(Some(false)));
+            } else if !own.is_empty() {
                 prompt.push_str(&format!(
                     "\n\nAnd here `{}` is accepted only if these hold too:{own}",
                     t.out_name
                 ));
             }
+            prompt.push_str(&should(Some(false)));
         } else if !says_checks {
-            prompt.push_str(&head);
-            prompt.push_str(&whole);
+            prompt.push_str(&must(None));
+            prompt.push_str(&should(None));
         }
         // Every refusal so far, not the last alone: told only the last, an
         // agent mends one rule and breaks the one it had mended before.
@@ -7187,6 +7600,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 prompt.push_str(&format!("\n- attempt {}: {}", i + 1, expr::one_line(why)));
             }
             prompt.push_str("\nThe result must get past all of these at once.");
+            // Too long, it is told what to shorten: starting from nothing, a
+            // model writes another text as long (433 words, then 533).
+            if let Some(whole) = self.refused_as_long(a) {
+                prompt.push_str(&format!(
+                    "\nIt was too long. Do not write it anew: shorten what you handed in last, which is this (as JSON), leaving out what matters least:\n{whole}"
+                ));
+            }
         }
         // What a person has already said about this task's calls. The model
         // starts again from nothing: it must be told which call was let
@@ -7226,7 +7646,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if says_checks {
             // The list alone: the goal has its own words to lead into it.
-            let told = format!("{head}{whole}");
+            let told = format!("{}{}", must(None), should(None));
             let list = told
                 .trim_start()
                 .split_once('\n')
@@ -7491,6 +7911,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
 
+        // Whether this attempt was asked to put the form of its result right.
+        let mut formal = false;
         for turn in 0..max_turns {
             // Told to stop: no model is asked for a run that is ending.
             if self.halted().is_some() {
@@ -7802,7 +8224,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 text: reply.text.clone(),
                 calls: reply.calls.clone(),
             });
-            if reply.calls.is_empty() {
+            // Asked once more, it said something and handed in nothing: what
+            // it had handed in stands.
+            if self.picking.kept.is_some()
+                && !reply.calls.iter().any(|c| {
+                    c.name == "submit"
+                        || c.args
+                            .as_object()
+                            .is_some_and(|o| o.len() == 1 && o.contains_key(&t.out_name))
+                })
+            {
+                return Err(Fault::Attempt("nothing was handed in again".into(), turns));
+            }
+            // The result written out as the answer, with no call to hand it
+            // in: taken when it surely is one. Asked for again, a model
+            // writes the whole text a second time.
+            let written = if reply.calls.is_empty()
+                && owed.is_empty()
+                && !shaped
+                && self.picking.kept.is_none()
+                && sieve.masker.unknown_in(&reply.text).is_empty()
+            {
+                self.written_out(t, agent, &sieve.masker.restore(&reply.text))
+            } else {
+                None
+            };
+            if let Some(v) = &written {
+                self.emit(
+                    a,
+                    p,
+                    "output.taken",
+                    attempt,
+                    json!({"from": "the answer's text", "output": v}),
+                );
+            } else if reply.calls.is_empty() {
                 failed_last = None;
                 stuck = 0;
                 messages.push(Msg::User(if owed.is_empty() {
@@ -7820,8 +8275,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // cannot change: what "going round" is counted on.
             let mut certain = false;
             let mut calc_now = false;
-            let mut submitted = None;
+            let as_text = written.is_some();
+            let mut submitted = written;
+            // The result as the agent sent it, before it was read.
+            let mut sent_as: Option<Value> = None;
+            // The calls that handed it in, to be answered if it is asked for
+            // once more.
+            let mut handed_in: Vec<(String, String)> = vec![];
             for call in &reply.calls {
+                // Asked once more for the result, it is not at work again:
+                // no tool is called beside it.
+                if self.picking.kept.is_some()
+                    && call.name != "submit"
+                    && !call
+                        .args
+                        .as_object()
+                        .is_some_and(|o| o.contains_key(&t.out_name))
+                {
+                    continue;
+                }
                 // What the model wrote with placeholders (`[email#1]`) is
                 // read as the values they stand for, here and nowhere
                 // later: the contract, the policy, the tool and the result
@@ -7950,10 +8422,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Small models often hand the result in bare, without the
                     // name around it. It is still judged by its type and by
                     // every `ensure`: reading it is not accepting it.
-                    submitted = Some(match call.args.get(&t.out_name) {
-                        Some(v) => v.clone(),
-                        None => call.args.clone(),
-                    });
+                    handed_in.push((call.id.clone(), call.name.clone()));
+                    submitted = Some(expr::handed_in(
+                        &call.args,
+                        &t.out_name,
+                        &t.out_type,
+                        self.file,
+                    ));
+                    sent_as = call.args.get(&t.out_name).cloned();
                     continue;
                 }
                 // A tool that exists nowhere is a model's invention, not an
@@ -8869,9 +9345,97 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
             }
             if let Some(handed) = submitted {
+                // A record sent as text (its JSON, or the parts of a tool
+                // call) is that record, when it is one of the type.
+                let handed = expr::read_as(&handed, &t.out_type, self.file).unwrap_or(handed);
+                if let Some(was) = sent_as.filter(|was| was.is_string() || !handed_in.is_empty()) {
+                    if was != handed {
+                        self.emit(
+                            a,
+                            p,
+                            "output.fixed",
+                            attempt,
+                            json!({"from": was, "to": handed, "by": "the engine: a record sent as text"}),
+                        );
+                    }
+                }
                 let output = self.fixed(t, handed.clone(), a, p, attempt);
+                // A field left out or a wrong shape says nothing of the work:
+                // it is asked to be put right here, once an attempt, before
+                // it costs one.
+                if !formal
+                    && self.picking.kept.is_none()
+                    && !handed_in.is_empty()
+                    && turn + 1 < max_turns
+                {
+                    if let Some(why) = self.misshapen(t, &output) {
+                        formal = true;
+                        self.emit(
+                            a,
+                            p,
+                            "output.rejected",
+                            attempt,
+                            json!({"reason": why, "again": true}),
+                        );
+                        let said = self.form_said(t, a, &why, &handed);
+                        for (id, name) in handed_in {
+                            results.push(ToolResult {
+                                id,
+                                name,
+                                content: said.clone(),
+                                is_error: true,
+                                media: vec![],
+                            });
+                        }
+                        messages.push(Msg::ToolResults(results));
+                        continue;
+                    }
+                }
                 return match self.validate(t, Some(agent), &output, a, p, attempt) {
                     Ok(()) => {
+                        let unmet = self.unmet(t, Some(agent), &output);
+                        if let Some(k) = self.picking.kept.take() {
+                            // The better of the two: what it falls short of,
+                            // then by how much. (A model asked to shorten
+                            // sometimes hands in a longer text.)
+                            let off = |u: &[Unmet]| (u.len(), u.iter().map(|x| x.by).sum::<i64>());
+                            if off(&k.unmet) < off(&unmet) {
+                                return Ok((k.output, turns));
+                            }
+                        } else if unmet.iter().any(|u| !u.slight)
+                            && (as_text || !handed_in.is_empty())
+                            && turn + 1 < max_turns
+                        {
+                            self.emit(
+                                a,
+                                p,
+                                "should.asked",
+                                attempt,
+                                json!({"unmet": unmet.iter().map(|u| json!({"should": u.src, "why": u.why})).collect::<Vec<_>>()}),
+                            );
+                            let said = again_said(&t.out_name, &unmet);
+                            for (id, name) in handed_in {
+                                results.push(ToolResult {
+                                    id,
+                                    name,
+                                    content: said.clone(),
+                                    is_error: false,
+                                    media: vec![],
+                                });
+                            }
+                            self.picking.kept = Some(Kept {
+                                output,
+                                turns,
+                                unmet,
+                            });
+                            // Written out, it has no call to answer.
+                            messages.push(if as_text {
+                                Msg::User(said)
+                            } else {
+                                Msg::ToolResults(results)
+                            });
+                            continue;
+                        }
                         self.find_holes(t, Some(agent), &output, &inputs, p);
                         Ok((output, turns))
                     }
@@ -10180,44 +10744,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         n: u32,
     ) -> Result<(), String> {
-        if let Err(m) = conform(v, &t.out_type, self.file) {
-            let m = format!(
-                "`{}` is not a {}: {m}",
-                t.out_name,
-                expr::type_name(&t.out_type)
-            );
-            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
-            return Err(m);
-        }
-        // A text with nothing in it is not a result: the task is tried again
-        // here, where the agent can be told, and not found empty three steps
-        // on by a check that can only fail the run.
-        if !t.allow_empty
-            && matches!(
-                t.out_type,
-                Type::Text
-                    | Type::Url
-                    | Type::Audio
-                    | Type::Image
-                    | Type::Video
-                    | Type::Document
-                    | Type::Model3D
-                    | Type::File
-            )
-            && v.as_str().is_some_and(|s| s.trim().is_empty())
-        {
-            let m = format!(
-                "`{}` is empty: hand in the text itself, not an empty one",
-                t.out_name
-            );
+        if let Some(m) = self.misshapen(t, v) {
             self.emit(a, p, "output.rejected", n, json!({"reason": m}));
             return Err(m);
         }
         // The task said again is not its result: a model that hands in its
         // own instructions has done nothing, whatever the checks then read.
-        if let Some(m) = self.own_words(t, agent, v) {
-            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
-            return Err(m);
+        let mut worded = vec![];
+        match self.own_words(t, agent, v) {
+            Some(Own::Refused(m)) => {
+                self.emit(a, p, "output.rejected", n, json!({"reason": m}));
+                return Err(m);
+            }
+            // Said beside what a check refuses, and refusing nothing alone.
+            Some(Own::Wording(w)) => worded = w,
+            None => {}
         }
         self.scopes.push(HashMap::from([
             (
@@ -10243,6 +10784,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => {}
             }
             let costly = match en {
+                // Looked at once every `ensure` has passed (`unmet`).
+                Ensure::Should(..) => continue,
                 Ensure::Judge(..) => true,
                 Ensure::Expr(e, _, _) => expr::has_check(e),
             };
@@ -10285,6 +10828,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Value::String(s) => Value::String(s.chars().take(2000).collect()),
                     other => Value::String(expr::short(other, 2000)),
                 };
+                // Refused as too long: kept whole, for the next attempt to
+                // shorten rather than write anew.
+                if self.bounds_above(t, en) && v.to_string().len() <= 40_000 {
+                    line["whole"] = v.clone();
+                }
             }
             // Passed because this run was not picked to be judged: said so.
             if std::mem::take(&mut self.picking.skipped) {
@@ -10326,16 +10874,354 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if failed.is_empty() {
             Ok(())
         } else {
+            failed.extend(
+                worded
+                    .iter()
+                    .map(|w| format!("and it had better be so: {}{}", w.src, w.why)),
+            );
             Err(failed.join("; "))
         }
     }
 
-    /// Why a result is the task itself said again, if it is: one of its
-    /// texts is the goal, a check, what the agent is told, the place the
-    /// engine left for it (`<text>`), or its own name. Seen with models
-    /// under a billion weights, and with larger ones on a bad day; none of
-    /// it is ever a result, so no program has to write a check for it.
-    fn own_words(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Option<String> {
+    /// Why a result does not have the form of the task's type: every field
+    /// that is missing or of another type, or a text with nothing in it.
+    fn misshapen(&self, t: &Task, v: &Value) -> Option<String> {
+        let faults = expr::misfits(v, &t.out_type, self.file);
+        if faults.is_empty() {
+            return empty_text(t, v);
+        }
+        Some(format!(
+            "`{}` is not a {}: {}",
+            t.out_name,
+            expr::type_name(&t.out_type),
+            faults.join("; ")
+        ))
+    }
+
+    /// What the agent reads when its result does not have its form: what is
+    /// wrong, what it handed in, and what it had handed in before, when that
+    /// had it. (A model refused for a word in one field handed the rest in
+    /// again without the field, and the run ended there.)
+    fn form_said(&self, t: &Task, a: &str, why: &str, handed: &Value) -> String {
+        let mut said = format!("{FORM} {}.", expr::one_line(why));
+        let given = handed.to_string();
+        if given.len() <= 8000 {
+            said.push_str(&format!("\nYou handed in (as JSON): {given}"));
+        }
+        if let Some(before) = self.whole_before(t, a) {
+            said.push_str(&format!(
+                "\nAn earlier attempt of yours had the form (as JSON; it was refused for something else): {before}\nTake from it what is missing here."
+            ));
+        }
+        said.push_str(&format!(
+            "\nKeep what you have and put this right alone: hand `{}` in again, whole, with `submit`.",
+            t.out_name
+        ));
+        said
+    }
+
+    /// The last result of an earlier attempt of this task that had the form
+    /// of its type, as the agent wrote it.
+    fn whole_before(&self, t: &Task, a: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .filter(|e| e["addr"] == a)
+                .skip_while(|e| e["kind"] != "task.attempt_failed")
+                .filter(|e| e["kind"] == "agent.turn")
+                .flat_map(|e| e["data"]["reply"]["calls"].as_array().into_iter().flatten())
+                .filter(|c| c["name"] == "submit")
+                .filter_map(|c| {
+                    let v = expr::handed_in(&c["args"], &t.out_name, &t.out_type, self.file);
+                    let v = expr::read_as(&v, &t.out_type, self.file).unwrap_or(v);
+                    (conform(&v, &t.out_type, self.file).is_ok() && empty_text(t, &v).is_none())
+                        .then_some(v)
+                })
+                .next()
+                .filter(|v| v.to_string().len() <= 40_000)
+        })
+    }
+
+    /// What this result does not meet and is not refused for: the `should`s
+    /// of its task, and a text of it that says the task again.
+    fn unmet(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Vec<Unmet> {
+        // What a person wrote is worded as they please.
+        let mut out = match agent.and_then(|a| self.own_words(t, Some(a), v)) {
+            Some(Own::Wording(w)) => w,
+            _ => vec![],
+        };
+        if !t.ensures.iter().any(Ensure::soft) {
+            return out;
+        }
+        self.scopes.push(HashMap::from([
+            (
+                crate::types::WORKED_OUT.to_string(),
+                Value::String(self.worked.join("\n")),
+            ),
+            (t.out_name.clone(), v.clone()),
+        ]));
+        for en in &t.ensures {
+            let Ensure::Should(e, src, _) = en else {
+                continue;
+            };
+            let (ok, why) = self.verdict(en, None, "", v);
+            if ok {
+                continue;
+            }
+            let was = if why.is_empty() {
+                self.measured(e)
+            } else {
+                format!(" ({why})")
+            };
+            out.push(Unmet {
+                src: src.clone(),
+                why: format!("{was}{}", self.said(en)),
+                by: self.past(e),
+                slight: self.nearly(t, e),
+            });
+        }
+        self.scopes.pop();
+        out
+    }
+
+    /// Whether a condition holds once each upper bound it sets on a length
+    /// is moved by a tenth. A `should note.words <= 2000` met with 2,025 is
+    /// not worth asking for again: the whole text is written once more, and
+    /// output is the dearest thing a run pays for. (Found with a real model:
+    /// a report of 2,025 words was written again to lose 25.)
+    fn nearly(&mut self, t: &Task, e: &Expr) -> bool {
+        match e {
+            Expr::Binary(l, "&&", r) => self.nearly(t, l) && self.nearly(t, r),
+            Expr::Binary(..) => {
+                let mut ups = vec![];
+                self.lengths(t, e, true, &mut ups);
+                if let [(of, _, most, under)] = ups[..] {
+                    let (Ok(of), Ok(most)) = (self.eval(of), self.eval(most)) else {
+                        return false;
+                    };
+                    let (Some(is), Some(most)) = (of.as_i64(), most.as_i64()) else {
+                        return false;
+                    };
+                    let most = if under { most.saturating_sub(1) } else { most };
+                    return is <= most.saturating_add(most.max(0) / 10);
+                }
+                matches!(self.eval(e), Ok(Value::Bool(true)))
+            }
+            Expr::Call(o, m, args) if m == "all" => {
+                let [Arg::Lambda(x, body)] = args.as_slice() else {
+                    return false;
+                };
+                let Ok(Value::Array(items)) = self.eval(o) else {
+                    return false;
+                };
+                items.into_iter().all(|item| {
+                    self.scopes.push(HashMap::from([(x.clone(), item)]));
+                    let ok = self.nearly(t, body);
+                    self.scopes.pop();
+                    ok
+                })
+            }
+            _ => matches!(self.eval(e), Ok(Value::Bool(true))),
+        }
+    }
+
+    /// By how much a result is past the bounds a condition sets, added up:
+    /// 33 for `note.words <= 400` of a note of 433 words. 0 for a condition
+    /// that measures nothing.
+    fn past(&mut self, e: &Expr) -> i64 {
+        match e {
+            Expr::Binary(l, "&&", r) => self.past(l).saturating_add(self.past(r)),
+            Expr::Binary(l, op, r) => {
+                let (Ok(l), Ok(r)) = (self.eval(l), self.eval(r)) else {
+                    return 0;
+                };
+                let (Some(l), Some(r)) = (l.as_i64(), r.as_i64()) else {
+                    return 0;
+                };
+                match *op {
+                    "<=" => l.saturating_sub(r).max(0),
+                    "<" => l.saturating_sub(r).saturating_add(1).max(0),
+                    ">=" => r.saturating_sub(l).max(0),
+                    ">" => r.saturating_sub(l).saturating_add(1).max(0),
+                    _ => 0,
+                }
+            }
+            Expr::Call(o, m, args) if m == "all" => {
+                let [Arg::Lambda(x, body)] = args.as_slice() else {
+                    return 0;
+                };
+                let Ok(Value::Array(items)) = self.eval(o) else {
+                    return 0;
+                };
+                let mut sum = 0i64;
+                for item in items {
+                    self.scopes.push(HashMap::from([(x.clone(), item)]));
+                    sum = sum.saturating_add(self.past(body));
+                    self.scopes.pop();
+                }
+                sum
+            }
+            _ => 0,
+        }
+    }
+
+    /// The upper bounds a check sets on the length of a text: what is
+    /// measured (`note.words`), its unit, the bound, and whether that is
+    /// `<`. The length of a list (`tags.len <= 5`) is not one.
+    fn lengths<'e>(
+        &self,
+        t: &Task,
+        e: &'e Expr,
+        ups: bool,
+        out: &mut Vec<(&'e Expr, &'static str, &'e Expr, bool)>,
+    ) {
+        match e {
+            Expr::Binary(l, "&&", r) => {
+                self.lengths(t, l, ups, out);
+                self.lengths(t, r, ups, out);
+            }
+            Expr::Binary(l, op, r)
+                if (ups && matches!(*op, "<=" | "<")) || (!ups && matches!(*op, ">=" | ">")) =>
+            {
+                let Expr::Field(of, f) = &**l else { return };
+                let unit = match f.as_str() {
+                    "words" => "words",
+                    "len" if self.is_text(t, of) => "characters",
+                    _ => return,
+                };
+                out.push((l, unit, r, matches!(*op, "<" | ">")));
+            }
+            Expr::Call(_, m, args) if m == "all" => {
+                if let [Arg::Lambda(_, body)] = args.as_slice() {
+                    self.lengths(t, body, ups, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether this is a text of the task's result: the result, or a field
+    /// of it whose type says so.
+    fn is_text(&self, t: &Task, e: &Expr) -> bool {
+        fn of(file: &File, t: &Task, e: &Expr) -> Option<Type> {
+            match e {
+                Expr::Var(v) if *v == t.out_name => Some(t.out_type.clone()),
+                Expr::Field(o, f) => match of(file, t, o)? {
+                    Type::Named(n) => file
+                        .type_decl(&n)?
+                        .fields
+                        .iter()
+                        .find(|(name, _)| name == f)
+                        .map(|(_, ty)| ty.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        matches!(of(self.file, t, e), Some(Type::Text))
+    }
+
+    /// Whether what a failed check says is that a text is too long.
+    fn bounds_above(&self, t: &Task, en: &Ensure) -> bool {
+        let Ensure::Expr(e, _, _) = en else {
+            return false;
+        };
+        let mut ups = vec![];
+        self.lengths(t, e, true, &mut ups);
+        !ups.is_empty()
+    }
+
+    /// ` (write about 320 words)`: the length to write for a bound of 400. A
+    /// model does not count as it writes: told the bound alone it lands on
+    /// both sides of it. Nothing for a bound too short to miss by counting.
+    /// `same` is made false by a bound that is the item's own.
+    fn aim(&mut self, t: &Task, en: &Ensure, same: &mut bool) -> String {
+        let (Ensure::Expr(e, _, _) | Ensure::Should(e, _, _)) = en else {
+            return String::new();
+        };
+        let mut ups = vec![];
+        self.lengths(t, e, true, &mut ups);
+        let mut said: Vec<String> = vec![];
+        for (of, unit, most, under) in ups {
+            let Ok(Some(n)) = self.eval(most).map(|v| v.as_i64()) else {
+                continue;
+            };
+            let n = if under { n - 1 } else { n };
+            if n < if unit == "words" { 30 } else { 100 } {
+                continue;
+            }
+            // A least length of the same text: the aim stays above it.
+            let mut lows = vec![];
+            for other in &t.ensures {
+                if let Ensure::Expr(x, _, _) | Ensure::Should(x, _, _) = other {
+                    self.lengths(t, x, false, &mut lows);
+                }
+            }
+            let key = format!("{of:?}");
+            let least = lows
+                .iter()
+                .filter(|(o, ..)| format!("{o:?}") == key)
+                .filter_map(|(_, _, r, _)| self.eval(r).ok()?.as_i64())
+                .max()
+                .unwrap_or(0);
+            if least >= n {
+                continue;
+            }
+            let mut goal = (n * 4 / 5).max((least + n) / 2);
+            if goal >= 50 && goal / 10 * 10 > least {
+                goal = goal / 10 * 10;
+            }
+            // (A least length it was worked out with is part of it.)
+            let bounds = lows
+                .iter()
+                .filter(|(o, ..)| format!("{o:?}") == key)
+                .map(|(_, _, r, _)| *r)
+                .chain([most]);
+            for b in bounds {
+                *same &= matches!(b, Expr::Lit(_)) || self.same_for_items(b);
+            }
+            let one = format!("write about {goal} {unit}");
+            if !said.contains(&one) {
+                said.push(one);
+            }
+        }
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", said.join(", "))
+        }
+    }
+
+    /// What the last failed attempt handed in, when it was refused as too
+    /// long: kept with its refusal, so an attempt played again reads the same.
+    fn refused_as_long(&self, a: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .filter(|e| e["addr"] == a)
+                .skip_while(|e| e["kind"] != "task.attempt_failed")
+                .skip(1)
+                .take_while(|e| e["kind"] != "task.attempt_failed")
+                .find(|e| e["kind"] == "ensure.failed" && !e["data"]["whole"].is_null())
+                .map(|e| e["data"]["whole"].clone())
+        })
+    }
+
+    /// What of a result is the task itself said again: a text of it is the
+    /// goal, a check, what the agent is told, the place the engine left for
+    /// it (`<text>`), or its own name. Seen with models under a billion
+    /// weights, and with larger ones on a bad day, so no program has to
+    /// write a check for it.
+    ///
+    /// Two of these are refused wherever they stand, for what would go out
+    /// with them: a place left to fill in, and what the agent is told. The
+    /// others are refused when they are all there is. In one text beside
+    /// others that are a result ("I read the whole pipeline with one ...",
+    /// in a side note), or before an answer, they are a matter of wording:
+    /// asked about once more, as a `should` is, and kept.
+    fn own_words(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Option<Own> {
         let mut found = vec![];
         expr::texts(v, &t.out_type, self.file, &mut vec![], &mut found);
         if found.is_empty() {
@@ -10380,12 +11266,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             self.scopes.push(written);
-            let said = close(&self.render(&t.goal));
+            let said = self.render(&t.goal);
             self.scopes.pop();
             said
         } else {
             String::new()
         };
+        let in_goal: std::collections::HashSet<String> =
+            expr::bare(&goal).split(' ').map(str::to_string).collect();
+        let goal = close(&goal);
         let goal = Some(goal).filter(|g| g.split(' ').count() >= 4);
         // A model that says its task again begins as the task begins: the
         // first six words the program wrote there, found in a result, are
@@ -10406,6 +11295,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let words = self.said_before(en, &t.out_name);
             own.push((expr::bare(&words), "one of its checks"));
         }
+        let checks = own.len();
         for told in agent.iter().flat_map(|a| a.system.iter()) {
             own.push((expr::bare(told), "what its agent is told"));
         }
@@ -10414,7 +11304,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             own.push((expr::bare(&told), "what its agent is told"));
         }
         own.push(("what you can read".into(), "the engine's own words"));
+        // Nothing but texts, and each of them the task said again: there is
+        // no result here.
+        let mut whole_said: Option<String> = None;
+        let mut only = leaves(v) == found.len();
+        let mut wording: Vec<Unmet> = vec![];
         for (at, text) in found {
+            if text.trim().is_empty() {
+                continue;
+            }
             let name = match at.last() {
                 Some(last) if last.parse::<usize>().is_err() => last.clone(),
                 _ => t.out_name.clone(),
@@ -10424,27 +11322,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect::<Vec<_>>()
                 .join(".");
             if goal.as_ref().is_some_and(|g| *g == close(&text)) {
-                return Some(format!(
+                whole_said.get_or_insert(format!(
                     "`{shown}` is its goal said again, not a result: write the result itself"
                 ));
+                wording.push(echo(&shown, "its goal", &text));
+                continue;
             }
             let said = expr::bare(&text);
             if let Some(o) = opening
                 .as_ref()
                 .filter(|o| format!(" {said} ").contains(*o))
             {
-                return Some(format!(
-                    "`{shown}` says its goal again (\"{}...\"), not a result: write the result itself",
-                    o.trim()
-                ));
+                if said.split(' ').all(|w| in_goal.contains(w)) {
+                    whole_said.get_or_insert(format!(
+                        "`{shown}` says its goal again (\"{}...\"), not a result: write the result itself",
+                        o.trim()
+                    ));
+                } else {
+                    only = false;
+                }
+                wording.push(echo(&shown, "its goal", o.trim()));
+                continue;
             }
             // One word may be a result and a check at once (`"yes"`): a
             // text of several is not there by chance.
             let several = said.contains(' ');
-            if let Some((_, what)) = own.iter().find(|(o, _)| several && *o == said) {
-                return Some(format!(
+            if let Some(k) = own.iter().position(|(o, _)| several && *o == said) {
+                let what = own[k].1;
+                let m = format!(
                     "`{shown}` is {what} said again, not a result: write the result itself"
-                ));
+                );
+                // What an agent is told does not go out as its work.
+                if k >= checks {
+                    return Some(Own::Refused(m));
+                }
+                whole_said.get_or_insert(m);
+                wording.push(echo(&shown, what, &text));
+                continue;
             }
             let whole = text.trim();
             let inside = whole
@@ -10458,19 +11372,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if places.contains(&inside.as_str())
                     || inside.split(' ').any(|w| names.iter().any(|n| n == w))
                 {
-                    return Some(format!(
+                    return Some(Own::Refused(format!(
                         "`{shown}` is a place left to fill in (`{whole}`), not a result: write the result itself"
-                    ));
+                    )));
                 }
             }
             if said == expr::bare(&name) && !said.is_empty() {
-                return Some(format!(
+                whole_said.get_or_insert(format!(
                     "`{shown}` is its own name (\"{}\"), not a result: write the result itself",
                     text.trim()
                 ));
+                wording.push(echo(&shown, "its own name", &text));
+                continue;
             }
+            only = false;
         }
-        None
+        match whole_said {
+            Some(m) if only => Some(Own::Refused(m)),
+            _ if wording.is_empty() => None,
+            _ => Some(Own::Wording(wording)),
+        }
     }
 
     /// In a test, once a task's result has passed: wrong results made from
@@ -10523,6 +11444,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let judged = t.ensures.iter().any(|en| match en {
             Ensure::Judge(..) => true,
             Ensure::Expr(e, _, _) => expr::has_check(e),
+            Ensure::Should(..) => false,
         });
         // One place for every item of a list and every round of a loop:
         // `outline.parts[].title`, `main/read[]`.
@@ -10681,6 +11603,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if t.ensures.iter().any(|en| match en {
             Ensure::Judge(..) => true,
             Ensure::Expr(e, _, _) => expr::has_check(e),
+            Ensure::Should(..) => false,
         }) {
             return vec![];
         }
@@ -10726,7 +11649,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// Whether a made-up result gets past everything that can be played
     /// with no model and no tool: its type, the engine's own refusals, the
-    /// task's `fix` and every check that is a computation.
+    /// task's `fix` and every check that is a computation. A `should` counts:
+    /// what it does not hold for is asked about again and said, not passed
+    /// over.
     fn would_slip(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> bool {
         let v = &self.fix_quietly(t, v.clone());
         if conform(v, &t.out_type, self.file).is_err() {
@@ -10741,13 +11666,61 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
         let ok = t.ensures.iter().all(|en| match en {
-            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+            Ensure::Expr(e, _, _) | Ensure::Should(e, _, _) if !expr::has_check(e) => {
                 matches!(self.eval(e), Ok(Value::Bool(true)))
             }
             _ => true,
         });
         self.scopes.pop();
         ok
+    }
+
+    /// The result a model wrote out as its answer, without calling `submit`:
+    /// for a task whose result is a text, or a record of one text. Looked at
+    /// quietly, and taken only where nothing speaks against it, since a
+    /// remark on the work must not become the result: the text is long and
+    /// is not framed as something said to the engine (`finished_text`), the
+    /// task said again is nowhere in it, and every `ensure` holds. A check
+    /// that only a model can answer is not asked here: were its answer no,
+    /// an attempt would be lost for what may never have been handed in.
+    fn written_out(&mut self, t: &'a Task, agent: &AgentDecl, said: &str) -> Option<Value> {
+        let field = match &t.out_type {
+            Type::Text => None,
+            Type::Named(n) => match self.file.type_decl(n)?.fields.as_slice() {
+                [(name, Type::Text)] => Some(name.clone()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let text = finished_text(said, &t.out_name)?;
+        let v = match field {
+            Some(f) => json!({f: text}),
+            None => Value::from(text),
+        };
+        // Judged as it would be handed in: after the task's `fix`.
+        let fixed = self.fix_quietly(t, v.clone());
+        if conform(&fixed, &t.out_type, self.file).is_err()
+            || self.own_words(t, Some(agent), &fixed).is_some()
+        {
+            return None;
+        }
+        self.scopes.push(HashMap::from([
+            (
+                crate::types::WORKED_OUT.to_string(),
+                Value::String(self.worked.join("\n")),
+            ),
+            (t.out_name.clone(), fixed),
+        ]));
+        let ok = t.ensures.iter().all(|en| match en {
+            // Refuses nothing: asked about once more, as of any result.
+            Ensure::Should(..) => true,
+            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+                matches!(self.eval(e), Ok(Value::Bool(true)))
+            }
+            _ => false,
+        });
+        self.scopes.pop();
+        ok.then_some(v)
     }
 
     /// Whether `v`, handed in, would be the task's result: its type, and
@@ -10765,7 +11738,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
         let ok = t.ensures.iter().all(|en| match en {
-            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+            Ensure::Expr(e, _, _) | Ensure::Should(e, _, _) if !expr::has_check(e) => {
                 matches!(self.eval(e), Ok(Value::Bool(true)))
             }
             _ => false,
@@ -10790,6 +11763,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What no check of the task read is written with its result: the
         // run says it at its end.
         let unread = self.unchecked(t, agent, &v);
+        // What it was kept without: said on the record, one line for each.
+        let unmet = self.unmet(t, agent, &v);
+        for u in &unmet {
+            self.emit(
+                a,
+                p,
+                "should.unmet",
+                attempt,
+                if u.slight {
+                    // Why it was not asked for again.
+                    json!({"should": u.src, "why": u.why, "slight": true})
+                } else {
+                    json!({"should": u.src, "why": u.why})
+                },
+            );
+        }
         // What the task proposes to write to memory, worked out now from
         // its result, and written once its line is on the record.
         let remembers = match self.kept_proposals(t, &v) {
@@ -10806,6 +11795,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def, "unchecked": unread})
         };
+        if !unmet.is_empty() {
+            done["unmet"] = json!(unmet.iter().map(|u| u.src.clone()).collect::<Vec<_>>());
+        }
         if !remembers.is_empty() {
             done["remembers"] = Value::Array(remembers.clone());
         }
@@ -11432,6 +12424,138 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
     }
+}
+
+/// Why a text with nothing in it is not a result, where the task's is one:
+/// the task is tried again there, where the agent can be told, and not found
+/// empty three steps on by a check that can only fail the run.
+fn empty_text(t: &Task, v: &Value) -> Option<String> {
+    let text = matches!(
+        t.out_type,
+        Type::Text
+            | Type::Url
+            | Type::Audio
+            | Type::Image
+            | Type::Video
+            | Type::Document
+            | Type::Model3D
+            | Type::File
+    );
+    (!t.allow_empty && text && v.as_str().is_some_and(|s| s.trim().is_empty())).then(|| {
+        format!(
+            "`{}` is empty: hand in the text itself, not an empty one",
+            t.out_name
+        )
+    })
+}
+
+/// The fewest words an answer has to be taken as the result it was meant to
+/// hand in. Below it, writing it again costs next to nothing, and a remark
+/// ("I have what I need, I'll now submit it") looks the same as a result.
+const WRITTEN_OUT: usize = 100;
+
+/// An answer that is a finished text and nothing else: long, with no word to
+/// whoever reads it before or after. In doubt it is none, and the model is
+/// asked to hand its result in, as it always was: that costs a turn, and a
+/// wrong result costs the run.
+fn finished_text<'t>(said: &'t str, out: &str) -> Option<&'t str> {
+    let text = said.trim();
+    if text.split_whitespace().count() < WRITTEN_OUT {
+        return None;
+    }
+    // A call written out in words, a result in a wrapping of its own, or a
+    // place left for it.
+    if text.starts_with(['{', '[', '<', '`'])
+        || ["<invoke", "<parameter", "</"]
+            .iter()
+            .any(|x| text.contains(x))
+        || text.contains(&format!("<{out}>"))
+    {
+        return None;
+    }
+    // Left unfinished, or a question to a person.
+    if text.ends_with([':', '?', ',']) {
+        return None;
+    }
+    let blocks: Vec<&str> = text
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .collect();
+    let (first, last) = (*blocks.first()?, *blocks.last()?);
+    let title = first.starts_with('#');
+    // "Here is the report:", in any language.
+    let line = first.lines().next().unwrap_or(first).trim();
+    if !title && (first.ends_with(':') || line.ends_with(':')) {
+        return None;
+    }
+    // A line drawn between the text and what is said about it.
+    let ruled = |b: &str| matches!(b.trim(), "---" | "***" | "___");
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let (_, second) = (lines.next(), lines.next());
+    let (_, before_last) = (lines.next_back(), lines.next_back());
+    if (!title && second.is_some_and(ruled)) || before_last.is_some_and(ruled) {
+        return None;
+    }
+    // Where it opens or closes, it speaks of handing in, or of itself.
+    let named = format!("`{out}`");
+    if [first, last]
+        .iter()
+        .any(|b| b.to_lowercase().contains("submit") || b.contains(&named))
+    {
+        return None;
+    }
+    let opens = [
+        "here is",
+        "here's",
+        "here are",
+        "let me",
+        "now let me",
+        "i'll",
+        "i will",
+        "i now have",
+        "i have everything",
+        "i have all",
+        "i have enough",
+        "i've got",
+        "now i",
+        "okay",
+        "ok,",
+        "sure",
+        "certainly",
+        "great",
+        "perfect",
+    ];
+    let closes = [
+        "let me know",
+        "shall i",
+        "would you",
+        "i'll now",
+        "i will now",
+        "let me ",
+    ];
+    let begins = |b: &str, with: &[&str]| {
+        let b = b.replace('\u{2019}', "'").to_lowercase();
+        with.iter().any(|w| b.starts_with(w))
+    };
+    if begins(first, &opens) || begins(last, &closes) {
+        return None;
+    }
+    Some(text)
+}
+
+/// What the agent reads when it is asked once more: what its result falls
+/// short of, and that the one to mend is the one it has just handed in.
+fn again_said(out: &str, unmet: &[Unmet]) -> String {
+    let mut said = format!("{AGAIN} `{out}` should be so and is not:");
+    for u in unmet {
+        said.push_str(&format!(
+            "\n- {}",
+            expr::one_line(&format!("{}{}", u.src, u.why))
+        ));
+    }
+    said.push_str("\nMend the result you have just handed in, do not write another: where it is too long, leave out what matters least. Call no other tool: hand it in again, whole, with `submit`.");
+    said
 }
 
 /// `calc` asked for `total = quantity * unit` or `total == ...`, where

@@ -28,6 +28,11 @@ use serde_json::{json, Map, Value};
 pub const NOTE_LIMIT: usize = 64 * 1024;
 /// Lines of history an item keeps: the oldest go first.
 const HISTORY: usize = 40;
+/// How many runs may fail on an item before it is set aside, where its
+/// queue does not say.
+pub const TRIES: u64 = 3;
+/// The longest an item waits after a run failed on it: six hours.
+const RETRY_MOST_MS: u64 = 6 * 3_600_000;
 /// How many answers the store remembers having given.
 const RESULTS: usize = 20_000;
 
@@ -147,6 +152,7 @@ fn status_types() -> Vec<TypeDecl> {
         ("stage".into(), Type::Text),
         ("next".into(), Type::Text),
         ("reopened".into(), Type::Int),
+        ("aside".into(), Type::Bool),
         ("handed_by".into(), Type::Text),
         ("accepted".into(), Type::Bool),
         ("accept_by".into(), Type::Text),
@@ -406,10 +412,23 @@ pub enum Op {
         queue: String,
         id: String,
     },
-    /// A run is over: what it still holds is let go.
+    /// A run is over: what it still holds is let go. `idle`: it ended well
+    /// and closed none of it, which is counted (`let_go`): a run that always
+    /// ends so does not begin another without end.
     Release {
         run: String,
         why: String,
+        idle: bool,
+    },
+    /// A run failed on these items, or on all it holds (`None`): each waits
+    /// before it is ready again, longer each time (`wait` is the first), and
+    /// is set aside once it has failed as often as its queue allows.
+    Failed {
+        run: String,
+        items: Option<Vec<(String, String)>>,
+        why: String,
+        wait: u64,
+        tries: Vec<(String, u64)>,
     },
     /// What a person does with a note or an item (`leash notes`, `leash
     /// carried`, and the server's routes).
@@ -686,6 +705,7 @@ pub fn figures(items: &[Value], now: u64) -> Value {
         count("done"),
         count("blocked"),
     );
+    let aside = items.iter().filter(|i| is_aside(i)).count();
     let (mut take, mut close, mut accept) = (vec![], vec![], vec![]);
     let (mut reopened, mut escalated, mut handed) = (0u64, 0u64, 0u64);
     for it in items {
@@ -738,7 +758,7 @@ pub fn figures(items: &[Value], now: u64) -> Value {
     };
     json!({
         "open": ready + deferred + taken, "ready": ready, "deferred": deferred, "taken": taken,
-        "done": done, "blocked": blocked,
+        "done": done, "blocked": blocked, "aside": aside,
         "overdue": items.iter().filter(|i| overdue(i, now)).count(),
         "reopened": reopened, "escalated": escalated, "handed_in": handed,
         "take_minutes": mean(&take), "close_minutes": mean(&close), "accept_minutes": mean(&accept),
@@ -860,6 +880,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             if let Some(src) = from {
                 if let Some(it) = items(m, src).get_mut(id) {
                     if !closed(it) {
+                        forgiven(it);
                         it["state"] = json!("done");
                         it["taken_by"] = Value::Null;
                         it["until"] = Value::Null;
@@ -888,6 +909,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     it["taken_by"].as_str().unwrap_or("")
                 ));
             }
+            forgiven(it);
             it["state"] = json!("blocked");
             it["taken_by"] = Value::Null;
             it["until"] = Value::Null;
@@ -901,6 +923,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let mut back = Value::Null;
             if let Some(src) = from {
                 if let Some(o) = items(m, &src).get_mut(id) {
+                    forgiven(o);
                     o["state"] = json!("ready");
                     o["attempts"] = json!(0);
                     o["taken_by"] = Value::Null;
@@ -990,7 +1013,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             None => {
                 let mut v = json!({"state": "none", "by": "", "reason": "", "attempts": 0,
                     "priority": "normal", "due": "", "overdue": false, "assignee": "", "stage": "",
-                    "next": "", "reopened": 0});
+                    "next": "", "reopened": 0, "aside": false});
                 merge(&mut v, handoff_status(&Value::Null));
                 v
             }
@@ -1003,7 +1026,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     "assignee": it["assignee"].as_str().unwrap_or(""),
                     "stage": it["stage"].as_str().unwrap_or(""),
                     "next": it["next"].as_str().unwrap_or(""),
-                    "reopened": it["reopened"].as_u64().unwrap_or(0)});
+                    "reopened": it["reopened"].as_u64().unwrap_or(0), "aside": is_aside(it)});
                 merge(&mut v, handoff_status(it));
                 v
             }
@@ -1029,6 +1052,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 ));
             }
             let to = if *done { "done" } else { "blocked" };
+            forgiven(it);
             it["state"] = json!(to);
             it["taken_by"] = Value::Null;
             it["by"] = json!(by);
@@ -1037,7 +1061,55 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             Ok(json!({"id": id, "state": to}))
         }
         Op::Lock(l) => Ok(crate::lock::run(m, l, now)),
-        Op::Release { run, why } => {
+        Op::Failed {
+            run,
+            items: named,
+            why,
+            wait,
+            tries,
+        } => {
+            let mut out = vec![];
+            let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
+            for q in queues {
+                let all = Value::Array(items(m, &q).values().cloned().collect());
+                let ids: Vec<String> = failing(&all, &q, run, named.as_deref())
+                    .iter()
+                    .filter_map(|i| i["id"].as_str().map(String::from))
+                    .collect();
+                let most = tries
+                    .iter()
+                    .find(|(name, _)| *name == q)
+                    .map_or(TRIES, |t| t.1);
+                for id in ids {
+                    let it = items(m, &q).get_mut(&id).expect("just listed");
+                    let n = it["failed"].as_u64().unwrap_or(0) + 1;
+                    it["failed"] = json!(n);
+                    it["failure"] = json!(why);
+                    it["taken_by"] = Value::Null;
+                    it["state"] = json!("deferred");
+                    let aside = n >= most;
+                    if aside {
+                        it["until"] = json!({"aside": true});
+                        it["aside"] = json!({"at": now, "run": run});
+                    } else {
+                        it["until"] = json!({"at": now + retry_ms(n, *wait)});
+                    }
+                    // The reason a program reads is the engine's own words:
+                    // why a run failed may quote what someone outside wrote.
+                    log(
+                        it,
+                        now,
+                        run,
+                        if aside { "set aside" } else { "failed" },
+                        &format!("the run failed with it open ({n} of {most})"),
+                    );
+                    out.push(json!({"queue": q, "id": id, "failed": n, "aside": aside,
+                        "until": it["until"]["at"]}));
+                }
+            }
+            Ok(Value::Array(out))
+        }
+        Op::Release { run, why, idle } => {
             crate::lock::run_over(m, run);
             let mut n = 0;
             let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
@@ -1047,6 +1119,11 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                         it["state"] = json!("ready");
                         it["taken_by"] = Value::Null;
                         it["until"] = Value::Null;
+                        if *idle {
+                            // Uncounted so far, its attempts hold this one.
+                            let n = it["let_go"].as_u64().map(|n| n + 1);
+                            it["let_go"] = json!(n.unwrap_or_else(|| let_go(it)));
+                        }
                         log(it, now, run, "released", why);
                         n += 1;
                     }
@@ -1095,6 +1172,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             if !ready && was != "taken" {
                 return Err(format!("item `{id}` is {was}, not held by a run"));
             }
+            forgiven(it);
             it["state"] = json!("ready");
             it["taken_by"] = Value::Null;
             it["until"] = Value::Null;
@@ -1117,6 +1195,7 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 return Err(format!("`{queue}` has no item `{id}`"));
             };
             let to = if *done { "done" } else { "blocked" };
+            forgiven(it);
             it["state"] = json!(to);
             it["taken_by"] = Value::Null;
             it["by"] = json!("a person");
@@ -1253,6 +1332,7 @@ fn put(
                     it["until"] = until.clone();
                     it["taken_by"] = Value::Null;
                     it["by"] = json!(by);
+                    forgiven(&mut it);
                     let what = if reopens {
                         it["attempts"] = json!(0);
                         it["reopened"] = json!(it["reopened"].as_u64().unwrap_or(0) + 1);
@@ -1272,7 +1352,8 @@ fn put(
                     let seq = next_seq(m, queue);
                     let mut it = json!({
                         "id": id, "seq": seq, "value": value, "state": state, "until": until,
-                        "attempts": 0, "reason": "", "taken_by": null, "by": by, "created": now,
+                        "attempts": 0, "failed": 0, "let_go": 0,
+                        "reason": "", "taken_by": null, "by": by, "created": now,
                         "updated": now, "history": [], "priority": "normal", "due": null,
                         "assignee": "", "stage": "", "next": "", "evidence": [], "reopened": 0
                     });
@@ -1344,6 +1425,49 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
 fn merge(into: &mut Value, from: Value) {
     if let (Some(a), Value::Object(b)) = (into.as_object_mut(), from) {
         a.extend(b);
+    }
+}
+
+/// Whether an item was set aside: runs failed on it as often as its queue
+/// allows, and none takes it until a person makes it ready again.
+pub fn is_aside(item: &Value) -> bool {
+    item["aside"].is_object()
+}
+
+/// How long an item waits after the `n`th run that failed on it: four times
+/// longer each time, six hours at most.
+pub fn retry_ms(n: u64, first: u64) -> u64 {
+    first
+        .saturating_mul(4u64.saturating_pow(n.saturating_sub(1).min(20) as u32))
+        .min(RETRY_MOST_MS.max(first))
+}
+
+/// The items a run holds that a failure of it would be counted on: those
+/// named, or every one.
+pub fn failing<'a>(
+    items: &'a Value,
+    queue: &str,
+    run: &str,
+    named: Option<&[(String, String)]>,
+) -> Vec<&'a Value> {
+    items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| i["state"] == "taken" && i["taken_by"] == run)
+        .filter(|i| {
+            named.is_none_or(|n| n.iter().any(|(q, id)| q == queue && i["id"] == id.as_str()))
+        })
+        .collect()
+}
+
+/// What failed before no longer counts: the item was put back, closed or
+/// made ready on purpose.
+fn forgiven(it: &mut Value) {
+    it["failed"] = json!(0);
+    it["let_go"] = json!(0);
+    if let Some(o) = it.as_object_mut() {
+        o.remove("aside");
     }
 }
 
@@ -1884,13 +2008,17 @@ pub fn escalate_now(board: &dyn crate::board::Board, now: u64) -> Result<Vec<Val
 
 /// Where an item stands in the order `.ready` takes: its priority, its due
 /// moment (none last), the order it was first carried in.
-pub fn order(item: &Value) -> (usize, u64, u64) {
+///
+/// Before all of it, an item no run has failed on comes ahead of one that
+/// was: what cannot be done does not stand before what can.
+pub fn order(item: &Value) -> (u64, usize, u64, u64) {
     let p = item["priority"].as_str().unwrap_or("normal");
     let rank = crate::ast::PRIORITIES
         .iter()
         .position(|x| *x == p)
         .unwrap_or(2);
     (
+        item["failed"].as_u64().unwrap_or(0),
         rank,
         item["due"].as_u64().unwrap_or(u64::MAX),
         item["seq"].as_u64().unwrap_or(0),
@@ -1908,12 +2036,13 @@ pub fn program_figures(f: &Value) -> Value {
 }
 
 /// The fields of `CarriedFigures`, each a whole number.
-pub const FIGURE_FIELDS: [(&str, &str); 12] = [
+pub const FIGURE_FIELDS: [(&str, &str); 13] = [
     ("open", "items ready, deferred or taken"),
     ("ready", "items ready"),
     ("taken", "items held by runs"),
     ("done", "items closed done"),
     ("blocked", "items closed blocked"),
+    ("aside", "open items set aside after runs failed on them"),
     ("overdue", "open items past their due moment"),
     (
         "reopened",
@@ -2001,8 +2130,15 @@ pub fn sweep(
 /// added or changed, in ms: its creation, or the latest of its history that
 /// is not a run taking it or letting it go. A listener whose runs keep
 /// failing is held back (`serve`), and is let go at once by work newer than
-/// its last run: something the failed runs never saw.
-pub fn ready_changed(board: &dyn crate::board::Board, queue: &str, now: u64) -> u64 {
+/// its last run: something the failed runs never saw. What those runs did
+/// themselves (`failed_runs`, by their ids) is not such work: a run that puts
+/// its item back and fails would let itself go again for ever.
+pub fn ready_changed(
+    board: &dyn crate::board::Board,
+    queue: &str,
+    now: u64,
+    failed_runs: &[String],
+) -> u64 {
     let Ok(items) = crate::board::kept(
         board,
         "",
@@ -2022,18 +2158,36 @@ pub fn ready_changed(board: &dyn crate::board::Board, queue: &str, now: u64) -> 
             _ => false,
         })
         .map(|i| {
-            let touched = i["history"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|h| !matches!(h["event"].as_str(), Some("taken" | "released")))
+            let history = || i["history"].as_array().into_iter().flatten();
+            let own = |h: &Value| failed_runs.iter().any(|r| h["run"] == r.as_str());
+            let touched = history()
+                .filter(|h| {
+                    !matches!(
+                        h["event"].as_str(),
+                        Some("taken" | "released" | "failed" | "set aside" | "accepted")
+                    )
+                })
+                .filter(|h| !own(h))
                 .filter_map(|h| h["at"].as_u64())
                 .max()
                 .unwrap_or(0);
-            i["created"].as_u64().unwrap_or(0).max(touched)
+            let created = i["created"].as_u64().unwrap_or(0);
+            if history().any(|h| h["at"] == created && own(h)) {
+                touched
+            } else {
+                created.max(touched)
+            }
         })
         .max()
         .unwrap_or(0)
+}
+
+/// How many times runs that ended well took an item and closed it not. One
+/// carried before this was counted is read by how often it was taken.
+fn let_go(item: &Value) -> u64 {
+    item["let_go"]
+        .as_u64()
+        .unwrap_or_else(|| item["attempts"].as_u64().unwrap_or(0))
 }
 
 /// The workflows that begin when work is ready: each with the role it
@@ -2064,8 +2218,7 @@ pub fn ready_listeners(
                 .flatten()
                 .any(|i| match i["state"].as_str() {
                     Some("ready" | "deferred") => {
-                        i["attempts"].as_u64().unwrap_or(0) < 3
-                            && due(&i["until"], now).unwrap_or(false)
+                        let_go(i) < 3 && due(&i["until"], now).unwrap_or(false)
                     }
                     _ => false,
                 });

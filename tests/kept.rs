@@ -126,12 +126,15 @@ workflow main() -> Text {{
   let all = for n in [1, 2, 3, 4, 5, 6] parallel 3 {{
     let letter = "This is letter number {{n}} of the day."
     let sums = [n, n + 1, n + 2]
+    let room = n * 100
     seen: Seen = task look {{
       goal: "{RULES} The house's policy: {{policy}} The letter: {{letter}}"
       reads: [sums]
       ensure seen.about.words <= most           else "at most {{most}} words"
       ensure letter.contains("{{seen.number}}")  else "the number the letter gives"
       ensure seen.number == n                   else "it is number {{n}}"
+      should seen.about.words <= 200            else "short"
+      should seen.about.words <= room           else "what fits on its card"
     }}
     yield seen.about
   }}
@@ -170,6 +173,10 @@ workflow main() -> Text {{
         assert!(system.contains("seen.about.words <= most: at most 12 words"));
         assert!(system.contains(r#"letter.contains("{seen.number}")"#));
         assert!(!system.contains("it is number"), "{system}");
+        // And so is what it should be, with the length to aim at.
+        let wished = "\n\nAnd `seen` should be so:\n- seen.about.words <= 200: short (write about 160 words)";
+        assert!(system.contains(wished), "{system}");
+        assert!(!system.contains("its card"), "{system}");
         // How the task begins is kept too, up to the first value that is
         // this item's: the policy read outside the loop is in it.
         let blocks = h.body["messages"][0]["content"].as_array().unwrap();
@@ -183,6 +190,8 @@ workflow main() -> Text {{
         assert!(rest.starts_with("This is letter number "), "{rest}");
         let own = "\n\nAnd here `seen` is accepted only if these hold too:\n- seen.number == n: it is number ";
         assert!(rest.contains(own), "{rest}");
+        let wished = "\n\nAnd `seen` should be so:\n- seen.about.words <= room: what fits on its card (write about ";
+        assert!(rest.contains(wished), "{rest}");
         // A list of plain values takes one line.
         let read = rest.split("What you can read:\n").nth(1).unwrap();
         assert!(

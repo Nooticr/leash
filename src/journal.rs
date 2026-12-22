@@ -1611,6 +1611,13 @@ pub fn fmt_event(ev: &Value) -> String {
             d["items"].as_array().map(|i| i.len()).unwrap_or(0),
             d["waiting"]
         ),
+        "queue.aside" => format!(
+            "{} {}: set aside after {} failed run(s) ({})",
+            s(&d["queue"]),
+            s(&d["id"]),
+            d["failed"],
+            short(&d["why"], 100)
+        ),
         "queue.marked" => format!(
             "{} {}: marked {}",
             s(&d["queue"]),
@@ -1895,6 +1902,32 @@ pub fn fmt_event(ev: &Value) -> String {
                 format!("{}  ({why})", s(&d["ensure"]))
             }
         }
+        "should.asked" => format!(
+            "asked once more: {}",
+            d["unmet"]
+                .as_array()
+                .map(|all| all
+                    .iter()
+                    .map(|u| s(&u["should"]))
+                    .collect::<Vec<_>>()
+                    .join("; "))
+                .unwrap_or_default()
+        ),
+        "output.taken" => format!("from {}: {}", s(&d["from"]), short(&d["output"], 60)),
+        "output.fixed" if d["by"].is_string() => {
+            format!("repaired by {}: {}", s(&d["by"]), short(&d["to"], 60))
+        }
+        "should.unmet" => format!(
+            "kept, though not met: {}{}{}",
+            s(&d["should"]),
+            s(&d["why"]),
+            // Within a tenth of the length: why it was not asked for again.
+            if d["slight"] == true {
+                "  (by little: not asked again)"
+            } else {
+                ""
+            }
+        ),
         "task.done" => format!("by {}  {}", s(&d["by"]), short(&d["output"], 60)),
         "ask.waiting" => format!(
             "{}: {}  [{}]",

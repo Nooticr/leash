@@ -185,6 +185,7 @@ What to notice:
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `owned by` | after a queue: the agent whose workflows take and close its items | [queue](#queue) |
+| `at most N attempts` | after a queue: how many runs may fail on an item before it is set aside (3 if not said) | [queue](#queue) |
 | `at most N taken` | after a queue: how many of its items may be held at once | [queue](#queue) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
@@ -3386,6 +3387,7 @@ main(name: Text = "Ana") {
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
 | `best of N by <agent> "…"` | see [best of](#best-of) |
 | `ensure …` | see [ensure](#ensure) |
+| `should <condition> [else "…"]` | asked for once more when it does not hold, then taken as it is: see [should](#should) |
 | `on fail { … }` | see [on fail](#on-fail) |
 
 **Meaning.** The agent reads only what the task mentions: the names in its
@@ -3559,6 +3561,44 @@ main(product: Text = "a ceramic mug") {
 ```
 
 [SPEC §4, Best of N](https://github.com/nooticr/leash/blob/main/SPEC.md#best-of-n-candidates-picked-by-another-agent)
+
+### should
+
+```leash,fragment
+should <condition> [else "<plain words>"]
+```
+
+**Meaning.** What a task's result had better be. The agent is told it with
+the checks. A result that passes every `ensure` and not this is asked for once
+more in the same conversation, with what was measured; then the better of the
+two is kept, and the journal says what it falls short of (`should.unmet`, and
+`unmet` on `task.done`). It fails no attempt, calls no tool again and never
+ends a run. A length passed by a tenth or less (433 words for 400) is kept at
+once, on the record, and not asked about. The condition is a computation: no `check`, no `judge`. A task
+needs an `ensure` beside it, and it is written in a task only.
+
+The engine has one of its own: a text of a result that says the task again
+beside a result that stands (a note that begins as the goal does) is asked
+about and kept the same way. A result that is nothing but its task, a place
+left to fill in (`<note>`) and what the agent is told are refused.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(report: Text = "Twelve orders, one return.") {
+  agent: writer
+  task week -> note: Text {
+    goal: "Sum up this week for the team: {report}"
+    ensure note.words >= 5     else "a sentence at least"
+    should note.words <= 400   else "at most 400 words"
+  }
+  return note
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
 
 ### ensure
 
@@ -3937,7 +3977,12 @@ yields, in the order of the list, whatever order they finish in.
   The loop gives what the others yielded, and `lost` is a
   `List<(Int, Text)>`: the position (from 1) and the reason of each failed
   item. `with kind` adds the [failure kind](#failure-kinds) as a third part.
-  A limit of the run, or a stop, still ends the run.
+  A limit of the run, or a stop, still ends the run. The `notify` of an `on
+  fail` written on the workflow is held back in such a loop, and said once
+  if the workflow itself fails; one written on the task is said as it is. A
+  program that names the failures has them in hand, and nobody is told;
+  `isolated as _lost` says that they do not matter. A name nothing reads is
+  warned of by `leash check`, and has their number sent to those who decide.
 - `trip`: when failures are the loop's and not an item's: `trip N` in a
   row, `trip P%` of the items that ended (once five have). When it trips,
   no item after is begun, `loop.tripped` is written and the run fails.
@@ -4420,7 +4465,8 @@ let <name> = <queue>.status(<key>)
 
 `s.state` is a `CarriedState` (`"none"`, `"ready"`, `"deferred"`, `"taken"`,
 `"done"`, `"blocked"`), `s.by` the workflow whose run took, closed or last
-carried it, `s.owner` the queue's owner, `s.reason` and `s.attempts`; the
+carried it, `s.owner` the queue's owner, `s.reason` and `s.attempts`, `s.aside`
+whether it was set aside after runs failed on it; the
 look is a line `queue.looked` of the journal, read back when the run is
 played again. Of a queue `owned by` an agent, only the workflows that agent
 works in may take (`.ready`), close, or begin on ready work (`on ready`);
@@ -4803,7 +4849,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
@@ -5972,7 +6018,7 @@ workflow weekly() -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [evidence <type>]
+queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [at most <N> attempts] [evidence <type>]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
@@ -5983,7 +6029,11 @@ Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-cl
 on its items; any workflow hands work over with `add` and `defer`, and reads
 where an item stands with `q.status(key)`. `helped by care`: workflows of
 `care` may add evidence and a comment with `mark`. `at most 2 taken`: no more
-than two items held at once. `evidence Photo`: what `evidence` says on the
+than two items held at once. An item whose run failed waits before it is
+ready again (five minutes, then four times longer each time, six hours at
+most) and comes after those that have not failed; after three failed runs, or
+the `at most 5 attempts` the queue says, it is set aside until `leash carried
+<program> <queue> ready ID`. `evidence Photo`: what `evidence` says on the
 items is a `Photo`, not a text. `leash carried <program>` shows them, and the
 owner; see [Work items](#work-items-mark-hand-refuse).
 
@@ -7386,6 +7436,7 @@ no program, `leash run` uses the current directory.
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash costs <program> [--runs DIR] [--by workflow\|step\|agent\|model\|version\|tenant\|day] [--since DATE] [--until DATE] [--format text\|json\|csv]` | what runs spent across every run in DIR: per group the runs, model turns, input, output and cache-read tokens, money (each currency apart) and tool calls, most money first, with a total (read-only; no model) |
+| `leash costs <RUN.jsonl> [--turns yes] [--format text\|json\|csv]` | what one run spent, step by step, the dearest first: turns, tokens read afresh, written to and read back from the provider's cache, tokens written, money; `--turns`: every turn in order |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds `--holds-first-try`, `--holds-escalation`, `--hand-over-escalation`, `--hand-over-first-try`, `--min-runs`) |
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |

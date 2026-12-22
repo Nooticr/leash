@@ -61,12 +61,8 @@ fn the_task_said_again_is_not_its_result() {
         r#""Write one short sentence that welcomes Ana to the team.""#,
     );
     assert!(why.contains("`note` is its goal said again"), "{why}");
-    // Its goal as it begins, with something after it: what Qwen2.5 0.5B
-    // handed in as a summary, and a judge of its size called one.
-    let why = played(
-        WELCOME,
-        r#""Write one short sentence that welcomes Ana: Welcome, Ana!""#,
-    );
+    // Its goal as it begins, and no word of its own.
+    let why = played(WELCOME, r#""Write one short sentence that welcomes Ana""#);
     assert!(why.contains("`note` says its goal again"), "{why}");
     // One of its checks: its words, or the condition as it is written.
     let why = played(WELCOME, r#""the sentence names Ana""#);
@@ -74,32 +70,11 @@ fn the_task_said_again_is_not_its_result() {
         why.contains("`note` is one of its checks said again"),
         "{why}"
     );
-    let why = played(
-        QUALIFY,
-        r#"Lead { company: "Atelier Nord", fit: "strong", reason: "the company is named as it is written" }"#,
-    );
-    assert!(
-        why.contains("`lead.reason` is one of its checks said again"),
-        "{why}"
-    );
-    let why = played(
-        QUALIFY,
-        r#"Lead { company: "Atelier Nord", fit: "strong", reason: "lead.reason.words >= 4" }"#,
-    );
-    assert!(
-        why.contains("`lead.reason` is one of its checks said again"),
-        "{why}"
-    );
-    // The place the engine left for it, and its own name.
+    // The place the engine left for it.
     for place in ["<text>", "<note>", "<Ana's note>", "<note text>"] {
         let why = played(WELCOME, &format!("{place:?}"));
         assert!(why.contains("is a place left to fill in"), "{place}: {why}");
     }
-    let why = played(
-        QUALIFY,
-        r#"Lead { company: "Atelier Nord", fit: "strong", reason: "reason" }"#,
-    );
-    assert!(why.contains("`lead.reason` is its own name"), "{why}");
     // What the agent is told.
     let why = played(
         &WELCOME.replace(
@@ -112,6 +87,36 @@ fn the_task_said_again_is_not_its_result() {
         why.contains("is what its agent is told said again"),
         "{why}"
     );
+}
+
+/// In one text of a record that holds a result, or before an answer, the
+/// task said again is a matter of wording: asked about once more, kept, and
+/// on the record. (Refused, a note that began "I read the whole pipeline with
+/// one ..." cost a run its four creators.)
+#[test]
+fn the_task_said_again_beside_a_result_is_kept_and_said() {
+    let lead = |reason: &str| {
+        format!("Lead {{ company: \"Atelier Nord\", fit: \"strong\", reason: \"{reason}\" }}")
+    };
+    for (task, handed) in [
+        (
+            WELCOME,
+            r#""Write one short sentence that welcomes Ana: Welcome, Ana!""#.to_string(),
+        ),
+        (QUALIFY, lead("the company is named as it is written")),
+        (
+            &QUALIFY.replace("words >= 4", "words >= 3"),
+            lead("lead.reason.words >= 3"),
+        ),
+        (
+            &QUALIFY.replace("ensure lead.reason.words >= 4", ""),
+            lead("reason"),
+        ),
+    ] {
+        let kept =
+            format!("{handed}\n  expect event should.unmet in t\n  expect event should.asked in t");
+        assert_eq!(played(task, &kept), "", "{handed}");
+    }
 }
 
 /// The refusal is of what is never a result, and of nothing else.

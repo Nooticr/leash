@@ -157,6 +157,71 @@ before: no check, value or instruction is left out.
 - `compare/fair` plays the third and fourth races again with the same
   settings for every side, and says what each run cost.
 
+- **A length passed by little is not asked for again.** `should report.words <= 2000` met with 2,025
+  words had the whole report written a second time to lose 25. An upper bound on the words or the
+  characters of a text, in a `should`, passed by a tenth or less, is now kept at once and journaled
+  (`should.unmet`, with `slight: true`). An `ensure` has no margin, as before.
+- **A result written out without `submit` is taken.** A model with tools that ended on its finished
+  text was told to call `submit`, and wrote the text again. For a task whose result is a `Text`, or
+  a record of one `Text`, the answer is the result when it is long, passes every check, and is
+  framed by nothing said to anyone (`output.taken`, `from: "the answer's text"`); in any doubt
+  ("I'll now submit it", "Here is the report: ...") the agent is asked for it as before.
+- **`leash costs <RUN.jsonl>`: a run's dearest steps.** Step by step, the dearest first: turns,
+  tokens read afresh, written to and read back from the provider's cache, tokens written, money.
+  `--turns yes` lists every turn.
+- **A run that goes on no longer says that it stopped.** A step that failed in an `isolated` loop
+  played the workflow's own `on fail`: the owner read "the daily run stopped before its note", once
+  for each such step, of a run that ended well. The `notify` of a workflow's `on fail` is now held
+  back in such a loop and said once if the workflow itself fails; its `retry` applies as before, and
+  a `notify` written on the task or its agent is said as it is. The engine's own "2 of 4 items of
+  `for n` (line 9) failed and were set aside: ..." is no longer sent: a program that names the
+  losses has them in hand. `leash check` now warns of a name that nothing reads, and a run that loses
+  something there has those who decide told how many were left out, without names or lines of the
+  program; `isolated as _lost` says that the loss does not matter. `item.failed` holds the details, as before.
+- **Work a run fails on no longer begins it again without end.** An item whose run failed was ready
+  again at once: a workflow with `on ready` began on it four times in fourteen minutes, each time
+  paid for, and `for f in fixes.ready limit 1` never reached the items behind it. It now waits,
+  five minutes and then four times longer each time, comes after every item that has not failed,
+  and is set aside after three failed runs (`queue fixes: Fix by store at most 5 attempts` says
+  otherwise): kept open, shown by `leash carried` and `GET /carried` with why the last run failed,
+  said once (`queue.aside`, and to the people a failure is told to), and taken again once a person
+  makes it `ready`. What a program defers itself is no failure. `s.aside` and `w.aside` read it.
+  The hold on a workflow whose runs fail is no longer ended by what those runs did themselves.
+- **`should`: what a result is asked for and not refused for.** With real models, three runs of
+  four ended on `ensure note.words <= 400`: the model wrote 433 to 533 words, twice, and the run
+  was lost for an internal note. `should note.words <= 400 else "at most 400 words"`, in a task,
+  is told to the agent with the checks; a result that passes every `ensure` and not this is asked
+  for once more, in the same conversation, with what was measured; then the better of the two is
+  taken and the journal says what it falls short of (`should.asked`, `should.unmet`, `unmet` on
+  `task.done` and in `leash status`). It spends no attempt and ends no run. `ensure` is as it was.
+- **A rule that refuses is no longer told as a wish.** In a task with a `should`, the values a field
+  may take (`note.kind` is one of these, ...) were listed under "should be so". They stand with the
+  checks that refuse. In a loop, a `should` is kept by the provider when it reads the same for every
+  item, as a check is.
+- **A length is aimed at below its bound, and a text too long is shortened.** Beside an upper
+  bound on a text's words or characters, an agent is told a length to write (`write about 320
+  words` for 400). An attempt refused as too long is given back to the next one, which is told to
+  shorten it: starting from nothing, a model wrote another as long, or longer.
+- **A wording is no reason to lose a result.** A correct result of four creators was refused for a
+  side note that began as its goal does; the next attempt left the note out, and the run died. The
+  task said again is now refused when it is all there is. In one text beside a result, or before an
+  answer, it is asked about once more in the same conversation, then kept and journaled, as a
+  `should` is. A place left to fill in (`<note>`) and what the agent is told are refused in any
+  field, as before.
+- **A form is put right without spending an attempt.** A result with a field missing or of another
+  type, or an empty text, is given back once an attempt, in the same conversation, with every fault
+  at once, what was handed in, and the last result of an earlier attempt that had the form
+  (`output.rejected`, `again: true`). A test that scripts one misshapen result and then a good one
+  sees no failed attempt any more: it says `expect event output.rejected in t` in the place of
+  `task.attempt_failed`.
+- **A record sent as text is read.** Its JSON in a string, or the parts of a tool call written out
+  (`<parameter name="note">...`), for the whole result or a field of it, is taken when it then has
+  exactly the type declared; `output.fixed` says it was repaired. When it cannot be, the agent is
+  told to "send an object with the fields ..., not text". `submit` now says that a record is one
+  JSON object, with its fields.
+- **A skill's file asked for in the place of its skill.** `read_skill_file` answered "There is no
+  skill `procedure.md`" to a model that passed the file as the skill. The one file it can mean is
+  read; the two tools name the skills and their files, and so does a refusal.
 - **A queue emptied: `DELETE /carried/{queue}`.** An item is dropped by its key, written in the
   path, and a key with a space or a `/` could not be named there: an application that starts a
   client's work afresh had no way to empty a queue. Every item goes, open and closed.

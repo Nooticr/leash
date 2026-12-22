@@ -847,7 +847,7 @@ fn task_ensures(program: &Program, task: &str) -> (Option<String>, Option<usize>
                     rubric.get_or_insert(r);
                 }
             }
-            crate::ast::Ensure::Expr(_, src, _) => {
+            crate::ast::Ensure::Expr(_, src, _) | crate::ast::Ensure::Should(_, src, _) => {
                 if let Some(rest) = src.split(".words <=").nth(1) {
                     if let Ok(n) = rest
                         .split_whitespace()

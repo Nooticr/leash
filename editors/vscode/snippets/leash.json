@@ -35,6 +35,11 @@
     "description": "A check the result must pass, and what to tell the agent when it does not.",
     "body": ["ensure ${1:condition} else \"${2:what was expected}\""]
   },
+  "Should": {
+    "prefix": "should",
+    "description": "What the result had better be: asked for once more, never refused.",
+    "body": ["should ${1:result}.words <= ${2:400} else \"${3:at most 400 words}\""]
+  },
   "Ask a person": {
     "prefix": "ask",
     "description": "Ask a person to approve before going on.",

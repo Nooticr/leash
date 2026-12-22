@@ -1300,11 +1300,15 @@ fn lints(f: &ast::File, report: &mut Report) {
     // A condition with no name in it is the same every time.
     fn walk(steps: &[Step], found: &mut Vec<(usize, String)>) {
         let said = |e: &Ensure, line: usize, found: &mut Vec<(usize, String)>| {
-            if let Ensure::Expr(x, src, _) = e {
+            if let Ensure::Expr(x, _, _) | Ensure::Should(x, _, _) = e {
                 if constant(x) {
+                    let src = match e {
+                        Ensure::Expr(_, src, _) => format!("ensure {src}"),
+                        other => other.src(),
+                    };
                     found.push((
                         line,
-                        format!("`ensure {src}` is always the same: it checks nothing"),
+                        format!("`{src}` is always the same: it checks nothing"),
                     ));
                 }
             }

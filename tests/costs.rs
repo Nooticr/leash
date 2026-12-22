@@ -518,3 +518,125 @@ fn an_empty_or_missing_folder_is_a_report_of_nothing() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.lines().count() >= 1);
 }
+
+/// One run by itself: a loop of two items whose second turn reads the cache,
+/// a report asked for twice, a judge, and a turn read back on a resume.
+fn one_run(dir: &Path) -> PathBuf {
+    let mut lines = vec![];
+    let mut ev = |addr: &str, path: &str, kind: &str, data: Value| {
+        let n = lines.len();
+        lines.push(
+            json!({"ts": day(1) + n as u64, "plan": "p", "addr": addr, "path": path, "kind": kind,
+                   "k": format!("{n}"), "data": data})
+            .to_string(),
+        );
+    };
+    let turn = |n: i64, t: [u64; 4], micros: i64| {
+        json!({"turn": n, "ms": 5, "calls": ["submit"], "input_tokens": t[0], "cache_write": t[1],
+            "cache_read": t[2], "output_tokens": t[3], "money": {"currency": "USD", "micros": micros}})
+    };
+    let begun = |n: u64| json!({"attempt": n, "agent": "small", "model": "m"});
+    ev(
+        "1",
+        "main",
+        "run.started",
+        json!({"workflow": "main", "by": "owner", "id": "r1"}),
+    );
+    for i in 0..2 {
+        let (a, p) = (format!("1.1[{i}].1"), format!("main/read[{i}]/read"));
+        ev(&a, &p, "task.started", begun(1));
+        ev(&a, &p, "agent.turn", turn(0, [10, 1000, 0, 50], 3000));
+        ev(&a, &p, "agent.turn", turn(1, [5, 200, 1000, 20], 800));
+    }
+    ev("1.2", "main/report", "task.started", begun(1));
+    ev(
+        "1.2",
+        "main/report",
+        "agent.turn",
+        turn(0, [20, 900, 0, 5000], 60_000),
+    );
+    ev(
+        "1.2",
+        "main/report",
+        "task.attempt_failed",
+        json!({"attempt": 1}),
+    );
+    ev("1.2", "main/report", "task.started", begun(2));
+    let mut again = turn(0, [0, 0, 0, 0], 0);
+    again["replayed"] = json!(true);
+    ev("1.2", "main/report", "agent.turn", again);
+    ev(
+        "1.2",
+        "main/report",
+        "agent.turn",
+        turn(1, [30, 0, 900, 4000], 50_000),
+    );
+    let mut judge = turn(0, [7, 0, 0, 3], 100);
+    judge.as_object_mut().unwrap().remove("turn");
+    judge["agent"] = json!("critic");
+    ev("1.2", "main/report", "agent.turn", judge);
+    ev("1", "main", "run.done", json!({}));
+    let file = dir.join("one.jsonl");
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    file
+}
+
+#[test]
+fn one_run_says_its_dearest_steps_and_every_turn() {
+    let (program, _, _) = setup("one");
+    let run = one_run(program.parent().unwrap());
+    let run = run.to_str().unwrap();
+    let r = leash::costs::run_report(run).unwrap();
+    let steps = r["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    // The dearest first; the items of a loop are one step.
+    assert_eq!(steps[0]["step"], "main/report");
+    assert_eq!(steps[0]["turns"], 3, "a turn read back was not paid twice");
+    assert_eq!(steps[0]["money"]["USD"], "0.110100");
+    assert_eq!(steps[1]["step"], "main/read");
+    assert_eq!(steps[1]["items"], 2);
+    assert_eq!(steps[1]["input_tokens"], 30);
+    assert_eq!(steps[1]["cache_write"], 2400);
+    assert_eq!(steps[1]["cache_read"], 2000);
+    assert_eq!(steps[1]["output_tokens"], 140);
+    assert_eq!(r["totals"]["money"]["USD"], "0.117700");
+    // Every turn in its order, with the attempt it was taken in.
+    let turns = r["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 7);
+    assert_eq!(
+        (&turns[5]["attempt"], &turns[5]["turn"]),
+        (&json!(2), &json!(1))
+    );
+    assert_eq!(turns[6]["agent"], "critic");
+
+    let (code, text, err) = leash(&["costs", run]);
+    assert!(code == 0, "{err}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].contains("cache write") && lines[0].contains("cache read"),
+        "{text}"
+    );
+    assert!(lines[1].starts_with("main/report "), "{text}");
+    assert!(lines[2].starts_with("main/read (2 items) "), "{text}");
+    assert!(
+        lines[4].starts_with("total ") && lines[4].ends_with("0.117700 USD"),
+        "{text}"
+    );
+    let (code, text, _) = leash(&["costs", run, "--turns", "yes"]);
+    assert!(
+        code == 0 && text.lines().count() == 10 && text.contains("  2.1  "),
+        "{text}"
+    );
+    assert!(text.contains("judge"), "{text}");
+    let (code, csv, _) = leash(&["costs", run, "--format", "csv"]);
+    assert_eq!(code, 0);
+    assert!(
+        csv.contains("main/read,2,4,30,2400,2000,140,USD,0.007600"),
+        "{csv}"
+    );
+    // What chooses among runs is refused of one, and the reverse.
+    let (code, _, err) = leash(&["costs", run, "--by", "step"]);
+    assert!(code != 0 && err.contains("not of one run"), "{err}");
+    let (code, _, err) = leash(&["costs", program.to_str().unwrap(), "--turns", "yes"]);
+    assert!(code != 0 && err.contains("--turns is of one run"), "{err}");
+}
