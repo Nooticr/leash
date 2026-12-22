@@ -6876,9 +6876,14 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "a2a" => match self.ident()?.as_str() {
+                    "yes" => e.a2a = true,
+                    "no" => e.a2a = false,
+                    _ => return Err(format!("line {l}: `a2a` is `yes` or `no`")),
+                },
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins` and `wait`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins`, `wait` and `a2a`, not `{other}`"
                     ))
                 }
             }

@@ -5,6 +5,7 @@
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
 
+pub mod a2a;
 pub mod access;
 pub mod analyze;
 pub mod ap2;

@@ -491,9 +491,56 @@ main(company: Text = "Nord") {
 main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`
 ```
 
+### An agent built with something else
+
+The other side need not be a Leash program. Many frameworks speak
+[Agent2Agent](https://a2a-protocol.org) (A2A), an open protocol in which an
+agent publishes a card that says what it does and how to call it. Give
+`url:` the address of such an agent, and the task goes to it:
+
+*Listing 5-22: a task handed to an agent of another kind (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+type Price { item: Text, amount: Money }
+
+agent pricing(item: Text) {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  timeout:  5m
+  on fail { retry 1  notify owner "No price for {item}"  abort }
+}
+
+main(item: Text = "Oak table") {
+  price: Price = task quote {
+    by:   pricing(item)
+    goal: "Give the price of {item}, delivered."
+    ensure price.amount > 0 EUR
+  }
+  return "{price.item}: {price.amount}"
+}
+```
+
+- The engine reads the card at the address, under it, or at the root of its
+  host (`/.well-known/agent-card.json`), and speaks the version it names, 1.0
+  or 0.3.
+- The agent is sent the goal and the checks in words, the shape of the answer
+  as JSON, and its inputs by name. What it hands over is read as a `Price` and
+  held to the `ensure`, like any other result. When it is refused, the next
+  attempt says why.
+- An agent that asks a question back fails the attempt, with its question in
+  the reason: say what it needs in the `goal`.
+- A card cannot send your task, or your key, to another host: the program says
+  which host it speaks to.
+
+The other way round, `a2a: yes` in an `expose` makes a workflow an agent that
+others can call: see [Serving](ch15-02-serving.md#an-agent-to-others-a2a).
+
 [`examples/sdr`](https://github.com/nooticr/leash/tree/main/examples/sdr/) and
 [`examples/handoff`](https://github.com/nooticr/leash/tree/main/examples/handoff/)
-are the two sides of such a pair.
+are the two sides of a pair of Leash programs.
 
 ## Models that hear, speak and draw
 
@@ -501,7 +548,7 @@ A model that writes down a recording, one that reads a text aloud and one
 that draws are agents too, and their work is a task like any other, with a
 result, `ensure` and `on fail`. Their catalogue paths say what they do:
 
-*Listing 5-22: a voice memo answered aloud (desk/main.leash)*
+*Listing 5-23: a voice memo answered aloud (desk/main.leash)*
 
 ```leash
 agent ear    { provider: local  model: hub::speech_to_text::whisper_tiny }

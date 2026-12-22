@@ -613,6 +613,78 @@ and an answer that says it back (`{"ask": "1.2", "n": 0, "answer": "approve"}`) 
 only ever answer that asking: sent late, after the run has asked again, it is a 409,
 or `{"recorded":true,"again":true}` when it is the answer already recorded.
 
+## An agent to others: `a2a`
+
+An assistant built with another framework does not know Leash's contract. It
+may know [Agent2Agent](https://a2a-protocol.org) (A2A), the open protocol by
+which agents find and call one another. One line in the `expose` makes the
+workflow such an agent:
+
+*Listing 15-5: a workflow other agents can call (quotes/main.leash)*
+
+```leash
+use roles { owner, visitor }
+
+type Quote { item: Text, total: Money }
+
+workflow quote(item: Text, count: Int = 1) -> Quote {
+  expose "/quote" as visitor {
+    describe: "Prices a number of items"
+    open:     yes
+    limit:    60 per hour
+    a2a:      yes
+  }
+  access { run: [visitor, owner]  decide: [owner] }
+
+  let total = 7.00 EUR * count
+  ask visitor -> ok: Approval { label: "Is this price fine?"  show: total }
+  ensure total > 0 EUR
+  return Quote { item: item, total: total }
+}
+```
+
+```bash
+leash serve . --port 7702 --runs runs
+```
+
+Its card is at `/quote/.well-known/agent-card.json`, and, since the server has
+only this one, at `/.well-known/agent-card.json` too: that address is all
+another agent needs. A message begins a run, and the run is a *task* of the
+protocol:
+
+```bash
+curl -s localhost:7702/quote/a2a -H "A2A-Version: 1.0" -d '{
+  "jsonrpc": "2.0", "id": 1, "method": "SendMessage",
+  "params": {"message": {"messageId": "m-1", "role": "ROLE_USER",
+    "parts": [{"data": {"item": "cup", "count": 3}}]}}}'
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"e168fda26-f917…","contextId":"e168fda26-f917…",
+ "status":{"state":"TASK_STATE_INPUT_REQUIRED",…,"message":{…,"role":"ROLE_AGENT","parts":[
+  {"text":"Is this price fine? (answer `approve` or `reject`)\n\n21.00 EUR",…},
+  {"data":{"ask":"1.1","n":0,"choices":["approve","reject"],…},…}]}},…}}}
+```
+
+- **What it takes.** A data part holds the inputs by name. A text alone goes
+  to the input named `goal`, or else to the first `Text` input that must be
+  given: here, `"cup"` is one cup.
+- **What it asks.** A question to the caller's role is `INPUT_REQUIRED`; a
+  message that names the task (`"taskId"`) answers it with one of the words
+  offered. "Sounds good" is not `approve`, and is refused: a yes is said, not
+  guessed.
+- **What it hands over.** `COMPLETED`, the task has one artifact, the result.
+- **What holds.** The key, the limit and the wait of the endpoint, and what a
+  caller may see, are the same as above. The card itself is for anyone to
+  read, even where there is a key, for it says that one is needed.
+- Behind a proxy, `LEASH_PUBLIC_URL=https://agents.example.com` says the
+  address the card gives.
+
+Versions 1.0 and 0.3 of the protocol are spoken, over JSON-RPC, with streaming
+(`SendStreamingMessage`); files and calls back (push notifications) are not.
+The other way round, a task of yours handed to such an agent, is
+[`provider: remote`](ch05-02-providers.md#an-agent-built-with-something-else).
+
 The next section, [Versions and migration](ch15-03-versions.md), is what
 happens to the runs in the `runs` folder when you serve a new version of the
 program.

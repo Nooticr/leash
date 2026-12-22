@@ -146,7 +146,7 @@ pub fn wait_ms(e: &Expose) -> u64 {
 /// how the workflow behind it is written.
 pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
     let p = &e.path;
-    json!({
+    let mut card = json!({
         "contract": CONTRACT,
         "name": e.name(),
         "path": p,
@@ -166,7 +166,12 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             "socket":  {"method": "GET",  "path": format!("{p}/socket")},
             "openapi": {"method": "GET",  "path": format!("{p}/openapi.json")},
         },
-    })
+    });
+    if e.a2a {
+        card["calls"]["a2a"] = json!({"method": "POST", "path": format!("{p}/a2a"),
+            "card": format!("{p}/{}", crate::a2a::CARD)});
+    }
+    card
 }
 
 /// The shape of a run as its caller sees it, as a JSON Schema.

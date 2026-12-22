@@ -16,6 +16,7 @@
 //! A workflow that says `expose "/sdr" as visitor { ... }` is also reached
 //! at that path, by anyone the endpoint lets in: see `endpoint.rs`.
 
+use crate::a2a;
 use crate::ast::{Expose, Workflow};
 use crate::endpoint::{self, Incoming};
 use crate::serve_ops::lock;
@@ -223,6 +224,9 @@ fn on_version<'a>(server: &'a Server, journal: &str) -> Result<On<'a>, String> {
 struct Request {
     method: String,
     path: String,
+    /// What the path was under, taken off on the way to the program it is
+    /// for: `/members/desk`, `/tenants/acme`.
+    under: String,
     query: String,
     token: Option<String>,
     /// Every header, its name in small letters.
@@ -638,6 +642,7 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                         "members": front.members.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}),
             );
         };
+        req.under = format!("/members/{name}");
         req.path = format!("/{}", rest.join("/"));
         return handle_request(server, stream, req);
     }
@@ -660,6 +665,21 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
             200,
             &json!({"contract": endpoint::CONTRACT, "endpoints": list}),
         );
+    }
+    if req.method == "GET" && path == a2a::CARD {
+        let agents: Vec<_> = front
+            .members
+            .iter()
+            .flat_map(|(n, s)| {
+                endpoint::all(&s.program.file)
+                    .into_iter()
+                    .filter(|(_, e)| e.a2a)
+                    .map(move |(w, e)| (s, w, e, format!("/members/{n}")))
+            })
+            .collect();
+        if !agents.is_empty() {
+            return the_card(&stream, &req, &agents);
+        }
     }
     let own = match &first.token {
         Some(t) => req.token.as_deref().is_some_and(|x| server_token(x, t)),
@@ -2532,6 +2552,7 @@ fn read_request(
         garbled,
         keep,
         granted: None,
+        under: String::new(),
     })
 }
 
@@ -2889,6 +2910,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 let made = tenant_server(server, &id, create);
                 return match made {
                     Ok(ts) => {
+                        if req.path != rest {
+                            req.under.push_str(&format!("/tenants/{id}"));
+                        }
                         req.path = rest;
                         req.headers.remove("x-leash-tenant");
                         handle_request(&ts, stream, req)
@@ -2918,6 +2942,16 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             200,
             &json!({"contract": endpoint::CONTRACT, "plan": server.program.plan, "endpoints": list}),
         );
+    }
+    if req.method == "GET" && req.path.trim_matches('/') == a2a::CARD {
+        let agents: Vec<_> = endpoint::all(file)
+            .into_iter()
+            .filter(|(_, e)| e.a2a)
+            .map(|(w, e)| (server, w, e, req.under.clone()))
+            .collect();
+        if !agents.is_empty() {
+            return the_card(&stream, &req, &agents);
+        }
     }
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
         return exposed(server, &stream, &req, wf, e, &rest);
@@ -5126,6 +5160,7 @@ type Refusal = (u16, String, Option<u64>);
 
 /// Begins a run for a caller of an endpoint, or finds the one its key
 /// already began. Answers the run's id and whether it is new.
+#[allow(clippy::too_many_arguments)]
 fn start_exposed(
     server: &Arc<Server>,
     wf: &Workflow,
@@ -5134,6 +5169,7 @@ fn start_exposed(
     key: Option<&str>,
     who: &str,
     token: Option<&str>,
+    a2a: Value,
 ) -> Result<(String, bool), Refusal> {
     let file = &server.program.file;
     let inputs = match inputs {
@@ -5219,7 +5255,10 @@ fn start_exposed(
         inputs,
         json!({}),
         &e.role,
-        json!({"endpoint": e.path}),
+        match a2a {
+            Value::Null => json!({"endpoint": e.path}),
+            said => json!({"endpoint": e.path, "a2a": said}),
+        },
     )
     .map_err(|m| (begin_code(&m), m, None))?;
     Ok((id, true))
@@ -5282,7 +5321,7 @@ fn exposed(
         ));
         headers.push((
             "access-control-allow-headers",
-            "authorization, content-type, idempotency-key, prefer, last-event-id".into(),
+            "authorization, content-type, idempotency-key, prefer, last-event-id, a2a-version, a2a-extensions".into(),
         ));
         headers.push(("access-control-max-age", "600".into()));
         return respond_with(stream, 204, &Value::Null, &headers);
@@ -5301,6 +5340,12 @@ fn exposed(
     if req.method == "GET" && rest == ["socket"] {
         return socket(server, stream, req, wf, e);
     }
+    // The card of an agent says how it is let in, so it is for anyone to read.
+    if e.a2a && req.method == "GET" && rest.join("/") == a2a::CARD {
+        let base = format!("{}{}", public_base(req), req.under);
+        let card = a2a::card(file, wf, e, &server.program.plan, &base);
+        return respond_with(stream, 200, &card, &headers);
+    }
     if !allowed(server, e, req.token.as_deref()) {
         headers.push(("www-authenticate", "Bearer".into()));
         return respond_with(
@@ -5312,6 +5357,7 @@ fn exposed(
     }
     let no_run = json!({"error": "no such run"});
     match (req.method.as_str(), rest) {
+        ("POST", ["a2a"]) if e.a2a => agent(server, stream, req, wf, e, headers),
         ("GET", []) => respond_with(
             stream,
             200,
@@ -5343,6 +5389,7 @@ fn exposed(
                 key,
                 &who,
                 req.token.as_deref(),
+                Value::Null,
             ) {
                 Err((code, m, retry)) => {
                     if let Some(secs) = retry {
@@ -5446,6 +5493,12 @@ fn exposed(
                 None => respond_with(stream, 404, &no_run, &headers),
             }
         }
+        (_, ["a2a"]) if e.a2a => respond_with(
+            stream,
+            405,
+            &json!({"error": "an agent is spoken to with `POST`, in JSON-RPC"}),
+            &headers,
+        ),
         (_, [] | ["openapi.json"] | ["runs", _] | ["runs", _, "events" | "answers" | "cancel"]) => {
             respond_with(
                 stream,
@@ -5511,6 +5564,502 @@ fn cancel_exposed(
     }
 }
 
+/// The address this server is reached at, as its caller wrote it:
+/// `LEASH_PUBLIC_URL` where the server is told it, or the host the request
+/// names, over HTTPS when it came so, or when a proxy on this machine says
+/// it did.
+fn public_base(req: &Request) -> String {
+    if let Ok(url) = std::env::var("LEASH_PUBLIC_URL") {
+        let url = url.trim().trim_end_matches('/');
+        if url.starts_with("https://") || url.starts_with("http://") {
+            return url.to_string();
+        }
+    }
+    let by_proxy = req.peer.is_some_and(|ip| ip.is_loopback())
+        && req
+            .headers
+            .get("x-forwarded-proto")
+            .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
+    let scheme = if by_proxy {
+        "https"
+    } else {
+        crate::serve_tls::scheme()
+    };
+    let host = req
+        .headers
+        .get("host")
+        .filter(|h| {
+            !h.is_empty()
+                && h.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".:-[]".contains(c))
+        })
+        .map_or("localhost", String::as_str);
+    format!("{scheme}://{host}")
+}
+
+/// The card at the root of a server: that of its one agent. Of several, each
+/// has its own, under its own path.
+fn the_card(
+    stream: &Conn,
+    req: &Request,
+    agents: &[(&Arc<Server>, &Workflow, &Expose, String)],
+) -> std::io::Result<()> {
+    let base = public_base(req);
+    if let [(server, wf, e, under)] = agents {
+        let card = a2a::card(
+            &server.program.file,
+            wf,
+            e,
+            &server.program.plan,
+            &format!("{base}{under}"),
+        );
+        return respond(stream, 200, &card);
+    }
+    let cards: Vec<String> = agents
+        .iter()
+        .map(|(_, _, e, under)| format!("{base}{under}{}/{}", e.path, a2a::CARD))
+        .collect();
+    respond(
+        stream,
+        404,
+        &json!({"error": "several agents are here, each with a card of its own", "cards": cards}),
+    )
+}
+
+/// When a run last moved: its journal is written at each thing it does.
+fn moved_at(path: &str) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The conversation a task is part of: the one its caller named, or its own.
+fn context_of(path: &str, id: &str) -> String {
+    first_line(path)
+        .and_then(|l| {
+            l["data"]["origin"]["a2a"]["context"]
+                .as_str()
+                .map(String::from)
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// A run as a task, once there is nothing to wait for or the wait is over.
+fn task_after(path: &str, id: &str, wf: &Workflow, e: &Expose, wait: Duration) -> (Value, Value) {
+    let until = std::time::Instant::now() + wait;
+    let view = loop {
+        let v = endpoint::view(path, id, &e.role)
+            .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
+        if a2a::at_rest(&v) || std::time::Instant::now() >= until {
+            break v;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let task = a2a::task(&view, &wf.name, &context_of(path, id), moved_at(path));
+    (view, task)
+}
+
+/// A call to a workflow as an agent (`a2a: yes`): Agent2Agent, over JSON-RPC.
+fn agent(
+    server: &Arc<Server>,
+    stream: &Conn,
+    req: &Request,
+    wf: &Workflow,
+    e: &Expose,
+    mut headers: Vec<(&'static str, String)>,
+) -> std::io::Result<()> {
+    if req.garbled {
+        let f = a2a::Fault::new(-32700, "the body is not JSON");
+        return respond_with(stream, 200, &f.answer(&Value::Null), &headers);
+    }
+    let said = req
+        .headers
+        .get("a2a-version")
+        .map(String::as_str)
+        .or_else(|| query_value(&req.query, "A2A-Version"));
+    let call = match a2a::call(&req.body, said) {
+        Ok(c) => c,
+        Err((id, f)) => return respond_with(stream, 200, &f.answer(&id), &headers),
+    };
+    match agent_answers(server, stream, req, wf, e, &call, &headers) {
+        Ok(None) => Ok(()),
+        Ok(Some(result)) => respond_with(
+            stream,
+            200,
+            &json!({"jsonrpc": "2.0", "id": call.id, "result": result}),
+            &headers,
+        ),
+        Err(Refused::Io(e)) => Err(e),
+        Err(Refused::Fault(f)) => respond_with(stream, 200, &f.answer(&call.id), &headers),
+        Err(Refused::Busy(f, secs)) => {
+            headers.push(("retry-after", secs.to_string()));
+            respond_with(stream, 429, &f.answer(&call.id), &headers)
+        }
+    }
+}
+
+/// Why a call to an agent is not answered with a result.
+enum Refused {
+    Fault(a2a::Fault),
+    /// Over the endpoint's `limit`: ask again in so many seconds.
+    Busy(a2a::Fault, u64),
+    Io(std::io::Error),
+}
+
+impl From<a2a::Fault> for Refused {
+    fn from(f: a2a::Fault) -> Refused {
+        Refused::Fault(f)
+    }
+}
+
+/// The result of a call, or nothing when it was answered with a stream.
+fn agent_answers(
+    server: &Arc<Server>,
+    stream: &Conn,
+    req: &Request,
+    wf: &Workflow,
+    e: &Expose,
+    call: &a2a::Call,
+    headers: &[(&'static str, String)],
+) -> Result<Option<Value>, Refused> {
+    use a2a::{Fault, Method};
+    let p = &call.params;
+    // A task of this agent, by its id; another's is no task at all here.
+    let mine = |id: &Value| -> Result<(String, String), Fault> {
+        let id = id
+            .as_str()
+            .filter(|i| !i.is_empty())
+            .ok_or_else(|| Fault::params("`id` is the task's"))?;
+        let path = exposed_run(server, e, id).ok_or_else(Fault::no_task)?;
+        Ok((id.to_string(), path))
+    };
+    let whole = Duration::from_millis(endpoint::wait_ms(e));
+    match call.method {
+        Method::Push => Err(Fault::new(
+            -32003,
+            "nobody is called back here: ask for the task, or follow it on a stream",
+        )
+        .into()),
+        Method::Extended => Err(Fault::unsupported("the card is the whole of it").into()),
+        Method::Get => {
+            let (id, path) = mine(&p["id"])?;
+            let (_, task) = task_after(&path, &id, wf, e, Duration::ZERO);
+            Ok(Some(a2a::task_sent(call.version, task)))
+        }
+        Method::List => Ok(Some(tasks_listed(server, wf, e, p)?)),
+        Method::Cancel => {
+            let (id, path) = mine(&p["id"])?;
+            let why = p["metadata"]["reason"].as_str().unwrap_or("");
+            cancel_exposed(
+                server,
+                &path,
+                &id,
+                e,
+                why,
+                whole.min(Duration::from_secs(5)),
+            )
+            .map_err(|m| Fault::new(-32002, m))?;
+            let (_, task) = task_after(&path, &id, wf, e, Duration::ZERO);
+            Ok(Some(a2a::task_sent(call.version, task)))
+        }
+        Method::Subscribe => {
+            let (id, path) = mine(&p["id"])?;
+            let v = endpoint::view(&path, &id, &e.role).unwrap_or(Value::Null);
+            if matches!(v["state"].as_str(), Some("done" | "failed" | "cancelled")) {
+                return Err(Fault::unsupported("the task has ended: ask for it").into());
+            }
+            task_events(stream, &path, &id, wf, e, call, headers).map_err(Refused::Io)?;
+            Ok(None)
+        }
+        Method::Send | Method::Stream => {
+            let m = &p["message"];
+            let (id, path) = if m["taskId"].as_str().is_some_and(|t| !t.is_empty()) {
+                let (id, path) = mine(&m["taskId"])?;
+                answer_task(server, e, m, &id, &path)?;
+                (id, path)
+            } else {
+                begin_task(server, req, wf, e, m)?
+            };
+            if call.method == Method::Stream {
+                task_events(stream, &path, &id, wf, e, call, headers).map_err(Refused::Io)?;
+                return Ok(None);
+            }
+            let wait = if p["configuration"]["returnImmediately"] == true {
+                Duration::ZERO
+            } else {
+                whole
+            };
+            let (_, task) = task_after(&path, &id, wf, e, wait);
+            Ok(Some(a2a::sent(call.version, json!({"task": task}))))
+        }
+    }
+}
+
+/// A message that begins a task: a run of the workflow, begun once however
+/// often the message is sent.
+fn begin_task(
+    server: &Arc<Server>,
+    req: &Request,
+    wf: &Workflow,
+    e: &Expose,
+    m: &Value,
+) -> Result<(String, String), Refused> {
+    use a2a::Fault;
+    let word = |v: &Value| {
+        v.as_str()
+            .filter(|t| !t.is_empty() && t.len() <= 190 && !t.chars().any(char::is_control))
+            .map(String::from)
+    };
+    let name = word(&m["messageId"]).ok_or_else(|| {
+        Fault::params("`message.messageId` is the message's own name, 1 to 190 characters")
+    })?;
+    let mut origin = json!({"message": name});
+    if !m["contextId"].is_null() && m["contextId"] != "" {
+        origin["context"] = json!(word(&m["contextId"])
+            .ok_or_else(|| Fault::params("`message.contextId` is 1 to 190 characters"))?);
+    }
+    let inputs = a2a::inputs(&server.program.file, wf, m)?;
+    let begun = start_exposed(
+        server,
+        wf,
+        e,
+        &inputs,
+        Some(&format!("a2a:{name}")),
+        &caller(req),
+        req.token.as_deref(),
+        origin,
+    );
+    match begun {
+        Ok((id, _)) => {
+            let path = format!("{}/{id}.jsonl", server.runs);
+            Ok((id, path))
+        }
+        Err((429, why, secs)) => Err(Refused::Busy(
+            Fault::new(-32603, why),
+            secs.unwrap_or(1),
+        )),
+        Err((409, ..)) => Err(Fault::params(
+            "this `messageId` was sent before with something else in it: a new message has a name of its own",
+        )
+        .into()),
+        Err((400 | 403, why, _)) => Err(Fault::params(why).into()),
+        Err((_, why, _)) => Err(Fault::new(-32603, why).into()),
+    }
+}
+
+/// A message to a task that is there: the answer to what it asks.
+fn answer_task(
+    server: &Arc<Server>,
+    e: &Expose,
+    m: &Value,
+    id: &str,
+    path: &str,
+) -> Result<(), Refused> {
+    use a2a::Fault;
+    if m["contextId"]
+        .as_str()
+        .is_some_and(|c| !c.is_empty() && c != context_of(path, id))
+    {
+        return Err(Fault::params("the task is part of another `contextId`").into());
+    }
+    let view = endpoint::view(path, id, &e.role).map_err(|m| Fault::new(-32603, m))?;
+    if matches!(
+        view["state"].as_str(),
+        Some("done" | "failed" | "cancelled")
+    ) {
+        return Err(Fault::unsupported("the task has ended: a new message begins another").into());
+    }
+    let asks = view["asks"].as_array().cloned().unwrap_or_default();
+    if asks.is_empty() {
+        return Err(
+            Fault::unsupported("the task is under way, and asks its caller nothing").into(),
+        );
+    }
+    let said = a2a::answered(&asks, m)?;
+    if let Some(n) = said["n"].as_u64() {
+        let (ask, answer) = (
+            said["ask"].as_str().unwrap_or(""),
+            said["answer"].as_str().unwrap_or(""),
+        );
+        if let Some((_, why)) = asking_mismatch(path, ask, n, answer, &said["value"], &Value::Null)
+        {
+            return match why["again"] == true {
+                true => Ok(()),
+                false => Err(Fault::params(crate::expr::text(&why["error"])).into()),
+            };
+        }
+    }
+    answer_exposed(server, path, id, e, &said).map_err(|m| Fault::params(m).into())
+}
+
+/// The tasks of an agent, the last to move first. For who holds its key:
+/// where anyone may call, a task is known to who began it and to no other.
+fn tasks_listed(
+    server: &Server,
+    wf: &Workflow,
+    e: &Expose,
+    p: &Value,
+) -> Result<Value, a2a::Fault> {
+    use a2a::Fault;
+    if e.open {
+        return Err(Fault::unsupported(
+            "anyone may call this agent, so it lists nobody's tasks: ask for one by its id",
+        ));
+    }
+    let size = match &p["pageSize"] {
+        Value::Null => 50,
+        n => match n.as_u64() {
+            Some(n) if (1..=100).contains(&n) => n as usize,
+            _ => return Err(Fault::params("`pageSize` is 1 to 100")),
+        },
+    };
+    let bad_token = || Fault::params("`pageToken` is one this agent gave");
+    let after = match p["pageToken"].as_str().filter(|t| !t.is_empty()) {
+        None => None,
+        Some(t) => {
+            let (at, id) = t.split_once(':').ok_or_else(bad_token)?;
+            Some((at.parse::<u64>().map_err(|_| bad_token())?, id.to_string()))
+        }
+    };
+    let since = match p["statusTimestampAfter"].as_str() {
+        None => 0,
+        Some(t) => crate::keep::moment(t).ok_or_else(|| {
+            Fault::params("`statusTimestampAfter` is a moment, 2026-12-20T09:00:00Z")
+        })?,
+    };
+    let prefix = exposed_prefix(e);
+    let mut found: Vec<(u64, String)> = std::fs::read_dir(&server.runs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().to_string_lossy().to_string();
+            let id = name.strip_suffix(".jsonl")?;
+            id.starts_with(&prefix)
+                .then(|| (moved_at(&f.path().to_string_lossy()), id.to_string()))
+        })
+        .filter(|(at, _)| *at >= since)
+        .collect();
+    found.sort_by(|a, b| b.cmp(a));
+    let (mut tasks, mut total, mut next) = (vec![], 0usize, String::new());
+    for (at, id) in found {
+        let path = format!("{}/{id}.jsonl", server.runs);
+        // A run begun another way is no task of the protocol.
+        if first_line(&path).is_none_or(|l| l["data"]["origin"]["a2a"].is_null()) {
+            continue;
+        }
+        if let Some(c) = p["contextId"].as_str().filter(|c| !c.is_empty()) {
+            if context_of(&path, &id) != c {
+                continue;
+            }
+        }
+        let the_task = || task_after(&path, &id, wf, e, Duration::ZERO).1;
+        if let Some(s) = p["status"]
+            .as_str()
+            .filter(|s| *s != "TASK_STATE_UNSPECIFIED")
+        {
+            if the_task()["status"]["state"] != s {
+                continue;
+            }
+        }
+        total += 1;
+        if after.as_ref().is_some_and(|a| (at, id.clone()) >= *a) {
+            continue;
+        }
+        if tasks.len() == size {
+            if next.is_empty() {
+                let last: &(u64, String, Value) = &tasks[size - 1];
+                next = format!("{}:{}", last.0, last.1);
+            }
+            continue;
+        }
+        let mut task = the_task();
+        if p["includeArtifacts"] != true {
+            if let Some(t) = task.as_object_mut() {
+                t.remove("artifacts");
+            }
+        }
+        tasks.push((at, id, task));
+    }
+    let shown: Vec<Value> = tasks.into_iter().map(|(_, _, t)| t).collect();
+    Ok(json!({"pageSize": shown.len(), "totalSize": total, "nextPageToken": next, "tasks": shown}))
+}
+
+/// The head of an answer that is a stream of events.
+fn stream_head(headers: &[(&str, String)]) -> String {
+    crate::serve_ops::streaming(200);
+    let mut head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n{}",
+        request_id_header()
+    );
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    head
+}
+
+/// A task as it happens: the task as it stands, what its workflow says, and
+/// how it ends or what it asks, where the stream closes.
+fn task_events(
+    mut stream: &Conn,
+    path: &str,
+    id: &str,
+    wf: &Workflow,
+    e: &Expose,
+    call: &a2a::Call,
+    headers: &[(&'static str, String)],
+) -> std::io::Result<()> {
+    let context = context_of(path, id);
+    let send = |mut stream: &Conn, one: Value| -> std::io::Result<()> {
+        let one = json!({"jsonrpc": "2.0", "id": call.id, "result": a2a::sent(call.version, one)});
+        write!(stream, "data: {one}\n\n")?;
+        stream.flush()
+    };
+    stream.write_all(stream_head(headers).as_bytes())?;
+    let (first, task) = task_after(path, id, wf, e, Duration::ZERO);
+    send(stream, json!({"task": task}))?;
+    if a2a::at_rest(&first) {
+        return Ok(());
+    }
+    let count = |v: &Value| v["said"].as_array().map_or(0, Vec::len);
+    let mut told = count(&first);
+    let mut idle = 0u32;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let Ok(view) = endpoint::view(path, id, &e.role) else {
+            continue;
+        };
+        let at = moved_at(path);
+        for (n, text) in view["said"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .skip(told)
+        {
+            send(
+                stream,
+                a2a::says(id, &context, n + 1, &crate::expr::text(text), at),
+            )?;
+        }
+        told = told.max(count(&view));
+        if a2a::at_rest(&view) {
+            for one in a2a::closing(&view, &wf.name, &context, at) {
+                send(stream, one)?;
+            }
+            return Ok(());
+        }
+        idle += 1;
+        if idle.is_multiple_of(100) {
+            write!(stream, ": waiting\n\n")?;
+            stream.flush()?;
+        }
+    }
+}
+
 /// The run as it happens, as its caller is shown it: server-sent events,
 /// each numbered by its place in the run, so a reader who lost the line
 /// picks up where it was (`Last-Event-ID`).
@@ -5521,15 +6070,7 @@ fn caller_events(
     after: usize,
     headers: &[(&str, String)],
 ) -> std::io::Result<()> {
-    crate::serve_ops::streaming(200);
-    let mut head = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n{}",
-        request_id_header()
-    );
-    for (k, v) in headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    write!(stream, "{head}\r\n")?;
+    stream.write_all(stream_head(headers).as_bytes())?;
     let mut sent = after;
     let mut idle = 0u32;
     loop {
@@ -5701,6 +6242,7 @@ fn socket(
                         m["key"].as_str(),
                         &who,
                         token.as_deref(),
+                        Value::Null,
                     ) {
                         Ok((id, new)) => {
                             send(stream, &json!({"type": "started", "run": id, "new": new}))?;

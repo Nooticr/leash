@@ -77,9 +77,9 @@ const OWN_WAIT_SECS: u64 = 20;
 /// The most an `api` tool may answer as one file.
 const MOST_FILE_ANSWER: u64 = 512 * 1024 * 1024;
 
-struct Reply {
+pub(crate) struct Reply {
     ctype: String,
-    body: String,
+    pub(crate) body: String,
     session: Option<String>,
 }
 
@@ -621,7 +621,7 @@ impl LiveHost {
     /// that accepts a call and never answers must not hold a run for the ten
     /// minutes a model is allowed: found on a real server, one call in 1143
     /// runs, which kept its run from ending.
-    fn post_tries(
+    pub(crate) fn post_tries(
         &self,
         url: &str,
         headers: &[(&str, String)],
@@ -1832,7 +1832,7 @@ impl LiveHost {
     }
 
     /// One GET, answered in JSON, with the status it came under.
-    fn get_json(
+    pub(crate) fn get_json(
         &self,
         url: &str,
         headers: &[(&str, String)],
@@ -1865,6 +1865,9 @@ impl LiveHost {
     /// other. The agent's inputs are the workflow's, by name; an input of
     /// the workflow named `goal` is given the task itself, as it would be
     /// put to a model.
+    ///
+    /// Or to an agent of another kind, whose card says it speaks
+    /// Agent2Agent (`a2a/client.rs`).
     fn remote(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
         let url = a.url.as_deref().unwrap_or("").trim_end_matches('/');
@@ -1901,23 +1904,74 @@ impl LiveHost {
             Some(card) => card,
             None => {
                 let (code, card) = self.get_json(url, &headers, Duration::from_secs(30))?;
-                if code == 401 || code == 403 {
+                let card = if card["contract"] == crate::endpoint::CONTRACT {
+                    card
+                } else if let Some(card) = crate::a2a::client::find(self, url, &headers, &card) {
+                    card
+                } else if code == 401 || code == 403 {
                     return Err(format!(
                         "{url} does not let it in (HTTP {code}): see the agent's `key`"
                     ));
-                }
-                if card["contract"] != crate::endpoint::CONTRACT {
+                } else {
                     return Err(format!(
-                        "{url} is not a workflow a Leash server exposes (HTTP {code}, no card of `{}`)",
-                        crate::endpoint::CONTRACT
+                        "{url} is not a workflow a Leash server exposes (HTTP {code}, no card of `{}`), nor an agent that speaks Agent2Agent (no card at {url}/{})",
+                        crate::endpoint::CONTRACT,
+                        crate::a2a::CARD
                     ));
-                }
+                };
                 if let Ok(mut cards) = self.cards.lock() {
                     cards.insert(url.to_string(), card.clone());
                 }
                 card
             }
         };
+        // The task as a model would be put it, without the engine's own
+        // words about how a model hands in.
+        let the_task = || {
+            let how = format!(
+                "\n\nWhen `{out}` is ready, call `submit` with it. Nothing else counts as finishing."
+            );
+            let mut told = vec![];
+            if !req.system.trim().is_empty() {
+                told.push(req.system.trim().to_string());
+            }
+            for m in req.messages {
+                match m {
+                    Msg::User(t) => told.push(
+                        t.replace(&how, "")
+                            .replace("\n\nWhat you can read:\n{}", ""),
+                    ),
+                    Msg::ToolResults(rs) => {
+                        for r in rs.iter().filter(|r| r.is_error) {
+                            told.push(format!("Your last result was refused: {}", r.content));
+                        }
+                    }
+                    Msg::Assistant { .. } => {}
+                }
+            }
+            told.join("\n\n")
+        };
+        // Begun under a name of its own: a process that died while it
+        // waited asks again and finds the run it had begun.
+        use sha2::{Digest, Sha256};
+        let key: String = Sha256::digest(format!("{}:{}", a.name, req.key))
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if card["contract"] != crate::endpoint::CONTRACT {
+            let held = key_of(&a.key, "");
+            return crate::a2a::client::hand_over(
+                self,
+                req,
+                url,
+                &card,
+                held.as_deref(),
+                &the_task(),
+                &out,
+                &key,
+            );
+        }
         let takes: Vec<&String> = card["input"]["properties"]
             .as_object()
             .map(|m| m.keys().collect())
@@ -1934,36 +1988,8 @@ impl LiveHost {
             inputs.insert(name.clone(), value.clone());
         }
         if takes.iter().any(|t| *t == "goal") && !inputs.contains_key("goal") {
-            // The task as a model would be put it, without the engine's
-            // own words about how a model hands in.
-            let how = format!(
-                "\n\nWhen `{out}` is ready, call `submit` with it. Nothing else counts as finishing."
-            );
-            let mut told = vec![];
-            if !req.system.trim().is_empty() {
-                told.push(req.system.trim().to_string());
-            }
-            for m in req.messages {
-                match m {
-                    Msg::User(t) => told.push(t.replace(&how, "")),
-                    Msg::ToolResults(rs) => {
-                        for r in rs.iter().filter(|r| r.is_error) {
-                            told.push(format!("Your last result was refused: {}", r.content));
-                        }
-                    }
-                    Msg::Assistant { .. } => {}
-                }
-            }
-            inputs.insert("goal".into(), Value::String(told.join("\n\n")));
+            inputs.insert("goal".into(), Value::String(the_task()));
         }
-        // Begun under a name of its own: a process that died while it
-        // waited asks again and finds the run it had begun.
-        use sha2::{Digest, Sha256};
-        let key: String = Sha256::digest(format!("{}:{}", a.name, req.key))
-            .iter()
-            .take(16)
-            .map(|b| format!("{b:02x}"))
-            .collect();
         // Never held longer than a few seconds at a time: between two
         // answers it looks whether its own run was told to stop.
         let hold = (card["wait_ms"].as_u64().unwrap_or(30_000) / 1000).clamp(1, 5);

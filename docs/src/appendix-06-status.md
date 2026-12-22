@@ -260,6 +260,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
+- **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
+  1.0 and 0.3. It was tried both ways against the protocol's own Python
+  library in both versions, and against no agent in service. No file goes over
+  or comes back, nobody is called back, a card's signature is not checked, and
+  what an agent says while it works is not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the
   program's back (a tool that answers its own input back is a tool that

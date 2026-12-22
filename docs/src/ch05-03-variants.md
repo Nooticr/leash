@@ -13,7 +13,7 @@ Agents that share most of their settings are written once. `from` names the
 agent a new one starts from; what the new one writes replaces what the base
 says, and everything else is the base's.
 
-*Listing 5-23: four agents from one (desk/main.leash)*
+*Listing 5-24: four agents from one (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -69,7 +69,7 @@ other; it is not a template with holes. Its inputs are the new agent's first
 inputs, and the new one may take more after them. Two things are refused: a
 chain that comes back to itself, and an input the base already has.
 
-*Listing 5-24: a chain that comes back*
+*Listing 5-25: a chain that comes back*
 
 ```leash,fails
 agent a from b { thinking: off }
@@ -85,7 +85,7 @@ main(name: Text = "Ana") {
 main.leash:2:7: agent `b` starts from `a`, which starts from `b` again: a -> b -> a
 ```
 
-*Listing 5-25: an input taken twice*
+*Listing 5-26: an input taken twice*
 
 ```leash,fails
 agent writer(shop: Text) { provider: local  model: hub::text::qwen_0_5b  system: "You write for {shop}." }
@@ -112,7 +112,7 @@ models is seven one-line agents and seven one-line evals; see
 does every task that names none, and the others are reached by a task's `by:`
 or by an `escalate to`, in this workflow and in those inside it.
 
-*Listing 5-26: a writer and a reviewer (desk/main.leash)*
+*Listing 5-27: a writer and a reviewer (desk/main.leash)*
 
 ```leash
 agent junior(shop: Text) { provider: local  model: hub::text::qwen_0_5b  system: "You write for {shop}." }
@@ -151,7 +151,7 @@ of an `on fail`:
 on fail { [retry <N>]  escalate to <agent>[(<values>)]  ...  notify <role> "..."  abort }
 ```
 
-*Listing 5-27: a small model, and a big one behind it (desk/main.leash)*
+*Listing 5-28: a small model, and a big one behind it (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -223,7 +223,7 @@ climbs to another agent, the question is asked again for that agent:
   the task has with it, its `escalate to` where it goes next, its `notify`
   who hears.
 - If the new agent says nothing, the task goes on under the policy that
-  brought it there. In Listing 5-27, `big` has no `on fail`, so the rest of
+  brought it there. In Listing 5-28, `big` has no `on fail`, so the rest of
   `small`'s plays: `big` gets as many attempts as `small` had, then the owner
   is told.
 
@@ -232,7 +232,7 @@ a tool call, or a shut gate, ends the task without climbing: a bigger model
 would not change that answer. Agents that hand a task round in a ring are
 refused:
 
-*Listing 5-28: two agents that escalate to each other*
+*Listing 5-29: two agents that escalate to each other*
 
 ```leash,fails
 use roles { owner }
@@ -265,7 +265,7 @@ workflow's names in a workflow's. `on fail` itself, with `retry`, `notify`,
 agents, a record can have one for a field, and a task or a person can choose
 one. That is how a workflow works with an agent its caller chooses.
 
-*Listing 5-29: a review by whichever agent is handed in (desk/main.leash)*
+*Listing 5-30: a review by whichever agent is handed in (desk/main.leash)*
 
 ```leash
 use roles { owner }
@@ -346,7 +346,7 @@ on the `on fail` of whatever agent it is given; the compiler then follows the
 value back through the whole program, to every agent it may be, and checks
 each:
 
-*Listing 5-30: a review that rests on its checker's on fail*
+*Listing 5-31: a review that rests on its checker's on fail*
 
 ```leash,fails
 use roles { owner }

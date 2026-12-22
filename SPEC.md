@@ -466,7 +466,7 @@ Any agent plugs in through one of these doors:
 | `openai` | any endpoint that speaks that protocol (most models do) |
 | `http` | any agent behind a URL: it receives one turn as JSON and answers `{"text", "calls"}` |
 | `local` | a model fetched once and served on this machine (below) |
-| `remote` | a workflow another Leash server exposes: the whole task is handed to it (below) |
+| `remote` | a workflow another Leash server exposes, or an agent of any other kind that speaks Agent2Agent: the whole task is handed to it (below) |
 
 A workflow names its agent (`agent: writer`), which holds for everything it
 contains; a task may name another (`by: researcher`).
@@ -1003,6 +1003,45 @@ out: Outreach = task reach {
 In every other way it is an agent: named in `agents:`, given to `by:`,
 handed to a workflow, kept in a list, escalated to, priced (`price:`).
 `leash doctor` lists its address and its key.
+
+**An agent built with something else.** The other side need not be a Leash
+program. Where `url` is not an endpoint of a Leash server, the engine looks
+for the card of an agent that speaks [Agent2Agent](https://a2a-protocol.org)
+(A2A), at the address itself, under it, then at the root of its host
+(`/.well-known/agent-card.json`), and hands it the task over JSON-RPC, in
+version 1.0 of the protocol or 0.3, whichever the card says. Nothing is
+written differently in the program:
+
+```
+agent pricing(item: Text) {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  timeout:  5m
+  on fail { retry 1  notify owner "No price for {item}"  abort }
+}
+```
+
+- **What it is sent** is one message: the task's goal and its checks in
+  words, with the JSON it is to answer when the result is no text; and the
+  agent's inputs by name, as data (in the words, for an agent whose card says
+  it takes only text). A refused attempt sends a new message that says what
+  was refused.
+- **What it hands over** (its artifacts, or the message it answers with) is
+  read as a value of the task's type, from its data or from the JSON in its
+  text, and is held to the type and the `ensure`s. A file is not read, and
+  fails the attempt.
+- **When it asks** its caller something, or to sign in, the attempt fails
+  with its question, and the task there is told to stop; so it is when the
+  `timeout` passes or this run is stopped.
+- **Where it goes.** A card names the address its agent is called at. It is
+  followed on the host the program names, or on one under it, and nowhere
+  else: a card does not send a task, or a key, to a stranger. The key goes as
+  `Authorization: Bearer`, or in the header the card names.
+- **It is sent once.** A message carries the attempt's name as its
+  `messageId`; whether an agent knows a message it was already sent is its
+  own to say. An engine that died while it waited sends the message again when
+  it resumes, and an agent that does not know it does the work twice.
 
 ### Local and small models
 
@@ -10167,6 +10206,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
     limit:    30 per hour                    // runs one caller may begin
     origins:  ["https://app.example.com"]    // pages that may call; or  any
     wait:     20s                            // how long a call may be held
+    a2a:      yes                            // an agent to others too (Agent2Agent)
   }
   access { run: [owner, client]  decide: [owner] }
   …
@@ -10297,6 +10337,44 @@ on its own are not the caller's to stop.
 A client that can set headers sends `Authorization: Bearer …` with the
 handshake and needs no `auth` message. A browser cannot, hence the first
 message; it is never put in the address, where it would be logged.
+
+**As an agent to others: `a2a: yes`.** The endpoint also speaks
+[Agent2Agent](https://a2a-protocol.org), so that an agent or an application
+built with anything that speaks the protocol finds the workflow and hands it
+work, with no client written for it:
+
+```
+GET  /sdr/.well-known/agent-card.json   the agent's card: what it does, how to call it
+GET  /.well-known/agent-card.json       the same, when the server has one such endpoint
+POST /sdr/a2a                           JSON-RPC: SendMessage, SendStreamingMessage, GetTask,
+                                        ListTasks, CancelTask, SubscribeToTask
+```
+
+- *A run is a task.* Under way, or waiting on the program's own people, it is
+  `WORKING`; when it asks its caller something, `INPUT_REQUIRED`, with the
+  question in words and as data; `COMPLETED`, it has one artifact, the
+  workflow's result: a text, or its value as data. What the workflow says
+  (`say`) is the message of its status. What leaves is what leaves an
+  endpoint, and nothing more.
+- *What begins one* is a message whose data part holds the inputs by name. A
+  text goes to the input named `goal`, or else to the first `Text` input that
+  must be given and is not; a text that is the JSON of the inputs is read as
+  them. Files are refused. The `messageId` is what `Idempotency-Key` is: the
+  same message again is the same task.
+- *An answer* is a message that names the task: the value asked for, or one of
+  the words offered, alone (`approve`). A text that means yes and does not say
+  it is refused, and the question stays open. `{"ask", "answer", "value"}` as
+  data answers one of several.
+- *Who may call* is what the endpoint says: `key`, `limit`, `wait` and
+  `origins` hold here too. The card is for anyone to read, inputs' names
+  included, since it says how to be let in. `ListTasks` is for the holder of a
+  key; an `open` endpoint lists nobody's tasks.
+- *Its address* in the card is the one its reader used, over HTTPS when it
+  came so or a proxy on this machine says it did (`X-Forwarded-Proto`), or
+  `LEASH_PUBLIC_URL` where that is set.
+- *Versions.* 1.0, and 0.3 for those who still speak it (`message/send`,
+  `tasks/get`, …). Over JSON-RPC only; it calls nobody back (push
+  notifications) and signs no card.
 
 **What holds the door.**
 
@@ -11189,6 +11267,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
+- **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
+  1.0 and 0.3. It was tried both ways against the protocol's own Python
+  library in both versions, and against no agent in service. No file goes over
+  or comes back, nobody is called back, a card's signature is not checked, and
+  what an agent says while it works is not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the
   program's back (a tool that answers its own input back is a tool that

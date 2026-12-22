@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**Agents built with something else, both ways.** Leash speaks Agent2Agent
+(A2A), the open protocol by which agents find and call one another, in versions
+1.0 and 0.3.
+
+- `a2a: yes` in an `expose` makes its workflow an agent to others: a card they
+  find (`/.well-known/agent-card.json`), and tasks they begin, follow on a
+  stream, answer and stop. The endpoint's key, limit and roles hold as before.
+  A question is answered with one of the words it offers, and never by a text
+  that only seems to say yes.
+- `provider: remote` hands a task to an agent of any kind that speaks the
+  protocol, with nothing else to write: its result is held to the task's type
+  and its `ensure`s. A card cannot send a task, or a key, to another host.
+- `LEASH_PUBLIC_URL` is the address a server behind a proxy gives in its card.
+- Tried both ways against the protocol's own Python library, in both versions.
+
 **Numbers that are not whole.** `0.87` is a value of a new type, `Number`, for a
 score, a rate, a share. It is worked out in decimal, so `0.1 + 0.2` is 0.3, and
 keeps fifteen digits. An `Int` goes wherever a `Number` does; the other way says

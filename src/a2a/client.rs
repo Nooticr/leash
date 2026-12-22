@@ -1,0 +1,677 @@
+//! A task handed to an agent of another kind: one that says, in its card,
+//! that it speaks Agent2Agent.
+//!
+//! The message is the task as a model would be put it, the agent's inputs
+//! beside it; what the other agent hands over is the task's result, held to
+//! its type and its `ensure`s here like any other. It is asked to answer at
+//! once and is then looked at until it is done, so that this side can stop
+//! waiting, and say so, whenever its own run is told to.
+
+use super::{is_over, message_down, task_with, Version, CARD};
+use crate::host::{ToolCall, Turn, TurnRequest};
+use crate::live::LiveHost;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+/// Where an agent is spoken to, and in which version.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Interface {
+    pub url: String,
+    pub version: Version,
+    tenant: Option<String>,
+}
+
+fn is_card(v: &Value) -> bool {
+    v["supportedInterfaces"].is_array() || (v["skills"].is_array() && v["url"].is_string())
+}
+
+/// `https://a.example/x/y` is `https://a.example`.
+fn origin(url: &str) -> &str {
+    let from = url.find("://").map_or(0, |i| i + 3);
+    url[from..].find('/').map_or(url, |i| &url[..from + i])
+}
+
+/// The card of the agent at an address: what the address itself answered, or
+/// what is under its well-known name, there or at the root of its host.
+pub(crate) fn find(
+    host: &LiveHost,
+    url: &str,
+    headers: &[(&str, String)],
+    answered: &Value,
+) -> Option<Value> {
+    if is_card(answered) {
+        return Some(answered.clone());
+    }
+    let mut at = vec![format!("{url}/{CARD}")];
+    let root = format!("{}/{CARD}", origin(url));
+    if !at.contains(&root) {
+        at.push(root);
+    }
+    at.iter().find_map(|at| {
+        let (_, v) = host.get_json(at, headers, Duration::from_secs(30)).ok()?;
+        is_card(&v).then_some(v)
+    })
+}
+
+/// An address as the library that sends the request reads it: `(scheme,
+/// host, port, what follows)`. Read any other way, a host could be made to
+/// look like another (`https://a.example?@b.example`).
+fn read_url(url: &str) -> Option<(String, String, Option<u16>, String)> {
+    let r = ureq::get(url).request_url().ok()?;
+    let u = r.as_url();
+    let mut after = u.path().to_string();
+    if let Some(q) = u.query() {
+        after.push('?');
+        after.push_str(q);
+    }
+    let host = u.host_str()?.trim_matches(['[', ']']).to_ascii_lowercase();
+    Some((u.scheme().to_string(), host, u.port(), after))
+}
+
+fn is_here(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+/// How the card says to speak to the agent, over JSON-RPC, in the newest
+/// version both sides know. The address is the program's to say: a card
+/// names another path of the same host, or a host under it, and no other.
+pub fn interface(card: &Value, url: &str) -> Result<Interface, String> {
+    let mut ways: Vec<(String, String, String, Option<String>)> = vec![];
+    for i in card["supportedInterfaces"].as_array().into_iter().flatten() {
+        ways.push((
+            i["protocolBinding"].as_str().unwrap_or("").to_string(),
+            i["protocolVersion"].as_str().unwrap_or("").to_string(),
+            i["url"].as_str().unwrap_or("").to_string(),
+            i["tenant"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .map(String::from),
+        ));
+    }
+    if ways.is_empty() {
+        let version = card["protocolVersion"].as_str().unwrap_or("0.3.0");
+        let first = card["preferredTransport"].as_str().unwrap_or("JSONRPC");
+        ways.push((
+            first.to_string(),
+            version.to_string(),
+            card["url"].as_str().unwrap_or("").to_string(),
+            None,
+        ));
+        for i in card["additionalInterfaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            ways.push((
+                i["transport"].as_str().unwrap_or("").to_string(),
+                version.to_string(),
+                i["url"].as_str().unwrap_or("").to_string(),
+                None,
+            ));
+        }
+    }
+    let mut best: Option<Interface> = None;
+    for (binding, version, to, tenant) in &ways {
+        if binding != "JSONRPC" {
+            continue;
+        }
+        let Some(version) = Version::of(version) else {
+            continue;
+        };
+        if best.is_none() || version == Version::V1 {
+            best = Some(Interface {
+                url: to.clone(),
+                version,
+                tenant: tenant.clone(),
+            });
+            if version == Version::V1 {
+                break;
+            }
+        }
+    }
+    let Some(mut best) = best else {
+        let spoken: Vec<String> = ways
+            .iter()
+            .map(|(b, v, ..)| format!("{b} {v}").trim().to_string())
+            .collect();
+        return Err(format!(
+            "{url} speaks Agent2Agent over {}: Leash speaks it over JSON-RPC, versions 1.0 and 0.3",
+            spoken.join(", ")
+        ));
+    };
+    if best.url.starts_with('/') {
+        best.url = format!("{}{}", origin(url), best.url);
+    }
+    let (Some((scheme, mine, ..)), Some((to, theirs, port, after))) =
+        (read_url(url), read_url(&best.url))
+    else {
+        return Err(format!(
+            "the card of {url} gives no address to call: \"{}\"",
+            best.url
+        ));
+    };
+    if is_here(&mine) && is_here(&theirs) {
+        // An agent on this machine says the address it listens on, which is
+        // not always one to call (`0.0.0.0`).
+        let name = if mine.contains(':') {
+            format!("[{mine}]")
+        } else {
+            mine
+        };
+        let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+        best.url = format!("{to}://{name}{port}{after}");
+    } else if theirs != mine && !theirs.ends_with(&format!(".{mine}")) {
+        return Err(format!(
+            "the card of {url} sends its callers to {theirs}, another host: a task goes only where the program says. Write that address as the agent's `url`"
+        ));
+    } else if scheme == "https" && to != "https" {
+        return Err(format!(
+            "the card of {url} sends its callers to {theirs} in the clear: it is not followed there"
+        ));
+    }
+    Ok(best)
+}
+
+/// The header a key goes in: `Authorization: Bearer`, unless the card says
+/// one of its own.
+fn key_header(card: &Value) -> Option<String> {
+    let schemes = card["securitySchemes"].as_object()?;
+    let bearer = schemes.values().any(|s| {
+        matches!(
+            s["type"].as_str(),
+            Some("http" | "oauth2" | "openIdConnect")
+        ) || s["httpAuthSecurityScheme"].is_object()
+            || s["oauth2SecurityScheme"].is_object()
+            || s["openIdConnectSecurityScheme"].is_object()
+    });
+    if bearer {
+        return None;
+    }
+    schemes.values().find_map(|s| {
+        let of = match &s["apiKeySecurityScheme"] {
+            Value::Null => s,
+            inner => inner,
+        };
+        let place = of["location"].as_str().or(of["in"].as_str());
+        let name = of["name"].as_str()?;
+        let plain = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        (place == Some("header") && plain).then(|| name.to_ascii_lowercase())
+    })
+}
+
+fn text_of(parts: &Value) -> String {
+    parts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The JSON a text holds: all of it, what is fenced in it, or what stands
+/// between its first bracket and its last.
+fn json_in(text: &str) -> Option<Value> {
+    let t = text.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(t) {
+        return Some(v);
+    }
+    [('{', '}'), ('[', ']')]
+        .iter()
+        .filter_map(|(a, b)| Some((t.find(*a)?, t.rfind(*b)?)))
+        .filter(|(i, j)| i < j)
+        .min()
+        .and_then(|(i, j)| serde_json::from_str(&t[i..=j]).ok())
+}
+
+/// What an agent handed over, as a value of the task's type, as near as it
+/// can be read: the type itself is held to where every result is.
+fn result_of(parts: &[Value], schema: &Value) -> Result<Value, String> {
+    let all = Value::Array(parts.to_vec());
+    let text = text_of(&all);
+    let data: Vec<Value> = parts
+        .iter()
+        .filter(|p| !p["data"].is_null())
+        .map(|p| super::whole(&p["data"]))
+        .collect();
+    let of_text = schema["type"] == "string";
+    if text.trim().is_empty() && data.is_empty() {
+        return Err(
+            match parts
+                .iter()
+                .find(|p| !p["raw"].is_null() || !p["url"].is_null())
+            {
+                Some(f) => format!(
+                "it handed over a file ({}), and a task takes a text or a value from another agent",
+                f["filename"].as_str().or(f["mediaType"].as_str()).unwrap_or("with no name")
+            ),
+                None => "it ended and handed nothing over".into(),
+            },
+        );
+    }
+    if of_text {
+        return Ok(if text.trim().is_empty() {
+            json!(crate::expr::text(&data[0]))
+        } else {
+            json!(text)
+        });
+    }
+    let value = match data.as_slice() {
+        [] => json_in(&text).unwrap_or_else(|| json!(text)),
+        [one] => one.clone(),
+        // Several, where a list is wanted, are its items.
+        many if schema["type"] == "array" => json!(many),
+        [.., last] => last.clone(),
+    };
+    // In 0.3 what is no object is held in one.
+    let held = value.as_object().filter(|m| m.len() == 1);
+    match held.and_then(|m| m.get("value").or(m.get("result"))) {
+        Some(inner) if schema["type"] != "object" => Ok(inner.clone()),
+        _ => Ok(value),
+    }
+}
+
+/// The parts of everything a task handed over; with no artifact, what it
+/// said last.
+fn handed(task: &Value) -> Vec<Value> {
+    let of = |v: &Value| v["parts"].as_array().cloned().unwrap_or_default();
+    let made: Vec<Value> = task["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(of)
+        .collect();
+    if !made.is_empty() {
+        return made;
+    }
+    if task["status"]["message"].is_object() {
+        return of(&task["status"]["message"]);
+    }
+    task["history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rfind(|m| m["role"] == "ROLE_AGENT")
+        .map(of)
+        .unwrap_or_default()
+}
+
+/// What an agent answered, in the words of 1.0: `{"task"}` or `{"message"}`.
+fn read(result: &Value) -> Value {
+    if result["task"].is_object() || result["message"].is_object() {
+        return result.clone();
+    }
+    if result["kind"] == "message" {
+        return json!({"message": super::message_up(result)});
+    }
+    if result["kind"] == "task" {
+        return json!({"task": task_with(result, false)});
+    }
+    json!({"task": result})
+}
+
+/// One attempt at a task, and who does it.
+struct Line<'h> {
+    host: &'h LiveHost,
+    /// The address the program says, for what is told.
+    shown: &'h str,
+    to: Interface,
+    headers: Vec<(&'h str, String)>,
+}
+
+impl Line<'_> {
+    fn ask(
+        &self,
+        method: (&str, &str),
+        mut params: Value,
+        limit: Duration,
+        tries: u64,
+    ) -> Result<Value, String> {
+        if let Some(t) = &self.to.tenant {
+            params["tenant"] = json!(t);
+        }
+        let name = match self.to.version {
+            Version::V1 => method.0,
+            Version::V03 => method.1,
+        };
+        let reply = self.host.post_tries(
+            &self.to.url,
+            &self.headers,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": name, "params": params}),
+            Some(limit),
+            tries,
+        )?;
+        let v: Value = serde_json::from_str(&reply.body)
+            .map_err(|e| format!("{}: not JSON ({e})", self.shown))?;
+        if !v["error"].is_null() {
+            return Err(format!(
+                "{} refused it: {} ({})",
+                self.shown,
+                crate::expr::text(&v["error"]["message"]),
+                v["error"]["code"]
+            ));
+        }
+        Ok(v["result"].clone())
+    }
+
+    /// The task is let go of when this side stops waiting for it.
+    fn let_go(&self, id: &str) {
+        let _ = self.ask(
+            ("CancelTask", "tasks/cancel"),
+            json!({"id": id}),
+            Duration::from_secs(10),
+            1,
+        );
+    }
+}
+
+/// The whole of a task, handed to the agent whose card this is.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hand_over(
+    host: &LiveHost,
+    req: &TurnRequest,
+    url: &str,
+    card: &Value,
+    key: Option<&str>,
+    told: &str,
+    out: &str,
+    name: &str,
+) -> Result<Turn, String> {
+    let to = interface(card, url)?;
+    crate::net::guard(&to.url, key.is_some())?;
+    let version = to.version;
+    let own = key_header(card);
+    let mut headers: Vec<(&str, String)> = vec![("a2a-version", version.name().to_string())];
+    if let Some(k) = key {
+        match &own {
+            Some(h) => headers.push((h.as_str(), k.to_string())),
+            None => headers.push(("authorization", format!("Bearer {k}"))),
+        }
+    }
+    let schema = req
+        .tools
+        .iter()
+        .find(|t| t.name == "submit")
+        .map(|t| t.schema["properties"][out].clone())
+        .unwrap_or(Value::Null);
+    let of_text = schema["type"] == "string";
+    let takes_data = card["defaultInputModes"].as_array().is_none_or(|m| {
+        m.is_empty()
+            || m.iter()
+                .filter_map(|x| x.as_str())
+                .any(|x| x == "application/json" || x == "*/*" || x == "application/*")
+    });
+    let given = req.given.as_object().filter(|m| !m.is_empty());
+    let mut text = told.to_string();
+    if let (Some(given), false) = (given, takes_data) {
+        text.push_str(&format!("\n\nWhat you are given:\n{}", json!(given)));
+    }
+    if !of_text {
+        text.push_str(&format!(
+            "\n\nAnswer with JSON and nothing else, of this shape:\n{schema}"
+        ));
+    }
+    let mut parts = vec![json!({"text": text})];
+    if let (Some(given), true) = (given, takes_data) {
+        parts.push(json!({"data": given}));
+    }
+    let message = json!({"messageId": name, "role": "ROLE_USER", "parts": parts});
+    let modes = if of_text {
+        json!(["text/plain"])
+    } else {
+        json!(["application/json", "text/plain"])
+    };
+    let params = match version {
+        Version::V1 => {
+            json!({"message": message, "configuration": {"acceptedOutputModes": modes, "returnImmediately": true}})
+        }
+        Version::V03 => {
+            json!({"message": message_down(&message), "configuration": {"acceptedOutputModes": modes, "blocking": false}})
+        }
+    };
+    let line = Line {
+        host,
+        shown: url,
+        to,
+        headers,
+    };
+    let waited = req.agent.timeout.as_deref().unwrap_or("10m");
+    let limit = Duration::from_millis(
+        crate::expr::duration_ms(waited)
+            .unwrap_or(600_000)
+            .max(1_000) as u64,
+    );
+    let began = Instant::now();
+    // Sent once: whether an agent knows a message it was already sent is its
+    // own to say, and most do not.
+    let mut at = read(&line.ask(("SendMessage", "message/send"), params, limit, 1)?);
+    let mut pause = Duration::from_millis(250);
+    loop {
+        // An agent may answer at once, with no task to follow.
+        if at["message"].is_object() {
+            let parts = at["message"]["parts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            return done(result_of(&parts, &schema)?, out, url, "", version);
+        }
+        let task = &at["task"];
+        let id = task["id"]
+            .as_str()
+            .ok_or_else(|| format!("{url} began no task: {}", crate::expr::text(&at)))?
+            .to_string();
+        let state = task["status"]["state"].as_str().unwrap_or("").to_string();
+        let said = text_of(&task["status"]["message"]["parts"]);
+        let because = if said.trim().is_empty() {
+            String::new()
+        } else {
+            // Its words end a sentence of ours.
+            format!(": \"{}\"", said.trim())
+        };
+        match state.as_str() {
+            "TASK_STATE_COMPLETED" => {
+                return done(result_of(&handed(task), &schema)?, out, url, &id, version)
+            }
+            _ if is_over(&state) => {
+                let how = match state.as_str() {
+                    "TASK_STATE_CANCELED" => "was stopped there",
+                    "TASK_STATE_REJECTED" => "was refused there",
+                    _ => "failed",
+                };
+                return Err(format!("the task it began at {url} ({id}) {how}{because}"));
+            }
+            "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_AUTH_REQUIRED" => {
+                line.let_go(&id);
+                let what = if state.ends_with("AUTH_REQUIRED") {
+                    "asks its caller to sign in"
+                } else {
+                    "asks its caller something"
+                };
+                return Err(format!(
+                    "the task it began at {url} ({id}) {what}{because}. A task cannot answer: say it in the `goal` (the task there was told to stop)"
+                ));
+            }
+            _ => {}
+        }
+        // Between two looks: whether this side was told to stop, or has
+        // waited long enough.
+        let until = Instant::now() + pause;
+        loop {
+            if req.halt.asked().is_some() {
+                line.let_go(&id);
+                return Err(format!(
+                    "the task it began at {url} ({id}) was told to stop, as this run was"
+                ));
+            }
+            if began.elapsed() >= limit {
+                line.let_go(&id);
+                return Err(format!(
+                    "the task it began at {url} ({id}) was still under way after {waited}: it was told to stop"
+                ));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(200)));
+        }
+        pause = (pause * 2).min(Duration::from_secs(5));
+        at = read(&line.ask(
+            ("GetTask", "tasks/get"),
+            json!({"id": id}),
+            Duration::from_secs(30),
+            4,
+        )?);
+    }
+}
+
+fn done(value: Value, out: &str, url: &str, id: &str, version: Version) -> Result<Turn, String> {
+    Ok(Turn {
+        calls: vec![ToolCall {
+            id: if id.is_empty() { "a2a" } else { id }.to_string(),
+            name: "submit".into(),
+            args: json!({out: value}),
+        }],
+        raw: json!({"agent": url, "task": id, "a2a": version.name()}),
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a2a::sent;
+
+    #[test]
+    fn the_way_a_card_says_is_taken_and_no_other_host() {
+        let card = |ways: Value| json!({"supportedInterfaces": ways, "skills": []});
+        let way = |b: &str, v: &str, u: &str| json!({"protocolBinding": b, "protocolVersion": v, "url": u});
+        let at = "https://agents.example.com/desk";
+        let got = interface(
+            &card(json!([
+                way("GRPC", "1.0", "https://agents.example.com:443"),
+                way("JSONRPC", "0.3", "https://agents.example.com/old"),
+                way("JSONRPC", "1.0", "https://agents.example.com/new"),
+            ])),
+            at,
+        )
+        .unwrap();
+        assert_eq!(
+            (got.url.as_str(), got.version),
+            ("https://agents.example.com/new", Version::V1)
+        );
+        // The older card names its one address, and a transport beside it.
+        let old = json!({"protocolVersion": "0.3.0", "url": "https://agents.example.com/a", "skills": []});
+        assert_eq!(interface(&old, at).unwrap().version, Version::V03);
+        // A host under the one the program names is its owner's; another is not.
+        let one = |u: &str| {
+            interface(
+                &card(json!([way("JSONRPC", "1.0", u)])),
+                "https://example.com",
+            )
+        };
+        assert!(one("https://agents.example.com/rpc").is_ok());
+        assert!(one("https://example.com.evil.example/rpc")
+            .unwrap_err()
+            .contains("another host"));
+        assert!(one("https://notexample.com/rpc")
+            .unwrap_err()
+            .contains("another host"));
+        for trick in [
+            "https://example.com@evil.example/rpc",
+            "https://evil.example?@example.com/rpc",
+            "https://evil.example#@example.com/rpc",
+            "https://evil.example\\\\@example.com/rpc",
+            "",
+        ] {
+            assert!(one(trick).is_err(), "{trick}");
+        }
+        // What begins with `/` is a path of the program's own host.
+        let own = one("//evil.example/rpc").unwrap().url;
+        assert!(own.starts_with("https://example.com/"), "{own}");
+        assert!(one("http://example.com/rpc")
+            .unwrap_err()
+            .contains("in the clear"));
+        // An agent on this machine that says where it listens.
+        let here = interface(
+            &card(json!([way("JSONRPC", "1.0", "http://0.0.0.0:9999/rpc")])),
+            "http://127.0.0.1:9999",
+        );
+        assert_eq!(here.unwrap().url, "http://127.0.0.1:9999/rpc");
+        // And one out there does not send a task back to this machine.
+        assert!(one("http://127.0.0.1:80/admin").is_err());
+        let none = interface(&card(json!([way("GRPC", "1.0", "x")])), at).unwrap_err();
+        assert!(none.contains("over GRPC 1.0"), "{none}");
+    }
+
+    #[test]
+    fn a_result_is_read_from_what_was_handed_over() {
+        let text = json!({"type": "string"});
+        let record = json!({"type": "object", "properties": {"n": {"type": "integer"}}});
+        let number = json!({"type": "integer"});
+        let list = json!({"type": "array"});
+        let get = |parts: Value, s: &Value| result_of(parts.as_array().unwrap(), s);
+        assert_eq!(
+            get(json!([{"text": "a"}, {"text": "b"}]), &text),
+            Ok(json!("a\nb"))
+        );
+        assert_eq!(
+            get(json!([{"text": "note"}, {"data": {"n": 1}}]), &record),
+            Ok(json!({"n": 1}))
+        );
+        assert_eq!(
+            get(
+                json!([{"text": "Here it is:\n```json\n{\"n\": 2}\n```"}]),
+                &record
+            ),
+            Ok(json!({"n": 2}))
+        );
+        assert_eq!(get(json!([{"text": " 12 "}]), &number), Ok(json!(12)));
+        assert_eq!(
+            get(json!([{"data": {"value": 3.0}}]), &number),
+            Ok(json!(3))
+        );
+        assert_eq!(
+            get(json!([{"data": 1}, {"data": 2}]), &list),
+            Ok(json!([1, 2]))
+        );
+        assert!(get(
+            json!([{"url": "https://x.example/a.png", "filename": "a.png"}]),
+            &text
+        )
+        .unwrap_err()
+        .contains("a file (a.png)"));
+        assert!(get(json!([]), &text).unwrap_err().contains("nothing"));
+    }
+
+    #[test]
+    fn a_key_goes_in_the_header_the_card_names() {
+        let old = json!({"securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "X-Agent-Key"}}});
+        assert_eq!(key_header(&old).as_deref(), Some("x-agent-key"));
+        let new = json!({"securitySchemes": {"k": {"apiKeySecurityScheme": {"location": "header", "name": "X-Agent-Key"}}}});
+        assert_eq!(key_header(&new).as_deref(), Some("x-agent-key"));
+        let bearer = json!({"securitySchemes": {"t": {"type": "http", "scheme": "bearer"}}});
+        assert_eq!(key_header(&bearer), None);
+        let odd =
+            json!({"securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "x\r\ny"}}});
+        assert_eq!(key_header(&odd), None);
+        assert_eq!(key_header(&json!({})), None);
+    }
+
+    #[test]
+    fn a_task_is_read_in_either_version() {
+        let old = json!({"kind": "task", "id": "t", "contextId": "c", "status": {"state": "completed"},
+            "artifacts": [{"artifactId": "a", "parts": [{"kind": "text", "text": "x"}]}]});
+        let new = read(&old);
+        assert_eq!(new["task"]["status"]["state"], "TASK_STATE_COMPLETED");
+        assert_eq!(handed(&new["task"]), [json!({"text": "x"})]);
+        let again = sent(Version::V03, new);
+        assert_eq!(again["artifacts"][0]["parts"][0]["kind"], "text");
+    }
+}

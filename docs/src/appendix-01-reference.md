@@ -2023,9 +2023,12 @@ agent <name>[(<input>: <type>)] {
 ```
 
 **Meaning.** The task is handed whole to a workflow another Leash server
-exposes (see [expose](#expose)). The agent's inputs are that workflow's
-inputs, by name; an input named `goal` there receives the task's goal. What
-comes back is held to the task's type and `ensure`s here. A failure there, an
+exposes (see [expose](#expose)), or to an agent of any other kind whose card
+says it speaks [Agent2Agent](https://a2a-protocol.org), found at the address,
+under it, or at the root of its host. For a Leash program, the agent's inputs are that workflow's
+inputs, by name; an input named `goal` there receives the task's goal. Another
+agent is sent the goal, the checks and the shape of the answer in words, and
+the inputs as data. What comes back is held to the task's type and `ensure`s here. A failure there, an
 address that does not answer, or a result refused here is a failed attempt.
 `model`, `system`, `thinking`, `max_tokens`, `tool_calls`, and a task's
 `tools:`, `requires:` and `answer:` are refused for a remote agent.
@@ -6442,6 +6445,7 @@ expose "<path>" as <role> {
   [limit: <N> per <second | minute | hour | day>]
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 1s to 10m>]
+  [a2a: <yes | no>]
 }
 ```
 
@@ -6450,8 +6454,10 @@ expose "<path>" as <role> {
 allowed to run the workflow) and who may call: `key:` names the variable that
 holds the token callers present, or `open: yes` lets anyone in. There is no
 default for either. A caller can begin a run, follow it, answer what it asks
-the caller's role, and stop it; nothing else leaves. A workflow that reads
-context cannot be exposed.
+the caller's role, and stop it; nothing else leaves. With `a2a: yes` it is also
+an agent others find and call over [Agent2Agent](https://a2a-protocol.org): its
+card is at `<path>/.well-known/agent-card.json`. A workflow that reads context
+cannot be exposed.
 
 **Example.**
 
@@ -6468,6 +6474,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
     limit:    30 per hour
     origins:  ["https://app.example.com"]
     wait:     20s
+    a2a:      yes
   }
   access { run: [owner, client]  decide: [owner] }
   on fail { retry 1  notify owner "No message"  abort }
