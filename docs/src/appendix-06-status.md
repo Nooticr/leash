@@ -231,8 +231,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   does the work, and nothing picks an agent by a run's own confidence or
   price while it plays (a task goes up to another only by `escalate to`).
   The `context` check estimates at four characters a token and so lets
-  through a turn that is a little too long for a model whose tokens are
+  through a first turn that is a little too long for a model whose tokens are
   shorter (code, other scripts): the server's refusal is then the only one.
+- **A conversation that outgrows its model** loses answers of tools and nothing
+  else: what the agent itself wrote stays, the texts it gave its tools
+  included, so one that writes long files through them can still fill its
+  room. Nothing is summed up by a model. It was tried against stand-ins, with
+  the refusals the providers document, and with no real model.
   An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that

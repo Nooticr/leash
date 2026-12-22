@@ -3557,6 +3557,21 @@ fn settlement(r: &ureq::Response) -> Option<Value> {
 
 /// Whether a Claude model sets its thinking by a token budget: the ones
 /// released before adaptive thinking, which refuse the newer form.
+/// Takes the model's reasoning out of a turn it took, once something said
+/// before that turn has changed: a reasoning is good only for the very
+/// conversation it was written in, and a model that holds it to that refuses
+/// the whole request. All of it goes or none: a gap makes what follows it bad.
+/// The older models that think by a budget do not look, and want the last one
+/// back.
+pub fn without_thinking(agent: &AgentDecl, raw: &mut Value) {
+    if thinks_by_budget(&agent.model) {
+        return;
+    }
+    if let Some(blocks) = raw.as_array_mut() {
+        blocks.retain(|b| b["type"] != "thinking" && b["type"] != "redacted_thinking");
+    }
+}
+
 fn thinks_by_budget(model: &str) -> bool {
     ["claude-3", "-4-0", "-4-1", "-4-5", "sonnet-4-2", "opus-4-2"]
         .iter()

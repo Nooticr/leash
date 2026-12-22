@@ -16,6 +16,18 @@ of another framework is given the address and calls it.
 keeps nothing between two requests), over HTTP and on this machine. Leash finds out
 which version a server speaks; nothing changes in the program.
 
+**An agent goes on past what its model holds.** When the answers of its tools
+outgrow the model, the oldest it has already read are replaced by a short note, on
+the journal, and the task goes on. An answer too long by itself is cut and says so,
+unless the task can go up to an agent with more room. A provider's refusal for
+length does the same, for an agent that does not say its `context:`.
+
+- Fixed: `context:` counted the goal, the inputs and the checks twice, and refused
+  tasks that would have fitted.
+- Fixed: with `spotlight`, the instructions of an agent changed in the middle of its
+  work when a tool answered its first text from outside, which the newer Claude
+  models refuse. They now say it from the start.
+
 **Whichever comes first.** `race { … } or { … }` runs its ways side by side and
 goes on with the first to end: a person's answer or a deadline, one model or
 another, a tool or the customer changing their mind.

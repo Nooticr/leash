@@ -96,6 +96,7 @@ pub mod redact;
 pub mod repl;
 mod repl_line;
 pub mod retention;
+pub mod room;
 pub mod runtime;
 pub mod sampling;
 pub mod schedule;

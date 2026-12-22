@@ -2032,6 +2032,7 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["agent"]),
             d["ms"]
         ),
+        "context.trimmed" => trimmed_told(d),
         _ => s(&d["reason"]),
     };
     let path = s(&ev["path"]);
@@ -2044,6 +2045,37 @@ pub fn fmt_event(ev: &Value) -> String {
         kind,
         detail
     )
+}
+
+/// What a conversation let go of, in words: `2 answers let go of (96000
+/// characters), 1 cut (9000 of 52000)`.
+fn trimmed_told(d: &Value) -> String {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let (mut gone, mut chars, mut cut) = (0, 0, vec![]);
+    for g in d["went"].as_array().into_iter().flatten() {
+        let (all, kept) = (
+            g["chars"].as_u64().unwrap_or(0),
+            g["kept"].as_u64().unwrap_or(0),
+        );
+        if kept > 0 {
+            cut.push(format!(
+                "`{}` cut to {kept} characters of {all}",
+                s(&g["tool"])
+            ));
+        } else {
+            gone += 1;
+            chars += all;
+        }
+    }
+    let mut told = vec![];
+    if gone > 0 {
+        told.push(format!(
+            "{gone} answer{} already read let go of ({chars} characters)",
+            if gone == 1 { "" } else { "s" }
+        ));
+    }
+    told.extend(cut);
+    format!("{}: {}", s(&d["agent"]), told.join(", "))
 }
 
 /// Where a loop was left early, in words: `break in item 2 of 5` (counted

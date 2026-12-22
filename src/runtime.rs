@@ -23,6 +23,7 @@ mod learn;
 mod once;
 pub mod queued;
 mod race;
+mod room;
 mod rubric;
 
 pub enum Stop {
@@ -1032,6 +1033,8 @@ pub struct Runtime<'a, 'h> {
     /// What a task with `best of`, a `sample` or media for its judges is in
     /// the middle of (see `Picking`).
     picking: Picking,
+    /// Whether the task being played can go up to another agent.
+    climbs: bool,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// For each enclosing `repeat`, the results that measure its round's
@@ -1138,6 +1141,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
+            climbs: false,
             till: Arc::new(Mutex::new(())),
             asking: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
@@ -1446,6 +1450,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_inputs: Value::Null,
             last_vote: None,
             picking: Picking::default(),
+            climbs: false,
             skew_ms: self.skew_ms,
             frozen: self.frozen,
             no_sleep: self.no_sleep,
@@ -6428,6 +6433,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 at += 1;
             }
             let up = rungs[at].agent.clone();
+            self.climbs = at + 1 < rungs.len();
             // The task goes up a rung: on record once, so a test, `leash
             // status` and the coverage can tell that it was handed up.
             if at > 0
@@ -7722,6 +7728,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut messages = vec![Msg::User(prompt)];
         // What the policy does to what a model is sent, and what the engine
         // holds each call to: both are looked at as the turn is made.
+        for spec in &tools {
+            let full = self
+                .file
+                .full_tool(crate::offered::own(self.file, &spec.name))
+                .unwrap_or_default();
+            if let Some(mode) = self.marked_as(&full) {
+                spot.foresee(mode);
+            }
+        }
         let mut sieve = crate::data_policy::Sieve::new(self.file, agent, spot);
         let fence = crate::data_policy::Fence::new(self.file, Some(&agent.name), self.host.live());
         let mut sent_upto = 0usize;
@@ -7965,7 +7980,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
         // Whether this attempt was asked to put the form of its result right.
         let mut formal = false;
-        for turn in 0..max_turns {
+        // What this attempt has found out of its model's room.
+        let mut room = room::Room::default();
+        let mut next = 0u32;
+        while next < max_turns {
+            let turn = next;
+            next += 1;
             // Told to stop: no model is asked for a run that is ending.
             if self.halted().is_some() {
                 return Err(Fault::Cancelled);
@@ -7978,6 +7998,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if turn == 0 && self.no_sleep {
                 self.answer_takes(t, a, p, attempt, &scope)?;
             }
+            // What the conversation has outgrown is let go of first.
+            self.made_room(
+                &mut room,
+                agent,
+                &system,
+                &mut messages,
+                &tools,
+                &mut sieve.spot,
+                (a, p, attempt),
+                (turn, &key),
+            );
             // What the model is sent: masked, spotlit, and held to what the
             // policy lets go to it.
             let sent: Option<crate::data_policy::Sent> = if sieve.active() {
@@ -8016,7 +8047,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => (&system, &goal, &inputs, given, &messages),
             };
             let print = turn_print(system_s, goal_s, messages_s, &tools, stuck);
-            let replayed: Option<Value> = self.journal.with(|j| {
+            let held: Option<(Value, u64)> = self.journal.with(|j| {
                 j.events
                     .iter()
                     .rev()
@@ -8027,7 +8058,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             && e["data"]["print"] == print.as_str()
                             && e["data"]["reply"].is_object()
                     })
-                    .map(|e| e["data"]["reply"].clone())
+                    .map(|e| (e["data"]["reply"].clone(), tokens_read(&e["data"])))
+            });
+            let reads = crate::room::chars(&system, &messages, &tools, &sieve.spot);
+            let replayed = held.map(|(reply, tokens)| {
+                room.rate = crate::room::Rate::measured(tokens, reads);
+                reply
             });
             // The model's own address is held to the egress policy, and its
             // resolved address pinned for the turn.
@@ -8065,7 +8101,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // asked: the server would only refuse it, after the time it
             // takes to read it.
             if replayed.is_none() {
-                if let Some(why) = too_long(agent, t, &system, &goal, &inputs, &messages, &tools) {
+                if let Some(why) = too_long(agent, reads) {
                     return Err(Fault::Attempt(why, turns));
                 }
             }
@@ -8208,9 +8244,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         );
                         return Err(Fault::Cancelled);
                     }
+                    // Too long to read, by the provider's own count: what can
+                    // go does, and the turn is asked again. It was not taken,
+                    // and is not paid for.
+                    if let Fault::Kinded(f, _) = &fault {
+                        if crate::room::refused(&f.reason) {
+                            let most = reads - reads / 8;
+                            room.felt = Some(room.felt.map_or(most, |m| m.min(most)));
+                            let could = crate::room::trim(
+                                &messages,
+                                &sieve.spot,
+                                reads,
+                                most,
+                                &|_| false,
+                                !self.climbs,
+                            );
+                            if !could.is_empty() {
+                                self.unreserve();
+                                sieve.masker.take();
+                                next = turn;
+                                continue;
+                            }
+                        }
+                    }
                     return Err(fault);
                 }
             };
+            if replayed.is_none() {
+                let tokens = reply.input_tokens + reply.cache_read + reply.cache_write;
+                room.rate = crate::room::Rate::measured(tokens, reads);
+            }
             turns += 1;
             let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
             let calls: Vec<Value> = reply
@@ -9379,18 +9442,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // back, to be marked as the next turn is sent.
                 // The engine's tools answer the engine's text, but for the
                 // web's (`fetch_page`, `web_search`), whose text is outside's.
-                let own_text = full.starts_with("leash.")
-                    && !self.file.contract(&full).is_some_and(|c| c.untrusted);
-                let content = if is_error || own_text {
-                    content
-                } else {
-                    match self.file.contract(&full) {
-                        Some(c) if c.untrusted => sieve.spot.hold(&content, c.labels.spot),
-                        Some(_) => content,
-                        // A tool its set says answers the program's own text.
-                        None if self.file.short_contract(&full).is_some_and(|(_, u)| !u) => content,
-                        None => sieve.spot.hold(&content, None),
-                    }
+                let content = match self.marked_as(&full) {
+                    Some(mode) if !is_error => sieve.spot.hold(&content, mode),
+                    _ => content,
                 };
                 // What it handed back as files: those shown as words follow
                 // its answer, marked as text from outside; why one is not
@@ -9992,6 +10046,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.spots = spots;
         self.relied = relied;
         res
+    }
+
+    /// Whether what a tool answers is text from outside, to be marked where
+    /// the program marks such text, and with which mark if it says one.
+    fn marked_as(&self, full: &str) -> Option<Option<Spot>> {
+        match self.file.contract(full) {
+            Some(c) if c.untrusted => Some(c.labels.spot),
+            // The program's own, or the engine's.
+            Some(_) => None,
+            None if full.is_empty() || full.starts_with("leash.") => None,
+            // A tool its set says answers the program's own text.
+            None if self.file.short_contract(full).is_some_and(|(_, u)| !u) => None,
+            None => Some(None),
+        }
     }
 
     /// A call to `load_skill` or `read_skill_file`. On record like any call
@@ -12813,44 +12881,19 @@ fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
     out
 }
 
-/// Whether what a turn holds surely does not fit in the model's context,
+/// The tokens of a turn on the journal that its model read.
+fn tokens_read(turn: &Value) -> u64 {
+    ["input_tokens", "cache_read", "cache_write"]
+        .iter()
+        .filter_map(|k| turn[*k].as_u64())
+        .sum()
+}
+
+/// Whether what a turn reads surely does not fit in the model's context,
 /// and why. The size is an estimate at four characters a token, which is
 /// at or under what text really takes: a turn it refuses cannot fit.
-fn too_long(
-    agent: &AgentDecl,
-    t: &Task,
-    system: &str,
-    goal: &str,
-    inputs: &Value,
-    messages: &[Msg],
-    tools: &[ToolSpec],
-) -> Option<String> {
+fn too_long(agent: &AgentDecl, chars: usize) -> Option<String> {
     let room = agent.holds()?;
-    let mut chars = system.chars().count()
-        + goal.chars().count()
-        + inputs.to_string().chars().count()
-        + t.ensures
-            .iter()
-            .map(|e| e.src().chars().count())
-            .sum::<usize>();
-    for m in messages {
-        chars += match m {
-            Msg::User(s) => s.chars().count(),
-            Msg::Assistant { text, calls, .. } => {
-                text.chars().count()
-                    + calls
-                        .iter()
-                        .map(|c| c.args.to_string().chars().count())
-                        .sum::<usize>()
-            }
-            Msg::ToolResults(rs) => rs.iter().map(|r| r.content.chars().count()).sum(),
-        };
-    }
-    for spec in tools {
-        chars += spec.name.chars().count()
-            + spec.description.chars().count()
-            + spec.schema.to_string().chars().count();
-    }
     let reading = (chars / 4) as i64;
     let writing = agent.max_tokens.unwrap_or(0);
     if reading + writing <= room {

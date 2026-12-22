@@ -1582,7 +1582,7 @@ main(name: Text = "Ana") {
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
 | `tools:` | `none` | a model that cannot call tools: it is asked for its result directly |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
-| `context:` | a number | tokens the model holds; a turn that cannot fit is not sent |
+| `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
 | `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
@@ -4925,7 +4925,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
+`tool.called`, `tool.denied`, `context.trimmed`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.

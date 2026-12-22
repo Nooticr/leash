@@ -157,7 +157,7 @@ the provider's or the model's own default stands.
 
 | Setting | Value | What it does |
 |---|---|---|
-| `context:` | a number | The tokens the model holds, what it reads and writes together. A turn that cannot fit is not sent, and the attempt fails at once. |
+| `context:` | a number | The tokens the model holds, what it reads and writes together. A task that cannot fit is not sent, and the attempt fails at once; a long conversation [makes room](#a-conversation-that-grows-long). |
 | `tools: none` | | A model that cannot call tools. It is asked for its result directly. |
 | `tool_calls:` | `native`, `json` | `json` for a server with no tool calls of its own: the engine describes the tools in words and reads one JSON object a turn. |
 | `skills:` | `[name, ...]`, or `none` | The [skills](#skills) the agent may load. |
@@ -233,6 +233,31 @@ main(name: Text = "Ana") {
 ```text
 main.leash:1:7: agent `writer`: `max_tokens: 9000` leaves no room to read in a `context` of 4096 tokens
 ```
+
+### A conversation that grows long
+
+An agent that works with tools reads everything they answered again on each
+turn. After thirty pages read or forty records looked up, that is more than its
+model holds. The agent goes on all the same: before a turn that would not fit,
+the engine takes the oldest answers it has already read out of the conversation,
+and leaves a note in the place of each:
+
+```text
+(You have read this answer, of 3999 characters; it was taken away to make room for what follows. Call `page` again with the same arguments if you need it.)
+```
+
+- It happens for an agent that says its `context:`, for the local models, and
+  for any other once its provider refuses a turn as too long.
+- The task, its inputs and its checks stay, and so does what the agent has not
+  read yet. An answer too long to fit by itself is cut and says so, unless the
+  task can `escalate to` an agent with more room.
+- A tool that does something (one that is not in `reads:`) is not said to be
+  called again: its note says that it did what was asked.
+- The journal says what went, as `context.trimmed`.
+
+What an agent must still know at the end is better handed in along the way than
+left in a conversation: give each page its own task in a `for`, and the results
+to one that puts them together (see [`for`](ch03-05-control-flow.md#for)).
 
 ## Agent inputs
 

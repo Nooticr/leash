@@ -1140,6 +1140,30 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
   agent with no `context` that is not served by the engine is not checked
   (its server's own refusal is the only one). `max_tokens` at or over
   `context` is refused by the compiler: nothing would be left to read.
+- **When a conversation outgrows its model.** An agent that works with tools
+  reads all they answered again on each turn, and a long task fills the room
+  that the model has. The attempt does not fail for it. Before a turn that
+  would not fit (by the tokens the model counted for the turn before, with an
+  eighth of `context` kept for the reply where there is no `max_tokens`):
+  - The **oldest answers** the agent has already read **go first**, until the
+    turn takes two thirds of the room. A note stands in the place of each: what
+    it was, how long, and whether to call the tool again if it is needed. It is
+    to be called again when that does nothing twice (a tool that `reads`, one
+    that is `once`, a workflow offered as a tool); of any other the note says
+    that it did what was asked. A skill the agent loaded goes last.
+  - What the agent **has not read yet** never goes. An answer too long to fit by
+    itself is cut, and says how much of it is there; but not where the task can
+    `escalate to` another agent, which is to read the whole.
+  - The task itself (its goal, its inputs, its checks) is never touched. When
+    that alone does not fit, no model is asked, as above.
+  - An agent with **no `context`** is held to its provider's word: when a turn is
+    refused for its length, the same is done and the turn is asked again. The
+    refused one takes no credit.
+  - What went is on the journal (`context.trimmed`), so a run that died goes on
+    with the same conversation. A check loses nothing: `worked_out` holds what
+    the tools answered, not what is left in the conversation. On a Claude model
+    that ties its reasoning to the conversation it was written in, the reasoning
+    from before goes with the answers.
 - **`tools: none`** is for a model that cannot call tools (a very small
   model, or one served with no tool support). It is asked for its result
   directly, as a model behind `tool_calls: json` is, is never offered `calc`,
@@ -8676,7 +8700,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tool.denied`,
-`gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
+`context.trimmed`, `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt. A judge of a
@@ -11585,8 +11609,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
   does the work, and nothing picks an agent by a run's own confidence or
   price while it plays (a task goes up to another only by `escalate to`).
   The `context` check estimates at four characters a token and so lets
-  through a turn that is a little too long for a model whose tokens are
+  through a first turn that is a little too long for a model whose tokens are
   shorter (code, other scripts): the server's refusal is then the only one.
+- **A conversation that outgrows its model** loses answers of tools and nothing
+  else: what the agent itself wrote stays, the texts it gave its tools
+  included, so one that writes long files through them can still fill its
+  room. Nothing is summed up by a model. It was tried against stand-ins, with
+  the refusals the providers document, and with no real model.
   An `against` measures an agent on the cases it is given: a model that holds
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
