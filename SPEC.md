@@ -4749,12 +4749,15 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   name after `as` is required: a loop that sets items aside says where they
   go, and `leash analyze` says when nothing reads it.
 - It is on record: one `item.failed` in the journal for each, with its reason.
-  A program that reads `lost` has the failures in hand, and says of them what
-  it has to: nothing is sent. When none of its steps reads it, one
-  `notify.sent` goes to those who decide (the run's starter where nobody is
+  A program that names them has the failures in hand, and says of them what
+  it has to: nothing is sent. A name that begins with `_` (`isolated as
+  _lost`) says that the loss does not matter, and nothing is sent either. A
+  name that no step reads is a loss nobody would hear of: `leash check` warns
+  of it, naming the loop, and a run that loses something there sends one
+  `notify.sent` to those who decide (the run's starter where nobody is
   named), in plain words (`2 of 5 could not be done and were left out; the
-  run went on without them`): what failed, where and why is in the journal. A
-  run that set items aside
+  run went on without them`). What failed, where and why is in the journal.
+  A run that set items aside
   is `done`: its audit does not owe what a set-aside item did not do (the
   `item.failed` says why). A loop where every item was set aside gives an
   empty `handled` and a `lost` as long as the list.
@@ -10171,7 +10174,7 @@ that holds it.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*) |
+| `leash check` | what the compiler refuses, every error at its line and column, with the closest name; then, as warnings, each task that can be tried again and is offered a tool that acts and is not `once` (§3, *Done once*), and each `isolated as` whose name nothing reads |
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
@@ -11227,7 +11230,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
   failure from one every item will meet only when the loop says `trip`, and
   then only by counting: a rule of thumb, not a diagnosis. A loop that says
   nothing pays for every item while a service is down, and ends `done` with
-  them all in `lost` (the owner is told how many, if the program does not read it). A service down for one
+  them all in `lost` (who decides is told how many only when nothing reads `lost`). A service down for one
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
   row fail the run. In a `parallel` loop a slow item near the front of

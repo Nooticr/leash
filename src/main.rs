@@ -630,6 +630,10 @@ fn real_main() -> i32 {
             for w in p.retry_warnings() {
                 println!("  {w}");
             }
+            // Work a loop may lose with nobody the wiser.
+            for w in p.loss_warnings() {
+                println!("  {w}");
+            }
             // What each agent may do, where the policy speaks of agents.
             if !p.file.agent_policies.is_empty() {
                 for l in leash::policy_scope::show(&p.file) {

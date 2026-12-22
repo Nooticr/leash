@@ -468,7 +468,7 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   failure from one every item will meet only when the loop says `trip`, and
   then only by counting: a rule of thumb, not a diagnosis. A loop that says
   nothing pays for every item while a service is down, and ends `done` with
-  them all in `lost` (the owner is told how many, if the program does not read it). A service down for one
+  them all in `lost` (who decides is told how many only when nothing reads `lost`). A service down for one
   item in three never trips `trip 5`; four short items all failing never
   trip it either; and real, separate failures that happen to come five in a
   row fail the run. In a `parallel` loop a slow item near the front of

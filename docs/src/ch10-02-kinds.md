@@ -429,9 +429,11 @@ $ leash run .
 
 The first call reached for the server and found nothing (line 5). The second
 never left the engine (line 7). The loop set both items aside, and the
-program says so itself, since it reads `lost`. Had it not, the owner would
-have been told how many were left out: a failure that a loop absorbs still
-reaches someone.
+program says so itself, from `lost`: a program that names its failures has
+them in hand, and the engine tells nobody. `isolated as _lost` says that they
+do not matter. A name that nothing reads is a loss nobody would hear of:
+`leash check` warns of it, and those who decide are told how many were left
+out.
 
 The `on fail` of the workflow around such a loop speaks for the workflow. A
 step of the loop is retried as it says, but its `notify` ("the daily run

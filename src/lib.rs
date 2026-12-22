@@ -57,6 +57,7 @@ pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lock;
+pub mod losses;
 pub mod lsp;
 pub mod machine;
 pub mod made;
@@ -2000,6 +2001,15 @@ impl Program {
         taint::vouched(&self.file)
             .into_iter()
             .map(|(line, why)| locate(&format!("line {line}: vouched: {why}"), &self.files))
+            .collect()
+    }
+
+    /// The `isolated` loops whose losses nothing reads: what `leash check`
+    /// warns of.
+    pub fn loss_warnings(&self) -> Vec<String> {
+        losses::warnings(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
             .collect()
     }
 

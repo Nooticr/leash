@@ -250,13 +250,6 @@ struct Word {
     said: bool,
 }
 
-/// Whether the steps of a workflow read what an `isolated` loop set aside.
-/// The tree is read as it is written out, where a name that is read is a
-/// `Var` whatever it stands in: only asked once something failed.
-fn reads_losses(wf: &Workflow, name: &str) -> bool {
-    !name.starts_with('_') && format!("{:?}", wf.body).contains(&format!("Var({name:?})"))
-}
-
 /// The items of queues a run took, by the queue and the item's id: those a
 /// loop began, and those that failed in a loop that goes on without them.
 #[derive(Debug, Default)]
@@ -1081,6 +1074,8 @@ pub struct Runtime<'a, 'h> {
     /// What each task of the program reads that came in from outside, for
     /// the engine to spotlight: worked out once, when a program asks.
     spots: Arc<std::sync::OnceLock<crate::hardening::Sources>>,
+    /// The lines of the `isolated` loops whose losses nothing reads.
+    unread: Arc<std::sync::OnceLock<std::collections::HashSet<usize>>>,
     /// Where the compiler let untrusted text reach a tool that acts on the
     /// word of a rule: the task or step, and the tool.
     relied: Arc<std::sync::OnceLock<std::collections::HashSet<(usize, String)>>>,
@@ -1184,6 +1179,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             halt: Default::default(),
             winding: false,
             spots: Default::default(),
+            unread: Default::default(),
             relied: Default::default(),
             debug: None,
             frames: vec![],
@@ -1452,6 +1448,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             halt: self.halt.clone(),
             winding: self.winding,
             spots: self.spots.clone(),
+            unread: self.unread.clone(),
             relied: self.relied.clone(),
             debug: self.debug.clone(),
             frames: self.frames.clone(),
@@ -5199,9 +5196,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// An `isolated` loop's end: what failed is put on record (once, by the
     /// item) and given to the program by the name the loop was written with,
-    /// as (position, reason) in the list's order. A program that reads that
-    /// name has the failures in hand; when none does, those who decide are
-    /// told how many there were, in words that need no program to read.
+    /// as (position, reason) in the list's order. A program that names them
+    /// has the failures in hand, and one that begins with `_` says that they
+    /// do not matter. Named and read by nothing (`leash check` warns of it),
+    /// they would be lost in silence: those who decide are then told how many
+    /// there were, in words that need no program to read.
     fn set_aside(
         &mut self,
         f: &For,
@@ -5220,12 +5219,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"seq": f.seq, "item": i, "reason": why, "of": count, "kind": kind}),
             );
         }
-        let in_hand = self
-            .flows
-            .last()
-            .and_then(|wf| self.file.workflow(wf))
-            .is_some_and(|wf| reads_losses(wf, name));
-        if !aside.is_empty() && !in_hand {
+        let silent = || {
+            let unread = self.unread.get_or_init(|| {
+                let all = crate::losses::unread(self.file);
+                all.into_iter().map(|(line, _)| line).collect()
+            });
+            !unread.contains(&f.line)
+        };
+        if !aside.is_empty() && !silent() {
             let message = format!(
                 "{} of {count} could not be done and {} left out; the run went on without {}",
                 aside.len(),

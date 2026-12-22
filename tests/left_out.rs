@@ -186,13 +186,22 @@ fn a_check_of_the_loops_own_steps_is_a_reason_and_no_notice() {
 }
 
 #[test]
-fn losses_no_step_reads_are_told_in_plain_words() {
-    for name in ["lost", "_lost"] {
-        let how = format!("isolated as {name}");
-        let (_, told, _) = play(&daily(&how, &step(""), UNREAD));
-        assert_eq!(
-            told,
-            ["2 of 3 could not be done and were left out; the run went on without them"]
-        );
+fn losses_nothing_reads_are_warned_of_and_told_in_plain_words() {
+    let plain = ["2 of 3 could not be done and were left out; the run went on without them"];
+    let warned = |src: &str| Program::parse(src).unwrap().loss_warnings();
+    let unread = daily("isolated as lost", &step(""), UNREAD);
+    assert_eq!(play(&unread).1, plain);
+    let w = warned(&unread);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("warning: nothing reads `lost`"), "{w:?}");
+    assert!(w[0].contains("`_lost`"), "{w:?}");
+    // Said not to matter, or read, here in a text: neither.
+    let meant = daily("isolated as _lost", &step(""), UNREAD);
+    let read = daily("isolated as lost", &step(""), READ);
+    for src in [meant, read] {
+        assert!(warned(&src).is_empty());
+        let (_, told, events) = play(&src);
+        assert!(told.is_empty(), "{told:?}");
+        assert_eq!(count(&events, "item.failed"), 2);
     }
 }
