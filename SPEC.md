@@ -10879,11 +10879,19 @@ prints the command if it is not; `leash deploy` never stores credentials.
   types 24 deep at most. A value at the level of the file is an `fn` that
   takes nothing. An `fn` is not named directly where an agent works; give
   what it gives a name first.
-- **Computing without a bound** (§6) is Turing complete with these costs. A
-  name read is a copy of its value, so an `fn` that hands a long list to
-  itself pays its length at each call: a walk down a list of ten thousand
-  items is a hundred million item-copies, and a chain (`enum Cells`) or a
-  counter is the better shape for a loop that goes long. An `fn` that calls
+- **Computing without a bound** (§6) is Turing complete with these costs. Inside
+  an expression a value is shared, not copied: an `fn` that hands a long
+  list, a record or a chain (`enum Cells`) to itself pays the same at each
+  call however long it is, and so does what it makes of one with `.skip`,
+  `.take`, `.at`, `.slice`, `+` or a pattern. What goes through a value
+  still pays its length each time: `.contains`, `.map`, a text read by
+  `.slice` or put together with `+`, and `.with` on a map, so that a map
+  made one key at a time by an `fn` pays for all its keys at each
+  (`.to_map` makes it at once). A value is copied where it enters an
+  expression from the run and where it leaves it (a `let`, a `return`, an
+  argument of a step). What leaves may have 2 000 values inside one another
+  at most (a chain of so many cells): past that the run fails and says so,
+  and the expression gives what is read from the value instead. An `fn` that calls
   itself *through a method's own argument* (`.map(x => f(x))`, `.at(f(n))`)
   is played by the engine's recursion and stops at 200 deep, whatever the
   policy says; one that calls itself in a plain call, an operator, an `if`,

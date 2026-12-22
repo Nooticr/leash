@@ -24,9 +24,9 @@
 //! wherever and however often it is played.
 
 use crate::ast::*;
-use crate::expr::{self, Env, Locals};
+use crate::expr::{self, Around, Locals};
 use crate::host::{Halt, Host};
-use serde_json::Value;
+use crate::shared::{self, Val};
 use std::cell::RefCell;
 
 /// Expressions one evaluation may work out before the engine says it will not
@@ -115,9 +115,14 @@ fn limit(f: &File, which: RunLimit, default: u64) -> u64 {
 }
 
 /// The value of `e`, on a stack of its own.
-pub fn run(e: &Expr, env: &Env, locals: &mut Locals, host: &mut dyn Host) -> Result<Value, String> {
+pub(crate) fn run(
+    e: &Expr,
+    env: &Around,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Val, String> {
     if let Expr::Lit(v) = e {
-        return Ok(v.clone());
+        return Ok(Val::from(v));
     }
     let nest = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -126,8 +131,8 @@ pub fn run(e: &Expr, env: &Env, locals: &mut Locals, host: &mut dyn Host) -> Res
             // counted from here.
             s.steps = 0;
             s.depth = 0;
-            s.most_steps = limit(env.file, RunLimit::Steps, STEPS);
-            s.most_depth = limit(env.file, RunLimit::Depth, DEPTH as u64) as usize;
+            s.most_steps = limit(env.env.file, RunLimit::Steps, STEPS);
+            s.most_depth = limit(env.env.file, RunLimit::Depth, DEPTH as u64) as usize;
         }
         s.nest += 1;
         (s.nest, s.depth)
@@ -200,7 +205,7 @@ enum Task<'a> {
 /// An arm of a `match` whose guard is being worked out.
 struct Guarded<'a> {
     arms: &'a [Arm],
-    value: Value,
+    value: Val,
     arm: usize,
     pat: usize,
     before: usize,
@@ -208,10 +213,10 @@ struct Guarded<'a> {
 
 fn play<'a>(
     start: &'a Expr,
-    env: &Env<'a>,
+    env: &Around<'a>,
     locals: &mut Locals,
     host: &mut dyn Host,
-) -> Result<Value, String> {
+) -> Result<Val, String> {
     let base = locals.len();
     let out = stack(start, env, locals, host);
     if out.is_err() {
@@ -222,19 +227,18 @@ fn play<'a>(
 
 fn stack<'a>(
     start: &'a Expr,
-    env: &Env<'a>,
+    env: &Around<'a>,
     locals: &mut Locals,
     host: &mut dyn Host,
-) -> Result<Value, String> {
-    let inner = Env {
-        file: env.file,
-        globals: env.globals,
-        scopes: &[],
-        agents: &[],
+) -> Result<Val, String> {
+    let inner = env.env.alone();
+    let inner = Around {
+        env: &inner,
+        kept: env.kept,
     };
-    let file = env.file;
+    let file = env.env.file;
     let mut tasks: Vec<Task<'a>> = vec![Task::Eval(start)];
-    let mut vals: Vec<Value> = vec![];
+    let mut vals: Vec<Val> = vec![];
     // The names of each call that is open: the innermost last. Below them,
     // `locals` is the caller's.
     let mut frames: Vec<Locals> = vec![];
@@ -242,7 +246,7 @@ fn stack<'a>(
 
     while let Some(task) = tasks.pop() {
         // Whose names and values are at hand: a call's own, or the caller's.
-        let (here, at): (&Env, &mut Locals) = match frames.last_mut() {
+        let (here, at): (&Around, &mut Locals) = match frames.last_mut() {
             Some(f) => (&inner, f),
             None => (env, &mut *locals),
         };
@@ -250,11 +254,11 @@ fn stack<'a>(
             Task::Eval(e) => {
                 step(last_call)?;
                 match e {
-                    Expr::Lit(v) => vals.push(v.clone()),
+                    Expr::Lit(v) => vals.push(Val::from(v)),
                     Expr::Var(n) => match here.get(n, at) {
                         Some(v) => vals.push(v),
                         // `none`, where the program gave that name to nothing.
-                        None if n == "none" => vals.push(Value::Null),
+                        None if n == "none" => vals.push(Val::Null),
                         None => match file.variant(n) {
                             Some((_, shape)) => {
                                 let v = expr::shape_made(shape, &[], &[], here, at, host)?;
@@ -381,15 +385,15 @@ fn stack<'a>(
                 for p in parts {
                     match p {
                         Part::Lit(t) => s.push_str(t),
-                        Part::Expr(_) => s.push_str(&expr::text(&worked.next().expect("a part"))),
+                        Part::Expr(_) => s.push_str(&worked.next().expect("a part").text()?),
                     }
                 }
                 drop(worked);
-                vals.push(Value::String(s));
+                vals.push(Val::from(s));
             }
             Task::Not => {
                 let v = vals.pop().expect("a value");
-                vals.push(Value::Bool(!expr::boolean(v, "the value after `!`")?));
+                vals.push(Val::Bool(!expr::boolean(v, "the value after `!`")?));
             }
             Task::Neg => {
                 let v = vals.pop().expect("a value");
@@ -401,13 +405,13 @@ fn stack<'a>(
             }
             Task::Collect(n) => {
                 let from = vals.len() - n;
-                let items: Vec<Value> = vals.drain(from..).collect();
-                vals.push(Value::Array(items));
+                let items: Vec<Val> = vals.drain(from..).collect();
+                vals.push(Val::from(items));
             }
             Task::Record(name, items) => {
                 let from = vals.len() - items.len();
-                let worked: Vec<Value> = vals.drain(from..).collect();
-                vals.push(expr::record_made(name, items, worked, here)?);
+                let worked: Vec<Val> = vals.drain(from..).collect();
+                vals.push(expr::record_made(name, items, worked, file)?);
             }
             Task::Binary(l, op, r) => {
                 let b = vals.pop().expect("a value");
@@ -417,7 +421,7 @@ fn stack<'a>(
             Task::Logic(op, r) => {
                 let a = expr::boolean(vals.pop().expect("a value"), "the left side")?;
                 if (op == "&&" && !a) || (op == "||" && a) {
-                    vals.push(Value::Bool(a));
+                    vals.push(Val::Bool(a));
                 } else {
                     tasks.push(Task::Right);
                     tasks.push(Task::Eval(r));
@@ -425,10 +429,10 @@ fn stack<'a>(
             }
             Task::Right => {
                 let b = expr::boolean(vals.pop().expect("a value"), "the right side")?;
-                vals.push(Value::Bool(b));
+                vals.push(Val::Bool(b));
             }
             Task::Fallback(r) => {
-                if vals.last().is_some_and(Value::is_null) {
+                if vals.last().is_some_and(Val::is_null) {
                     vals.pop();
                     tasks.push(Task::Eval(r));
                 }
@@ -467,25 +471,25 @@ fn stack<'a>(
             }
             Task::BuiltIn(name, n) => {
                 let from = vals.len() - n;
-                let given: Vec<Value> = vals.drain(from..).collect();
-                vals.push(expr::built_in(name, given, here)?);
+                let given: Vec<Val> = vals.drain(from..).collect();
+                vals.push(expr::built_in(name, given, file)?);
             }
             Task::Shape(shape, names, n) => {
                 let from = vals.len() - n;
-                let worked: Vec<Value> = vals.drain(from..).collect();
+                let worked: Vec<Val> = vals.drain(from..).collect();
                 let params = shape.params();
                 let what = || format!("`{}`", shape.tag());
                 let given = expr::bind_values(&what, &params, worked, names, true, here, host)?;
-                vals.push(expr::shape_finish(shape, &params, given, here)?);
+                vals.push(expr::shape_finish(shape, &params, given, file)?);
             }
             Task::Call(decl, names, n) => {
                 let from = vals.len() - n;
-                let worked: Vec<Value> = vals.drain(from..).collect();
+                let worked: Vec<Val> = vals.drain(from..).collect();
                 let what = || format!("`{}`", decl.name);
                 let given =
                     expr::bind_values(&what, &decl.params, worked, names, false, here, host)?;
                 for (p, (_, v)) in decl.params.iter().zip(&given) {
-                    expr::conform(v, &p.ty, file)
+                    shared::conform(v, &p.ty, file)
                         .map_err(|m| format!("{}, `{}`: {m}", what(), p.name))?;
                 }
                 last_call = &decl.name;
@@ -523,7 +527,7 @@ fn stack<'a>(
                 STATE.with(|s| s.borrow_mut().depth -= 1);
                 let v = vals.last().expect("what the call gave");
                 for d in [last, first] {
-                    expr::conform(v, &d.out, file).map_err(|m| {
+                    shared::conform(v, &d.out, file).map_err(|m| {
                         format!("`{}` gives {}: {m}", d.name, expr::type_name(&d.out))
                     })?;
                     if std::ptr::eq(first, last) {
@@ -549,7 +553,7 @@ fn call<'a>(tasks: &mut Vec<Task<'a>>, then: Task<'a>, args: &'a [Expr]) {
 /// on: its body is what comes next, or its guard first.
 fn arm<'a>(
     arms: &'a [Arm],
-    value: Value,
+    value: Val,
     mut a: usize,
     mut p: usize,
     file: &File,
@@ -588,7 +592,7 @@ fn arm<'a>(
     }
     Err(format!(
         "no arm of the `match` takes {}",
-        expr::short(&value, 60)
+        value.out().map_or_else(|why| why, |v| expr::short(&v, 60))
     ))
 }
 

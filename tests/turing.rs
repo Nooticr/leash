@@ -210,6 +210,134 @@ fn the_same_depth_gives_the_same_answer_on_any_stack() {
     assert_eq!(tiny, big);
 }
 
+// --------------------------------------------------- walking long values
+
+/// Walks that hand what is left of a value to the next call, over forty
+/// thousand items: each call costs what it does, not the length of what it is
+/// handed. Were it the length, one of these would take minutes.
+#[test]
+fn a_walk_down_a_long_list_costs_its_length_once() {
+    const LONG: i64 = 40_000;
+    let sum = LONG * (LONG + 1) / 2;
+    let head = r#"
+type Step { left: List<Int>, sum: Int }
+type Row { n: Int, tags: List<Text> }
+enum Cells { Nil, Cell(head: Int, tail: Cells) }
+fn upto(n: Int, out: List<Int>) -> List<Int> = if n == 0 { out } else { upto(n - 1, [n] + out) }
+"#;
+    let began = std::time::Instant::now();
+    for (what, fns, value, expected) in [
+        (
+            "skip",
+            "fn go(xs: List<Int>, t: Int) -> Int = if xs.is_empty { t } else { go(xs.skip(1), t + xs.at(1)) }",
+            "go(upto(n, []), 0)",
+            sum,
+        ),
+        (
+            "not in tail position",
+            "fn go(xs: List<Int>) -> Int = if xs.is_empty { 0 } else { xs.at(1) + go(xs.skip(1)) }",
+            "go(upto(n, []))",
+            sum,
+        ),
+        (
+            "an index",
+            "fn go(xs: List<Int>, i: Int, t: Int) -> Int = if i > xs.len { t } else { go(xs, i + 1, t + xs.at(i)) }",
+            "go(upto(n, []), 1, 0)",
+            sum,
+        ),
+        (
+            "a list made one item at a time",
+            "fn go(xs: List<Int>, out: List<Int>) -> List<Int> = if xs.is_empty { out } else { go(xs.skip(1), out + [xs.at(1) * 2]) }",
+            "go(upto(n, []), []).sum",
+            sum * 2,
+        ),
+        (
+            "a queue",
+            "fn go(q: List<Int>, left: Int) -> Int = if left == 0 { q.sum } else { go(q.skip(1) + [q.at(1)], left - 1) }",
+            "go(upto(n, []), n)",
+            sum,
+        ),
+        (
+            "records",
+            "fn go(xs: List<Row>, t: Int) -> Int = if xs.is_empty { t } else { go(xs.skip(1), t + xs.at(1).n) }",
+            r#"go(upto(n, []).map(i => Row { n: i, tags: ["a"] }), 0)"#,
+            sum,
+        ),
+        (
+            "a record that holds the list",
+            "fn go(s: Step) -> Int = if s.left.is_empty { s.sum } else { go(Step { left: s.left.skip(1), sum: s.sum + s.left.at(1) }) }",
+            "go(Step { left: upto(n, []), sum: 0 })",
+            sum,
+        ),
+        (
+            "a chain",
+            "fn made(n: Int, c: Cells) -> Cells = if n == 0 { c } else { made(n - 1, Cell(n, c)) }\nfn go(c: Cells, t: Int) -> Int = match c { Nil => t, Cell(h, rest) => go(rest, t + h) }",
+            "go(made(n, Nil), 0)",
+            sum,
+        ),
+        (
+            "a list read at each item of another",
+            "fn go(xs: List<Int>, ys: List<Int>) -> Int = xs.sum_by(x => ys.at(x))",
+            "go(upto(n, []), upto(n, []))",
+            sum,
+        ),
+    ] {
+        let src = format!("{head}{fns}\nmain(n: Int) -> Int {{ return {value} }}\n");
+        assert_eq!(run(&src, json!({"n": LONG})).unwrap(), json!(expected), "{what}");
+    }
+    let took = began.elapsed();
+    assert!(took.as_secs() < 90, "it took {took:?}");
+}
+
+/// What a name holds is what it held, whoever it was handed to: a list that
+/// was cut, added to or put in a record is not changed for the others.
+#[test]
+fn a_value_that_was_handed_on_is_not_changed() {
+    let src = r#"
+type Box { xs: List<Int>, by: Map<Text, Int> }
+fn more(b: Box) -> Box = Box { xs: b.xs.skip(1) + [99], by: b.by.with("z", b.xs.len) }
+main(n: Int) -> List<List<Int>> {
+  let a = range(1, n)
+  let b = Box { xs: a, by: [("a", 1)].to_map }
+  let c = more(more(b))
+  return [a, b.xs, c.xs, a.take(2) + c.xs.skip(n - 1), b.by.values, c.by.values]
+}
+"#;
+    assert_eq!(
+        run(src, json!({"n": 4})).unwrap(),
+        json!([
+            [1, 2, 3, 4],
+            [1, 2, 3, 4],
+            [3, 4, 99, 99],
+            [1, 2, 99],
+            [1],
+            [1, 4]
+        ])
+    );
+}
+
+/// A chain is as deep as an evaluation makes it; what leaves it goes to the
+/// journal and to the rest of the engine, which hold it to a depth. A run
+/// that goes past it fails and says why: the process does not end.
+#[test]
+fn a_value_too_deep_to_leave_an_expression_fails_the_run() {
+    let fns = r#"
+enum Cells { Nil, Cell(head: Int, tail: Cells) }
+fn made(n: Int, c: Cells) -> Cells = if n == 0 { c } else { made(n - 1, Cell(n, c)) }
+fn length(c: Cells, t: Int) -> Int = match c { Nil => t, Cell(h, rest) => length(rest, t + 1) }
+"#;
+    let inside = format!("{fns}main(n: Int) -> Int {{ return length(made(n, Nil), 0) }}\n");
+    let outside =
+        format!("{fns}main(n: Int) -> Int {{\n  let c = made(n, Nil)\n  return length(c, 0)\n}}\n");
+    assert_eq!(run(&inside, json!({"n": 100_000})).unwrap(), json!(100_000));
+    assert_eq!(run(&outside, json!({"n": 400})).unwrap(), json!(400));
+    let why = run(&outside, json!({"n": 100_000})).unwrap_err();
+    assert!(
+        why.contains("more than 2000 others inside one another"),
+        "{why}"
+    );
+}
+
 // -------------------------------------------------------------- the limits
 
 #[test]

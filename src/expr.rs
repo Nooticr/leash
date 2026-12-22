@@ -4,6 +4,7 @@
 
 use crate::ast::*;
 use crate::host::Host;
+use crate::shared::{Fields, Kept, Val};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
@@ -17,19 +18,46 @@ pub struct Env<'e> {
     pub agents: &'e [(String, Value)],
 }
 
-pub(crate) type Locals = Vec<(String, Value)>;
-
 impl Env<'_> {
-    pub(crate) fn get(&self, name: &str, locals: &Locals) -> Option<Value> {
-        if let Some((_, v)) = locals.iter().rev().find(|(n, _)| n == name) {
-            return Some(v.clone());
+    /// The program and what is known everywhere in it, and nothing of where
+    /// this is read: what a call, a rule or a default sees.
+    pub(crate) fn alone(&self) -> Env<'_> {
+        Env {
+            file: self.file,
+            globals: self.globals,
+            scopes: &[],
+            agents: &[],
         }
+    }
+
+    fn get(&self, name: &str) -> Option<&Value> {
         self.scopes
             .iter()
             .rev()
             .find_map(|s| s.get(name))
             .or_else(|| self.globals.get(name))
-            .cloned()
+    }
+}
+
+pub(crate) type Locals = Vec<(String, Val)>;
+
+/// What one evaluation reads: the names around it, and those of them it has
+/// read already, as it has them.
+pub(crate) struct Around<'e> {
+    pub env: &'e Env<'e>,
+    pub kept: &'e Kept,
+}
+
+impl Around<'_> {
+    pub(crate) fn get(&self, name: &str, locals: &Locals) -> Option<Val> {
+        match locals.iter().rev().find(|(n, _)| n == name) {
+            Some((_, v)) => Some(v.clone()),
+            None => self.env.get(name).map(|v| self.kept.read(v)),
+        }
+    }
+
+    fn has(&self, name: &str, locals: &Locals) -> bool {
+        locals.iter().any(|(n, _)| n == name) || self.env.get(name).is_some()
     }
 }
 
@@ -56,13 +84,19 @@ fn agent_made(
     decl: &AgentDecl,
     args: &[Expr],
     names: &[Option<String>],
-    env: &Env,
+    around: &Around,
     locals: &mut Locals,
     host: &mut dyn Host,
-) -> Result<Value, String> {
+) -> Result<Val, String> {
     if args.is_empty() {
-        if let Some((_, v)) = env.agents.iter().rev().find(|(n, _)| n == &decl.name) {
-            return Ok(v.clone());
+        if let Some((_, v)) = around
+            .env
+            .agents
+            .iter()
+            .rev()
+            .find(|(n, _)| n == &decl.name)
+        {
+            return Ok(Val::from(v));
         }
     }
     let what = format!("agent `{}`", decl.name);
@@ -80,15 +114,14 @@ fn agent_made(
     let mut given = Map::new();
     for (i, p) in decl.params.iter().enumerate() {
         let v = match (ordered.get(i), &p.default) {
-            (Some(e), _) => eval(e, env, locals, host)?,
+            (Some(e), _) => work_out(e, around, locals, host)?,
             (None, Some(d)) => {
-                let plain = Env {
-                    file: env.file,
-                    globals: env.globals,
-                    scopes: &[],
-                    agents: &[],
+                let plain = around.env.alone();
+                let plain = Around {
+                    env: &plain,
+                    kept: around.kept,
                 };
-                eval(d, &plain, &mut vec![], host)?
+                work_out(d, &plain, &mut vec![], host)?
             }
             (None, None) => {
                 return Err(format!(
@@ -99,27 +132,54 @@ fn agent_made(
                 ))
             }
         };
-        conform(&v, &p.ty, env.file)
+        let v = v.into_value()?;
+        conform(&v, &p.ty, around.env.file)
             .map_err(|m| format!("agent `{}`, `{}`: {m}", decl.name, p.name))?;
         given.insert(p.name.clone(), v);
     }
-    Ok(serde_json::json!({"agent": decl.name, "given": given}))
+    Ok(Val::from(
+        serde_json::json!({"agent": decl.name, "given": given}),
+    ))
 }
 
 /// A field of a value, or a method of the language asked of it without
 /// brackets: `x.len` is `x.len()`, and stops the run where `x.len()` would.
-pub(crate) fn field(v: &Value, name: &str) -> Result<Value, String> {
-    if let Value::Object(m) = v {
-        if let Some(x) = m.get(name) {
-            return Ok(x.clone());
+pub(crate) fn field(v: &Val, name: &str) -> Result<Val, String> {
+    match v {
+        Val::Object(m) => {
+            if let Some(x) = m.get(name) {
+                return Ok(x.clone());
+            }
+            // What any value answers (`.to_json`), or nothing at all.
+            if name != "exists" && crate::members::call(name, &Value::Null, &[]).is_none() {
+                return Ok(Val::Null);
+            }
         }
+        // What is read of a list without going through it.
+        Val::List(items) => {
+            // `pair.0`: a part of a tuple, by its place.
+            if let Ok(i) = name.parse::<usize>() {
+                return Ok(items.get(i).cloned().unwrap_or(Val::Null));
+            }
+            match name {
+                "len" => return Ok(Val::from(items.len())),
+                "is_empty" => return Ok(Val::Bool(items.is_empty())),
+                "exists" => return Ok(Val::Bool(!items.is_empty())),
+                // Of an empty list there is no first and no last: no value,
+                // which `.exists` and any comparison will say.
+                "first" => return Ok(items.get(0).cloned().unwrap_or(Val::Null)),
+                "last" => return Ok(items.last().cloned().unwrap_or(Val::Null)),
+                _ => {}
+            }
+        }
+        _ => {}
     }
-    // `pair.0`: a part of a tuple, by its place.
-    if let (Value::Array(parts), Ok(i)) = (v, name.parse::<usize>()) {
-        return Ok(parts.get(i).cloned().unwrap_or(Value::Null));
-    }
+    field_of(&v.out()?, name).map(Val::from)
+}
+
+/// The same, of a value read whole.
+fn field_of(v: &Value, name: &str) -> Result<Value, String> {
     Ok(match (name, v) {
-        ("len", Value::Array(a)) => Value::from(a.len()),
         ("len", Value::String(s)) => Value::from(s.chars().count()),
         ("words", Value::String(s)) => Value::from(s.split_whitespace().count()),
         ("numbers", Value::String(s)) => {
@@ -169,10 +229,6 @@ pub(crate) fn field(v: &Value, name: &str) -> Result<Value, String> {
             }
             Value::Array(out)
         }
-        // Of an empty list there is no first and no last: no value, which
-        // `.exists` and any comparison will say.
-        ("first", Value::Array(a)) => a.first().cloned().unwrap_or(Value::Null),
-        ("last", Value::Array(a)) => a.last().cloned().unwrap_or(Value::Null),
         // The sum of an empty list is 0; one too large to hold stops the
         // run, as `+` does.
         ("sum", Value::Array(a)) => {
@@ -187,7 +243,6 @@ pub(crate) fn field(v: &Value, name: &str) -> Result<Value, String> {
         }
         ("exists", Value::Null) => Value::Bool(false),
         ("exists", Value::String(s)) => Value::Bool(!s.is_empty()),
-        ("exists", Value::Array(a)) => Value::Bool(!a.is_empty()),
         ("exists", _) => Value::Bool(true),
         ("host", Value::String(s)) => {
             let rest = s.split_once("://").map(|(_, r)| r).unwrap_or(s);
@@ -209,10 +264,10 @@ pub(crate) fn field(v: &Value, name: &str) -> Result<Value, String> {
 
 /// `.sum_by`, `.max_by`, `.min_by` and `.sort_by`, given what each item
 /// gave: numbers to add; numbers, or texts, to compare.
-fn lambda_member(method: &str, keyed: Vec<(Value, Value)>) -> Result<Value, String> {
+fn lambda_member(method: &str, keyed: Vec<(Val, Val)>) -> Result<Val, String> {
     use std::cmp::Ordering;
     match method {
-        "find" | "position" => Ok(Value::Null),
+        "find" | "position" => Ok(Val::Null),
         "sum_by" => {
             let mut total = 0i64;
             for (k, _) in &keyed {
@@ -223,15 +278,15 @@ fn lambda_member(method: &str, keyed: Vec<(Value, Value)>) -> Result<Value, Stri
                     .checked_add(n)
                     .ok_or("`.sum_by`: the sum is too large")?;
             }
-            Ok(Value::from(total))
+            Ok(Val::from(total))
         }
         _ => {
-            let order = |a: &Value, b: &Value| -> Result<Ordering, String> {
+            let order = |a: &Val, b: &Val| -> Result<Ordering, String> {
                 match (a, b) {
-                    (Value::Number(_), Value::Number(_)) => {
+                    (Val::Num(_), Val::Num(_)) => {
                         Ok(a.as_i64().unwrap_or(0).cmp(&b.as_i64().unwrap_or(0)))
                     }
-                    (Value::String(x), Value::String(y)) => Ok(x.cmp(y)),
+                    (Val::Text(x), Val::Text(y)) => Ok(x.cmp(y)),
                     _ => Err(format!(
                         "`.{method}` compares numbers or texts, and was given {a} and {b}"
                     )),
@@ -249,9 +304,9 @@ fn lambda_member(method: &str, keyed: Vec<(Value, Value)>) -> Result<Value, Stri
                 if let Some(e) = err {
                     return Err(e);
                 }
-                return Ok(Value::Array(keyed.into_iter().map(|(_, v)| v).collect()));
+                return Ok(Val::List(keyed.into_iter().map(|(_, v)| v).collect()));
             }
-            let mut best: Option<(Value, Value)> = None;
+            let mut best: Option<(Val, Val)> = None;
             for (k, v) in keyed {
                 let better = match &best {
                     None => true,
@@ -268,17 +323,19 @@ fn lambda_member(method: &str, keyed: Vec<(Value, Value)>) -> Result<Value, Stri
                     best = Some((k, v));
                 }
             }
-            Ok(best.map(|(_, v)| v).unwrap_or(Value::Null))
+            Ok(best.map(|(_, v)| v).unwrap_or(Val::Null))
         }
     }
 }
 
-pub(crate) fn boolean(v: Value, what: &str) -> Result<bool, String> {
-    v.as_bool()
-        .ok_or_else(|| format!("{what} is {v}, not true or false"))
+pub(crate) fn boolean(v: Val, what: &str) -> Result<bool, String> {
+    match v {
+        Val::Bool(b) => Ok(b),
+        other => Err(format!("{what} is {other}, not true or false")),
+    }
 }
 
-fn number(v: &Value) -> Result<f64, String> {
+fn number(v: &Val) -> Result<f64, String> {
     v.as_f64().ok_or_else(|| format!("{v} is not a number"))
 }
 
@@ -384,18 +441,18 @@ pub fn has_check(e: &Expr) -> bool {
 }
 
 /// Whether a pattern takes a value, and the names it gives its parts.
-pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
+pub(crate) fn takes(p: &Pattern, v: &Val, f: &File, out: &mut Locals) -> bool {
     match p {
         Pattern::Wild => true,
         Pattern::Bind(n) => {
             out.push((n.clone(), v.clone()));
             true
         }
-        Pattern::Lit(x) => same(x, v, f),
+        Pattern::Lit(x) => crate::shared::same(&Val::from(x), v, f),
         Pattern::Tuple(parts) => match v {
-            Value::Array(items) if items.len() == parts.len() => parts
+            Val::List(items) if items.len() == parts.len() => parts
                 .iter()
-                .zip(items)
+                .zip(items.iter())
                 .all(|(sub, item)| takes(sub, item, f, out)),
             _ => false,
         },
@@ -403,7 +460,7 @@ pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
             let Some((_, shape)) = f.variant(name) else {
                 return false;
             };
-            if v.get("is").and_then(Value::as_str) != Some(shape.tag()) {
+            if v.get("is").and_then(Val::as_str) != Some(shape.tag()) {
                 return false;
             }
             for (i, (by_name, sub)) in parts.iter().enumerate() {
@@ -414,8 +471,7 @@ pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
                         None => return false,
                     },
                 };
-                let inner = v.get(field).cloned().unwrap_or(Value::Null);
-                if !takes(sub, &inner, f, out) {
+                if !takes(sub, v.get(field).unwrap_or(&Val::Null), f, out) {
                     return false;
                 }
             }
@@ -430,14 +486,14 @@ pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
 pub(crate) fn bind_values(
     what: &dyn Fn() -> String,
     params: &[Param],
-    values: Vec<Value>,
+    values: Vec<Val>,
     names: &[Option<String>],
     fields: bool,
-    env: &Env,
+    around: &Around,
     host: &mut dyn Host,
 ) -> Result<Locals, String> {
     let mut in_order = vec![];
-    let mut by_name: Vec<(String, Value)> = vec![];
+    let mut by_name: Vec<(String, Val)> = vec![];
     for (i, v) in values.into_iter().enumerate() {
         match names.get(i).cloned().flatten() {
             Some(n) => by_name.push((n, v)),
@@ -458,11 +514,10 @@ pub(crate) fn bind_values(
     {
         return Err(format!("{} takes no `{n}`", what()));
     }
-    let inner = Env {
-        file: env.file,
-        globals: env.globals,
-        scopes: &[],
-        agents: &[],
+    let inner = around.env.alone();
+    let inner = Around {
+        env: &inner,
+        kept: around.kept,
     };
     let mut given: Locals = Vec::with_capacity(params.len() + 2);
     for (i, p) in params.iter().enumerate() {
@@ -471,10 +526,10 @@ pub(crate) fn bind_values(
         } else if let Some((_, v)) = by_name.iter().find(|(n, _)| n == &p.name) {
             v.clone()
         } else if let Some(d) = &p.default {
-            eval(d, &inner, &mut given, host)?
+            work_out(d, &inner, &mut given, host)?
         } else if fields && matches!(p.ty, Type::Optional(_)) {
             // What a shape may carry and does not is none.
-            Value::Null
+            Val::Null
         } else {
             return Err(format!("{} is not given `{}`", what(), p.name));
         };
@@ -492,13 +547,13 @@ fn bind_inputs(
     args: &[Expr],
     names: &[Option<String>],
     fields: bool,
-    env: &Env,
+    around: &Around,
     locals: &mut Locals,
     host: &mut dyn Host,
 ) -> Result<Locals, String> {
     let mut values = vec![];
     for a in args {
-        values.push(eval(a, env, locals, host)?);
+        values.push(work_out(a, around, locals, host)?);
     }
     bind_values(
         &|| what.to_string(),
@@ -506,7 +561,7 @@ fn bind_inputs(
         values,
         names,
         fields,
-        env,
+        around,
         host,
     )
 }
@@ -516,14 +571,14 @@ pub(crate) fn shape_made(
     shape: &Variant,
     args: &[Expr],
     names: &[Option<String>],
-    env: &Env,
+    around: &Around,
     locals: &mut Locals,
     host: &mut dyn Host,
-) -> Result<Value, String> {
+) -> Result<Val, String> {
     let what = format!("`{}`", shape.tag());
     let params = shape.params();
-    let given = bind_inputs(&what, &params, args, names, true, env, locals, host)?;
-    shape_finish(shape, &params, given, env)
+    let given = bind_inputs(&what, &params, args, names, true, around, locals, host)?;
+    shape_finish(shape, &params, given, around.env.file)
 }
 
 /// The value of a shape, once what it carries is worked out and bound.
@@ -531,24 +586,29 @@ pub(crate) fn shape_finish(
     shape: &Variant,
     params: &[Param],
     given: Locals,
-    env: &Env,
-) -> Result<Value, String> {
+    file: &File,
+) -> Result<Val, String> {
     let what = format!("`{}`", shape.tag());
-    let mut m = Map::new();
-    m.insert("is".into(), Value::String(shape.tag().to_string()));
+    let mut m = Fields::new();
+    m.insert("is".into(), Val::from(shape.tag()));
     for (p, (name, v)) in params.iter().zip(given) {
-        conform(&v, &p.ty, env.file).map_err(|why| format!("{what}, `{name}`: {why}"))?;
+        crate::shared::conform(&v, &p.ty, file)
+            .map_err(|why| format!("{what}, `{name}`: {why}"))?;
         if !v.is_null() {
             m.insert(name, v);
         }
     }
-    Ok(Value::Object(m))
+    Ok(Val::object(m))
 }
 
 /// What a call to one of the language's own functions gives, its arguments
 /// worked out: `range`, `min`, `max`, reading a file, a table, a JSON text.
-pub(crate) fn built_in(name: &str, given: Vec<Value>, env: &Env) -> Result<Value, String> {
-    Ok(match crate::math::reads_files(name) {
+pub(crate) fn built_in(name: &str, given: Vec<Val>, file: &File) -> Result<Val, String> {
+    let given: Vec<Value> = given
+        .into_iter()
+        .map(Val::into_value)
+        .collect::<Result<_, _>>()?;
+    Ok(Val::from(match crate::math::reads_files(name) {
         // `read("data/policy.md")`: kept to the program's directory,
         // as the engine's file tools are.
         Some(tool) => {
@@ -558,13 +618,13 @@ pub(crate) fn built_in(name: &str, given: Vec<Value>, env: &Env) -> Result<Value
                 "path"
             };
             let args = serde_json::json!({ key: given[0].clone() });
-            crate::files::call(tool, &args, env.file.root.as_deref(), false)
+            crate::files::call(tool, &args, file.root.as_deref(), false)
                 .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
                 .map_err(|e| format!("`{name}`: {e}"))?
         }
-        None if matches!(name, "from_csv" | "from_json") => from_text(name, &given, env.file)?,
+        None if matches!(name, "from_csv" | "from_json") => from_text(name, &given, file)?,
         None => crate::math::call(name, &given)?,
-    })
+    }))
 }
 
 /// `Lead { name: n, ..other }`, the values of its items worked out: the
@@ -572,15 +632,15 @@ pub(crate) fn built_in(name: &str, given: Vec<Value>, env: &Env) -> Result<Value
 pub(crate) fn record_made(
     name: &str,
     items: &[StructItem],
-    values: Vec<Value>,
-    env: &Env,
-) -> Result<Value, String> {
-    let mut m = Map::new();
+    values: Vec<Val>,
+    file: &File,
+) -> Result<Val, String> {
+    let mut m = Fields::new();
     for (it, v) in items.iter().zip(values) {
         match it {
             StructItem::Spread(_) => {
-                if let Value::Object(o) = v {
-                    m.extend(o);
+                if let Val::Object(o) = v {
+                    m.extend(o.fields().iter().map(|(k, v)| (k.clone(), v.clone())));
                 }
             }
             StructItem::Field(f, _) => {
@@ -591,24 +651,25 @@ pub(crate) fn record_made(
     // A field that is one of a few texts is one of them here too: a
     // record built in the program is held to that like one an agent
     // hands in.
-    if let Some(decl) = env.file.type_decl(name) {
+    if let Some(decl) = file.type_decl(name) {
         for (field, ty) in &decl.fields {
             let chosen = matches!(ty, Type::Named(n)
-                if env.file.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
+                if file.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
             if let (true, Some(v)) = (chosen, m.get(field)) {
-                conform(v, ty, env.file).map_err(|why| format!("{name}.{field}: {why}"))?;
+                crate::shared::conform(v, ty, file)
+                    .map_err(|why| format!("{name}.{field}: {why}"))?;
             }
         }
     }
     // A spread may carry fields the type does not have: keep the type's.
-    Ok(match env.file.type_decl(name) {
-        Some(decl) => Value::Object(
+    Ok(match file.type_decl(name) {
+        Some(decl) => Val::object(
             decl.fields
                 .iter()
                 .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
                 .collect(),
         ),
-        None => Value::Object(m),
+        None => Val::object(m),
     })
 }
 
@@ -618,22 +679,22 @@ pub(crate) fn record_made(
 /// `note == none` asks outright whether there is a value.
 pub(crate) fn binary(
     op: &str,
-    a: Value,
-    b: Value,
+    a: Val,
+    b: Val,
     l: &Expr,
     r: &Expr,
-    env: &Env,
+    around: &Around,
     locals: &Locals,
-) -> Result<Value, String> {
+) -> Result<Val, String> {
     // Asked outright whether there is a value: `note == none`.
     let asks_none = |x: &Expr| match x {
         Expr::Lit(Value::Null) => true,
-        Expr::Var(n) => n == "none" && env.get(n, locals).is_none(),
+        Expr::Var(n) => n == "none" && !around.has(n, locals),
         _ => false,
     };
     if (op == "==" || op == "!=") && (asks_none(l) || asks_none(r)) {
         let none = a.is_null() && b.is_null();
-        return Ok(Value::Bool(if op == "==" { none } else { !none }));
+        return Ok(Val::Bool(if op == "==" { none } else { !none }));
     }
     Ok(match op {
         // Two values that do not exist are not "equal": a misspelt
@@ -643,15 +704,18 @@ pub(crate) fn binary(
                 "one side of the comparison has no value (a field that does not exist?)".into(),
             )
         }
-        "==" => Value::Bool(same(&a, &b, env.file)),
-        "!=" => Value::Bool(!same(&a, &b, env.file)),
-        // Two lists put end to end.
-        "+" if a.is_array() && b.is_array() => {
-            let mut all = a.as_array().cloned().unwrap_or_default();
-            all.extend(b.as_array().cloned().unwrap_or_default());
-            Value::Array(all)
-        }
-        "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
+        "==" => Val::Bool(crate::shared::same(&a, &b, around.env.file)),
+        "!=" => Val::Bool(!crate::shared::same(&a, &b, around.env.file)),
+        "+" => match (&a, &b) {
+            (Val::Num(_), Val::Num(_)) => counted(op, &a, &b)?,
+            // Two lists put end to end.
+            (Val::List(x), Val::List(y)) => Val::List(x.and(y)),
+            (Val::Text(_), _) | (_, Val::Text(_)) => {
+                let (x, y) = (a.text()?, b.text()?);
+                Val::from([x, y].concat())
+            }
+            _ => counted(op, &a, &b)?,
+        },
         // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
         "/" | "%" => {
             let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) else {
@@ -660,7 +724,7 @@ pub(crate) fn binary(
             if y == 0 {
                 return Err(format!("{x} {op} 0: nothing can be divided by zero"));
             }
-            Value::from(
+            Val::from(
                 if op == "/" {
                     x.checked_div(y)
                 } else {
@@ -669,31 +733,13 @@ pub(crate) fn binary(
                 .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
             )
         }
-        "+" | "-" | "*" => {
-            if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
-                Value::from(
-                    match op {
-                        "+" => x.checked_add(y),
-                        "-" => x.checked_sub(y),
-                        _ => x.checked_mul(y),
-                    }
-                    .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
-                )
-            } else {
-                let (x, y) = (number(&a)?, number(&b)?);
-                Value::from(match op {
-                    "+" => x + y,
-                    "-" => x - y,
-                    _ => x * y,
-                })
-            }
-        }
+        "-" | "*" => counted(op, &a, &b)?,
         _ => {
             let (x, y) = (
                 number(&a).map_err(|m| format!("cannot compare: {m}"))?,
                 number(&b).map_err(|m| format!("cannot compare: {m}"))?,
             );
-            Value::Bool(match op {
+            Val::Bool(match op {
                 ">=" => x >= y,
                 "<=" => x <= y,
                 ">" => x > y,
@@ -703,11 +749,30 @@ pub(crate) fn binary(
     })
 }
 
+/// `a + b`, `a - b`, `a * b`, of two numbers.
+fn counted(op: &str, a: &Val, b: &Val) -> Result<Val, String> {
+    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+        return match op {
+            "+" => x.checked_add(y),
+            "-" => x.checked_sub(y),
+            _ => x.checked_mul(y),
+        }
+        .map(Val::from)
+        .ok_or_else(|| format!("{x} {op} {y} is too large a number"));
+    }
+    let (x, y) = (number(a)?, number(b)?);
+    Ok(Val::from(match op {
+        "+" => x + y,
+        "-" => x - y,
+        _ => x * y,
+    }))
+}
+
 /// `-x`.
-pub(crate) fn negated(v: Value) -> Result<Value, String> {
+pub(crate) fn negated(v: Val) -> Result<Val, String> {
     Ok(match v.as_i64() {
-        Some(i) => Value::from(-i),
-        None => Value::from(-number(&v)?),
+        Some(i) => Val::from(-i),
+        None => Val::from(-number(&v)?),
     })
 }
 
@@ -718,10 +783,36 @@ pub(crate) fn negated(v: Value) -> Result<Value, String> {
 pub fn eval(
     e: &Expr,
     env: &Env,
-    locals: &mut Locals,
+    locals: &[(String, Value)],
     host: &mut dyn Host,
 ) -> Result<Value, String> {
-    crate::stackless::run(e, env, locals, host)
+    // A value written as it is, and a name, are read where they stand.
+    match e {
+        Expr::Lit(v) => return Ok(v.clone()),
+        Expr::Var(n) if locals.is_empty() => {
+            if let Some(v) = env.get(n) {
+                return Ok(v.clone());
+            }
+        }
+        _ => {}
+    }
+    let kept = Kept::default();
+    let around = Around { env, kept: &kept };
+    let mut given: Locals = locals
+        .iter()
+        .map(|(n, v)| (n.clone(), Val::from(v)))
+        .collect();
+    work_out(e, &around, &mut given, host)?.into_value()
+}
+
+/// The same, inside an evaluation: the value as it is shared there.
+fn work_out(
+    e: &Expr,
+    around: &Around,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Val, String> {
+    crate::stackless::run(e, around, locals, host)
 }
 
 /// What the stack plays by calling back here: the forms that are not
@@ -729,201 +820,200 @@ pub fn eval(
 /// agent, a rule). Whatever they hold is worked out by `eval` again.
 pub(crate) fn eval_native(
     e: &Expr,
-    env: &Env,
+    around: &Around,
     locals: &mut Locals,
     host: &mut dyn Host,
-) -> Result<Value, String> {
+) -> Result<Val, String> {
+    let file = around.env.file;
     Ok(match e {
         Expr::Rule(name, args) if name == PREVIOUS => match args.as_slice() {
-            [Expr::Var(n)] => env.get(&previous_key(n), locals).unwrap_or(Value::Null),
+            [Expr::Var(n)] => around.get(&previous_key(n), locals).unwrap_or(Val::Null),
             _ => return Err("`previous` takes one name".into()),
         },
         Expr::Agent(r) => {
-            let decl = env
-                .file
+            let decl = file
                 .agent(&r.name)
                 .ok_or_else(|| format!("no agent `{}`", r.name))?;
-            agent_made(decl, &r.args, &r.names, env, locals, host)?
+            agent_made(decl, &r.args, &r.names, around, locals, host)?
         }
         // `senior(company)`: an agent, given its inputs in order. `senior()`
         // is the agent as a workflow around gave it its inputs, or else
         // with the defaults it declares.
-        Expr::Rule(name, args)
-            if env.file.rule(name).is_none() && env.file.agent(name).is_some() =>
-        {
-            let decl = env.file.agent(name).expect("just found");
-            agent_made(decl, args, &[], env, locals, host)?
+        Expr::Rule(name, args) if file.rule(name).is_none() && file.agent(name).is_some() => {
+            let decl = file.agent(name).expect("just found");
+            agent_made(decl, args, &[], around, locals, host)?
         }
         Expr::Rule(name, args) => {
-            let rule = env
-                .file
-                .rule(name)
-                .ok_or_else(|| format!("no rule `{name}`"))?;
+            let rule = file.rule(name).ok_or_else(|| format!("no rule `{name}`"))?;
             // A rule sees what it is given and nothing else.
             let mut given: Locals = vec![];
             for (p, a) in rule.params.iter().zip(args) {
-                given.push((p.name.clone(), eval(a, env, locals, host)?));
+                given.push((p.name.clone(), work_out(a, around, locals, host)?));
             }
-            let inner = Env {
-                file: env.file,
-                globals: env.globals,
-                scopes: &[],
-                agents: &[],
+            let inner = around.env.alone();
+            let inner = Around {
+                env: &inner,
+                kept: around.kept,
             };
-            Value::Bool(boolean(
-                eval(&rule.body, &inner, &mut given, host)?,
+            Val::Bool(boolean(
+                work_out(&rule.body, &inner, &mut given, host)?,
                 &format!("the rule `{name}`"),
             )?)
         }
         Expr::Check(tool, args) => {
             let mut obj = Map::new();
             for (name, a) in args {
-                obj.insert(name.clone(), eval(a, env, locals, host)?);
+                obj.insert(
+                    name.clone(),
+                    work_out(a, around, locals, host)?.into_value()?,
+                );
             }
-            let full = env.file.full_tool(tool).unwrap_or_else(|| tool.clone());
+            let full = file.full_tool(tool).unwrap_or_else(|| tool.clone());
             let args = Value::Object(obj);
             // The engine's own call is held to the tool's contract like an
             // agent's: what it takes, and what it answers.
-            let contract = env.file.contract(&full);
+            let contract = file.contract(&full);
             if let Some(c) = contract {
-                conform_args(&args, c, env.file)
+                conform_args(&args, c, file)
                     .map_err(|why| format!("`check {tool}` was not made: {why}"))?;
             }
             // The host here is the run's guard: it holds the call to the
             // gates, puts it on record, and answers for the engine's own tools.
             let answer = host.tool(&full, &args)?;
-            match contract.and_then(|c| c.output.as_ref()) {
-                Some(ty) => conform_answer(&answer, ty, env.file).map_err(|why| {
+            Val::from(match contract.and_then(|c| c.output.as_ref()) {
+                Some(ty) => conform_answer(&answer, ty, file).map_err(|why| {
                     format!(
                         "`check {tool}`: what it answered is not a {}: {why}",
                         type_name(ty)
                     )
                 })?,
                 None => answer,
-            }
+            })
         }
         Expr::Call(o, method, args) => {
-            let recv = eval(o, env, locals, host)?;
+            let recv = work_out(o, around, locals, host)?;
             // `m.keys`, once the types said `m` is a map.
             if let Some(bare) = method.strip_prefix(crate::maps::MARK) {
                 return match &recv {
-                    Value::Object(m) => crate::maps::call(bare, m, &[])
+                    Val::Object(m) => of_map(bare, m, &[])
                         .unwrap_or_else(|| Err(format!("a map has no `.{bare}`"))),
-                    Value::Null => Err(format!("`.{bare}` is asked of none")),
+                    Val::Null => Err(format!("`.{bare}` is asked of none")),
                     other => Err(format!(
                         "`.{bare}` is asked of a map, and this is {}",
-                        short(other, 40)
+                        brief(other)
                     )),
                 };
             }
             match (method.as_str(), args.as_slice()) {
                 // A map with a value turned into another, or with only the
                 // keys a condition keeps (given each key with its value).
-                ("map_values" | "filter", [Arg::Lambda(p, body)]) if recv.is_object() => {
-                    let Value::Object(m) = recv else {
+                ("map_values" | "filter", [Arg::Lambda(p, body)])
+                    if matches!(recv, Val::Object(_)) =>
+                {
+                    let Val::Object(m) = &recv else {
                         unreachable!("an object")
                     };
-                    let mut out = Map::new();
-                    for (k, v) in m {
+                    let mut out = Fields::new();
+                    for (k, v) in m.fields() {
                         let given = if method == "filter" {
-                            Value::Array(vec![Value::String(k.clone()), v.clone()])
+                            Val::from(vec![Val::from(k.as_str()), v.clone()])
                         } else {
                             v.clone()
                         };
                         locals.push((p.clone(), given));
-                        let r = eval(body, env, locals, host);
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         if method == "filter" {
                             if boolean(r?, "the condition")? {
-                                out.insert(k, v);
+                                out.insert(k.clone(), v.clone());
                             }
                         } else {
-                            out.insert(k, r?);
+                            out.insert(k.clone(), r?);
                         }
                     }
-                    Value::Object(out)
+                    Val::object(out)
                 }
                 // A list made a map: of its pairs, or each item under the
                 // key it gives.
-                ("to_map", []) => match &recv {
-                    Value::Array(items) => crate::maps::from_pairs(items)?,
+                ("to_map", []) => match recv.out()? {
+                    Value::Array(items) => Val::from(crate::maps::from_pairs(&items)?),
                     other => {
                         return Err(format!(
                             "`.to_map` is asked of a list, and this is {}",
-                            short(other, 40)
+                            short(&other, 40)
                         ))
                     }
                 },
                 ("to_map", [Arg::Lambda(p, body)]) => {
-                    let Value::Array(items) = recv else {
+                    let Val::List(items) = &recv else {
                         return Err("`.to_map` needs a list".into());
                     };
-                    let mut out = Map::new();
-                    for it in items {
+                    let mut out = Fields::new();
+                    for it in items.iter() {
                         locals.push((p.clone(), it.clone()));
-                        let r = eval(body, env, locals, host);
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         match r? {
-                            Value::String(k) => {
-                                out.insert(k, it);
+                            Val::Text(k) => {
+                                out.insert(k.to_string(), it.clone());
                             }
                             other => {
                                 return Err(format!(
                                     "`.to_map` takes a text for each item's key, and was given {}",
-                                    short(&other, 40)
+                                    brief(&other)
                                 ))
                             }
                         }
                     }
-                    Value::Object(out)
+                    Val::object(out)
                 }
                 ("all" | "any", [Arg::Lambda(p, body)]) => {
-                    let Value::Array(items) = recv else {
+                    let Val::List(items) = &recv else {
                         return Err(format!("`.{method}` needs a list"));
                     };
                     let all = method == "all";
                     let mut result = all;
-                    for it in items {
-                        locals.push((p.clone(), it));
-                        let r = eval(body, env, locals, host);
+                    for it in items.iter() {
+                        locals.push((p.clone(), it.clone()));
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         if boolean(r?, "the condition")? != all {
                             result = !all;
                             break;
                         }
                     }
-                    Value::Bool(result)
+                    Val::Bool(result)
                 }
                 ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
-                    let needle = eval(x, env, locals, host)?;
-                    Value::Bool(match (&recv, method.as_str()) {
-                        (Value::Array(a), "contains") => {
-                            a.iter().any(|x| same(x, &needle, env.file))
+                    let needle = work_out(x, around, locals, host)?;
+                    Val::Bool(match (&recv, method.as_str()) {
+                        (Val::List(a), "contains") => {
+                            a.iter().any(|x| crate::shared::same(x, &needle, file))
                         }
-                        (Value::String(s), "contains") => s.contains(&text(&needle)),
-                        (Value::String(s), "starts_with") => s.starts_with(&text(&needle)),
-                        (Value::String(s), "ends_with") => s.ends_with(&text(&needle)),
+                        (Val::Text(s), "contains") => s.contains(&*needle.text()?),
+                        (Val::Text(s), "starts_with") => s.starts_with(&*needle.text()?),
+                        (Val::Text(s), "ends_with") => s.ends_with(&*needle.text()?),
                         _ => false,
                     })
                 }
                 // A list made from another: each item turned into something,
                 // or only the items a condition keeps.
                 ("map" | "filter", [Arg::Lambda(p, body)]) => {
-                    let Value::Array(items) = recv else {
+                    let Val::List(items) = &recv else {
                         return Err(format!("`.{method}` needs a list"));
                     };
                     let mut out = vec![];
-                    for it in items {
+                    for it in items.iter() {
                         locals.push((p.clone(), it.clone()));
-                        let r = eval(body, env, locals, host);
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         if method == "map" {
                             out.push(r?);
                         } else if boolean(r?, "the condition")? {
-                            out.push(it);
+                            out.push(it.clone());
                         }
                     }
-                    Value::Array(out)
+                    Val::from(out)
                 }
                 // As Rust's iterators have them: the first item a condition
                 // keeps, or where it stands; a sum, the largest, the
@@ -932,27 +1022,27 @@ pub(crate) fn eval_native(
                     "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by",
                     [Arg::Lambda(p, body)],
                 ) => {
-                    let Value::Array(items) = recv else {
+                    let Val::List(items) = &recv else {
                         return Err(format!("`.{method}` needs a list"));
                     };
                     let mut keyed = vec![];
-                    for it in items {
+                    for it in items.iter() {
                         locals.push((p.clone(), it.clone()));
-                        let r = eval(body, env, locals, host);
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         let k = r?;
                         if matches!(method.as_str(), "find" | "position") {
                             if boolean(k, "the condition")? {
                                 return Ok(if method == "find" {
-                                    it
+                                    it.clone()
                                 } else {
-                                    Value::from(keyed.len() as i64 + 1)
+                                    Val::from(keyed.len() as i64 + 1)
                                 });
                             }
-                            keyed.push((Value::Null, it));
+                            keyed.push((Val::Null, it.clone()));
                             continue;
                         }
-                        keyed.push((k, it));
+                        keyed.push((k, it.clone()));
                     }
                     lambda_member(method, keyed)?
                 }
@@ -961,26 +1051,26 @@ pub(crate) fn eval_native(
                     | "unique_by" | "partition",
                     [Arg::Lambda(p, body)],
                 ) => {
-                    let Value::Array(items) = recv else {
+                    let Val::List(items) = &recv else {
                         return Err(format!("`.{method}` needs a list"));
                     };
-                    let mut out: Vec<Value> = vec![];
-                    let mut rest: Vec<Value> = vec![];
-                    let mut groups: Vec<(Value, Vec<Value>)> = vec![];
-                    let mut seen: Vec<Value> = vec![];
+                    let mut out: Vec<Val> = vec![];
+                    let mut rest: Vec<Val> = vec![];
+                    let mut groups: Vec<(Val, Vec<Val>)> = vec![];
+                    let mut seen: Vec<Val> = vec![];
                     let mut skipping = true;
-                    for it in items {
+                    for it in items.iter() {
                         if method == "skip_while" && !skipping {
-                            out.push(it);
+                            out.push(it.clone());
                             continue;
                         }
                         locals.push((p.clone(), it.clone()));
-                        let r = eval(body, env, locals, host);
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         let r = r?;
                         match method.as_str() {
                             "flat_map" => match r {
-                                Value::Array(more) => out.extend(more),
+                                Val::List(more) => out.extend(more.iter().cloned()),
                                 other => {
                                     return Err(format!(
                                         "`.flat_map` makes lists, and was given {other}"
@@ -993,144 +1083,139 @@ pub(crate) fn eval_native(
                                 }
                             }
                             "group_by" => {
-                                match groups.iter_mut().find(|(k, _)| same(k, &r, env.file)) {
-                                    Some((_, g)) => g.push(it),
-                                    None => groups.push((r, vec![it])),
+                                match groups
+                                    .iter_mut()
+                                    .find(|(k, _)| crate::shared::same(k, &r, file))
+                                {
+                                    Some((_, g)) => g.push(it.clone()),
+                                    None => groups.push((r, vec![it.clone()])),
                                 }
                             }
                             "take_while" => {
                                 if !boolean(r, "the condition")? {
                                     break;
                                 }
-                                out.push(it);
+                                out.push(it.clone());
                             }
                             "skip_while" => {
                                 if !boolean(r, "the condition")? {
                                     skipping = false;
-                                    out.push(it);
+                                    out.push(it.clone());
                                 }
                             }
                             "unique_by" => {
-                                if !seen.iter().any(|k| same(k, &r, env.file)) {
+                                if !seen.iter().any(|k| crate::shared::same(k, &r, file)) {
                                     seen.push(r);
-                                    out.push(it);
+                                    out.push(it.clone());
                                 }
                             }
                             _ => {
                                 if boolean(r, "the condition")? {
-                                    out.push(it);
+                                    out.push(it.clone());
                                 } else {
-                                    rest.push(it);
+                                    rest.push(it.clone());
                                 }
                             }
                         }
                     }
                     match method.as_str() {
-                        "group_by" => Value::Array(
+                        "group_by" => Val::List(
                             groups
                                 .into_iter()
-                                .map(|(k, g)| Value::Array(vec![k, Value::Array(g)]))
+                                .map(|(k, g)| Val::from(vec![k, Val::from(g)]))
                                 .collect(),
                         ),
-                        "partition" => Value::Array(vec![Value::Array(out), Value::Array(rest)]),
-                        _ => Value::Array(out),
+                        "partition" => Val::from(vec![Val::from(out), Val::from(rest)]),
+                        _ => Val::from(out),
                     }
                 }
                 // Two lists side by side, as far as the shorter goes.
                 ("zip", [Arg::Expr(x)]) => {
-                    let other = eval(x, env, locals, host)?;
+                    let other = work_out(x, around, locals, host)?;
                     match (&recv, &other) {
-                        (Value::Array(a), Value::Array(b)) => Value::Array(
+                        (Val::List(a), Val::List(b)) => Val::List(
                             a.iter()
-                                .zip(b)
-                                .map(|(x, y)| Value::Array(vec![x.clone(), y.clone()]))
+                                .zip(b.iter())
+                                .map(|(x, y)| Val::from(vec![x.clone(), y.clone()]))
                                 .collect(),
                         ),
                         _ => return Err("`.zip` puts two lists side by side".into()),
                     }
                 }
                 ("count", [Arg::Lambda(p, body)]) => {
-                    let Value::Array(items) = recv else {
+                    let Val::List(items) = &recv else {
                         return Err("`.count` needs a list".into());
                     };
                     let mut n = 0i64;
-                    for it in items {
-                        locals.push((p.clone(), it));
-                        let r = eval(body, env, locals, host);
+                    for it in items.iter() {
+                        locals.push((p.clone(), it.clone()));
+                        let r = work_out(body, around, locals, host);
                         locals.pop();
                         if boolean(r?, "the condition")? {
                             n += 1;
                         }
                     }
-                    Value::from(n)
+                    Val::from(n)
                 }
                 // The value, or this one when it is not there, as `.exists`
                 // says: none, the empty text, the empty list.
                 ("or", [Arg::Expr(x)]) => {
                     let missing = match &recv {
-                        Value::Null => true,
-                        Value::String(s) => s.is_empty(),
-                        Value::Array(a) => a.is_empty(),
+                        Val::Null => true,
+                        Val::Text(s) => s.is_empty(),
+                        Val::List(a) => a.is_empty(),
                         _ => false,
                     };
                     if missing {
-                        eval(x, env, locals, host)?
+                        work_out(x, around, locals, host)?
                     } else {
                         recv
                     }
                 }
                 ("split", [Arg::Expr(x)]) => {
-                    let sep = text(&eval(x, env, locals, host)?);
+                    let sep = work_out(x, around, locals, host)?;
+                    let sep = sep.text()?;
                     match &recv {
-                        Value::String(s) if sep.is_empty() => {
-                            Value::Array(s.chars().map(|c| Value::String(c.to_string())).collect())
+                        Val::Text(s) if sep.is_empty() => {
+                            Val::List(s.chars().map(|c| Val::from(c.to_string())).collect())
                         }
-                        Value::String(s) => Value::Array(
-                            s.split(sep.as_str())
-                                .map(|p| Value::String(p.to_string()))
-                                .collect(),
-                        ),
+                        Val::Text(s) => Val::List(s.split(&*sep).map(Val::from).collect()),
                         _ => return Err("`.split` needs a text".into()),
                     }
                 }
                 ("replace", [Arg::Expr(x), Arg::Expr(y)]) => {
-                    let (from, to) = (
-                        text(&eval(x, env, locals, host)?),
-                        text(&eval(y, env, locals, host)?),
-                    );
+                    let from = work_out(x, around, locals, host)?;
+                    let from = from.text()?;
+                    let to = work_out(y, around, locals, host)?;
+                    let to = to.text()?;
                     match &recv {
-                        Value::String(s) if !from.is_empty() => {
-                            Value::String(s.replace(&from, &to))
-                        }
-                        Value::String(s) => Value::String(s.clone()),
+                        Val::Text(s) if !from.is_empty() => Val::from(s.replace(&*from, &to)),
+                        Val::Text(_) => recv,
                         _ => return Err("`.replace` needs a text".into()),
                     }
                 }
                 // A long text in pieces of at most so many words, cut
                 // between paragraphs where it can be.
                 ("pieces", [Arg::Expr(x)]) => {
-                    let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0);
+                    let n = work_out(x, around, locals, host)?.as_i64().unwrap_or(0);
                     if n < 1 {
                         return Err(
                             "`.pieces` takes how many words a piece may hold: at least 1".into(),
                         );
                     }
                     match &recv {
-                        Value::String(s) => Value::Array(
-                            pieces(s, n as usize)
-                                .into_iter()
-                                .map(Value::String)
-                                .collect(),
-                        ),
+                        Val::Text(s) => {
+                            Val::List(pieces(s, n as usize).into_iter().map(Val::from).collect())
+                        }
                         _ => return Err("`.pieces` needs a text".into()),
                     }
                 }
                 // What stands under a heading, up to the next one of its
                 // rank or above: "" when the text has no such heading.
                 ("section", [Arg::Expr(x)]) => {
-                    let title = eval(x, env, locals, host)?;
+                    let title = work_out(x, around, locals, host)?;
                     match (&recv, title.as_str()) {
-                        (Value::String(s), Some(title)) => Value::String(section(s, title)),
+                        (Val::Text(s), Some(title)) => Val::from(section(s, title)),
                         _ => {
                             return Err("`.section` needs a text, and the title of a heading".into())
                         }
@@ -1138,47 +1223,55 @@ pub(crate) fn eval_native(
                 }
                 // A text cut to its first words, as they were written.
                 ("first_words", [Arg::Expr(x)]) => {
-                    let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0).max(0) as usize;
+                    let n = work_out(x, around, locals, host)?
+                        .as_i64()
+                        .unwrap_or(0)
+                        .max(0) as usize;
                     match &recv {
-                        Value::String(s) => Value::String(
-                            s.split_whitespace().take(n).collect::<Vec<_>>().join(" "),
-                        ),
+                        Val::Text(s) => {
+                            Val::from(s.split_whitespace().take(n).collect::<Vec<_>>().join(" "))
+                        }
                         _ => return Err("`.first_words` needs a text".into()),
                     }
                 }
                 ("take" | "skip", [Arg::Expr(x)]) => {
-                    let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0).max(0) as usize;
+                    let n = work_out(x, around, locals, host)?
+                        .as_i64()
+                        .unwrap_or(0)
+                        .max(0) as usize;
                     match &recv {
-                        Value::Array(items) if method == "take" => {
-                            Value::Array(items.iter().take(n).cloned().collect())
-                        }
-                        Value::Array(items) => {
-                            Value::Array(items.iter().skip(n).cloned().collect())
-                        }
+                        Val::List(items) if method == "take" => Val::List(items.part(0, n)),
+                        Val::List(items) => Val::List(items.part(n, usize::MAX)),
                         _ => return Err(format!("`.{method}` needs a list")),
                     }
                 }
                 ("join", [Arg::Expr(x)]) => {
-                    let sep = text(&eval(x, env, locals, host)?);
+                    let sep = work_out(x, around, locals, host)?;
+                    let sep = sep.text()?;
                     match &recv {
-                        Value::Array(items) => {
-                            Value::String(items.iter().map(text).collect::<Vec<_>>().join(&sep))
+                        Val::List(items) => {
+                            let texts: Vec<_> =
+                                items.iter().map(Val::text).collect::<Result<_, _>>()?;
+                            Val::from(texts.join(&*sep))
                         }
                         _ => return Err("`.join` needs a list".into()),
                     }
                 }
                 // The n-th of a list, the first being 1.
                 ("at", [Arg::Expr(x)]) => {
-                    let n = eval(x, env, locals, host)?;
+                    let n = work_out(x, around, locals, host)?;
                     match (&recv, n.as_i64()) {
-                        (Value::Array(items), Some(i)) if i >= 1 && (i as usize) <= items.len() => {
-                            items[i as usize - 1].clone()
-                        }
-                        (Value::Array(items), _) => {
-                            return Err(format!(
-                                "`.at({n})`: the list has {} item(s), numbered from 1",
-                                items.len()
-                            ))
+                        (Val::List(items), i) => {
+                            let place = i.and_then(|i| usize::try_from(i).ok()?.checked_sub(1));
+                            match place.and_then(|i| items.get(i)) {
+                                Some(v) => v.clone(),
+                                None => {
+                                    return Err(format!(
+                                        "`.at({n})`: the list has {} item(s), numbered from 1",
+                                        items.len()
+                                    ))
+                                }
+                            }
                         }
                         _ => return Err("`.at` needs a list".into()),
                     }
@@ -1187,7 +1280,7 @@ pub(crate) fn eval_native(
                     let mut given = vec![];
                     for a in args {
                         match a {
-                            Arg::Expr(x) => given.push(eval(x, env, locals, host)?),
+                            Arg::Expr(x) => given.push(work_out(x, around, locals, host)?),
                             Arg::Lambda(..) => {
                                 return Err(format!("`.{method}` takes no `x => ...`"))
                             }
@@ -1195,14 +1288,34 @@ pub(crate) fn eval_native(
                     }
                     // `m.get("a")`: a record has no method of the language
                     // that is given a value, so an object asked one is a map.
-                    let map_call = match &recv {
-                        Value::Object(m) if !given.is_empty() => {
-                            crate::maps::call(method, m, &given)
+                    if let (Val::Object(m), false) = (&recv, given.is_empty()) {
+                        if let Some(r) = of_map(method, m, &given) {
+                            return r;
                         }
-                        _ => None,
-                    };
-                    match map_call.or_else(|| crate::members::call(method, &recv, &given)) {
-                        Some(r) => r?,
+                    }
+                    // A list that is asked how it ends, or cut, is not gone
+                    // through.
+                    if let Val::List(items) = &recv {
+                        match (method.as_str(), given.as_slice()) {
+                            ("is_empty", []) => return Ok(Val::Bool(items.is_empty())),
+                            ("slice", [from, n]) => {
+                                if let (Some(from @ 1..), Some(n)) = (from.as_i64(), n.as_i64()) {
+                                    let most = n.max(0) as usize;
+                                    return Ok(Val::List(items.part(from as usize - 1, most)));
+                                }
+                            }
+                            _ => {}
+                        }
+                        if given.is_empty() && crate::members::FIELDS.contains(&method.as_str()) {
+                            return field(&recv, method);
+                        }
+                    }
+                    let given: Vec<Value> = given
+                        .into_iter()
+                        .map(Val::into_value)
+                        .collect::<Result<_, _>>()?;
+                    match crate::members::call(method, &recv.out()?, &given) {
+                        Some(r) => Val::from(r?),
                         // `x.len()` is `x.len`.
                         None if given.is_empty()
                             && crate::members::FIELDS.contains(&method.as_str()) =>
@@ -1215,8 +1328,51 @@ pub(crate) fn eval_native(
             }
         }
         // What the stack plays itself.
-        other => return crate::stackless::run(other, env, locals, host),
+        other => return work_out(other, around, locals, host),
     })
+}
+
+/// A method of a map: `get` and `has` read one key, the rest go through it.
+/// None when a map has none of that name.
+fn of_map(name: &str, m: &crate::shared::Object, given: &[Val]) -> Option<Result<Val, String>> {
+    match (name, given) {
+        ("get", [Val::Text(k)]) => return Some(Ok(m.get(k).cloned().unwrap_or(Val::Null))),
+        ("has", [Val::Text(k)]) => return Some(Ok(Val::Bool(m.get(k).is_some()))),
+        ("len", []) => return Some(Ok(Val::from(m.len()))),
+        ("is_empty", []) => return Some(Ok(Val::Bool(m.len() == 0))),
+        ("keys", []) => {
+            let keys = m.fields().keys().map(|k| Val::from(k.as_str()));
+            return Some(Ok(Val::List(keys.collect())));
+        }
+        ("values", []) => return Some(Ok(Val::List(m.fields().values().cloned().collect()))),
+        ("with", [Val::Text(k), v]) => {
+            let mut out = m.fields().clone();
+            out.insert(k.to_string(), v.clone());
+            return Some(Ok(Val::object(out)));
+        }
+        _ => {}
+    }
+    if !crate::maps::has_method(name) {
+        return None;
+    }
+    // The others, and what is said of a value that is not what they take.
+    let whole = || -> Result<_, String> {
+        let mut entries = Map::new();
+        for (k, v) in m.fields() {
+            entries.insert(k.clone(), v.out()?);
+        }
+        let given = given.iter().map(Val::out).collect::<Result<Vec<_>, _>>()?;
+        Ok((entries, given))
+    };
+    match whole() {
+        Ok((entries, given)) => crate::maps::call(name, &entries, &given).map(|r| r.map(Val::from)),
+        Err(why) => Some(Err(why)),
+    }
+}
+
+/// The beginning of a value, for what an error says.
+fn brief(v: &Val) -> String {
+    v.out().map_or_else(|why| why, |v| short(&v, 40))
 }
 
 /// Does a value have the declared type? This is what makes an output "typed":
@@ -1588,7 +1744,7 @@ pub fn guard_failure(
         let Some(rule) = f.rule(&g.rule) else {
             continue;
         };
-        let mut locals: Locals = t
+        let locals: Vec<(String, Value)> = t
             .inputs
             .iter()
             .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
@@ -1600,7 +1756,7 @@ pub fn guard_failure(
             scopes: &[],
             agents: &[],
         };
-        let held = match eval(&rule.body, &env, &mut locals, &mut crate::host::NoHost) {
+        let held = match eval(&rule.body, &env, &locals, &mut crate::host::NoHost) {
             Ok(Value::Bool(b)) => b,
             Ok(_) => false,
             Err(e) => {
@@ -1867,7 +2023,7 @@ fn agent_whole(v: &Value, f: &File) -> Option<Value> {
     for p in &decl.params {
         let value = match (given.get(&p.name), &p.default) {
             (Some(x), _) => x.clone(),
-            (None, Some(d)) => eval(d, &plain, &mut vec![], &mut crate::host::NoHost).ok()?,
+            (None, Some(d)) => eval(d, &plain, &[], &mut crate::host::NoHost).ok()?,
             (None, None) => return None,
         };
         // What an agent is given may be an agent too.

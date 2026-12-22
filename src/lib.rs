@@ -94,6 +94,7 @@ pub mod serve_local;
 pub mod serve_ops;
 pub mod serve_tls;
 pub mod server_build;
+mod shared;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
@@ -3553,7 +3554,7 @@ pub fn team_status(
         met = !team.targets.is_empty();
         for (e, src, _) in &team.targets {
             let holds = matches!(
-                expr::eval(e, &env, &mut Vec::new(), &mut host::NoHost),
+                expr::eval(e, &env, &[], &mut host::NoHost),
                 Ok(Value::Bool(true))
             );
             met &= holds;
