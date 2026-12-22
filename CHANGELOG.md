@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`GET /runs/{id}` answers the name a run is listed by.** A going run is read by that name or
+  by the id it names itself by in its tool calls, and the answer's `id` was whichever was asked
+  for: an application could not learn that the two are one run.
+- **A run's status says when each step ran.** `leash status --format json` and `GET /runs/{id}`
+  give each step's `started_at` and, once it ended, `ended_at`. An application that draws a
+  run's steps had only how long each took (`ms`), and no time to show beside it.
 - **A ready-listener whose runs keep failing is held back.** `on ready q` began a run whenever
   `q` had an item ready and no run of it was going. A run that failed before it took the item
   (a tool refused because the role was paused, say) left the item ready, and nothing counted

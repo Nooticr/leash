@@ -2825,7 +2825,13 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         ("GET", ["runs", id]) => match readable(server, id, &req) {
             Ok(path) => match crate::status(&path) {
                 Ok(mut s) => {
-                    s["id"] = json!(id);
+                    // The name it is listed by, whichever of its two it was asked
+                    // for by: an application told its own id back took the two for
+                    // two runs.
+                    let listed = std::path::Path::new(&path)
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().to_string());
+                    s["id"] = json!(listed.as_deref().unwrap_or(id));
                     // On which version it is: the newest, or an earlier one
                     // it finishes on unless a person moves it.
                     s["newest"] = json!(s["plan"] == server.program.plan);

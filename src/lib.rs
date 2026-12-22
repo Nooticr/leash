@@ -2771,6 +2771,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let mut cancelled = Value::Null;
     // What a run that ended took as it was handed in.
     let mut unchecked = Value::Null;
+    let mut times: std::collections::HashMap<String, (u64, Option<u64>)> = Default::default();
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
@@ -2823,6 +2824,12 @@ pub fn status(journal: &str) -> Result<Value, String> {
         }
         if !state.contains_key(&addr) {
             order.push(addr.clone());
+        }
+        // When it began, and when it last ended: a step that goes on again
+        // (an answer came) has not ended.
+        if let Some(ts) = ev["ts"].as_u64() {
+            let t = times.entry(addr.clone()).or_insert((ts, None));
+            t.1 = matches!(s, "done" | "failed" | "cancelled").then_some(ts);
         }
         state.insert(addr, (s, p));
     }
@@ -2923,6 +2930,12 @@ pub fn status(journal: &str) -> Result<Value, String> {
                 _ => state[a].0,
             };
             let mut step = json!({"addr": a, "path": state[a].1, "state": rests(now)});
+            if let Some((began, ended)) = times.get(a) {
+                step["started_at"] = json!(began);
+                if let Some(ended) = ended {
+                    step["ended_at"] = json!(ended);
+                }
+            }
             if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
                 step["failure"] = f.clone();
             }
