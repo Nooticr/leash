@@ -1184,6 +1184,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The origin of a run this one begins to go on with its work: in the
+    /// day of the shift that began this one, where a tenant's shift did.
+    fn in_its_day(&self, mut origin: Value) -> Value {
+        let zone = self.journal.with(|j| {
+            j.events
+                .first()
+                .map(|e| e["data"]["origin"]["zone"].clone())
+        });
+        if let Some(z @ Value::String(_)) = zone {
+            origin["zone"] = z;
+        }
+        origin
+    }
+
     /// How this run begins the runs its `spawn` steps ask for.
     pub fn spawner(&mut self, s: Spawner<'a>) {
         self.spawner = Some(s);
@@ -1476,7 +1490,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The time zone of the run's day: said here, so the run reads
                 // the same `today` whatever the program says when it is
                 // played again. Unsaid is UTC.
-                if let Some(z) = crate::zone::of_run(self.file, &self.profile) {
+                // A run a tenant's own shift began has that shift's day.
+                let own = self.origin["zone"].as_str().map(str::to_string);
+                if let Some(z) = own.or_else(|| crate::zone::of_run(self.file, &self.profile)) {
                     data["zone"] = json!(z);
                 }
                 if let Some(who) = &self.who {
@@ -3941,7 +3957,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         workflow: target.name.clone(),
                         inputs: Value::Object(inputs),
                         role: self.role.clone(),
-                        origin: json!({"run": self.run_id, "step": a, "spawn": true}),
+                        origin: self
+                            .in_its_day(json!({"run": self.run_id, "step": a, "spawn": true})),
                     };
                     let begun = match &self.spawner {
                         Some(begin) => begin(&req),

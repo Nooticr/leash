@@ -92,6 +92,7 @@ pub mod serve_local;
 pub mod serve_ops;
 pub mod serve_tls;
 pub mod server_build;
+pub mod shift;
 pub mod skills;
 pub mod snapshot;
 pub mod stackless;
@@ -202,6 +203,11 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     }
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
+    // What begins at a shift's own moments is given them first.
+    let errs = shift::settle(file);
+    if !errs.is_empty() {
+        return errs;
+    }
     if let Some((z, _)) = file.zone.clone().filter(|(z, _)| zone::parse(z).is_ok()) {
         for w in &mut file.workflows {
             for s in &mut w.body.schedules {
@@ -1244,6 +1250,7 @@ pub(crate) fn merge_with(path: &str, locking: bool, uses: bool) -> Result<Merged
         merged.signals.extend(f.signals);
         merged.queues.extend(f.queues);
         merged.shared_notes.extend(f.shared_notes);
+        merged.shifts.extend(f.shifts);
         for (mine, theirs, what) in [
             (
                 merged.tenant.is_some(),
@@ -1478,6 +1485,7 @@ fn package_file(
     f.live_evals.clear();
     f.packages.clear();
     f.zone = None;
+    f.shifts.clear();
     f.sandbox = None;
     f.team = None;
     f.tenant = None;
