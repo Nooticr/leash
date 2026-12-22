@@ -9166,6 +9166,23 @@ Python cost 0.019, in LangGraph 0.016. Under the provider's least length
 (512 tokens on the current models), nothing is kept and nothing more is
 paid.
 
+**Two different steps share almost nothing, and that is left so.** The
+provider keeps a prompt from its first byte on (the tools, then the system
+text, then the messages), and a step's first bytes are its own tools: over
+48 runs of a program of fifteen agents, played by their tests (607 steps
+begun, 13 a run), 4% of what a step's first turn sends stood at the same
+place in an earlier step of its run, though two fifths of it were said somewhere
+in one (the agent's text, the tools of its skills, the facts of the day).
+Two ways to share it were weighed, by arithmetic and not with a model, and
+neither was kept:
+
+| Way | What it saves | Why it is not done |
+|---|---|---|
+| every step of an agent sent the tools of all of them, the engine refusing those a step was not given | next to nothing | a run's thirty tools (8,000 tokens) are then read back on every turn of every step, which costs about what the shared start saves; and a model reads of tools it may not call |
+| the tools of a step told in its conversation, after the start all steps share | 3 to 6% of a run | it rests on a beta of the provider, and what it does to the work is not known |
+
+What a step may call stays what it is sent, and nothing else.
+
 The other providers keep the start of a prompt they have seen without
 being asked, so what they need is a start that does not change: the checks
 follow the system text over the `openai` door too, to OpenAI and to any
