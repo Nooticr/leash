@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Whoever approves a queued call may change its inputs.** A reply that was right but for one
+  sentence could only be approved as it was, or refused, drafted again and asked about again.
+  `leash answer RUN ask-id approve --edits '{"body": "..."}'`, and `"edits"` on the server's
+  answers route, let the call through with the inputs changed. It is made once, by the run it
+  was handed to, and is held again to the tool's contract, the policy's data and address lines,
+  its limits and its rules: an edit the tool does not take is refused where it is given, and a
+  call that as edited is another role's to approve, or nobody's, is not made. The answer, what
+  was asked and what is made are on the journal (`approval.edited`), so a run stopped between
+  the yes and the call makes the edited one, and `leash audit` and `leash status` say who
+  changed what. `approval_decided` may name `edited` and `asked`. A question that takes edits
+  says so in its `context`; one that several people must approve does not, nor one whose policy
+  line or arm says `queued as asked`. In a test: `answer queued send with approve edits (body:
+  "...")`. A yes that carries edits to a question that takes none is refused, never recorded
+  without them.
 - **A ready-listener whose runs keep failing is held back.** `on ready q` began a run whenever
   `q` had an item ready and no run of it was going. A run that failed before it took the item
   (a tool refused because the role was paused, say) left the item ready, and nothing counted

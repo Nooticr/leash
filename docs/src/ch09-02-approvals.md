@@ -415,14 +415,52 @@ test "the run ends at once; the owner says yes later" {
   told it was refused and to propose something different. Other inputs, or
   the same call after seven days, are asked about as usual; a call nobody
   answered is asked again.
+- The owner may change the call as they approve it, below.
 - `signal approval_decided` raised by the run of the call wakes the
   workflows that listen: a reply made closes its item, a post refused is
   drafted again. Its record may name `tool`, `inputs`, `decision`,
   `result`, `run`, `id`, and `agent` and `task`: who asked for the call,
-  and in which task, for a tool offered to several agents.
+  and in which task, for a tool offered to several agents. `edited` and
+  `asked` say what the owner changed, and what it was.
 - `, queued` goes on an `ask` arm of a rule too: `ask owner otherwise, else
   admin after 4h, timeout 3d, queued`. A `call` step, which needs its
   answer now, is refused a tool the policy may queue.
+
+### Approving with a change: `edits`
+
+A reply that is right but for one sentence should not be refused, drafted
+again and asked about again. Whoever approves a queued call may change its
+inputs in the same answer:
+
+```bash
+leash answer runs/r1-q-9f2c.jsonl '1.q!55244a7b' approve --as owner --who ana \
+  --edits '{"body": "It arrives on Tuesday."}'
+```
+
+On a server, `"edits": {"body": "..."}` goes beside `"answer": "approve"`.
+Each input named takes the value given, `null` drops an optional one, and
+the call is made once, with them. It is held to all a call is held to: the
+tool's contract, the data and address lines of the policy, its limits, its
+rules. An edit the tool does not take is refused where it is given, and the
+question stays open. The journal keeps what was asked and what was made
+(`approval.edited`), so a run stopped between the yes and the call makes the
+edited one, and `leash audit` names who changed what:
+
+```text
+  1.q  mail.reply(body: It arrives on Tuesday., thread: t-1)  approved by ana (owner), who changed body (was: On its way)
+```
+
+A question that takes edits says so (`"edits": true` in its `context`). A
+call that two people must approve takes none, since each would have said yes
+to another call. To hold a call to what was asked, say it on the line or the
+arm:
+
+```leash,fragment
+approve tool_call shop.refund by finance timeout 24h queued as asked
+```
+
+In a test, `answer queued reply with approve edits (body: "...")` is that
+answer.
 
 ## A condition on every call: `gate`
 

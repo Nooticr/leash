@@ -264,6 +264,7 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
                     "requestBody": {"required": true, "content": {"application/json": {"schema": {
                         "type": "object", "required": ["ask", "answer"], "properties": {
                             "ask": {"type": "string"}, "answer": {"type": "string"}, "value": {},
+                            "edits": {"type": "object"},
                             "n": {"type": "integer", "description": "The asking this answers, as `asks` lists it: an answer for another is refused (409)"}}}}}},
                     "responses": {"200": {"description": "Recorded", "content": {"application/json": {"schema": {"type": "object"}}}},
                         "400": error.clone(), "401": error.clone(), "404": error.clone(), "409": error}},

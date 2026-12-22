@@ -83,7 +83,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 98] = [
+pub const EVENT_KINDS: [&str; 99] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -130,6 +130,7 @@ pub const EVENT_KINDS: [&str; 98] = [
     "ask.escalated",
     "approval.skipped",
     "approval.queued",
+    "approval.edited",
     "approval.decided",
     "run.started",
     "run.done",
@@ -3257,8 +3258,20 @@ impl<'a> Checker<'a> {
                             format!("test \"{}\": no task or ask `{n}` to answer", t.name),
                         )
                     }
-                    TestStep::AnswerQueued(tool, _, line) => {
+                    TestStep::AnswerQueued(tool, _, edits, line) => {
                         let full = self.f.full_tool(tool).unwrap_or_else(|| tool.clone());
+                        // An input the tool does not take is a slip of the
+                        // test's, told here and not when it is played.
+                        if let Some(c) = self.f.contract(&full) {
+                            for (name, _) in edits {
+                                if !c.inputs.iter().any(|(n, _)| n == name) {
+                                    self.err(
+                                        *line,
+                                        format!("test \"{}\": `answer queued {tool}`: `{full}` takes no `{name}`", t.name),
+                                    )
+                                }
+                            }
+                        }
                         if !crate::policy_scope::queues(self.f, &full) {
                             self.err(
                                 *line,

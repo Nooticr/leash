@@ -20,7 +20,7 @@ use std::time::Instant;
 mod kept;
 mod learn;
 mod once;
-mod queued;
+pub mod queued;
 mod rubric;
 
 pub enum Stop {
@@ -9466,6 +9466,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             if arm.queued {
                 data["queued"] = json!(true);
+                if arm.as_asked {
+                    data["as_asked"] = json!(true);
+                }
             }
         }
         data["key"] = json!(key);
@@ -9550,6 +9553,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .map(|(t, a)| (t.to_string(), a.to_string())),
                     skip: d["skip"].as_str().map(String::from),
                     queued: false,
+                    as_asked: false,
                     rule: Some(rule.clone()),
                     line: 0,
                 };

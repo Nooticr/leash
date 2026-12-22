@@ -95,8 +95,9 @@ const USAGE: &str = "leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--who NAME] [--value JSON]
+                --as ROLE [--who NAME] [--value JSON] [--edits JSON]
                 [--always] [--when COND] [--program DIR]
+                                         `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
@@ -5040,6 +5041,13 @@ fn cmd_answer(
         Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?),
         None => None,
     };
+    let edits: Option<serde_json::Value> = match flags.get("edits") {
+        Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--edits: {e}"))?),
+        None => None,
+    };
+    if edits.is_some() && flags.contains_key("always") {
+        return Err("`--edits` changes this one call, and `--always` speaks of calls like it: give one or the other".into());
+    }
     if flags.contains_key("always") {
         // The program the rule is read from: named, or this directory's.
         let program = load(flags.get("program").map(String::as_str).unwrap_or("."))?;
@@ -5066,7 +5074,14 @@ fn cmd_answer(
         return Ok(0);
     }
     let who = flags.get("who").map(String::as_str);
-    leash::answer_as(path, id, answer, value, role, who)?;
+    match &edits {
+        Some(e) => {
+            // The program the edits are held to: named, or this directory's.
+            let program = load(flags.get("program").map(String::as_str).unwrap_or("."))?;
+            leash::answer_edited(&program, path, id, answer, e, role, who)?
+        }
+        None => leash::answer_as(path, id, answer, value, role, who)?,
+    }
     println!(
         "recorded: {}{role} answered `{answer}` to {id}. Run again with the same journal to continue.",
         who.map(|w| format!("{w} as ")).unwrap_or_default()
@@ -5347,6 +5362,25 @@ fn cmd_status(
     Ok(0)
 }
 
+/// What the person who let a queued call through changed in it, for its line.
+fn edited_said(q: &Value) -> String {
+    let e = &q["edited"];
+    if !e.is_object() {
+        return String::new();
+    }
+    let names: Vec<&str> = e["changed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    format!(
+        ", {} changed by {}",
+        names.join(", "),
+        e["who"].as_str().or(e["by"].as_str()).unwrap_or("")
+    )
+}
+
 /// The calls a run queued for a person's approval, each with the run that
 /// asks and where it stands; and, for such a run, the call it is for.
 fn print_queued(s: &Value) {
@@ -5358,9 +5392,9 @@ fn print_queued(s: &Value) {
             q["child"].as_str().unwrap_or(""),
             q["state"].as_str().unwrap_or(""),
             if q["collapsed"] == true {
-                ", queued by an earlier run"
+                ", queued by an earlier run".to_string()
             } else {
-                ""
+                edited_said(q)
             }
         );
     }
@@ -5561,7 +5595,9 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
             .iter()
             .map(
                 |x| serde_json::json!({"addr": x.addr, "tool": x.tool, "args": x.args,
-                "asked": x.asked.as_ref().map(|(a, b)| serde_json::json!({"answer": a, "by": b}))})
+                "asked": x.asked.as_ref().map(|(a, b)| serde_json::json!({"answer": a, "by": b})),
+                "edited": (!x.edited.is_empty())
+                    .then(|| serde_json::json!({"changed": x.edited, "was": x.was}))})
             )
             .collect::<Vec<_>>());
         println!(
@@ -5582,11 +5618,12 @@ fn cmd_audit(program: &str, journal: &str, flags: &HashMap<String, String>) -> R
         // The calls queued for a person's approval, and the runs that ask.
         for q in leash::queued_of(journal, &leash::trace::read(journal)?) {
             println!(
-                "queued for approval: {} {} -> {} ({})",
+                "queued for approval: {} {} -> {} ({}{})",
                 q["tool"].as_str().unwrap_or(""),
                 leash::expr::short(&q["args"], 120),
                 q["child"].as_str().unwrap_or(""),
-                q["state"].as_str().unwrap_or("")
+                q["state"].as_str().unwrap_or(""),
+                edited_said(&q)
             );
         }
         // The workflows agents started as tools, each where it was played.

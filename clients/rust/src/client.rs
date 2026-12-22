@@ -436,6 +436,9 @@ impl Client {
         if let Some(v) = a.value {
             body["value"] = v;
         }
+        if let Some(e) = a.edits {
+            body["edits"] = e;
+        }
         if let Some(r) = a.role.as_deref().or(self.role.as_deref()) {
             body["as"] = json!(r);
         }
