@@ -649,17 +649,14 @@ workflow daily() -> Text {
     );
     // The same change, with the day's run asked for again: it is to come at
     // the new minute, and told again the same hours change nothing more.
-    let (code, v) = (0..2)
-        .map(|_| {
-            server.call(
-                "PUT",
-                "/tenants/again/shifts",
-                Some(json!({"shifts": {"analyst": {"time": after, "zone": zone}}, "again": true})),
-            )
-        })
-        .last()
-        .unwrap();
-    assert_eq!(code, 200, "{v}");
+    for _ in 0..2 {
+        let (code, v) = server.call(
+            "PUT",
+            "/tenants/again/shifts",
+            Some(json!({"shifts": {"analyst": {"time": after, "zone": zone}}, "again": true})),
+        );
+        assert_eq!(code, 200, "{v}");
+    }
     let next = server.schedule("again", "daily");
     assert_eq!(next["next_ms"], json!(first + 60_000), "{next}");
     let first_run = begun(&runs, "again")[0].clone();

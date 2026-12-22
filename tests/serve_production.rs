@@ -257,7 +257,8 @@ fn raw(port: u16, bytes: &[u8]) -> String {
 /// `content-length` says, or to the end if it says none.
 fn one_answer(c: &mut TcpStream) -> Vec<u8> {
     let mut out = vec![];
-    let mut buf = [0u8; 4096];
+    // Never past the answer: the next one of the connection may be in the same packet.
+    let mut buf = [0u8; 1];
     loop {
         if let Some(end) = out.windows(4).position(|w| w == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&out[..end]).to_ascii_lowercase();

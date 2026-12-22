@@ -10,8 +10,11 @@ use std::sync::{Arc, Mutex};
 use leash::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 
+/// Each model asked, with the request it got.
+type Asked = Arc<Mutex<Vec<(String, Value)>>>;
+
 /// A Messages server that keeps what it was asked: the model and the effort.
-fn model_server() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+fn model_server() -> (String, Asked) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let asked: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
