@@ -451,5 +451,5 @@ Private data is marked `pii` or `secret`; the policy masks it from models,
 denies it to tools, and keeps the engine to the hosts it lists.
 
 Several of these ways out end with a person: `approve tool_call ... by
-owner`. The next chapter, [People and approvals](ch09-00-people.md), is
-about them.
+owner`. The next section, [Agents that buy](ch08-04-buying.md), is where that
+matters most: calls that spend money.

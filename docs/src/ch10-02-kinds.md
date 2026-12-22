@@ -20,7 +20,7 @@ error, so that each kind can be seen in a real run without a model.
 |---|---|---|
 | `transient` | passing: asked again later, it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired" |
-| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests" |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests". A 402 that names a price ([x402](ch08-04-buying.md#paying-by-the-call)) is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
 | `unavailable` | the tool or model is not connected, or its server is not there | "not connected", a connection refused, a host name not found |

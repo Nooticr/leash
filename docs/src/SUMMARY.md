@@ -43,6 +43,7 @@
   - [Declaring tools](ch08-01-declaring.md)
   - [Untrusted text and acting tools](ch08-02-untrusted.md)
   - [Protecting data](ch08-03-data.md)
+  - [Agents that buy](ch08-04-buying.md)
 - [People and approvals](ch09-00-people.md)
   - [Roles and `ask`](ch09-01-ask.md)
   - [Approvals and gates](ch09-02-approvals.md)

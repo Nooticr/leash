@@ -124,7 +124,7 @@ is listed in the documentation.
 |---|---|
 | [Documentation](https://nooticr.github.io/leash/docs/) | install, a first workflow, the language guide, agents and models, tools, people, teams, tests and evals, running and deploying, CLI reference |
 | [`SPEC.md`](SPEC.md) | the language reference |
-| [`examples/`](examples/) | programs from a hello (`examples/hello`) and a first agent (`examples/start`) to a team (`examples/company`) and an organization of programs in one workspace (`examples/org`) |
+| [`examples/`](examples/) | programs from a hello (`examples/hello`) and a first agent (`examples/start`) to a team (`examples/company`), an organization of programs in one workspace (`examples/org`) and agents that buy (`examples/shop-checkout`, `examples/cross-border`) |
 | [`compare/`](compare/README.md) | published agent workflows in Python, LangGraph and Leash, played for real and marked the same way |
 | [`stress/`](stress/README.md) | the test bench for real models, with fault injection, and its results |
 | [`python/`](python/README.md) | `leashlang`, to run Leash workflows from a Python application: start a run, read its result, answer its questions |

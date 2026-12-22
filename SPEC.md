@@ -10886,6 +10886,17 @@ prints the command if it is not; `leash deploy` never stores credentials.
   safe. The lint of a task that can leak does not see a value built from
   several pieces by an `fn` it cannot follow.
 
+- **Buying** (§3: `ucp`, `mandate`, `x402`, `oauth`) was tried against stand-ins
+  written from the published specifications, whose signatures other libraries
+  checked. No real shop, bank, wallet or network has taken a payment from it.
+  Shops are spoken to over MCP only, and requests are not signed (HTTP Message
+  Signatures). A mandate is for a purchase a person has just agreed to: none is
+  given ahead for an agent to use alone, and a buyer's own wallet cannot sign.
+  `x402` is version 2, the scheme `exact`, by EIP-3009 transfers. `oauth` has no
+  page where a person signs in. No rate of exchange, tax, duty or sanctions list
+  is in the engine: they are a service's to give (`examples/cross-border`), and
+  whether a payment is lawful is for whoever runs the program.
+
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that

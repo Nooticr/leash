@@ -2187,7 +2187,9 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 ```leash,fragment
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
-  [key: <VARIABLE>]
+  [key: <VARIABLE> | oauth { ... }]
+  [x402 { ... }]
+  [ucp: "<address of the buyer's profile>" [mandate { ... }]]
   [use: [<tool> | <server name> as <tool> | "<server name>" as <tool>, ...]]
   [reads: [<tool>, ...]]
   [untrusted: [<tool>, ...]]
@@ -2202,7 +2204,9 @@ a tool with a contract (below) is let in without being listed. A task is
 offered only the tools its own `tools:` list names. `key:` names the
 variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
 tried again, then fails. `leash tools lock` writes `tools.lock`, so that a
-tool that changed on its server stops the run before anything is played.
+tool that changed on its server stops the run before anything is played. `ucp:` says that
+the server is a shop. That, and the blocks `oauth`, `x402` and `mandate`, are in
+[Agents that buy](ch08-04-buying.md).
 
 `"notion-fetch" as notion_fetch` lets in a tool its server names otherwise:
 the program, its policy, its tests and its journal say `notion_fetch`; the
@@ -2300,7 +2304,8 @@ main(site: Text = "https://nord.example/about") {
 ```leash,fragment
 api <name> {
   url: "<base address>" | <VARIABLE>
-  [key: <VARIABLE>]
+  [key: <VARIABLE> | oauth { token: "<sign-in address>" client: <VARIABLE> secret: <VARIABLE> [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
+  [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>"]
   [timeout: <duration>]
   tool <name>(<input>: <type>, ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" "<description>"
@@ -2317,7 +2322,10 @@ api <name> {
 server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment; other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put` and `patch`. The key
-is sent as `Authorization: Bearer …`, or in the header `header:` names. A
+is sent as `Authorization: Bearer …`, or in the header `header:` names. With
+`oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
+service that asks for money by the call, no more than the tool's `pay: Money`
+(see [Agents that buy](ch08-04-buying.md)). A
 JSON answer is read as the value it is. A `post`, `put`, `patch` or
 `delete` acts, unless marked `reads`. A tool whose type is optional
 (`-> Company?`) reads a 404 as none.
@@ -4606,7 +4614,7 @@ is refused.
 |---|---|---|
 | `transient` | passing: later it works | 408, 425, 5xx, a timeout, a dropped connection |
 | `auth` | the credential is missing, expired or refused | 401, 403, 407 |
-| `quota` | a limit is reached; room later | 402, 429, "rate limit" |
+| `quota` | a limit is reached; room later | 402, 429, "rate limit"; a 402 that names a price is `validation` |
 | `validation` | the call was malformed | 400, 409, 413, 415, 422 |
 | `capability` | the tool cannot do this | 404, 405, 410, 501 |
 | `unavailable` | the tool's server is not there | "not connected", a refused connection |
