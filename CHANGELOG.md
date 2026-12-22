@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**A workflow is a tool for any assistant.** `mcp: yes` in an `expose` offers it over
+the Model Context Protocol, at `/mcp` of `leash serve`: Claude, an editor or an agent
+of another framework is given the address and calls it.
+
+- What the run asks goes to the person at the other end as a form, when their
+  client can show one, and the model is not in between.
+- A run that takes longer than the call goes on by itself: `run_look`,
+  `run_answer` and `run_cancel` are there beside the program's own tools.
+- The key, the limit, the wait and the origins are the endpoint's.
+
+**Tools are called on servers of the protocol's new version too** (2026-07-28, which
+keeps nothing between two requests), over HTTP and on this machine. Leash finds out
+which version a server speaks; nothing changes in the program.
+
 **Whichever comes first.** `race { … } or { … }` runs its ways side by side and
 goes on with the first to end: a person's answer or a deadline, one model or
 another, a tool or the customer changing their mind.

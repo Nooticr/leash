@@ -1004,6 +1004,9 @@ pub struct Expose {
     /// `a2a: yes`: it is an agent to others too, which find its card and
     /// speak Agent2Agent to it.
     pub a2a: bool,
+    /// `mcp: yes`: it is a tool to assistants, which call it over the Model
+    /// Context Protocol at the server's `/mcp`.
+    pub mcp: bool,
     pub line: usize,
 }
 

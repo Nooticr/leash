@@ -1969,6 +1969,12 @@ impl<'a> Checker<'a> {
             }
         }
         let mut seen: Vec<(&str, &str)> = vec![];
+        let door = crate::mcp::PATH;
+        let tools = self
+            .f
+            .workflows
+            .iter()
+            .any(|w| w.body.exposes.iter().any(|e| e.mcp));
         for w in &self.f.workflows {
             let mut inner = vec![];
             nested(&w.body.steps, &mut inner);
@@ -1982,6 +1988,30 @@ impl<'a> Checker<'a> {
                 let what = format!("expose \"{}\"", e.path);
                 if let Err(m) = crate::endpoint::path_ok(&e.path) {
                     self.err(e.line, format!("{what}: {m}"));
+                }
+                if tools && (e.path == door || e.path.starts_with(&format!("{door}/"))) {
+                    self.err(
+                        e.line,
+                        format!("{what}: `{door}` is where the program's tools are called (`mcp: yes`): give the endpoint another path"),
+                    );
+                }
+                let twin = self
+                    .f
+                    .workflows
+                    .iter()
+                    .flat_map(|w| &w.body.exposes)
+                    .find(|o| o.mcp && o.path != e.path && o.line < e.line && o.name() == e.name());
+                if let (true, Some(o)) = (e.mcp, twin) {
+                    self.err(
+                        e.line,
+                        format!("{what}: as a tool it is `{}`, and so is \"{}\": give one of them another path", e.name(), o.path),
+                    );
+                }
+                if e.mcp && crate::mcp::BESIDE.contains(&e.name().as_str()) {
+                    self.err(
+                        e.line,
+                        format!("{what}: `{}` is a tool beside the program's own (so are `{}`): give the endpoint another path, or `mcp: no`", e.name(), crate::mcp::BESIDE.join("`, `")),
+                    );
                 }
                 for (path, other) in &seen {
                     let (a, b) = (path.trim_end_matches('/'), e.path.trim_end_matches('/'));

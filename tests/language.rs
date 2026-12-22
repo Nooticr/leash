@@ -4963,6 +4963,8 @@ workflow main() -> Text {{
     assert_eq!(
         *seen.lock().unwrap(),
         [
+            // Asked first whether it is of those that keep no session.
+            "unknown session",
             "hello 1",
             "call 1",
             "unknown session",

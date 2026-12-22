@@ -1296,7 +1296,7 @@ skills/refunds/
 
 ```
 tools web {
-  url: "https://…/mcp"               // an MCP server
+  url: "https://…/mcp"               // an MCP server, of any version since 2025-03-26
   key: WEB_TOKEN
   use: [fetch_page]
   timeout: 30s                       // one call; 60s if unset
@@ -2562,6 +2562,18 @@ use tools { which, machine_info }
 Neither says anything of a person or of the engine: no user or host name,
 no environment, no key. Finding a program with `which` does not let an
 agent run it. Both answer for real in a test, or as the test says.
+
+**Which version of the protocol** a server speaks is found out by asking it
+(`server/discover`), once for each server while the engine runs. One that
+answers is of 2026-07-28: it keeps nothing between two requests, and each says
+in its headers and in `_meta` what it is for and who asks. Any other is greeted
+(`initialize`) as the versions before are. A server started on this machine
+that stays silent at the question is greeted after 5 seconds. Arguments that a
+tool's description wants repeated in the headers (`x-mcp-header`) are, once the
+server says that they are missing. A server that asks its caller for something
+in the middle of a call (`input_required`) is refused, with what it asked: what
+a person decides is an `ask` of the program, given to the tool as an input. One
+that only asks to be called again is.
 
 **An MCP server started on this machine**, a package run by its tool
 (`npx`, `uvx`, a binary installed with `cargo install`):
@@ -10508,6 +10520,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
     origins:  ["https://app.example.com"]    // pages that may call; or  any
     wait:     20s                            // how long a call may be held
     a2a:      yes                            // an agent to others too (Agent2Agent)
+    mcp:      yes                            // a tool to assistants too (Model Context Protocol)
   }
   access { run: [owner, client]  decide: [owner] }
   …
@@ -10676,6 +10689,38 @@ POST /sdr/a2a                           JSON-RPC: SendMessage, SendStreamingMess
 - *Versions.* 1.0, and 0.3 for those who still speak it (`message/send`,
   `tasks/get`, …). Over JSON-RPC only; it calls nobody back (push
   notifications) and signs no card.
+
+**As a tool to assistants: `mcp: yes`.** The workflow is a tool that anything
+which speaks the [Model Context Protocol](https://modelcontextprotocol.io) can
+be given: an assistant, an editor, an agent built with another framework. All
+the workflows of a program that say so are at one address, `POST /mcp` of its
+server (`/members/<name>/mcp` in a workspace, `/tenants/<id>/mcp` for a
+tenant), which an endpoint of the program cannot take then:
+
+- *The tools.* Each is named after its path (`/sales/quote` is `sales_quote`),
+  described by `describe`, and takes the workflow's inputs. A caller is shown
+  those its key opens, and those that are `open`. Beside them, `run_look`,
+  `run_answer` and `run_cancel` look at a run, answer it and stop it, by its
+  `id`.
+- *The answer* is the run as its caller sees it, as JSON and in text: its `id`,
+  its `state` and, once it is `done`, its `result`. A call is held as long as the
+  endpoint's `wait`; a run still under way then goes on by itself, and the answer
+  says to look at it again. A refused input, a run that `failed` and a `limit`
+  that is reached are errors of the tool, in words the model can act on.
+- *What the run asks* of its caller goes to the person at the other end, not to
+  the model, when their client can ask them (`elicitation`, in the version that
+  has it as below): a form with the question, what it shows and the words
+  offered. To decline is to answer `reject`; a form put away leaves the question
+  open. With another client, the question is in the answer, and `run_answer`
+  answers it: that tool tells the model to ask the person first, and nothing
+  can hold it to that. **What must be a person's yes is asked of a role that is
+  not the caller's.**
+- *Once.* A call that carries `_meta.idempotencyKey` begins one run however
+  often it is sent, as Leash's own calls to a server do.
+- *Versions.* 2026-07-28, in which every request stands alone, and 2025-11-25,
+  2025-06-18 and 2025-03-26, which begin with a greeting (`initialize`; no
+  session is kept). Over HTTP, each request answered with one JSON message: no
+  progress is sent, and no change of the list is announced.
 
 **What holds the door.**
 
@@ -11569,6 +11614,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
+- **The Model Context Protocol** is spoken in tools only, both ways: no
+  resources, prompts, subscriptions or long tasks (its `tasks` extension), and
+  the HTTP and SSE transport of 2024 is not. It was tried against the official
+  Python library, versions 1.30 and 2.4, both ways, and against the official
+  TypeScript clients, 1.32 and 2.6; and against no assistant in service.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. No file goes over

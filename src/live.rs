@@ -26,8 +26,12 @@ pub struct LiveHost {
     /// The keys a shop signs with, by the address of its profile, and when
     /// they were read.
     shop_keys: HashMap<String, (std::time::Instant, Vec<Value>)>,
-    /// MCP session id per tool set, once the server has been greeted.
-    sessions: HashMap<String, Option<String>>,
+    /// What each MCP server that is greeted answered to it, by set, as the
+    /// headers every later request carries: the session, and the version.
+    sessions: HashMap<String, Vec<(&'static str, String)>>,
+    /// What a tool asks to be repeated in the headers of its calls, by set
+    /// and tool: read when a server says that it misses them.
+    repeats: HashMap<(String, String), crate::mcp::Repeated>,
     /// The tenant the calls are for, and its folder (`act_for`): where a set
     /// that takes a key per tenant finds it.
     tenant: String,
@@ -82,6 +86,50 @@ pub(crate) struct Reply {
     pub(crate) body: String,
     session: Option<String>,
 }
+
+impl Reply {
+    /// The message it holds, alone or at the end of a stream of them.
+    fn message(&self, url: &str) -> Result<Value, String> {
+        if !self.ctype.contains("text/event-stream") {
+            return serde_json::from_str(&self.body).map_err(|e| format!("{url}: not JSON ({e})"));
+        }
+        self.body
+            .lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
+            .find(|v| v.get("result").is_some() || v.get("error").is_some())
+            .ok_or_else(|| format!("{url}: no answer in the event stream"))
+    }
+}
+
+/// A request a service refused, with what it said and how long it asks to be
+/// left alone.
+struct Turned {
+    code: u16,
+    text: String,
+    wait: Option<u64>,
+}
+
+impl Turned {
+    fn words(&self, url: &str) -> String {
+        let after = self
+            .wait
+            .map(|w| format!(" (retry after {w}s)"))
+            .unwrap_or_default();
+        let short: String = self.text.chars().take(300).collect();
+        crate::redact::text(&format!(
+            "HTTP {} from {}: {short}{after}",
+            self.code,
+            crate::net::hide(url)
+        ))
+    }
+}
+
+/// Which MCP servers keep nothing between two requests, by address, and
+/// which are greeted first: found out once by this process, by asking, and
+/// again when a server answers as if it were the other kind.
+static ALONE: std::sync::Mutex<std::collections::BTreeMap<String, bool>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// A schema as Anthropic's API holds an answer to one: every object closed,
 /// and none of the bounds it does not take (lengths, ranges, counts above
@@ -273,6 +321,7 @@ impl LiveHost {
                 })
                 .collect(),
             sessions: HashMap::new(),
+            repeats: HashMap::new(),
             tenant: crate::tenant::DEFAULT.to_string(),
             tenant_folder: None,
             // No redirect is followed: a key goes where the program
@@ -630,6 +679,11 @@ impl LiveHost {
         most: u64,
     ) -> Result<Reply, String> {
         let resp = self.send(url, headers, body, limit, most)?;
+        self.whole(url, resp)
+    }
+
+    /// An answer read to its end.
+    fn whole(&self, url: &str, resp: ureq::Response) -> Result<Reply, String> {
         let ctype = resp.header("content-type").unwrap_or("").to_string();
         let session = resp.header("mcp-session-id").map(String::from);
         let body = match in_a_race() {
@@ -654,6 +708,19 @@ impl LiveHost {
         limit: Option<Duration>,
         most: u64,
     ) -> Result<ureq::Response, String> {
+        self.sent(url, headers, body, limit, most)?
+            .map_err(|r| r.words(url))
+    }
+
+    /// The same, for who reads what a refusal says.
+    fn sent(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        limit: Option<Duration>,
+        most: u64,
+    ) -> Result<Result<ureq::Response, Turned>, String> {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
         let shown = crate::net::hide(url);
         let agent = self.agent_for(url);
@@ -689,14 +756,11 @@ impl LiveHost {
                     if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < most && !long {
                         wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS)
                     } else {
-                        let after = wait
-                            .map(|w| format!(" (retry after {w}s)"))
-                            .unwrap_or_default();
-                        let text = r.into_string().unwrap_or_default();
-                        let short: String = text.chars().take(300).collect();
-                        return Err(crate::redact::text(&format!(
-                            "HTTP {code} from {shown}: {short}{after}"
-                        )));
+                        return Ok(Err(Turned {
+                            code,
+                            text: r.into_string().unwrap_or_default(),
+                            wait,
+                        }));
                     }
                 }
                 Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => tries * 2,
@@ -711,7 +775,7 @@ impl LiveHost {
                 return Err(LOST.into());
             }
         };
-        Ok(resp)
+        Ok(Ok(resp))
     }
 
     /// A request answered as server-sent events: each `data:` line is
@@ -2262,12 +2326,12 @@ impl LiveHost {
         if !key.is_empty() {
             params["_meta"]["idempotencyKey"] = json!(key);
         }
-        let mut r = self.rpc(set, "tools/call", params.clone())?;
+        let mut r = self.tool_call(set, &mut params)?;
         // The server asks to be paid for this call: it is made again, paid.
         if let Some(terms) = crate::x402::from_result(&r) {
             let ep = self.tools.get(set).cloned().unwrap_or_default();
             params["_meta"]["x402/payment"] = self.pay(&ep, purse, &terms, key)?;
-            r = self.rpc(set, "tools/call", params)?;
+            r = self.tool_call(set, &mut params)?;
             let answer = Some(&r["_meta"]["x402/payment-response"]).filter(|a| a.is_object());
             self.settled(answer);
             let again = crate::x402::from_result(&r);
@@ -2308,6 +2372,45 @@ impl LiveHost {
             (_, true) => json!(files),
             _ => json!({"text": words, "files": files}),
         })
+    }
+
+    /// A tool called, and called again while the server, which keeps nothing,
+    /// asks to be reminded of where it was. What it asks of a person has
+    /// nobody to answer it here.
+    fn tool_call(&mut self, set: &str, params: &mut Value) -> Result<Value, String> {
+        for go in 0u64.. {
+            let r = self.rpc(set, "tools/call", params.clone())?;
+            let state = r["requestState"].as_str();
+            match r["resultType"].as_str() {
+                None | Some("complete") => return Ok(r),
+                Some("input_required") => {
+                    let asks: Vec<&str> = r["inputRequests"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(_, a)| a["params"]["message"].as_str().or(a["method"].as_str()))
+                        .map(|m| m.unwrap_or("something"))
+                        .collect();
+                    if !asks.is_empty() {
+                        return Err(format!(
+                            "{set}: the tool asks its caller, and a run has nobody to answer for it: {}. What a person decides is an `ask` of the program, given to the tool as an input",
+                            asks.join("; ")
+                        ));
+                    }
+                    let Some(state) = state.filter(|_| go < 5) else {
+                        return Err(format!("{set}: the tool never came to an answer"));
+                    };
+                    params["requestState"] = json!(state);
+                    self.nap(go);
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "{set}: the tool answered with `{other}`, which this client did not say it takes"
+                    ))
+                }
+            }
+        }
+        unreachable!()
     }
 
     /// One call to a shop (`ucp:`): with who buys and the call's key, and a
@@ -2467,7 +2570,20 @@ impl LiveHost {
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
-                self.sessions.remove(set);
+                let kept = self.sessions.remove(set).unwrap_or_default();
+                if kept.iter().any(|(name, _)| *name == "mcp-session-id") {
+                    // A session it no longer knows: another is begun.
+                    match self.rpc_once(set, method, params.clone()) {
+                        Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {}
+                        done => return done,
+                    }
+                    self.sessions.remove(set);
+                }
+                // Or it is not, or no more, of the kind it was taken for.
+                let url = self.tools.get(set).and_then(|e| e.url.as_ref());
+                if let (Some(url), Ok(mut kinds)) = (url, ALONE.lock()) {
+                    kinds.remove(url);
+                }
                 self.rpc_once(set, method, params)
             }
             Err(e) if e.contains("HTTP 401 ") => {
@@ -2502,42 +2618,43 @@ impl LiveHost {
             headers.push(("authorization", format!("Bearer {k}")));
         }
         if !self.sessions.contains_key(set) {
+            if self
+                .stands_alone(&url, &headers)
+                .map_err(|m| format!("{set}: {m}"))?
+            {
+                return self.rpc_alone(set, &url, headers, method, params, limit);
+            }
             // Greet the server once. One that needs no greeting just errors here.
-            self.sessions.insert(set.to_string(), None);
-            let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-                "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": {"name": "leash", "version": env!("CARGO_PKG_VERSION")}}});
+            self.sessions.insert(set.to_string(), vec![]);
+            let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                "params": crate::mcp::greeting()});
             if let Ok(r) = self.post_within(&url, &headers, &hello, limit) {
+                let version = r.message(&url).unwrap_or_default()["result"]["protocolVersion"]
+                    .as_str()
+                    .map(|v| ("mcp-protocol-version", v.to_string()));
+                let kept: Vec<_> = r
+                    .session
+                    .map(|s| ("mcp-session-id", s))
+                    .into_iter()
+                    .chain(version)
+                    .collect();
                 let mut h = headers.clone();
-                if let Some(s) = &r.session {
-                    h.push(("mcp-session-id", s.clone()));
-                }
+                h.extend(kept.iter().cloned());
                 let _ = self.post_within(
                     &url,
                     &h,
                     &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
                     limit,
                 );
-                self.sessions.insert(set.to_string(), r.session);
+                self.sessions.insert(set.to_string(), kept);
             }
         }
-        if let Some(Some(s)) = self.sessions.get(set) {
-            headers.push(("mcp-session-id", s.clone()));
-        }
+        headers.extend(self.sessions.get(set).into_iter().flatten().cloned());
         self.next_id += 1;
         let body =
             json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
         let r = self.post_within(&url, &headers, &body, limit)?;
-        let v: Value = if r.ctype.contains("text/event-stream") {
-            r.body
-                .lines()
-                .filter_map(|l| l.strip_prefix("data:"))
-                .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
-                .find(|v| v.get("result").is_some() || v.get("error").is_some())
-                .ok_or_else(|| format!("{url}: no answer in the event stream"))?
-        } else {
-            serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))?
-        };
+        let v = r.message(&url)?;
         if let Some(e) = v.get("error") {
             return Err(format!(
                 "{set}: {}",
@@ -2545,6 +2662,108 @@ impl LiveHost {
             ));
         }
         Ok(v["result"].clone())
+    }
+
+    /// Whether a server keeps nothing between two requests, asked of it once.
+    /// One that does not know the question is of those that are greeted.
+    fn stands_alone(&self, url: &str, headers: &[(&str, String)]) -> Result<bool, String> {
+        use crate::mcp;
+        if let Some(known) = ALONE.lock().ok().and_then(|k| k.get(url).copied()) {
+            return Ok(known);
+        }
+        let method = "server/discover";
+        let ask = json!({"jsonrpc": "2.0", "id": method, "method": method,
+            "params": mcp::alone(json!({}))});
+        let mut headers = headers.to_vec();
+        headers.push(("mcp-protocol-version", mcp::NOW.to_string()));
+        headers.push(("mcp-method", method.to_string()));
+        // It is a small question: one that hangs on it does not know it.
+        let limit = Some(Duration::from_secs(10));
+        let answer = match self.sent(url, &headers, &ask, limit, 1) {
+            Ok(Ok(r)) => self.whole(url, r)?.message(url).unwrap_or_default(),
+            Ok(Err(no))
+                if (400..=501).contains(&no.code) && ![401, 408, 429].contains(&no.code) =>
+            {
+                serde_json::from_str(&no.text).unwrap_or_default()
+            }
+            // Away, busy, or not letting us in: nothing was learnt of it.
+            Ok(Err(_)) => return Ok(false),
+            Err(e) if e == LOST => return Err(e),
+            Err(_) => return Ok(false),
+        };
+        let alone = mcp::stands(&answer)?;
+        if let Ok(mut kinds) = ALONE.lock() {
+            kinds.insert(url.to_string(), alone);
+        }
+        Ok(alone)
+    }
+
+    /// One request to a server that keeps nothing: it says itself which
+    /// version it is in and who asks, and its headers repeat what it is for.
+    fn rpc_alone(
+        &mut self,
+        set: &str,
+        url: &str,
+        mut headers: Vec<(&str, String)>,
+        method: &str,
+        params: Value,
+        limit: Option<Duration>,
+    ) -> Result<Value, String> {
+        use crate::mcp;
+        headers.push(("mcp-protocol-version", mcp::NOW.to_string()));
+        headers.push(("mcp-method", method.to_string()));
+        let tool =
+            (method == "tools/call").then(|| params["name"].as_str().unwrap_or("").to_string());
+        if let Some(tool) = &tool {
+            headers.push(("mcp-name", mcp::in_header(tool)));
+        }
+        let args = params["arguments"].clone();
+        let params = mcp::alone(params);
+        let mut again = false;
+        loop {
+            self.next_id += 1;
+            let body =
+                json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
+            let known = tool
+                .as_ref()
+                .and_then(|t| self.repeats.get(&(set.to_string(), t.clone())));
+            let repeated = known.map_or_else(Vec::new, |of| mcp::repeating(of, &args));
+            let mut with = headers.clone();
+            with.extend(repeated.iter().map(|(k, v)| (k.as_str(), v.clone())));
+            let v = match self.sent(url, &with, &body, limit, 4)? {
+                Ok(r) => self.whole(url, r)?.message(url)?,
+                Err(no) => {
+                    let v: Value = serde_json::from_str(&no.text).unwrap_or_default();
+                    match (v["error"]["code"].as_i64(), &tool) {
+                        // It misses, in the headers, arguments its tools say
+                        // are repeated there: read which, and ask again.
+                        (Some(mcp::MISMATCH), Some(tool)) if !again => {
+                            again = true;
+                            let all = self.listed(set)?;
+                            let schema = all
+                                .iter()
+                                .find(|t| t["name"] == tool.as_str())
+                                .map(|t| t["inputSchema"].clone())
+                                .unwrap_or_default();
+                            self.repeats
+                                .insert((set.to_string(), tool.clone()), mcp::repeated(&schema));
+                            continue;
+                        }
+                        // What is wrong with the request, said in the
+                        // protocol's own words: asking again changes nothing.
+                        (Some(mcp::MISMATCH | -32021 | -32603..=-32600), _) => v,
+                        _ => return Err(no.words(url)),
+                    }
+                }
+            };
+            if let Some(e) = v.get("error") {
+                return Err(format!(
+                    "{set}: {}",
+                    e["message"].as_str().unwrap_or("error")
+                ));
+            }
+            return Ok(v["result"].clone());
+        }
     }
 }
 

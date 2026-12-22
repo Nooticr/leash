@@ -6,7 +6,8 @@ use serde_json::json;
 
 /// A small MCP server, in Python: `shout` answers its text in capitals,
 /// `where` answers the folder it runs in, `secret` the variable it was
-/// handed (or "none"), `count` how many calls this one process has had.
+/// handed (or "none"), `count` how many calls this one process has had, the
+/// question of what it is and the greeting included.
 const SERVER: &str = r#"
 import json, os, sys
 calls = 0
@@ -89,7 +90,7 @@ workflow main() -> Text {
     };
     // One process for the whole run: greeted once, then four calls (the
     // greeting is its first request).
-    assert_eq!(v, json!("HI work t1/none 5"), "{v}");
+    assert_eq!(v, json!("HI work t1/none 6"), "{v}");
 }
 
 #[test]
@@ -170,4 +171,62 @@ workflow main() -> Text {
     let seen = leash::tools_lock::lock(&p).unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].description, "d shout");
+}
+
+/// Servers of both generations of the protocol, and some that behave badly
+/// at a question they do not know: `new` keeps nothing between two requests,
+/// `slow` is such a one that takes its time to start, `crash` stops at the
+/// question, and `later` speaks no version known here.
+const KINDS: &str = r#"
+import sys, json, time
+kind = sys.argv[1]
+if kind == "slow": time.sleep(5.5)
+for line in sys.stdin:
+    m = json.loads(line); meth = m["method"]; i = m.get("id")
+    if i is None: continue
+    now = m.get("params", {}).get("_meta", {}).get("io.modelcontextprotocol/protocolVersion")
+    def say(**k): print(json.dumps({"jsonrpc": "2.0", "id": i, **k}), flush=True)
+    if kind == "crash" and meth == "server/discover": sys.exit(3)
+    if kind in ("slow", "new"):
+        if now != "2026-07-28":
+            say(error={"code": -32602, "message": "no version"}); continue
+        if meth == "server/discover":
+            say(result={"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}); continue
+    if kind == "later":
+        say(error={"code": -32022, "message": "Unsupported", "data": {"supported": ["2031-01-01"], "requested": now}}); continue
+    if meth == "initialize":
+        say(result={"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "t", "version": "0"}}); continue
+    say(result={"content": [{"type": "text", "text": kind + " " + str(now)}]})
+"#;
+
+#[test]
+fn a_server_is_spoken_to_in_the_generation_it_is_of() {
+    let play = |kind: &str| {
+        let dir = project(
+            kind,
+            &format!(
+                r#"tools t {{ command: "python3" args: ["-I", "kinds.py", "{kind}"] timeout: 20s use: [hey] }}
+use roles {{ owner }}
+workflow main() -> Text {{ call hey() -> r: Text  return r }}"#
+            ),
+        );
+        std::fs::write(format!("{dir}/kinds.py"), KINDS).unwrap();
+        let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        Engine::live(&p)
+            .journal(&journal(&format!("{kind}.jsonl")))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    let done = |o: Outcome| match o {
+        Outcome::Done(v) => v.as_str().unwrap().to_string(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(done(play("new")), "new 2026-07-28");
+    assert_eq!(done(play("slow")), "slow 2026-07-28");
+    assert_eq!(done(play("crash")), "crash None");
+    let Outcome::Failed(why) = play("later") else {
+        panic!("it was spoken to")
+    };
+    assert!(why.contains("in 2031-01-01, and Leash in"), "{why}");
 }

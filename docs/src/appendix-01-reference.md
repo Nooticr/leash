@@ -2232,7 +2232,8 @@ tools <name> {
 }
 ```
 
-**Meaning.** A set of tools on an MCP server. `use:` lets tools in by name;
+**Meaning.** A set of tools on an MCP server, of any version of the protocol
+since 2025-03-26: the engine finds out which. `use:` lets tools in by name;
 a tool with a contract (below) is let in without being listed. A task is
 offered only the tools its own `tools:` list names. `key:` names the
 variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
@@ -6575,6 +6576,7 @@ expose "<path>" as <role> {
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 1s to 10m>]
   [a2a: <yes | no>]
+  [mcp: <yes | no>]
 }
 ```
 
@@ -6585,8 +6587,10 @@ holds the token callers present, or `open: yes` lets anyone in. There is no
 default for either. A caller can begin a run, follow it, answer what it asks
 the caller's role, and stop it; nothing else leaves. With `a2a: yes` it is also
 an agent others find and call over [Agent2Agent](https://a2a-protocol.org): its
-card is at `<path>/.well-known/agent-card.json`. A workflow that reads context
-cannot be exposed.
+card is at `<path>/.well-known/agent-card.json`. With `mcp: yes` it is a tool
+that an assistant is given over the [Model Context
+Protocol](https://modelcontextprotocol.io), at the server's `/mcp`. A workflow
+that reads context cannot be exposed.
 
 **Example.**
 
@@ -6604,6 +6608,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
     origins:  ["https://app.example.com"]
     wait:     20s
     a2a:      yes
+    mcp:      yes
   }
   access { run: [owner, client]  decide: [owner] }
   on fail { retry 1  notify owner "No message"  abort }

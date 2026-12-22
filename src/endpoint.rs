@@ -171,11 +171,15 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         card["calls"]["a2a"] = json!({"method": "POST", "path": format!("{p}/a2a"),
             "card": format!("{p}/{}", crate::a2a::CARD)});
     }
+    if e.mcp {
+        card["calls"]["mcp"] =
+            json!({"method": "POST", "path": crate::mcp::PATH, "tool": e.name()});
+    }
     card
 }
 
 /// The shape of a run as its caller sees it, as a JSON Schema.
-fn run_schema(output: Value) -> Value {
+pub fn run_schema(output: Value) -> Value {
     json!({
         "type": "object",
         "required": ["id", "state"],

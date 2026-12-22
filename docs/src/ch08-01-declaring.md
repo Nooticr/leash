@@ -522,6 +522,8 @@ main(company: Text = "Nord") {
 ```
 
 - `url`, `key` and `timeout` are as for an `api`.
+- Which version of the protocol the server speaks, of those from 2025-03-26 to
+  2026-07-28, is found out by asking it, once.
 - `use: [search]` lets a tool of the server in by name, described by the
   server itself.
 - A `tool` with a contract is let in without being listed in `use:`. An MCP

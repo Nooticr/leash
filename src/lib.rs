@@ -66,6 +66,7 @@ pub mod machine;
 pub mod made;
 pub mod maps;
 pub mod math;
+pub mod mcp;
 pub mod mcp_stdio;
 pub mod media;
 pub mod meet;

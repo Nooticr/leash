@@ -156,7 +156,7 @@ as an MCP server over HTTP, at a path of its own such as `/mcp`. The program
 names it as a set of tools, with the variables that hold its address and its
 token, and lets in the tools it uses:
 
-*Listing 15-9: a program that uses the backend's tools (main.leash)*
+*Listing 15-10: a program that uses the backend's tools (main.leash)*
 
 ```leash
 use roles { owner, support }

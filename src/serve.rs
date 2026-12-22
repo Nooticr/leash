@@ -19,6 +19,7 @@
 use crate::a2a;
 use crate::ast::{Expose, Workflow};
 use crate::endpoint::{self, Incoming};
+use crate::mcp;
 use crate::serve_ops::lock;
 use crate::serve_tls::Conn;
 use crate::transport::{self, Transport};
@@ -2745,7 +2746,7 @@ fn respond_with(
     body: &Value,
     headers: &[(&str, String)],
 ) -> std::io::Result<()> {
-    let text = if status == 204 {
+    let text = if status == 204 || (status == 202 && body.is_null()) {
         String::new()
     } else {
         body.to_string()
@@ -2753,6 +2754,7 @@ fn respond_with(
     let reason = match status {
         200 => "OK",
         201 => "Created",
+        202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -3119,6 +3121,15 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             .collect();
         if !agents.is_empty() {
             return the_card(&stream, &req, &agents);
+        }
+    }
+    if req.path.trim_end_matches('/') == mcp::PATH {
+        let tools: Vec<_> = endpoint::all(file)
+            .into_iter()
+            .filter(|(_, e)| e.mcp)
+            .collect();
+        if !tools.is_empty() {
+            return toolbox(server, &stream, &req, tools);
         }
     }
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
@@ -5366,7 +5377,7 @@ fn start_exposed(
     key: Option<&str>,
     who: &str,
     token: Option<&str>,
-    a2a: Value,
+    by: Value,
 ) -> Result<(String, bool), Refusal> {
     let file = &server.program.file;
     let inputs = match inputs {
@@ -5445,19 +5456,12 @@ fn start_exposed(
             Some(secs),
         ));
     }
-    begin(
-        server,
-        &id,
-        &wf.name,
-        inputs,
-        json!({}),
-        &e.role,
-        match a2a {
-            Value::Null => json!({"endpoint": e.path}),
-            said => json!({"endpoint": e.path, "a2a": said}),
-        },
-    )
-    .map_err(|m| (begin_code(&m), m, None))?;
+    let mut origin = json!({"endpoint": e.path});
+    for (k, v) in by.as_object().into_iter().flatten() {
+        origin[k.as_str()] = v.clone();
+    }
+    begin(server, &id, &wf.name, inputs, json!({}), &e.role, origin)
+        .map_err(|m| (begin_code(&m), m, None))?;
     Ok((id, true))
 }
 
@@ -5858,6 +5862,244 @@ fn task_after(path: &str, id: &str, wf: &Workflow, e: &Expose, wait: Duration) -
     (view, task)
 }
 
+/// The program's workflows as the tools of an assistant (`mcp: yes`): the
+/// Model Context Protocol, over HTTP. One address for all of them; a caller
+/// is shown, and may call, those its key opens.
+fn toolbox(
+    server: &Arc<Server>,
+    stream: &Conn,
+    req: &Request,
+    mut tools: Vec<(&Workflow, &Expose)>,
+) -> std::io::Result<()> {
+    let mut headers = vec![];
+    if req.headers.contains_key("origin") {
+        // To a page in a browser, the tools whose endpoints let it in.
+        tools.retain(|(_, e)| !cors(e, req).is_empty());
+        let Some((_, e)) = tools.first() else {
+            return respond(
+                stream,
+                403,
+                &json!({"error": "this origin may not call these tools"}),
+            );
+        };
+        headers = cors(e, req);
+    }
+    if req.method == "OPTIONS" {
+        headers.push(("access-control-allow-methods", "POST, OPTIONS".into()));
+        headers.push((
+            "access-control-allow-headers",
+            "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id, last-event-id".into(),
+        ));
+        headers.push(("access-control-max-age", "600".into()));
+        return respond_with(stream, 204, &Value::Null, &headers);
+    }
+    if req.method != "POST" {
+        headers.push(("allow", "POST".into()));
+        return respond_with(
+            stream,
+            405,
+            &json!({"error": "tools are listed and called with `POST`, in JSON-RPC"}),
+            &headers,
+        );
+    }
+    tools.retain(|(_, e)| allowed(server, e, req.token.as_deref()));
+    if tools.is_empty() {
+        headers.push(("www-authenticate", "Bearer".into()));
+        return respond_with(
+            stream,
+            401,
+            &json!({"error": "these tools take a bearer token: `Authorization: Bearer ...`"}),
+            &headers,
+        );
+    }
+    if req.garbled {
+        let f = mcp::Fault::new(400, -32700, "the body is not JSON");
+        return respond_with(stream, 400, &f.answer(&Value::Null), &headers);
+    }
+    // Several messages at once: only 2025-03-26 has it.
+    if let Value::Array(all) = &req.body {
+        let answers: Vec<Value> = all
+            .iter()
+            .filter_map(|one| tool_message(server, req, &tools, one))
+            .map(|(_, v)| v)
+            .collect();
+        return match answers.is_empty() {
+            true => respond_with(stream, 202, &Value::Null, &headers),
+            false => respond_with(stream, 200, &json!(answers), &headers),
+        };
+    }
+    match tool_message(server, req, &tools, &req.body) {
+        None => respond_with(stream, 202, &Value::Null, &headers),
+        Some((status, v)) => respond_with(stream, status, &v, &headers),
+    }
+}
+
+/// One message to the tools, and its answer if it wants one.
+fn tool_message(
+    server: &Arc<Server>,
+    req: &Request,
+    tools: &[(&Workflow, &Expose)],
+    body: &Value,
+) -> Option<(u16, Value)> {
+    let call = match mcp::read(body, &req.headers) {
+        Ok(call) => call?,
+        Err(refused) => return Some(refused),
+    };
+    let done = match call.method.as_str() {
+        "initialize" if !call.now => Ok(mcp::greeted(&call.params)),
+        "ping" if !call.now => Ok(json!({})),
+        "server/discover" if call.now => Ok(mcp::discovered()),
+        "tools/list" => Ok(mcp::listed(&server.program.file, tools)),
+        "tools/call" => tool_called(server, req, tools, &call),
+        other => Err(mcp::Fault::method(other, call.now)),
+    };
+    Some(match done {
+        Ok(result) => (200, mcp::sent(&call, result)),
+        Err(f) => (f.status, f.answer(&call.id)),
+    })
+}
+
+/// One tool called: a run begun, or one that is there looked at, answered or
+/// stopped. What goes wrong with a call is its answer, for the model to put
+/// right; only a tool that is not there is a fault of the protocol.
+fn tool_called(
+    server: &Arc<Server>,
+    req: &Request,
+    tools: &[(&Workflow, &Expose)],
+    call: &mcp::Call,
+) -> Result<Value, mcp::Fault> {
+    let p = &call.params;
+    let name = p["name"].as_str().unwrap_or("");
+    let args = match &p["arguments"] {
+        Value::Null => json!({}),
+        Value::Object(_) => p["arguments"].clone(),
+        _ => return Err(mcp::Fault::params("`arguments` is an object")),
+    };
+    let begins = tools.iter().find(|(_, e)| e.name() == name);
+    // A run of this tool, or of any for one that is beside them, by its id;
+    // another's is no run at all.
+    let run = |id: &Value| {
+        let id = id.as_str().unwrap_or("");
+        tools
+            .iter()
+            .map(|(_, e)| *e)
+            .filter(|e| begins.is_none_or(|(_, b)| b.path == e.path))
+            .find_map(|e| Some((id.to_string(), exposed_run(server, e, id)?, e)))
+    };
+    let no_run = || mcp::refused("no such run: `id` is the one a workflow's tool answered with");
+    let (id, path, e) = match (begins, name) {
+        // Made again with what its user said: the run is the one it named.
+        (Some(_), _) if p["requestState"].is_string() => match run(&p["requestState"]) {
+            Some(found) => found,
+            None => return Ok(no_run()),
+        },
+        (Some((wf, e)), _) => {
+            let mut by = json!({"mcp": {}});
+            if !call.client.is_empty() {
+                by["mcp"]["client"] = json!(call.client);
+            }
+            let key = p["_meta"]["idempotencyKey"]
+                .as_str()
+                .map(|k| format!("mcp:{k}"));
+            let begun = start_exposed(
+                server,
+                wf,
+                e,
+                &args,
+                key.as_deref(),
+                &caller(req),
+                req.token.as_deref(),
+                by,
+            );
+            match begun {
+                Ok((id, _)) => {
+                    let path = format!("{}/{id}.jsonl", server.runs);
+                    (id, path, *e)
+                }
+                Err((_, why, _)) => return Ok(mcp::refused(&why)),
+            }
+        }
+        (None, mcp::LOOK | mcp::ANSWER | mcp::CANCEL) => {
+            let id = match p["requestState"].is_string() {
+                true => &p["requestState"],
+                false => &args["id"],
+            };
+            match run(id) {
+                Some(found) => found,
+                None => return Ok(no_run()),
+            }
+        }
+        _ => {
+            return Err(mcp::Fault::params(format!(
+                "no tool `{name}` here: `tools/list` says which there are"
+            )))
+        }
+    };
+    let mut wait = Duration::from_millis(endpoint::wait_ms(e));
+    let mut put_away = false;
+    let mut again = None;
+    if p["inputResponses"].is_object() {
+        let view = endpoint::view(&path, &id, &e.role).unwrap_or(Value::Null);
+        let asks = view["asks"].as_array().cloned().unwrap_or_default();
+        for (_, said) in mcp::answers(&asks, &p["inputResponses"]) {
+            match said {
+                None => put_away = true,
+                Some(said) => {
+                    if let Err(m) = answer_exposed(server, &path, &id, e, &said) {
+                        again = Some(m);
+                    }
+                }
+            }
+        }
+    } else if name == mcp::ANSWER {
+        if let Err(m) = tool_answers(server, &path, &id, e, &args) {
+            return Ok(mcp::refused(&m));
+        }
+    } else if name == mcp::CANCEL {
+        let why = args["reason"].as_str().unwrap_or("");
+        let wait = wait.min(Duration::from_secs(5));
+        return Ok(match cancel_exposed(server, &path, &id, e, why, wait) {
+            Ok(v) => mcp::outcome(&v),
+            Err(m) => mcp::refused(&m),
+        });
+    } else if let Some(secs) = args["wait"].as_u64().filter(|_| name == mcp::LOOK) {
+        wait = wait.min(Duration::from_secs(secs));
+    }
+    let view = view_after(&path, &id, &e.role, wait);
+    let asks = view["asks"].as_array().cloned().unwrap_or_default();
+    // Its user is there to be asked: the question goes to them, and the call
+    // is made again with what they say. What they put away is left open.
+    if call.asks && !put_away && !asks.is_empty() {
+        return Ok(mcp::asked(&id, &asks, again.as_deref()));
+    }
+    Ok(mcp::outcome(&view))
+}
+
+/// `run_answer`: an answer to a question of a run, as the endpoint's own
+/// `answers` takes it.
+fn tool_answers(
+    server: &Arc<Server>,
+    path: &str,
+    id: &str,
+    e: &Expose,
+    said: &Value,
+) -> Result<(), String> {
+    let (ask, answer) = (
+        said["ask"].as_str().unwrap_or(""),
+        said["answer"].as_str().unwrap_or(""),
+    );
+    if let Some(n) = said["n"].as_u64() {
+        let late = asking_mismatch(path, ask, n, answer, &said["value"], &Value::Null);
+        if let Some((_, why)) = late {
+            return match why["again"] == true {
+                true => Ok(()),
+                false => Err(crate::expr::text(&why["error"])),
+            };
+        }
+    }
+    answer_exposed(server, path, id, e, said)
+}
+
 /// A call to a workflow as an agent (`a2a: yes`): Agent2Agent, over JSON-RPC.
 fn agent(
     server: &Arc<Server>,
@@ -6026,7 +6268,7 @@ fn begin_task(
         Some(&format!("a2a:{name}")),
         &caller(req),
         req.token.as_deref(),
-        origin,
+        json!({"a2a": origin}),
     );
     match begun {
         Ok((id, _)) => {

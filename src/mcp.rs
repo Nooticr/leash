@@ -1,0 +1,688 @@
+//! The Model Context Protocol (<https://modelcontextprotocol.io>), by which
+//! assistants are given tools, in the versions that are in use.
+//!
+//! Both sides are here in part. `mcp: yes` in an `expose` makes its workflow a
+//! tool any assistant can be given (`serve.rs` holds the door; what is said
+//! through it is worded here). And a program's own `tools` are called on the
+//! servers it names: over HTTP by `live.rs`, on this machine by
+//! `mcp_stdio.rs`, with what both say of themselves worded here.
+//!
+//! The protocol has two ways of beginning. Up to 2025-11-25 a client greets
+//! the server once (`initialize`) and the two keep a session. From 2026-07-28
+//! nothing is kept: every request says which version it speaks. Both are
+//! spoken on both sides, and told apart by what the other says.
+
+use crate::ast::*;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+
+/// Where a server that offers workflows as tools is called.
+pub const PATH: &str = "/mcp";
+
+/// The version that keeps nothing between two requests.
+pub const NOW: &str = "2026-07-28";
+
+/// Those that begin with a greeting, the latest first.
+pub const BEFORE: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const CLIENT: &str = "io.modelcontextprotocol/clientInfo";
+const SERVER: &str = "io.modelcontextprotocol/serverInfo";
+
+/// The headers and the body of a request do not say the same.
+pub const MISMATCH: i64 = -32020;
+/// The version asked for is not spoken here.
+pub const UNSUPPORTED: i64 = -32022;
+
+/// The tools beside the workflows: a run may outlast a call, and may ask.
+pub const LOOK: &str = "run_look";
+pub const ANSWER: &str = "run_answer";
+pub const CANCEL: &str = "run_cancel";
+pub const BESIDE: [&str; 3] = [LOOK, ANSWER, CANCEL];
+
+// ---- what is asked of a server ----
+
+/// One request to answer.
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub id: Value,
+    pub method: String,
+    pub params: Value,
+    /// It says its version itself: nothing was greeted, nothing is kept.
+    pub now: bool,
+    /// Its user can be asked a question through it, in a form.
+    pub asks: bool,
+    /// What it says it is, for the record of the run it begins.
+    pub client: String,
+}
+
+/// Why a request is not answered with a result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fault {
+    pub status: u16,
+    pub code: i64,
+    pub why: String,
+    pub data: Value,
+}
+
+impl Fault {
+    pub fn new(status: u16, code: i64, why: impl Into<String>) -> Fault {
+        Fault {
+            status,
+            code,
+            why: why.into(),
+            data: Value::Null,
+        }
+    }
+
+    pub fn params(why: impl Into<String>) -> Fault {
+        Fault::new(200, -32602, why)
+    }
+
+    /// A method that is not one: `404` where every request stands alone.
+    pub fn method(name: &str, now: bool) -> Fault {
+        Fault::new(
+            if now { 404 } else { 200 },
+            -32601,
+            format!("`{name}` is not done here"),
+        )
+    }
+
+    pub fn answer(&self, id: &Value) -> Value {
+        let mut error = json!({"code": self.code, "message": self.why});
+        if !self.data.is_null() {
+            error["data"] = self.data.clone();
+        }
+        json!({"jsonrpc": "2.0", "id": id, "error": error})
+    }
+}
+
+/// Reads one message, or says how it is refused, with the status. `None`: it
+/// wants no answer (a notification, or an answer to something nobody here
+/// asked).
+pub fn read(body: &Value, headers: &HashMap<String, String>) -> Result<Option<Call>, (u16, Value)> {
+    let id = body["id"].clone();
+    let refuse = |f: Fault| (f.status, f.answer(&id));
+    let Some(method) = body["method"].as_str() else {
+        if body.get("result").is_some() || body.get("error").is_some() {
+            return Ok(None);
+        }
+        return Err(refuse(Fault::new(
+            400,
+            -32600,
+            "a request has a `method`: this is not one",
+        )));
+    };
+    if id.is_null() {
+        return Ok(None);
+    }
+    let params = &body["params"];
+    let meta = &params["_meta"];
+    let said = headers
+        .get("mcp-protocol-version")
+        .map(|v| v.trim().to_string());
+    // A date after the last of those that begin with a greeting.
+    let later = said.as_deref().is_some_and(|v| v > BEFORE[0]);
+    let now = meta[VERSION].is_string() || later;
+    if now {
+        stands_alone(method, params, said.as_deref(), headers).map_err(refuse)?;
+    }
+    let forms = &meta[CAPABILITIES]["elicitation"];
+    let who = |of: &Value| {
+        let one = |k: &str| of[k].as_str().unwrap_or("").to_string();
+        let said = format!("{} {}", one("name"), one("version"));
+        said.trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect::<String>()
+    };
+    Ok(Some(Call {
+        id,
+        method: method.to_string(),
+        params: params.clone(),
+        now,
+        // An empty `elicitation` is one that takes forms.
+        asks: now
+            && forms
+                .as_object()
+                .is_some_and(|f| f.is_empty() || f.contains_key("form")),
+        client: who(&meta[CLIENT]),
+    }))
+}
+
+/// A request that says its version in itself: its headers repeat what its
+/// body says, so that what stands between the two can read them, and one
+/// that says two things is refused.
+fn stands_alone(
+    method: &str,
+    params: &Value,
+    said: Option<&str>,
+    headers: &HashMap<String, String>,
+) -> Result<(), Fault> {
+    let meta = &params["_meta"];
+    let Some(version) = meta[VERSION].as_str() else {
+        return Err(Fault::new(
+            400,
+            MISMATCH,
+            format!("the version is in the headers and not in `_meta[\"{VERSION}\"]`"),
+        ));
+    };
+    let mismatch = |name: &str, got: Option<&str>, want: &str| {
+        Fault::new(
+            400,
+            MISMATCH,
+            match got {
+                None => format!("the header `{name}: {want}` is missing"),
+                Some(got) => format!("the header `{name}` says `{got}` and the body `{want}`"),
+            },
+        )
+    };
+    if said != Some(version) {
+        return Err(mismatch("MCP-Protocol-Version", said, version));
+    }
+    if version != NOW {
+        let mut f = Fault::new(400, UNSUPPORTED, "Unsupported protocol version");
+        let all: Vec<&str> = std::iter::once(NOW).chain(BEFORE).collect();
+        f.data = json!({"supported": all, "requested": version});
+        return Err(f);
+    }
+    let named = headers.get("mcp-method").map(|m| m.trim());
+    if named != Some(method) {
+        return Err(mismatch("Mcp-Method", named, method));
+    }
+    let of = match method {
+        "tools/call" | "prompts/get" => params["name"].as_str(),
+        "resources/read" => params["uri"].as_str(),
+        _ => None,
+    };
+    if let Some(of) = of {
+        let got = headers.get("mcp-name").map(|v| plain(v.trim()));
+        if got.as_deref() != Some(of) {
+            return Err(mismatch("Mcp-Name", got.as_deref(), of));
+        }
+    }
+    if !meta[CAPABILITIES].is_object() {
+        return Err(Fault::new(
+            400,
+            -32602,
+            format!("`_meta[\"{CAPABILITIES}\"]` is missing"),
+        ));
+    }
+    Ok(())
+}
+
+/// A header's value as it was before it was made fit for a header.
+fn plain(v: &str) -> String {
+    use base64::Engine as _;
+    v.strip_prefix("=?base64?")
+        .and_then(|v| v.strip_suffix("?="))
+        .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_else(|| v.to_string())
+}
+
+/// A value made fit for a header: as it is, or wrapped when a header could
+/// not carry it whole.
+pub fn in_header(v: &str) -> String {
+    let safe = v
+        .chars()
+        .all(|c| c == ' ' || c == '\t' || c.is_ascii_graphic())
+        && v.trim() == v
+        && !(v.starts_with("=?base64?") && v.ends_with("?="));
+    if safe {
+        v.to_string()
+    } else {
+        format!("=?base64?{}?=", crate::endpoint::base64(v.as_bytes()))
+    }
+}
+
+// ---- what a server says ----
+
+fn itself() -> Value {
+    json!({"name": "leash", "version": env!("CARGO_PKG_VERSION")})
+}
+
+const HOW: &str = "Each tool runs a workflow and answers with the run: its `state` and, once it is `done`, its `result`. A run that is still `running` or `waiting` goes on by itself: look at it again with `run_look` and its `id`, rather than beginning another.";
+
+/// The greeting of the versions that have one: the version asked for when it
+/// is spoken here, or else the latest that begins this way.
+pub fn greeted(params: &Value) -> Value {
+    let asked = params["protocolVersion"].as_str().unwrap_or("");
+    let version = BEFORE
+        .iter()
+        .find(|v| **v == asked)
+        .copied()
+        .unwrap_or(BEFORE[0]);
+    json!({"protocolVersion": version, "capabilities": {"tools": {}},
+        "serverInfo": itself(), "instructions": HOW})
+}
+
+/// What a server is, for a client that greets nobody.
+pub fn discovered() -> Value {
+    lasting(
+        json!({"supportedVersions": [NOW], "capabilities": {"tools": {}},
+        "instructions": HOW, "_meta": {SERVER: itself()}}),
+    )
+}
+
+/// An answer that may be kept a while, by the one who asked: which tools
+/// there are depends on the key it holds.
+fn lasting(mut v: Value) -> Value {
+    v["ttlMs"] = json!(300_000);
+    v["cacheScope"] = json!("private");
+    v
+}
+
+/// The tools of a server: the workflows a caller may run, in the program's
+/// order, and what looks at a run, answers it and stops it.
+pub fn listed(file: &File, open: &[(&Workflow, &Expose)]) -> Value {
+    let id = json!({"type": "string", "description": "The run, by the `id` a workflow's tool answered with"});
+    let mut all: Vec<Value> = open
+        .iter()
+        .map(|(w, e)| {
+            let what = e
+                .describe
+                .clone()
+                .or(w.body.label.clone())
+                .unwrap_or_else(|| format!("Runs the workflow `{}`", w.name));
+            json!({
+                "name": e.name(),
+                "description": what,
+                "inputSchema": crate::endpoint::inputs_schema(file, w),
+                "outputSchema": crate::endpoint::run_schema(crate::expr::schema(&w.out_type, file)),
+            })
+        })
+        .collect();
+    let any = crate::endpoint::run_schema(json!({}));
+    all.push(json!({
+        "name": LOOK,
+        "description": "Looks at a run that was begun before: where it stands, what it asks, its result. Waits a while for it to move on.",
+        "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {
+            "id": id,
+            "wait": {"type": "integer", "minimum": 0, "description": "Seconds to wait, at most, for it to end or to ask something"}}},
+        "outputSchema": any,
+        "annotations": {"readOnlyHint": true},
+    }));
+    all.push(json!({
+        "name": ANSWER,
+        "description": "Gives a run the answer to a question in its `asks`. The question is for the person you work for: ask them, and give what they said. Never answer for them.",
+        "inputSchema": {"type": "object", "required": ["id", "ask", "answer"], "additionalProperties": false, "properties": {
+            "id": id,
+            "ask": {"type": "string", "description": "The question, by its `ask`"},
+            "n": {"type": "integer", "description": "Its `n`: which asking of the question this answers"},
+            "answer": {"type": "string", "description": "One of its `choices`"},
+            "value": {"description": "With `provide`: the value asked for"}}},
+        "outputSchema": any,
+    }));
+    all.push(json!({
+        "name": CANCEL,
+        "description": "Stops a run that was begun before: nothing more is done in it.",
+        "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {
+            "id": id,
+            "reason": {"type": "string", "description": "Why, for the record"}}},
+        "outputSchema": any,
+        "annotations": {"idempotentHint": true},
+    }));
+    lasting(json!({"tools": all}))
+}
+
+/// An answer, as the version it is for has it: the later one says what kind
+/// of answer it is, and how long it may be kept.
+pub fn sent(call: &Call, mut result: Value) -> Value {
+    if call.now {
+        if result["resultType"].is_null() {
+            result["resultType"] = json!("complete");
+        }
+    } else if let Some(r) = result.as_object_mut() {
+        r.remove("ttlMs");
+        r.remove("cacheScope");
+    }
+    json!({"jsonrpc": "2.0", "id": call.id, "result": result})
+}
+
+/// A tool that did not do what was asked, in words the model can act on.
+pub fn refused(why: &str) -> Value {
+    json!({"content": [{"type": "text", "text": why}], "isError": true})
+}
+
+/// Where a run stands (`endpoint::view`), as the answer of a tool.
+pub fn outcome(view: &Value) -> Value {
+    let mut run = view.clone();
+    if let Some(r) = run.as_object_mut() {
+        r.remove("usage");
+        for k in ["asks", "said"] {
+            if r.get(k)
+                .is_some_and(|v| v.as_array().is_none_or(Vec::is_empty))
+            {
+                r.remove(k);
+            }
+        }
+    }
+    let state = view["state"].as_str().unwrap_or("");
+    let open = view["asks"].as_array().is_some_and(|a| !a.is_empty());
+    let next = match state {
+        "running" => Some("It is still under way, and goes on by itself. Look at it again with `run_look` and its `id`."),
+        "waiting" if open => Some("It waits for the answer to what it `asks`. Put the question to the person you work for, then give what they said with `run_answer`."),
+        "waiting" => Some("It waits for someone on its own side. Look at it again later with `run_look` and its `id`."),
+        _ => None,
+    };
+    let mut content = vec![json!({"type": "text", "text": run.to_string()})];
+    if let Some(next) = next {
+        content.push(json!({"type": "text", "text": next}));
+    }
+    let mut out = json!({"content": content, "structuredContent": run});
+    if state == "failed" {
+        out["isError"] = json!(true);
+    }
+    out
+}
+
+// ---- a run's questions, put to the caller's user ----
+
+/// The name of a question's form: the question, and which asking of it, so
+/// that an answer that comes late answers nothing else.
+fn form_name(ask: &Value) -> String {
+    format!(
+        "{}#{}",
+        ask["ask"].as_str().unwrap_or(""),
+        ask["n"].as_u64().unwrap_or(0)
+    )
+}
+
+/// What a run asks, as forms for the user of the client that called. The
+/// call is made again with what they said, and with `requestState`: the
+/// run's id, which only opens what it opened to begin with (the key is
+/// checked again, and the run is looked for among those of the same tool).
+pub fn asked(id: &str, asks: &[Value], again: Option<&str>) -> Value {
+    let forms: Map<String, Value> = asks
+        .iter()
+        .map(|a| {
+            let form = json!({"method": "elicitation/create", "params": {
+                "mode": "form", "message": worded(a, again), "requestedSchema": form(a)}});
+            (form_name(a), form)
+        })
+        .collect();
+    json!({"resultType": "input_required", "inputRequests": forms, "requestState": id})
+}
+
+/// The question in words, with what it shows: whoever says yes has seen to
+/// what.
+fn worded(ask: &Value, again: Option<&str>) -> String {
+    let mut out = match again {
+        Some(why) => format!("The last answer was not taken: {why}\n\n"),
+        None => String::new(),
+    };
+    out.push_str(&crate::expr::text(&ask["message"]));
+    let context = &ask["context"];
+    if !context["show"].is_null() {
+        out.push_str(&format!("\n\n{}", written(&context["show"])));
+    }
+    // What else goes with it, but for what only says how to draw it.
+    let hints = ["show", "backup", "options", "text", "wants", "declines"];
+    for (k, v) in context.as_object().into_iter().flatten() {
+        if !hints.contains(&k.as_str()) && !v.is_null() {
+            out.push_str(&format!("\n\n{k}: {}", written(v)));
+        }
+    }
+    out
+}
+
+fn written(v: &Value) -> String {
+    match v {
+        Value::Object(_) | Value::Array(_) if crate::money::Money::read(v).is_err() => {
+            serde_json::to_string_pretty(v).unwrap_or_default()
+        }
+        v => crate::expr::text(v),
+    }
+}
+
+fn provides(ask: &Value) -> bool {
+    ask["choices"] == json!(["provide"])
+}
+
+/// What a form may hold: one text, number, yes or no, or one of a few.
+fn form(ask: &Value) -> Value {
+    let context = &ask["context"];
+    let (name, field) = if provides(ask) {
+        let wants = context["wants"].as_str().unwrap_or("Text");
+        let mut field = match (wants, &context["options"]) {
+            (_, Value::Array(o)) => json!({"type": "string", "enum": o}),
+            ("Int", _) => json!({"type": "integer"}),
+            ("Number", _) => json!({"type": "number"}),
+            ("Bool", _) => json!({"type": "boolean"}),
+            ("Date", _) => json!({"type": "string", "format": "date"}),
+            ("Text", _) => json!({"type": "string"}),
+            (other, _) => json!({"type": "string", "description": other}),
+        };
+        field["title"] = json!("Answer");
+        ("value", field)
+    } else {
+        (
+            "answer",
+            json!({"type": "string", "title": "Answer", "enum": ask["choices"]}),
+        )
+    };
+    json!({"type": "object", "properties": {name: field}, "required": [name]})
+}
+
+/// The answer a filled form gives, as the endpoint takes it; none when the
+/// form was put away, which leaves the question open. To decline is to say
+/// no, where a no can be said.
+pub fn answered(ask: &Value, said: &Value) -> Option<Value> {
+    let one = |answer: Value, value: Value| {
+        Some(json!({"ask": ask["ask"], "n": ask["n"], "answer": answer, "value": value}))
+    };
+    match said["action"].as_str() {
+        Some("accept") if provides(ask) => {
+            let value = said["content"]["value"].clone();
+            let wants = ask["context"]["wants"].as_str().unwrap_or("Text");
+            // Of a type no form holds, what was written is read as it.
+            let value = match &value {
+                Value::String(t) if wants != "Text" && !ask["context"]["options"].is_array() => {
+                    serde_json::from_str(t).unwrap_or(value)
+                }
+                _ => value,
+            };
+            one(json!("provide"), value)
+        }
+        Some("accept") => one(said["content"]["answer"].clone(), Value::Null),
+        Some("decline") => {
+            let no = ask["context"]["declines"] == true
+                || ask["choices"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|c| c == "reject"));
+            no.then(|| one(json!("reject"), Value::Null)).flatten()
+        }
+        _ => None,
+    }
+}
+
+/// The questions still open that a call made again answers, each with what
+/// was said of it.
+pub fn answers<'a>(asks: &'a [Value], responses: &'a Value) -> Vec<(&'a Value, Option<Value>)> {
+    asks.iter()
+        .filter_map(|a| {
+            let said = responses.get(form_name(a))?;
+            Some((a, answered(a, said)))
+        })
+        .collect()
+}
+
+// ---- what a client says ----
+
+/// What a request that stands alone says of whoever makes it, beside what it
+/// says already.
+pub fn alone(mut params: Value) -> Value {
+    if !params["_meta"].is_object() {
+        params["_meta"] = json!({});
+    }
+    params["_meta"][VERSION] = json!(NOW);
+    params["_meta"][CLIENT] = itself();
+    params["_meta"][CAPABILITIES] = json!({});
+    params
+}
+
+/// The greeting of the versions that have one. Asked for is the one most
+/// servers know; what they answer in is read alike.
+pub fn greeting() -> Value {
+    json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": itself()})
+}
+
+/// Whether a server keeps nothing between two requests (`Ok(true)`), or is
+/// to be greeted (`Ok(false)`), by what it answered when it was asked what it
+/// is. One that names only versions unknown here cannot be spoken to; one
+/// that did not understand is of those that are greeted.
+pub fn stands(answer: &Value) -> Result<bool, String> {
+    let said = match &answer["error"] {
+        Value::Null => &answer["result"]["supportedVersions"],
+        e if e["code"] == UNSUPPORTED => &e["data"]["supported"],
+        _ => &Value::Null,
+    };
+    let Some(all) = said.as_array() else {
+        return Ok(false);
+    };
+    if all.iter().any(|v| v == NOW) {
+        return Ok(true);
+    }
+    if all.iter().any(|v| BEFORE.iter().any(|b| v == b)) {
+        return Ok(false);
+    }
+    Err(unknown(all))
+}
+
+fn unknown(all: &[Value]) -> String {
+    let theirs: Vec<&str> = all.iter().filter_map(Value::as_str).collect();
+    format!(
+        "it speaks the Model Context Protocol in {}, and Leash in {NOW} and {}",
+        if theirs.is_empty() {
+            "no version it names".to_string()
+        } else {
+            theirs.join(", ")
+        },
+        BEFORE.join(", ")
+    )
+}
+
+/// The headers a tool's calls repeat arguments in, each with where in the
+/// arguments its value is.
+pub type Repeated = Vec<(String, Vec<String>)>;
+
+/// What a tool's description asks to be repeated in the headers of a call
+/// (`x-mcp-header`), as (header, where the value is). One that is asked for
+/// in a way the protocol does not allow is no header.
+pub fn repeated(schema: &Value) -> Repeated {
+    fn walk(schema: &Value, at: &mut Vec<String>, out: &mut Repeated) {
+        for (name, p) in schema["properties"].as_object().into_iter().flatten() {
+            at.push(name.clone());
+            let simple = ["integer", "string", "boolean"]
+                .iter()
+                .any(|t| p["type"] == *t);
+            match p["x-mcp-header"].as_str() {
+                Some(h) if simple && token(h) => out.push((format!("Mcp-Param-{h}"), at.clone())),
+                _ => walk(p, at, out),
+            }
+            at.pop();
+        }
+    }
+    fn token(h: &str) -> bool {
+        !h.is_empty()
+            && h.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+    }
+    let mut out = vec![];
+    walk(schema, &mut vec![], &mut out);
+    out
+}
+
+/// The headers a call repeats its arguments in.
+pub fn repeating(of: &[(String, Vec<String>)], args: &Value) -> Vec<(String, String)> {
+    of.iter()
+        .filter_map(|(name, at)| {
+            let v = at.iter().try_fold(args, |v, k| v.get(k))?;
+            let text = match v {
+                Value::Null | Value::Object(_) | Value::Array(_) => return None,
+                Value::String(t) => t.clone(),
+                other => other.to_string(),
+            };
+            Some((name.clone(), in_header(&text)))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_carries_any_text_and_gives_it_back() {
+        assert_eq!(in_header("us-west1"), "us-west1");
+        assert_eq!(in_header("Hello, 世界"), "=?base64?SGVsbG8sIOS4lueVjA==?=");
+        assert_eq!(in_header(" padded "), "=?base64?IHBhZGRlZCA=?=");
+        assert_eq!(in_header("line1\nline2"), "=?base64?bGluZTEKbGluZTI=?=");
+        let literal = "=?base64?literal?=";
+        assert_eq!(in_header(literal), "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=");
+        for t in ["us-west1", "Hello, 世界", " padded ", literal] {
+            assert_eq!(plain(&in_header(t)), t);
+        }
+    }
+
+    #[test]
+    fn only_what_may_be_repeated_in_a_header_is() {
+        let schema = json!({"type": "object", "properties": {
+            "region": {"type": "string", "x-mcp-header": "Region"},
+            "deep": {"type": "object", "properties": {"n": {"type": "integer", "x-mcp-header": "N"}}},
+            "share": {"type": "number", "x-mcp-header": "Share"},
+            "bad": {"type": "string", "x-mcp-header": "a b"},
+            "list": {"type": "array", "items": {"properties": {"x": {"type": "string", "x-mcp-header": "X"}}}}}});
+        let of = repeated(&schema);
+        assert_eq!(
+            repeating(&of, &json!({"region": "é", "deep": {"n": 4}, "share": 1})),
+            vec![
+                ("Mcp-Param-Region".to_string(), "=?base64?w6k=?=".into()),
+                ("Mcp-Param-N".to_string(), "4".into()),
+            ]
+        );
+        assert_eq!(repeating(&of, &json!({"region": null})), vec![]);
+    }
+
+    #[test]
+    fn a_server_is_told_by_what_it_answers() {
+        let is = |all: Value| stands(&json!({"result": {"supportedVersions": all}}));
+        assert_eq!(is(json!([NOW])), Ok(true));
+        assert_eq!(is(json!(["2025-11-25"])), Ok(false));
+        assert_eq!(is(Value::Null), Ok(false));
+        assert!(is(json!(["2031-01-01"]))
+            .unwrap_err()
+            .contains("in 2031-01-01, and Leash in 2026-07-28"));
+        let not = |e: Value| stands(&json!({"error": e}));
+        assert_eq!(not(json!({"code": -32601, "message": "what?"})), Ok(false));
+        let says = |all: Value| not(json!({"code": UNSUPPORTED, "data": {"supported": all}}));
+        assert_eq!(says(json!(["2025-11-25"])), Ok(false));
+        assert_eq!(says(json!([NOW, "2031-01-01"])), Ok(true));
+        assert!(says(json!(["2031-01-01"])).is_err());
+    }
+
+    #[test]
+    fn to_decline_is_to_say_no_and_to_put_away_is_nothing() {
+        let yes = json!({"ask": "1.1", "n": 0, "choices": ["approve", "reject"], "message": "Fine?", "context": {"show": {"total": 3}}});
+        let said = |a: &str, c: Value| answered(&yes, &json!({"action": a, "content": c}));
+        assert_eq!(
+            said("accept", json!({"answer": "approve"})).unwrap()["answer"],
+            "approve"
+        );
+        assert_eq!(said("decline", Value::Null).unwrap()["answer"], "reject");
+        assert_eq!(said("cancel", Value::Null), None);
+        let n = json!({"ask": "1.2", "n": 1, "choices": ["provide"], "message": "How many?", "context": {"wants": "List<Int>"}});
+        assert_eq!(
+            answered(
+                &n,
+                &json!({"action": "accept", "content": {"value": "[1, 2]"}})
+            )
+            .unwrap(),
+            json!({"ask": "1.2", "n": 1, "answer": "provide", "value": [1, 2]})
+        );
+        assert!(worded(&yes, None).contains("\"total\": 3"));
+    }
+}

@@ -1,0 +1,729 @@
+//! The Model Context Protocol, both ways and in both its generations: a
+//! workflow that is a tool to assistants (`expose { mcp: yes }`), over HTTP
+//! on a real server, and a program's own `tools` called on servers that keep
+//! nothing between two requests (2026-07-28), played here by stand-ins that
+//! say what they were sent.
+
+use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(src) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(errs) => assert!(
+            errs.iter().any(|e| e.contains(why)),
+            "refused, but not for `{why}`:\n{}",
+            errs.join("\n")
+        ),
+    }
+}
+
+fn accepted(src: &str) -> Program {
+    Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")))
+}
+
+fn scratch(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("leash-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    let _ = std::fs::remove_file(&p);
+    let _ = std::fs::remove_dir_all(&p);
+    p.to_string_lossy().to_string()
+}
+
+const SHOP: &str = r#"
+use roles { owner, visitor }
+
+type Quote { item: Text, total: Money }
+
+workflow quote(item: Text, count: Int = 1) -> Quote {
+  expose "/quote" as visitor {
+    describe: "Prices a number of items"
+    open:     yes
+    mcp:      yes
+    wait:     5s
+    origins:  ["https://app.example.com"]
+  }
+  access { run: [visitor, owner]  decide: [owner] }
+  let total = 7.00 EUR * count
+  say "Pricing {count} x {item}"
+  ask visitor -> ok: Approval { label: "Is this price fine?"  show: total }
+  ensure total > 0 EUR
+  return Quote { item: item, total: total }
+}
+
+workflow shout(word: Text) -> Text {
+  expose "/say/loud" as visitor { describe: "Says it loudly"  key: MCP_TEST_KEY  mcp: yes }
+  access { run: [visitor, owner]  decide: [owner] }
+  ensure word.exists
+  if word == "bad" { fail "no such word" }
+  return word.upper
+}
+
+workflow many(why: Text) -> Int {
+  expose "/many" as visitor { key: MCP_TEST_KEY  mcp: yes  wait: 5s }
+  access { run: [visitor, owner]  decide: [owner] }
+  ask visitor -> n: Int { label: "How many?" }
+  ask owner -> sure: Approval { label: "Sure?" }
+  ensure n > 0
+  return n
+}
+
+workflow private(word: Text) -> Text {
+  expose "/private" as visitor { open: yes }
+  access { decide: [owner] }
+  ensure word.exists
+  return word
+}
+"#;
+
+/// A server of Leash, on a port of its own, for as long as the tests run.
+fn serve(src: &str, runs: &str) -> String {
+    std::env::set_var("MCP_TEST_KEY", "s3cret");
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (program, runs) = (accepted(src), scratch(runs));
+    std::thread::spawn(move || {
+        leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
+    });
+    for _ in 0..200 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    format!("http://127.0.0.1:{port}")
+}
+
+fn server() -> String {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| serve(SHOP, "runs")).clone()
+}
+
+fn call(method: &str, url: &str, headers: &[(&str, &str)], body: Option<Value>) -> (u16, String) {
+    let mut req = ureq::request(method, url).timeout(Duration::from_secs(30));
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    let resp = match body {
+        Some(b) => req.send_string(&b.to_string()),
+        None => req.call(),
+    };
+    let resp = match resp {
+        Ok(r) => r,
+        Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => panic!("{url}: {e}"),
+    };
+    (resp.status(), resp.into_string().unwrap_or_default())
+}
+
+const KEY: (&str, &str) = ("authorization", "Bearer s3cret");
+
+fn door() -> String {
+    format!("{}/mcp", server())
+}
+
+/// A request of the versions that begin with a greeting.
+fn before(key: bool, method: &str, params: Value) -> Value {
+    let headers: &[(&str, &str)] = if key { &[KEY] } else { &[] };
+    let body = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+    let (code, text) = call("POST", &door(), headers, Some(body));
+    assert_eq!(code, 200, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["id"], 7);
+    v
+}
+
+const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// A request that says itself what a greeting would have.
+fn alone(forms: bool, method: &str, mut params: Value) -> (u16, Value) {
+    let mut able = json!({});
+    if forms {
+        able["elicitation"] = json!({});
+    }
+    params["_meta"] = json!({VERSION: "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "desk", "version": "3"},
+        "io.modelcontextprotocol/clientCapabilities": able});
+    let name = params["name"].as_str().unwrap_or("").to_string();
+    let mut headers = vec![
+        KEY,
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", method),
+    ];
+    if !name.is_empty() {
+        headers.push(("mcp-name", &name));
+    }
+    let body = json!({"jsonrpc": "2.0", "id": "a", "method": method, "params": params});
+    let (code, text) = call("POST", &door(), &headers, Some(body));
+    (code, serde_json::from_str(&text).unwrap())
+}
+
+fn names(list: &Value) -> Vec<&str> {
+    list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_clause_is_read_and_held_to_the_paths() {
+    let with = |a: &str, b: &str| {
+        format!(
+            "use roles {{ owner }}\nworkflow one(w: Text) -> Text {{ expose {a} access {{ decide: [owner] }} ensure w.exists return w }}\nworkflow two(w: Text) -> Text {{ expose {b} access {{ decide: [owner] }} ensure w.exists return w }}\n"
+        )
+    };
+    let plain = r#""/b" as owner { open: yes }"#;
+    accepted(&with(r#""/a" as owner { open: yes mcp: yes }"#, plain));
+    refused(
+        &with(r#""/a" as owner { open: yes mcp: maybe }"#, plain),
+        "`mcp` is `yes` or `no`",
+    );
+    // The tools' own address is taken only where there are tools.
+    let at = r#""/mcp" as owner { open: yes }"#;
+    accepted(&with(at, plain));
+    refused(
+        &with(at, r#""/b" as owner { open: yes mcp: yes }"#),
+        "`/mcp` is where the program's tools are called",
+    );
+    refused(
+        &with(
+            r#""/a/b" as owner { open: yes mcp: yes }"#,
+            r#""/a_b" as owner { open: yes mcp: yes }"#,
+        ),
+        "as a tool it is `a_b`, and so is \"/a/b\"",
+    );
+    refused(
+        &with(r#""/run/look" as owner { open: yes mcp: yes }"#, plain),
+        "`run_look` is a tool beside the program's own",
+    );
+}
+
+#[test]
+fn a_client_that_greets_calls_a_workflow_and_answers_it() {
+    let hello = |v: &str| before(true, "initialize", json!({"protocolVersion": v}));
+    assert_eq!(
+        hello("2025-06-18")["result"]["protocolVersion"],
+        "2025-06-18"
+    );
+    let latest = hello("1999-01-01");
+    assert_eq!(latest["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(latest["result"]["capabilities"], json!({"tools": {}}));
+    // What wants no answer is taken, and gets none.
+    let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    assert_eq!(
+        call("POST", &door(), &[KEY], Some(note)),
+        (202, String::new())
+    );
+    assert_eq!(before(true, "ping", json!({}))["result"], json!({}));
+    assert_eq!(
+        before(true, "resources/list", json!({}))["error"]["code"],
+        -32601
+    );
+
+    let list = before(true, "tools/list", json!({}));
+    assert_eq!(
+        names(&list),
+        [
+            "quote",
+            "say_loud",
+            "many",
+            "run_look",
+            "run_answer",
+            "run_cancel"
+        ]
+    );
+    let quote = &list["result"]["tools"][0];
+    assert_eq!(quote["description"], "Prices a number of items");
+    assert_eq!(quote["inputSchema"]["required"], json!(["item"]));
+    assert!(quote["outputSchema"]["properties"]["result"].is_object());
+    // Only the later version says how long a list may be kept.
+    assert!(list["result"].get("ttlMs").is_none());
+    assert!(list["result"].get("resultType").is_none());
+
+    let r = before(
+        true,
+        "tools/call",
+        json!({"name": "quote", "arguments": {"item": "cup", "count": 3}}),
+    );
+    let run = &r["result"]["structuredContent"];
+    assert_eq!(run["state"], "waiting", "{r}");
+    assert_eq!(run["asks"][0]["message"], "Is this price fine?");
+    assert!(run.get("usage").is_none());
+    let text = |r: &Value, n: usize| {
+        r["result"]["content"][n]["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    // The same in the text a model reads, and what to do next.
+    assert_eq!(serde_json::from_str::<Value>(&text(&r, 0)).unwrap(), *run);
+    assert!(text(&r, 1).contains("`run_answer`"), "{r}");
+    let r = before(
+        true,
+        "tools/call",
+        json!({"name": "run_answer", "arguments": {"id": run["id"], "ask": run["asks"][0]["ask"], "n": 0, "answer": "approve"}}),
+    );
+    let done = &r["result"]["structuredContent"];
+    assert_eq!(done["state"], "done", "{r}");
+    assert_eq!(
+        done["result"],
+        json!({"item": "cup", "total": {"money": "21.00", "currency": "EUR"}})
+    );
+    let again = before(
+        true,
+        "tools/call",
+        json!({"name": "run_look", "arguments": {"id": run["id"]}}),
+    );
+    assert_eq!(again["result"]["structuredContent"], *done);
+}
+
+#[test]
+fn what_goes_wrong_is_told_to_the_model() {
+    let call = |name: &str, args: Value| {
+        before(true, "tools/call", json!({"name": name, "arguments": args}))
+    };
+    let told = |r: &Value| {
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(told(&call("quote", json!({"item": "cup", "count": "lots"}))).contains("count"));
+    assert!(told(&call("quote", json!({}))).contains("item"));
+    let failed = call("say_loud", json!({"word": "bad"}));
+    assert!(told(&failed).contains("no such word"));
+    assert_eq!(failed["result"]["structuredContent"]["state"], "failed");
+    // A tool that is not there is the client's mistake, not the model's.
+    let none = call("private", json!({"word": "a"}));
+    assert_eq!(none["error"]["code"], -32602, "{none}");
+    // Nor is a run of an endpoint that is no tool to be seen from here.
+    let (_, begun) = self::call(
+        "POST",
+        &format!("{}/private?wait=5", server()),
+        &[],
+        Some(json!({"inputs": {"word": "a"}})),
+    );
+    let begun: Value = serde_json::from_str(&begun).unwrap();
+    assert_eq!(begun["state"], "done");
+    for tool in ["run_look", "run_cancel"] {
+        assert!(told(&call(tool, json!({"id": begun["id"]}))).contains("no such run"));
+    }
+    // A run stopped by who called it, and one that has ended already.
+    let r = call("quote", json!({"item": "pen"}));
+    let id = &r["result"]["structuredContent"]["id"];
+    let stopped = call("run_cancel", json!({"id": id, "reason": "too dear"}));
+    let run = &stopped["result"]["structuredContent"];
+    assert_eq!(run["state"], "cancelled", "{stopped}");
+    assert_eq!(run["cancelled"]["reason"], "too dear");
+}
+
+#[test]
+fn a_key_opens_its_tools_and_no_page_the_others() {
+    let url = door();
+    // Without a key, the tools that are open; and only those.
+    assert_eq!(
+        names(&before(false, "tools/list", json!({}))),
+        ["quote", "run_look", "run_answer", "run_cancel"]
+    );
+    let shut = before(
+        false,
+        "tools/call",
+        json!({"name": "say_loud", "arguments": {"word": "a"}}),
+    );
+    assert_eq!(shut["error"]["code"], -32602, "{shut}");
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    // A page is let in by the endpoints that name it.
+    let from = |origin: &str| {
+        let (code, text) = call("POST", &url, &[KEY, ("origin", origin)], Some(list.clone()));
+        (code, serde_json::from_str::<Value>(&text).unwrap())
+    };
+    assert_eq!(from("https://evil.example").0, 403);
+    let (code, tools) = from("https://app.example.com");
+    assert_eq!(code, 200);
+    assert_eq!(names(&tools).len(), 4, "{tools}");
+    for method in ["GET", "DELETE"] {
+        assert_eq!(call(method, &url, &[KEY], None).0, 405);
+    }
+    // Where every tool has a key, nothing is said without one.
+    let locked = serve(
+        r#"use roles { owner }
+workflow a(w: Text) -> Text { expose "/a" as owner { key: MCP_TEST_KEY mcp: yes } access { decide: [owner] } ensure w.exists return w }"#,
+        "locked",
+    );
+    let (code, text) = call("POST", &format!("{locked}/mcp"), &[], Some(list.clone()));
+    assert_eq!(code, 401, "{text}");
+    assert_eq!(
+        call("POST", &format!("{locked}/mcp"), &[KEY], Some(list)).0,
+        200
+    );
+}
+
+#[test]
+fn a_request_that_stands_alone_says_the_same_twice() {
+    let (code, is) = alone(false, "server/discover", json!({}));
+    assert_eq!(
+        (code, is["result"]["supportedVersions"].clone()),
+        (200, json!(["2026-07-28"]))
+    );
+    assert_eq!(is["result"]["resultType"], "complete");
+    let (_, list) = alone(false, "tools/list", json!({}));
+    assert_eq!(names(&list).len(), 6);
+    assert!(list["result"]["ttlMs"].is_u64());
+    assert_eq!(list["result"]["cacheScope"], "private");
+    let (code, no) = alone(false, "initialize", json!({}));
+    assert_eq!((code, no["error"]["code"].clone()), (404, json!(-32601)));
+
+    let ask = |version: &str, headers: &[(&str, &str)]| {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "say_loud", "arguments": {"word": "a"}, "_meta": {VERSION: version,
+            "io.modelcontextprotocol/clientCapabilities": {}}}});
+        let mut all = vec![KEY];
+        all.extend(headers);
+        let (code, text) = call("POST", &door(), &all, Some(body));
+        (
+            code,
+            serde_json::from_str::<Value>(&text).unwrap()["error"].clone(),
+        )
+    };
+    let v = ("mcp-protocol-version", "2026-07-28");
+    let m = ("mcp-method", "tools/call");
+    for headers in [
+        &[][..],
+        &[v],
+        &[v, m],
+        &[v, ("mcp-method", "tools/list")],
+        &[v, m, ("mcp-name", "quote")],
+        &[
+            ("mcp-protocol-version", "2025-06-18"),
+            m,
+            ("mcp-name", "say_loud"),
+        ],
+    ] {
+        let (code, e) = ask("2026-07-28", headers);
+        assert_eq!(
+            (code, e["code"].clone()),
+            (400, json!(-32020)),
+            "{headers:?}: {e}"
+        );
+    }
+    let wrapped = ("mcp-name", "=?base64?c2F5X2xvdWQ=?=");
+    assert_eq!(ask("2026-07-28", &[v, m, wrapped]).0, 200);
+    let (code, e) = ask("2031-01-01", &[("mcp-protocol-version", "2031-01-01")]);
+    assert_eq!((code, e["code"].clone()), (400, json!(-32022)));
+    assert_eq!(e["data"]["requested"], "2031-01-01");
+    assert_eq!(e["data"]["supported"][0], "2026-07-28");
+}
+
+/// What a run asks goes to the user of the client that called, and the call
+/// made again with what they said goes on with the same run.
+#[test]
+fn a_question_goes_to_the_callers_user_as_a_form() {
+    let quote = json!({"name": "quote", "arguments": {"item": "cup", "count": 2}});
+    // A client that cannot ask is told of the question, and is not asked.
+    let (_, plain) = alone(false, "tools/call", quote.clone());
+    assert_eq!(plain["result"]["resultType"], "complete", "{plain}");
+    assert_eq!(plain["result"]["structuredContent"]["state"], "waiting");
+
+    let begin = || {
+        let (code, v) = alone(true, "tools/call", quote.clone());
+        assert_eq!(
+            (code, v["result"]["resultType"].clone()),
+            (200, json!("input_required")),
+            "{v}"
+        );
+        let (name, form) = v["result"]["inputRequests"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .next()
+            .map(|(k, f)| (k.clone(), f.clone()))
+            .unwrap();
+        (v["result"]["requestState"].clone(), name, form)
+    };
+    let again = |state: &Value, said: Value| {
+        let mut p = quote.clone();
+        p["requestState"] = state.clone();
+        p["inputResponses"] = said;
+        alone(true, "tools/call", p).1["result"].clone()
+    };
+    let (state, name, form) = begin();
+    assert_eq!(form["method"], "elicitation/create");
+    // Whoever says yes has seen to what.
+    assert_eq!(
+        form["params"]["message"],
+        "Is this price fine?\n\n14.00 EUR"
+    );
+    let schema = &form["params"]["requestedSchema"];
+    assert_eq!(
+        schema["properties"]["answer"]["enum"],
+        json!(["approve", "reject"])
+    );
+    // An answer to another asking of the question answers nothing.
+    let late = again(
+        &state,
+        json!({"1.9#0": {"action": "accept", "content": {"answer": "approve"}}}),
+    );
+    assert_eq!(late["resultType"], "input_required", "{late}");
+    // One that is not among those offered is asked for again, and says why.
+    let odd = again(
+        &state,
+        json!({name.clone(): {"action": "accept", "content": {"answer": "sure"}}}),
+    );
+    let message = odd["inputRequests"][&name]["params"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.starts_with("The last answer was not taken: "),
+        "{odd}"
+    );
+    let done = again(
+        &state,
+        json!({name.clone(): {"action": "accept", "content": {"answer": "approve"}}}),
+    );
+    assert_eq!(done["resultType"], "complete");
+    assert_eq!(done["structuredContent"]["state"], "done", "{done}");
+    assert_eq!(done["structuredContent"]["id"], state);
+
+    // To decline is to say no; to put the form away is to say nothing.
+    let (state, name, _) = begin();
+    let no = again(&state, json!({name: {"action": "decline"}}));
+    assert_eq!(no["structuredContent"]["state"], "failed", "{no}");
+    let (state, name, _) = begin();
+    let away = again(&state, json!({name: {"action": "cancel"}}));
+    assert_eq!(away["structuredContent"]["state"], "waiting", "{away}");
+    // Of another tool, or nobody's, it is no run.
+    let mut other = json!({"name": "say_loud", "arguments": {"word": "a"}});
+    other["requestState"] = state;
+    let (_, none) = alone(true, "tools/call", other);
+    assert_eq!(none["result"]["isError"], true, "{none}");
+}
+
+#[test]
+fn a_question_for_another_role_is_not_the_callers() {
+    let many = json!({"name": "many", "arguments": {"why": "stock"}});
+    let (_, v) = alone(true, "tools/call", many.clone());
+    let (name, form) = v["result"]["inputRequests"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap();
+    let schema = &form["params"]["requestedSchema"];
+    assert_eq!(schema["properties"]["value"]["type"], "integer", "{v}");
+    let mut again = many;
+    again["requestState"] = v["result"]["requestState"].clone();
+    again["inputResponses"] = json!({name: {"action": "accept", "content": {"value": 4}}});
+    // What the owner is asked next is not shown, and not asked here.
+    let (_, v) = alone(true, "tools/call", again);
+    assert_eq!(v["result"]["resultType"], "complete", "{v}");
+    let run = &v["result"]["structuredContent"];
+    assert_eq!(run["state"], "waiting", "{v}");
+    assert!(run.get("asks").is_none(), "{v}");
+}
+
+#[test]
+fn a_call_sent_twice_under_one_key_begins_one_run() {
+    let ask = |key: &str| {
+        let r = before(
+            true,
+            "tools/call",
+            json!({"name": "say_loud", "arguments": {"word": "hey"}, "_meta": {"idempotencyKey": key}}),
+        );
+        r["result"]["structuredContent"]["id"].clone()
+    };
+    assert_eq!(ask("k1"), ask("k1"));
+    assert_ne!(ask("k1"), ask("k2"));
+    // Several at once, as 2025-03-26 had it.
+    let two = json!([{"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"}]);
+    let (code, text) = call("POST", &door(), &[KEY], Some(two));
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((code, v.as_array().unwrap().len()), (200, 2), "{v}");
+}
+
+// ---- a program's tools, on servers that keep nothing ----
+
+type Heard = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// A tool server that keeps nothing: `play` answers a request, from its
+/// headers and its body, with a status and a message.
+fn stands_alone(play: impl Fn(&str, &Value) -> (u16, Value) + Send + 'static) -> (String, Heard) {
+    let door = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/mcp", door.local_addr().unwrap().port());
+    let heard: Heard = Arc::default();
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        for mut stream in door.incoming().flatten() {
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let (mut heads, mut size) = (String::new(), 0);
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) < 3 {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = v.trim().parse().unwrap_or(0);
+                }
+                heads.push_str(&h);
+            }
+            let mut body = vec![0; size];
+            let _ = r.read_exact(&mut body);
+            let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            kept.lock().unwrap().push((heads.clone(), body.clone()));
+            let (code, mut v) = play(&heads, &body);
+            v["jsonrpc"] = json!("2.0");
+            v["id"] = body["id"].clone();
+            let text = v.to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    (url, heard)
+}
+
+fn runs(src: &str, journal: &str) -> Outcome {
+    Engine::live(&accepted(src))
+        .journal(&scratch(journal))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome
+}
+
+fn said(o: Outcome) -> String {
+    match o {
+        Outcome::Done(v) => v.as_str().unwrap().to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_server_that_keeps_nothing_is_told_all_of_it_each_time() {
+    let (url, heard) = stands_alone(|heads, body| {
+        let meta = &body["params"]["_meta"];
+        assert_eq!(meta[VERSION], "2026-07-28", "{body}");
+        match body["method"].as_str().unwrap() {
+            "server/discover" => (
+                200,
+                json!({"result": {"supportedVersions": ["2026-07-28"]}}),
+            ),
+            "tools/list" => (
+                200,
+                json!({"result": {"tools": [{"name": "where", "inputSchema": {"type": "object", "properties": {
+                    "region": {"type": "string", "x-mcp-header": "Region"}}}}]}}),
+            ),
+            // The arguments its tools say are in the headers are not there.
+            _ if !heads.to_ascii_lowercase().contains("mcp-param-region:") => (
+                400,
+                json!({"error": {"code": -32020, "message": "Mcp-Param-Region is missing"}}),
+            ),
+            // It gives back where it was, and asks to be reminded of it.
+            _ if body["params"]["requestState"] != "half" => (
+                200,
+                json!({"result": {"resultType": "input_required", "requestState": "half"}}),
+            ),
+            _ => (
+                200,
+                json!({"result": {"resultType": "complete", "content": [{"type": "text", "text": "there"}]}}),
+            ),
+        }
+    });
+    let src = format!(
+        r#"tools far {{ url: "{url}" use: [where] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call where(region: "Orléans") -> a: Text
+  call where(region: "Lyon") -> b: Text
+  return "{{a}} {{b}}"
+}}"#
+    );
+    assert_eq!(said(runs(&src, "alone.jsonl")), "there there");
+    let heard = heard.lock().unwrap();
+    let methods: Vec<&str> = heard
+        .iter()
+        .map(|(_, b)| b["method"].as_str().unwrap())
+        .collect();
+    // Asked once what it is, and once for its tools; greeted never.
+    assert_eq!(
+        methods,
+        [
+            "server/discover",
+            "tools/call",
+            "tools/list",
+            "tools/call",
+            "tools/call",
+            "tools/call",
+            "tools/call"
+        ]
+    );
+    let (heads, body) = &heard[3];
+    let heads = heads.to_ascii_lowercase();
+    for h in [
+        "mcp-protocol-version: 2026-07-28",
+        "mcp-method: tools/call",
+        "mcp-name: where",
+        "mcp-param-region: =?base64?t3jsw6lhbnm=?=",
+    ] {
+        assert!(heads.contains(h), "{h}\n{heads}");
+    }
+    assert!(!heads.contains("mcp-session-id"));
+    // What was said of the call before is still said, beside it.
+    assert!(body["params"]["_meta"]["leash"]["run"].is_string());
+    assert!(body["params"]["_meta"]["idempotencyKey"].is_string());
+}
+
+#[test]
+fn a_server_that_cannot_be_spoken_to_or_asks_a_person_is_a_failure_that_says_so() {
+    let program = |url: &str| {
+        format!(
+            "tools far {{ url: \"{url}\" use: [where] }}\nuse roles {{ owner }}\nworkflow main() -> Text {{ call where() -> a: Text return a }}"
+        )
+    };
+    let failed = |o: Outcome| match o {
+        Outcome::Failed(why) => why,
+        other => panic!("{other:?}"),
+    };
+    let (url, _) = stands_alone(|_, _| {
+        (
+            400,
+            json!({"error": {"code": -32022, "message": "Unsupported protocol version",
+            "data": {"supported": ["2031-01-01"], "requested": "2026-07-28"}}}),
+        )
+    });
+    let why = failed(runs(&program(&url), "later.jsonl"));
+    assert!(
+        why.contains("it speaks the Model Context Protocol in 2031-01-01"),
+        "{why}"
+    );
+
+    let (url, _) = stands_alone(|_, body| match body["method"] == "server/discover" {
+        true => (
+            200,
+            json!({"result": {"supportedVersions": ["2026-07-28"]}}),
+        ),
+        false => (
+            200,
+            json!({"result": {"resultType": "input_required", "requestState": "x", "inputRequests": {
+            "a": {"method": "elicitation/create", "params": {"message": "Your name?"}}}}}),
+        ),
+    });
+    let why = failed(runs(&program(&url), "asks.jsonl"));
+    assert!(
+        why.contains("a run has nobody to answer for it: Your name?"),
+        "{why}"
+    );
+}

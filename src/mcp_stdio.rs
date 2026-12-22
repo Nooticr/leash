@@ -47,6 +47,23 @@ const NETWORK: [&str; 16] = [
 /// The longest line read from a server: an answer past it is cut off.
 const LONGEST: usize = 8 << 20;
 
+/// How long a server is given to say what it is. One that does not know the
+/// question may say nothing; one that is slow to start answers it later.
+const TOLD: Duration = Duration::from_secs(5);
+
+/// The servers that turned out to be of those that are greeted, by how they
+/// are started: this process does not ask them again what they are.
+static GREETED: Mutex<std::collections::BTreeSet<String>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// Why no answer came.
+enum Missed {
+    /// Not yet, within the time given.
+    Late,
+    /// Never: it closed its output.
+    Gone,
+}
+
 /// One server, started and greeted.
 pub struct Server {
     child: Child,
@@ -60,6 +77,9 @@ pub struct Server {
     drained: Receiver<()>,
     next_id: u64,
     what: String,
+    /// It keeps nothing between two requests: each says what a greeting
+    /// would have (`mcp.rs`).
+    alone: bool,
 }
 
 /// Whether a name is that of a program found on the way (`PATH`), and not
@@ -72,7 +92,9 @@ pub fn bare(command: &str) -> bool {
 }
 
 impl Server {
-    /// Starts the program in `dir` and greets it.
+    /// Starts the program in `dir`, asks it what it is and greets it if it
+    /// is of those that are greeted. One that stops at a question it does
+    /// not know is started again, and only greeted.
     pub fn start(
         set: &str,
         command: &str,
@@ -80,6 +102,94 @@ impl Server {
         env: &[String],
         dir: &Path,
         limit: Duration,
+    ) -> Result<Server, String> {
+        let mut s = Self::launch(set, command, args, env, dir)?;
+        let name = std::iter::once(command)
+            .chain(args.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("\0");
+        let greeted = || {
+            if let Ok(mut g) = GREETED.lock() {
+                g.insert(name.clone());
+            }
+        };
+        if GREETED.lock().is_ok_and(|g| g.contains(&name)) {
+            if let Ok(s) = s.greet(None, limit) {
+                return Ok(s);
+            }
+            // It is another program by now: ask it.
+            s = Self::launch(set, command, args, env, dir)?;
+        }
+        let asked = s
+            .ask("server/discover", crate::mcp::alone(json!({})))
+            .map(|id| s.told(&[id], Instant::now() + limit.min(TOLD)));
+        match asked {
+            Ok(Ok((_, v))) => match crate::mcp::stands(&v) {
+                Ok(true) => {
+                    s.alone = true;
+                    Ok(s)
+                }
+                Ok(false) => s.greet(None, limit).inspect(|_| greeted()),
+                Err(m) => Err(format!("{}: {m}", s.what)),
+            },
+            Ok(Err(Missed::Late)) => {
+                let asked = s.next_id;
+                s.greet(Some(asked), limit).inspect(|s| {
+                    if !s.alone {
+                        greeted()
+                    }
+                })
+            }
+            Ok(Err(Missed::Gone)) | Err(_) => Self::launch(set, command, args, env, dir)?
+                .greet(None, limit)
+                .inspect(|_| greeted()),
+        }
+    }
+
+    /// The greeting of the versions that have one. `asked`: the question of
+    /// what it is, when it is still open. A server that was only slow, and
+    /// knows no greeting, answers it now.
+    fn greet(mut self, asked: Option<u64>, limit: Duration) -> Result<Server, String> {
+        let hello = self.ask("initialize", crate::mcp::greeting())?;
+        let ids: Vec<u64> = asked.into_iter().chain([hello]).collect();
+        let until = Instant::now() + limit;
+        let mut stands = Ok(false);
+        loop {
+            let (id, v) = self
+                .told(&ids, until)
+                .map_err(|m| self.missed(m, "initialize", limit))?;
+            if id != hello {
+                stands = crate::mcp::stands(&v);
+                continue;
+            }
+            let Some(e) = v.get("error") else {
+                self.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+                return Ok(self);
+            };
+            if stands != Ok(true) {
+                stands = crate::mcp::stands(&v);
+            }
+            return match stands {
+                Ok(true) => {
+                    self.alone = true;
+                    Ok(self)
+                }
+                Ok(false) => Err(format!(
+                    "{}: {}",
+                    self.what,
+                    e["message"].as_str().unwrap_or("error")
+                )),
+                Err(m) => Err(format!("{}: {m}", self.what)),
+            };
+        }
+    }
+
+    fn launch(
+        set: &str,
+        command: &str,
+        args: &[String],
+        env: &[String],
+        dir: &Path,
     ) -> Result<Server, String> {
         let what = format!("tools `{set}` (`{command}`)");
         if !bare(command) {
@@ -149,7 +259,7 @@ impl Server {
             }
             let _ = drained_tx.send(());
         });
-        let mut s = Server {
+        Ok(Server {
             child,
             stdin,
             lines,
@@ -157,15 +267,8 @@ impl Server {
             drained,
             next_id: 0,
             what,
-        };
-        s.request(
-            "initialize",
-            json!({"protocolVersion": "2025-06-18", "capabilities": {},
-                   "clientInfo": {"name": "leash", "version": env!("CARGO_PKG_VERSION")}}),
-            limit,
-        )?;
-        s.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
-        Ok(s)
+            alone: false,
+        })
     }
 
     fn send(&mut self, v: &Value) -> Result<(), String> {
@@ -208,6 +311,13 @@ impl Server {
         matches!(self.child.try_wait(), Ok(None))
     }
 
+    fn missed(&mut self, m: Missed, method: &str, limit: Duration) -> String {
+        self.failed(&match m {
+            Missed::Late => format!("no answer to `{method}` within {}s", limit.as_secs()),
+            Missed::Gone => format!("it closed its output before answering `{method}`"),
+        })
+    }
+
     /// One request, and its answer: the `result`, or the error it gave.
     pub fn request(
         &mut self,
@@ -215,51 +325,67 @@ impl Server {
         params: Value,
         limit: Duration,
     ) -> Result<Value, String> {
+        let params = match self.alone {
+            true => crate::mcp::alone(params),
+            false => params,
+        };
+        let id = self.ask(method, params)?;
+        let (_, v) = self
+            .told(&[id], Instant::now() + limit)
+            .map_err(|m| self.missed(m, method, limit))?;
+        if let Some(e) = v.get("error") {
+            return Err(format!(
+                "{}: {}",
+                self.what,
+                e["message"].as_str().unwrap_or("error")
+            ));
+        }
+        Ok(v["result"].clone())
+    }
+
+    /// Sends a request, and says its id.
+    fn ask(&mut self, method: &str, params: Value) -> Result<u64, String> {
         self.next_id += 1;
         let id = self.next_id;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        let until = Instant::now() + limit;
+        Ok(id)
+    }
+
+    /// The first answer to come to one of these requests.
+    fn told(&mut self, ids: &[u64], until: Instant) -> Result<(u64, Value), Missed> {
         loop {
             let left = until.saturating_duration_since(Instant::now());
             let line = match self.lines.recv_timeout(left) {
                 Ok(l) => l,
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(self.failed(&format!(
-                        "no answer to `{method}` within {}s",
-                        limit.as_secs()
-                    )))
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(
-                        self.failed(&format!("it closed its output before answering `{method}`"))
-                    )
-                }
+                Err(RecvTimeoutError::Timeout) => return Err(Missed::Late),
+                Err(RecvTimeoutError::Disconnected) => return Err(Missed::Gone),
             };
             let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
                 // A line that is not a message (a server printing its banner
                 // to the wrong stream) is passed over.
                 continue;
             };
-            // A request of the server's own (it asks for the roots, or
-            // samples): answered that this client does not do it.
-            if v.get("method").is_some() {
+            // A request of the server's own: whether we are here, or, for
+            // the roots and samples it may ask for, that this client does
+            // not do it.
+            if let Some(method) = v.get("method") {
                 if let Some(rid) = v.get("id") {
-                    let _ = self.send(&json!({"jsonrpc": "2.0", "id": rid,
-                        "error": {"code": -32601, "message": "not supported by this client"}}));
+                    let mut said = json!({"jsonrpc": "2.0", "id": rid});
+                    match method == "ping" {
+                        true => said["result"] = json!({}),
+                        false => {
+                            said["error"] =
+                                json!({"code": -32601, "message": "not supported by this client"})
+                        }
+                    }
+                    let _ = self.send(&said);
                 }
                 continue;
             }
-            if v.get("id").and_then(Value::as_u64) != Some(id) {
-                continue;
+            match v.get("id").and_then(Value::as_u64) {
+                Some(id) if ids.contains(&id) => return Ok((id, v)),
+                _ => continue,
             }
-            if let Some(e) = v.get("error") {
-                return Err(format!(
-                    "{}: {}",
-                    self.what,
-                    e["message"].as_str().unwrap_or("error")
-                ));
-            }
-            return Ok(v["result"].clone());
         }
     }
 }

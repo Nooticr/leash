@@ -690,6 +690,84 @@ Versions 1.0 and 0.3 of the protocol are spoken, over JSON-RPC, with streaming
 The other way round, a task of yours handed to such an agent, is
 [`provider: remote`](ch05-02-providers.md#an-agent-built-with-something-else).
 
+## A tool for assistants: `mcp`
+
+The assistant you talk to, or the editor you write in, may know neither. What
+it knows is *tools*, given to it over the [Model Context
+Protocol](https://modelcontextprotocol.io) (MCP). One line makes the workflow
+such a tool:
+
+*Listing 15-6: a workflow any assistant can call (quotes/main.leash)*
+
+```leash
+use roles { owner, visitor }
+
+type Quote { item: Text, total: Money }
+
+workflow quote(item: Text, count: Int = 1) -> Quote {
+  expose "/quote" as visitor {
+    describe: "Prices a number of items"
+    key:      QUOTE_KEY
+    limit:    60 per hour
+    mcp:      yes
+  }
+  access { run: [visitor, owner]  decide: [owner] }
+
+  let total = 7.00 EUR * count
+  ask visitor -> ok: Approval { label: "Is this price fine?"  show: total }
+  ensure total > 0 EUR
+  return Quote { item: item, total: total }
+}
+```
+
+```bash
+QUOTE_KEY=k1 leash serve . --port 7702 --runs runs
+```
+
+All the tools of the program are at one address, `http://localhost:7702/mcp`.
+That address, and the key as a bearer token, are what an assistant's settings
+ask for. In [Claude Code](https://code.claude.com/docs/en/mcp), for one:
+
+```bash
+claude mcp add --transport http quotes http://localhost:7702/mcp --header "Authorization: Bearer k1"
+```
+
+What the assistant then sends, and what it is answered:
+
+```bash
+curl -s localhost:7702/mcp -H "Authorization: Bearer k1" -d '{
+  "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+  "params": {"name": "quote", "arguments": {"item": "cup", "count": 3}}}'
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"content":[…],"structuredContent":{
+  "id":"e168fda26-daae…","state":"waiting","asks":[{"ask":"1.1","n":0,
+   "message":"Is this price fine?","choices":["approve","reject"],
+   "context":{"show":{"money":"21.00","currency":"EUR"}}}]}}}
+```
+
+- **The answer is the run**: its `state` and, once it is `done`, its `result`. A
+  run that takes longer than the endpoint's `wait` goes on by itself, and the
+  assistant is told to look at it again with `run_look`, a tool that is there
+  beside yours, like `run_answer` and `run_cancel`.
+- **What it asks goes to the person**, when their client can ask them: they are
+  shown the question, the amount, and the words to choose from, and the model
+  is not in between. A client that cannot do this gives the question to the
+  model, with `run_answer` to answer it and the instruction to ask first.
+- **What goes wrong** is told to the model in words: an input of the wrong type, a
+  run that failed, a limit that is reached.
+- **What holds.** The key, the limit and the wait, and what a caller may see, are
+  the endpoint's. A caller is shown the tools that its key opens.
+
+> **Note.** A model can be told to ask first, and may not. When a yes must be a
+> person's, ask it of a role that is not the caller's: `ask owner`, answered
+> at your own door.
+
+The versions of the protocol are found out by themselves, from 2025-03-26 to
+2026-07-28, here and where your program calls [the tools of a
+server](ch08-01-declaring.md#a-tool-server-tools).
+
 The next section, [Versions and migration](ch15-03-versions.md), is what
 happens to the runs in the `runs` folder when you serve a new version of the
 program.
