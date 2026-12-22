@@ -868,6 +868,9 @@ pub struct Runtime<'a, 'h> {
     /// How long a step waits for a lock here before the run is parked on its
     /// journal, for whoever plays parked runs to go on with.
     pub stay_ms: u64,
+    /// Whether another run waits for the place this one is played in: then a
+    /// step that waits for a lock does not keep it.
+    pub wanted: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// What this run has read or written of each memory and session, by
     /// name and subject: the version, and the value as kept.
     kept_seen: Arc<Mutex<HashMap<String, (u64, Value)>>>,
@@ -1023,6 +1026,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             note_versions: Default::default(),
             active: Default::default(),
             stay_ms: 3_600_000,
+            wanted: None,
             kept_seen: Default::default(),
             know: vec![],
             run_id: String::new(),
@@ -1266,6 +1270,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             note_versions: self.note_versions.clone(),
             active: self.active.clone(),
             stay_ms: self.stay_ms,
+            wanted: self.wanted,
             kept_seen: self.kept_seen.clone(),
             know: vec![],
             run_id: self.run_id.clone(),

@@ -3864,11 +3864,13 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 }
                 let _walk = queued.walks();
                 let written_from = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let wanted = || server.tenants.gate.wanted(&server.tenant);
                 let run = engine
                     .starter(who.as_deref())
-                    // One that waits long for a lock leaves its place to
-                    // others: the sweeper comes back to it.
+                    // One that waits long for a lock, or whose place another
+                    // run waits for, leaves it: the sweeper comes back to it.
                     .parked_after(5_000)
+                    .parked_when(&wanted)
                     // And a lock let go of is somebody else's at once.
                     .on_event(move |ev| {
                         if ev["kind"] == "lock.released" {

@@ -2091,6 +2091,7 @@ pub struct Engine<'a> {
     no_sleep: bool,
     who: Option<String>,
     stay_ms: Option<u64>,
+    wanted: Option<&'a (dyn Fn() -> bool + Sync)>,
     frozen: Option<u64>,
     /// The tenant the run is for, and its profile when the operator already
     /// read it (the server does, before it accepts a run).
@@ -2120,6 +2121,7 @@ impl<'a> Engine<'a> {
             no_sleep: false,
             who: None,
             stay_ms: None,
+            wanted: None,
             frozen: None,
             tenant: None,
             profile: None,
@@ -2170,6 +2172,14 @@ impl<'a> Engine<'a> {
     /// waits for a person is, and goes on when it is played again.
     pub fn parked_after(mut self, ms: u64) -> Self {
         self.stay_ms = Some(ms);
+        self
+    }
+
+    /// Whether another run waits for the place this one is played in. While
+    /// it says yes, a run that waits for a lock is parked at once: a place
+    /// is for a run that has something to do.
+    pub fn parked_when(mut self, wanted: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        self.wanted = Some(wanted);
         self
     }
 
@@ -2494,6 +2504,7 @@ impl<'a> Engine<'a> {
         if let Some(ms) = self.stay_ms {
             rt.stay_ms = ms;
         }
+        rt.wanted = self.wanted;
         rt.tenant = tenant_id;
         rt.profile = profile;
         rt.frozen = self.frozen;

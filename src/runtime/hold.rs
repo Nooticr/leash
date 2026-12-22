@@ -275,7 +275,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// Whether waiting here is of no use: whoever is in the way is this run
     /// itself, parked, which goes on only once all of it is; or it has been
-    /// long, and the run is played again when the lock is free. In a test no
+    /// long, or another run waits for the place this one is played in, and
+    /// the run is played again when the lock is free. In a test no
     /// time goes by here: only a step of the run that is being played now
     /// can let go.
     fn parks(&self, by: &Value, began: Instant) -> bool {
@@ -287,7 +288,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         let others = by.iter().any(|h| h["run"] != me.as_str());
         let time = !self.no_sleep && others;
-        !(played || time) || began.elapsed().as_millis() as u64 >= self.stay_ms
+        let long = began.elapsed().as_millis() as u64 >= self.stay_ms;
+        !(played || time) || long || self.wanted.is_some_and(|w| w())
     }
 
     /// `let id = uuid()`: made once; a run played again reads it back.

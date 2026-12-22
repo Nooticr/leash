@@ -1110,27 +1110,38 @@ workflow asks(id: Text = "A") -> Text {
         }
     }
 
+    /// The project served, once it answers, and its address.
+    fn serve(dir: &PathBuf, args: &[&str]) -> (Killed, String) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let server = Killed(
+            leash(dir)
+                .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
+                .args(args)
+                .spawn()
+                .unwrap(),
+        );
+        let base = format!("http://127.0.0.1:{port}");
+        until(20, "up", || {
+            ureq::get(&format!("{base}/health"))
+                .call()
+                .is_ok()
+                .then_some(())
+        });
+        (server, base)
+    }
+
     /// Nine runs of one second each, for one account, at once: most are
     /// parked long before their turn, and each is woken as the one before it
     /// lets go, not at the server's next sweep, half a minute away.
     #[test]
     fn a_server_plays_the_next_as_the_lock_is_let_go_of() {
         let dir = project("next");
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let url = |p: &str| format!("http://127.0.0.1:{port}{p}");
-        let _server = Killed(
-            leash(&dir)
-                .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
-                .spawn()
-                .unwrap(),
-        );
-        until(20, "up", || {
-            ureq::get(&url("/health")).call().is_ok().then_some(())
-        });
+        let (_server, base) = serve(&dir, &[]);
+        let url = |p: &str| format!("{base}{p}");
         let start = |w: &str| {
             let v = call("POST", &url("/runs"), json!({"workflow": w, "as": "owner"}));
             v["id"]
@@ -1170,6 +1181,51 @@ workflow asks(id: Text = "A") -> Text {
         );
         assert_eq!(v["released"], 1, "{v}");
         until(15, "it is paid", || (state(&next) == "done").then_some(()));
+    }
+
+    /// Where only one run is played at a time, one that waits for a lock does
+    /// not keep the place from those behind it: were each to stay its five
+    /// seconds, the last of six would be played half a minute after the lock
+    /// is free.
+    #[test]
+    fn a_run_that_waits_for_a_lock_gives_its_place_to_one_that_wants_it() {
+        let quota = SERVED
+            .replace("wait 1s", "")
+            .replace("lock account", "quota { concurrent 1 }\nlock account");
+        let plain = SERVED.replace("wait 1s", "");
+        let cases = [
+            ("quota", quota, vec![]),
+            ("full", plain, vec!["--max-runs", "1"]),
+        ];
+        for (name, program, args) in cases {
+            let dir = project(name);
+            std::fs::write(dir.join("main.leash"), program).unwrap();
+            let (_server, base) = serve(&dir, &args);
+            let url = |p: &str| format!("{base}{p}");
+            let state = |id: &str| {
+                let v = call("GET", &url(&format!("/runs/{id}")), json!({}));
+                v["state"].as_str().unwrap_or("").to_string()
+            };
+            let start = |w: &str| {
+                let v = call("POST", &url("/runs"), json!({"workflow": w, "as": "owner"}));
+                v["id"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{v}"))
+                    .to_string()
+            };
+            let asks = start("asks");
+            until(10, "it asks", || (state(&asks) == "waiting").then_some(()));
+            let runs: Vec<String> = (0..6).map(|_| start("pay")).collect();
+            let v = call(
+                "POST",
+                &url(&format!("/runs/{asks}/answers")),
+                json!({"ask": "1.2", "answer": "approve", "as": "owner"}),
+            );
+            assert_eq!(v["recorded"], true, "{name}: {v}");
+            until(15, "all paid", || {
+                runs.iter().all(|r| state(r) == "done").then_some(())
+            });
+        }
     }
 
     /// Killed while it holds the lock, a run holds it still: nobody goes in
