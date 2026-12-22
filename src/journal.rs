@@ -1899,7 +1899,17 @@ pub fn fmt_event(ev: &Value) -> String {
         "output.fixed" if d["by"].is_string() => {
             format!("repaired by {}: {}", s(&d["by"]), short(&d["to"], 60))
         }
-        "should.unmet" => format!("kept, though not met: {}{}", s(&d["should"]), s(&d["why"])),
+        "should.unmet" => format!(
+            "kept, though not met: {}{}{}",
+            s(&d["should"]),
+            s(&d["why"]),
+            // Within a tenth of the length: why it was not asked for again.
+            if d["slight"] == true {
+                "  (by little: not asked again)"
+            } else {
+                ""
+            }
+        ),
         "task.done" => format!("by {}  {}", s(&d["by"]), short(&d["output"], 60)),
         "ask.waiting" => format!(
             "{}: {}  [{}]",

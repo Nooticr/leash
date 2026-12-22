@@ -3535,7 +3535,8 @@ the checks. A result that passes every `ensure` and not this is asked for once
 more in the same conversation, with what was measured; then the better of the
 two is kept, and the journal says what it falls short of (`should.unmet`, and
 `unmet` on `task.done`). It fails no attempt, calls no tool again and never
-ends a run. The condition is a computation: no `check`, no `judge`. A task
+ends a run. A length passed by a tenth or less (433 words for 400) is kept at
+once, on the record, and not asked about. The condition is a computation: no `check`, no `judge`. A task
 needs an `ensure` beside it, and it is written in a task only.
 
 The engine has one of its own: a text of a result that says the task again

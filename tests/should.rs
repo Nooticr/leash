@@ -145,7 +145,7 @@ fn done(o: Outcome) -> String {
 #[test]
 fn it_is_asked_for_once_more_in_the_same_conversation() {
     let j = journal("once");
-    let host = script(vec![Some(words(433)), Some(words(380))]);
+    let host = script(vec![Some(words(453)), Some(words(380))]);
     assert_eq!(done(play(&program(NOTE), &j, &host)), words(380));
     let seen = host.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
@@ -158,10 +158,10 @@ fn it_is_asked_for_once_more_in_the_same_conversation() {
     );
     // Asked again with the reason, and with what it wrote before it.
     assert!(seen[1].contains("attempt 1 "), "{}", seen[1]);
-    assert!(seen[1].contains(&words(433)), "{}", seen[1]);
+    assert!(seen[1].contains(&words(453)), "{}", seen[1]);
     assert!(
         seen[1].contains("[result s1: Almost")
-            && seen[1].contains("note.words is 433")
+            && seen[1].contains("note.words is 453")
             && seen[1].contains("leave out what matters least"),
         "{}",
         seen[1]
@@ -175,7 +175,7 @@ fn it_is_asked_for_once_more_in_the_same_conversation() {
 #[test]
 fn still_not_so_it_is_kept_and_the_journal_says_it() {
     // Told to shorten, a model may write more: the better of the two is kept.
-    for (first, second, kept) in [(433, 533, 433), (533, 433, 433)] {
+    for (first, second, kept) in [(453, 533, 453), (533, 453, 453)] {
         let j = journal(&format!("kept{first}"));
         let host = script(vec![Some(words(first)), Some(words(second))]);
         let p = program(NOTE);
@@ -188,7 +188,7 @@ fn still_not_so_it_is_kept_and_the_journal_says_it() {
         assert!(unmet[0]["data"]["why"]
             .as_str()
             .unwrap()
-            .contains("note.words is 433"));
+            .contains("note.words is 453"));
         assert_eq!(
             of(&all, "task.done")[0]["data"]["unmet"],
             json!(["note.words <= 400"])
@@ -206,22 +206,22 @@ fn whatever_the_second_turn_gives_the_first_result_stands() {
         .enumerate()
     {
         let j = journal(&format!("stands{i}"));
-        let host = script(vec![Some(words(433)), second]);
-        assert_eq!(done(play(&program(NOTE), &j, &host)), words(433));
+        let host = script(vec![Some(words(453)), second]);
+        assert_eq!(done(play(&program(NOTE), &j, &host)), words(453));
         assert_eq!(of(&events(&j), "should.unmet").len(), 1);
     }
     // One turn allowed: it is not asked again, and taken.
     let src = source(NOTE).replace("key: K }", "key: K max_turns: 1 }");
     let p = Program::parse(&src).unwrap();
-    let host = script(vec![Some(words(433))]);
-    assert_eq!(done(play(&p, &journal("oneturn"), &host)), words(433));
+    let host = script(vec![Some(words(453))]);
+    assert_eq!(done(play(&p, &journal("oneturn"), &host)), words(453));
 }
 
 #[test]
 fn a_run_stopped_between_the_two_goes_on_from_the_first() {
     let j = journal("resumed");
     let p = program(NOTE);
-    let host = script(vec![Some(words(433)), Some(words(380))]);
+    let host = script(vec![Some(words(453)), Some(words(380))]);
     play(&p, &j, &host);
     let whole = std::fs::read_to_string(&j).unwrap();
     let mut cut = String::new();
@@ -243,7 +243,7 @@ fn a_run_stopped_between_the_two_goes_on_from_the_first() {
 fn an_ensure_still_refuses_and_the_next_attempt_shortens_the_last() {
     let hard = NOTE.replace("should", "ensure");
     let j = journal("hard");
-    let host = script(vec![Some(words(433)), Some(words(420))]);
+    let host = script(vec![Some(words(453)), Some(words(420))]);
     assert!(matches!(
         play(&program(&hard), &j, &host),
         Outcome::Failed(_)
@@ -253,7 +253,7 @@ fn an_ensure_still_refuses_and_the_next_attempt_shortens_the_last() {
     assert!(!seen[0].contains("should be so"));
     assert!(seen[1].contains("attempt 2 "));
     assert!(
-        seen[1].contains("shorten what you handed in last") && seen[1].contains(&words(433)),
+        seen[1].contains("shorten what you handed in last") && seen[1].contains(&words(453)),
         "{}",
         seen[1]
     );
@@ -344,4 +344,87 @@ fn the_formatter_and_a_short_task_take_it() {
     let once = leash::format::format(&source(NOTE)).unwrap();
     assert!(once.contains("should note.words <= 400"), "{once}");
     assert_eq!(leash::format::format(&once).unwrap(), once);
+}
+
+#[test]
+fn a_length_passed_by_little_is_kept_and_not_asked_about() {
+    // A tenth and no more; `<` counts from the last length allowed.
+    for (check, n, asked) in [
+        ("should note.words <= 400", 440, false),
+        ("should note.words <= 400", 441, true),
+        ("should note.words < 401", 440, false),
+        ("should note.words < 401", 441, true),
+        ("should note.words <= 400 && note.words >= 5", 425, false),
+        // A length under its least is no length passed.
+        ("should note.words >= 400", 390, true),
+        // Something else is not met beside it: both are asked about.
+        (
+            "should note.words <= 400 && note.contains(\"Ana\")",
+            425,
+            true,
+        ),
+    ] {
+        let task = NOTE.replace("should note.words <= 400  ", check);
+        let j = journal("little");
+        let host = script(vec![Some(words(n)), Some(words(300))]);
+        let got = done(play(&program(&task), &j, &host));
+        let turns = host.seen.lock().unwrap().len();
+        let all = events(&j);
+        assert_eq!(turns, if asked { 2 } else { 1 }, "{check} {n}");
+        assert_eq!(!of(&all, "should.asked").is_empty(), asked, "{check} {n}");
+        if !asked {
+            assert_eq!(got, words(n));
+            // On the record all the same, with why it was not asked about.
+            let unmet = of(&all, "should.unmet");
+            assert_eq!(unmet.len(), 1, "{check} {n}");
+            assert_eq!(unmet[0]["data"]["slight"], true);
+            assert!(!of(&all, "task.done")[0]["data"]["unmet"].is_null());
+        }
+    }
+    // A hard bound has no margin.
+    let j = journal("nomargin");
+    let host = script(vec![Some(words(401)), Some(words(300))]);
+    let hard = NOTE.replace("should", "ensure");
+    assert_eq!(done(play(&program(&hard), &j, &host)), words(300));
+    assert_eq!(of(&events(&j), "task.attempt_failed").len(), 1);
+}
+
+#[test]
+fn a_number_that_is_no_length_and_a_field_of_a_list_have_their_own_rule() {
+    let src = |should: &str| {
+        format!(
+            r#"{HEAD}
+type Line {{ text: Text  n: Int }}
+workflow main() -> List<Line> {{
+  agent: a
+  task t -> lines: List<Line> {{
+    goal: "Write the lines of the page."
+    ensure lines.len >= 1 else "a line"
+    should {should} else "as asked"
+  }}
+  return lines
+}}
+test "t" {{
+  run main() as owner
+  task t returns [Line {{ text: "one two three four five six seven eight nine ten eleven", n: 11 }}] then returns [Line {{ text: "one two", n: 2 }}]
+  expect done
+}}
+"#
+        )
+    };
+    let asked = |should: &str| {
+        let s = src(should).replace(
+            "  expect done\n",
+            "  expect done\n  expect event should.asked in t\n",
+        );
+        let p = Program::parse(&s).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let failures = p.test()[0].failures.clone();
+        assert!(failures.len() <= 1, "{failures:?}");
+        failures.is_empty()
+    };
+    // Eleven words where ten are asked for, in an item of a list.
+    assert!(!asked("lines.all(l => l.text.words <= 10)"));
+    assert!(asked("lines.all(l => l.text.words <= 9)"));
+    // A count is no length: eleven is not ten.
+    assert!(asked("lines.all(l => l.n <= 10)"));
 }

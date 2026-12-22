@@ -3892,9 +3892,18 @@ task week -> note: Text {
 - The agent is told it from the start, after the checks.
 - A result that passes every `ensure` and not every `should` is asked for
   **once more, in the same conversation** (`should.asked`): the agent reads what
-  is not met and what was measured (`note.words is 433`), and mends the text it
+  is not met and what was measured (`note.words is 533`), and mends the text it
   has just handed in. It is one turn and no attempt: `on fail` is not touched,
   no tool is called again.
+- **A length passed by a tenth or less is not asked about**: `note.words <=
+  400` with 433, and never with 441. The whole text would be written once more
+  to lose a few words, and what a model writes is the dearest thing a run pays
+  for: a report of 2,025 words was once written again for a limit of 2,000. It
+  is so of an upper bound on the words of a text, or on the characters of one,
+  the texts of a list too (`tags.all(t => t.words <= 20)`); when something else
+  is not met beside it, the agent is asked, and told of both. It is on the
+  record as below, with `slight: true`. A least length, a count and any other
+  condition have no margin, and neither has an `ensure`.
 - Then a result is taken, whatever came back. Of the two that passed every
   `ensure`, the one that falls short of the fewest `should`s, and by the least,
   is kept: a model asked to shorten sometimes writes more. When the agent hands

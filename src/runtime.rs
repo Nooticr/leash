@@ -281,12 +281,14 @@ struct Kept {
 
 /// A `should` a result does not meet: as written, what was measured with
 /// what it means in words, and by how much a bound is passed (0 when the
-/// condition has no measure).
+/// condition has no measure). `slight`: a length passed by a tenth or less,
+/// and nothing else: on the record, and not asked about.
 #[derive(Debug, Clone)]
 struct Unmet {
     src: String,
     why: String,
     by: i64,
+    slight: bool,
 }
 
 /// What of a result is its task said again (`own_words`).
@@ -303,6 +305,7 @@ fn echo(shown: &str, what: &str, text: &str) -> Unmet {
         src: format!("`{shown}` says what was found or done, not {what} again"),
         why: format!(" (it says {})", expr::short(&Value::from(text), 80)),
         by: 0,
+        slight: false,
     }
 }
 
@@ -9205,7 +9208,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             if off(&k.unmet) < off(&unmet) {
                                 return Ok((k.output, turns));
                             }
-                        } else if !unmet.is_empty() && !handed_in.is_empty() && turn + 1 < max_turns
+                        } else if unmet.iter().any(|u| !u.slight)
+                            && !handed_in.is_empty()
+                            && turn + 1 < max_turns
                         {
                             self.emit(
                                 a,
@@ -10764,10 +10769,52 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 src: src.clone(),
                 why: format!("{was}{}", self.said(en)),
                 by: self.past(e),
+                slight: self.nearly(t, e),
             });
         }
         self.scopes.pop();
         out
+    }
+
+    /// Whether a condition holds once each upper bound it sets on a length
+    /// is moved by a tenth. A `should note.words <= 2000` met with 2,025 is
+    /// not worth asking for again: the whole text is written once more, and
+    /// output is the dearest thing a run pays for. (Found with a real model:
+    /// a report of 2,025 words was written again to lose 25.)
+    fn nearly(&mut self, t: &Task, e: &Expr) -> bool {
+        match e {
+            Expr::Binary(l, "&&", r) => self.nearly(t, l) && self.nearly(t, r),
+            Expr::Binary(..) => {
+                let mut ups = vec![];
+                self.lengths(t, e, true, &mut ups);
+                if let [(of, _, most, under)] = ups[..] {
+                    let (Ok(of), Ok(most)) = (self.eval(of), self.eval(most)) else {
+                        return false;
+                    };
+                    let (Some(is), Some(most)) = (of.as_i64(), most.as_i64()) else {
+                        return false;
+                    };
+                    let most = if under { most.saturating_sub(1) } else { most };
+                    return is <= most.saturating_add(most.max(0) / 10);
+                }
+                matches!(self.eval(e), Ok(Value::Bool(true)))
+            }
+            Expr::Call(o, m, args) if m == "all" => {
+                let [Arg::Lambda(x, body)] = args.as_slice() else {
+                    return false;
+                };
+                let Ok(Value::Array(items)) = self.eval(o) else {
+                    return false;
+                };
+                items.into_iter().all(|item| {
+                    self.scopes.push(HashMap::from([(x.clone(), item)]));
+                    let ok = self.nearly(t, body);
+                    self.scopes.pop();
+                    ok
+                })
+            }
+            _ => matches!(self.eval(e), Ok(Value::Bool(true))),
+        }
     }
 
     /// By how much a result is past the bounds a condition sets, added up:
@@ -11458,7 +11505,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 p,
                 "should.unmet",
                 attempt,
-                json!({"should": u.src, "why": u.why}),
+                if u.slight {
+                    // Why it was not asked for again.
+                    json!({"should": u.src, "why": u.why, "slight": true})
+                } else {
+                    json!({"should": u.src, "why": u.why})
+                },
             );
         }
         // What the task proposes to write to memory, worked out now from

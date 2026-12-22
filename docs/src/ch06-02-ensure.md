@@ -265,7 +265,9 @@ The agent is told both from the start, with a length to aim at below the bound
 front of it: what does not hold, what was measured, mend it. That is one turn,
 not an attempt: no tool is called again and `on fail` does not play. Then the
 better of the two is taken, and the journal says what it falls short of
-(`should.unmet`). Keep `ensure` for what cannot be used otherwise: the length a
+(`should.unmet`). A length passed by a tenth or less (433 words for 400) is
+taken as it is, and on the record: writing the whole note again costs more than
+the 33 words. Keep `ensure` for what cannot be used otherwise: the length a
 service refuses, a figure that is a safety rule.
 
 A text an `ensure` refuses as too long is treated with the same care: the next
