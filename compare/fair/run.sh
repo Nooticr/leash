@@ -22,6 +22,8 @@ unset LEASH_RACE_KEY ANT_KEY
 cargo build --release
 cp target/release/leash "$W/leash"
 if [ ! -x "$W/leash-2.8.0" ]; then
+  # A shallow clone has no tags.
+  git rev-parse -q --verify v2.8.0^{commit} >/dev/null || git fetch --depth 1 origin tag v2.8.0
   [ -d "$W/src-2.8.0" ] || git worktree add --detach "$W/src-2.8.0" v2.8.0
   CARGO_TARGET_DIR="$W/build-2.8.0" cargo build --release --manifest-path "$W/src-2.8.0/Cargo.toml"
   cp "$W/build-2.8.0/release/leash" "$W/leash-2.8.0"
