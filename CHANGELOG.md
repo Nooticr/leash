@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **A ready-listener whose runs keep failing is held back.** `on ready q` began a run whenever
+  `q` had an item ready and no run of it was going. A run that failed before it took the item
+  (a tool refused because the role was paused, say) left the item ready, and nothing counted
+  that attempt. So the next look, ten seconds later, began another run, without end: live, a
+  paused Market Research Analyst failed a run every ten seconds. The server now waits after
+  each failed run for the queue: a minute, then twice as long after each one in a row, an hour
+  at most (`LEASH_READY_HOLD_SECS` sets the first wait). The wait is read from the runs'
+  journals, so a restart keeps it, and work added or changed after the last failed run lets
+  the workflow go at once. It is said once, with the reason and the time of the next try.
+  `GET /listeners` lists each listener: its queue, whether work is ready, how many runs failed
+  in a row, and until when it is held.
+- **The `when` of a workflow's schedules holds for its ready work too.** A workflow with
+  `schedule … when …` and `on ready` was begun for ready work even for a tenant whose `when`
+  kept its moments from it. It now begins only while one of those `when`s holds.
 - **A tenant whose profile cannot be read is said once, not once per schedule.** Each
   schedule whose `when` reads the profile printed a line of its own ("its `when` cannot be read,
   the moment of … is passed over: …"), and printed it again after each restart. A server that serves tenants also keeps the

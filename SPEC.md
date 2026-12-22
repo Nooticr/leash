@@ -7196,6 +7196,23 @@ asked by a run; the application, which knows when a store is connected, says
 so with `POST /carried/fixes/ID/ready`. The run's first line says what began
 it (`work ready in fixes`, in `leash team`).
 
+A run begun that way that fails before it takes the item (a tool refused, the
+role paused by its application) leaves the item ready, and nothing counts it
+as taken. So the server holds the workflow back after each such failure: the
+next run for that queue waits a minute after the failed one ended, then two,
+four, and so on to an hour at most (`LEASH_READY_HOLD_SECS` sets the first
+wait), counted from the runs that failed in a row, newest first. The hold is
+read from those runs' journals, so a server started again keeps it. Work
+added to the queue, or an item changed, after the last failed run began lets
+the workflow go at once: the runs that failed never saw it. A run that ends
+in any other way ends the hold. The server says the hold once, with why the
+last run failed and when the next begins, and `GET /listeners` lists each
+`on ready` workflow with its queue, whether work is ready, how many runs
+failed in a row and until when it is held. A workflow whose schedules have a
+`when` is begun for ready work only while one of those holds, as its moments
+are: what keeps it from a tenant (`tenant.hired.contains(...)`) keeps that
+tenant's ready work from it too. `on ready` itself takes no `when`.
+
 **Showing, editing, clearing.** Whoever may reach the server's own routes (the
 `LEASH_TOKEN`, or the machine itself) may use them; on the command line the
 board is `--runs DIR`'s `board.json`.

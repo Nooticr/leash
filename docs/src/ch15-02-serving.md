@@ -365,6 +365,7 @@ curl localhost:7700/ready
 |---|---|
 | `GET /workflows` | what the program can start |
 | `GET /schedules` | the scheduled workflows and when each begins next |
+| `GET /listeners` | the workflows that begin when work is ready (`on ready`): each queue, whether work is ready now, how many runs begun for it failed in a row, and until when it is held back after them |
 | `GET /team` | the team's goal, figures, targets, spending and runs |
 | `POST /signals` | `{signal, value, as}`: begins what listens, wakes what waits |
 | `GET /runs?as=role&state=` | the runs this role may watch |

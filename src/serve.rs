@@ -1465,6 +1465,9 @@ struct ReadyState {
     looked: Option<std::time::Instant>,
     /// The run each `on ready` workflow last began, by workflow.
     previous: std::collections::HashMap<String, String>,
+    /// For each listener held back, how many runs in a row had failed when
+    /// that was last said: said again only when it changes.
+    held_said: std::collections::HashMap<String, u32>,
 }
 
 /// How often the queues of a tenant whose board has not changed are looked
@@ -1502,7 +1505,7 @@ fn ready_tick(server: &Arc<Server>, st: &mut ReadyState, every: Duration) {
     }
     st.board_changed = changed;
     st.looked = Some(std::time::Instant::now());
-    begin_ready(server, &mut st.previous);
+    begin_ready(server, &mut st.previous, &mut st.held_said);
 }
 
 /// Shard `i` of `n` (`leash serve --shard i/n`): this process serves the
@@ -1630,10 +1633,140 @@ fn sweep_times() -> (Duration, Duration) {
     )
 }
 
+/// What holds a ready-listener back: the runs it began for its queue that
+/// failed one after another, newest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadyHold {
+    /// How many failed in a row (counted up to 8: the wait is at its most by then).
+    pub failed: u32,
+    /// When the newest of them began, in ms.
+    pub began: u64,
+    /// Until when no run is begun for the queue, in ms.
+    pub until: u64,
+    /// Why the newest failed.
+    pub why: String,
+}
+
+/// The first wait after a failed run: a minute (`LEASH_READY_HOLD_SECS`
+/// changes it). It doubles with each failure after, to an hour at most.
+fn ready_hold_first_ms() -> u64 {
+    std::env::var("LEASH_READY_HOLD_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(60)
+        * 1000
+}
+
+/// The longest a ready-listener is held back: an hour.
+pub const READY_HOLD_MOST_MS: u64 = 3_600_000;
+
+/// The wait after `failed` runs failed in a row.
+pub fn ready_wait_ms(failed: u32, first_ms: u64) -> u64 {
+    if failed == 0 {
+        return 0;
+    }
+    first_ms
+        .saturating_mul(1u64 << (failed - 1).min(20))
+        .min(READY_HOLD_MOST_MS.max(first_ms))
+}
+
+/// The hold on `wf`, read from the journals of the runs it began for ready
+/// work (`ready-<workflow>-<ms>`) alone: a server started again holds back
+/// as the one before did, and reads at most the eight newest.
+pub fn ready_hold(runs: &std::path::Path, wf: &str) -> Option<ReadyHold> {
+    let name: String = wf
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let prefix = format!("ready-{name}-");
+    let mut began: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(runs)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let ms = n
+                .strip_prefix(&prefix)?
+                .strip_suffix(".jsonl")?
+                .parse()
+                .ok()?;
+            Some((ms, e.path()))
+        })
+        .collect();
+    began.sort_by_key(|b| std::cmp::Reverse(b.0));
+    let mut failed = 0u32;
+    let mut newest: Option<(u64, u64, String)> = None;
+    for (ms, path) in began.iter().take(8) {
+        let Ok(st) = crate::status(&path.to_string_lossy()) else {
+            break;
+        };
+        if st["state"] != "failed" {
+            break;
+        }
+        failed += 1;
+        if newest.is_none() {
+            let ended = st["ended_at"].as_u64().unwrap_or(*ms);
+            let why = st["reason"]
+                .as_str()
+                .map(crate::expr::one_line)
+                .unwrap_or_default();
+            newest = Some((*ms, ended, why));
+        }
+    }
+    let (began, ended, why) = newest?;
+    Some(ReadyHold {
+        failed,
+        began,
+        until: ended.max(began) + ready_wait_ms(failed, ready_hold_first_ms()),
+        why: if why.is_empty() {
+            "no reason given".into()
+        } else {
+            why
+        },
+    })
+}
+
+/// Whether `wf` may begin for ready work now: where its schedules have a
+/// `when`, one of them must hold (as for its moments); with none, always.
+/// The profile is read only for a workflow that has one.
+fn ready_when(server: &Arc<Server>, wf: &str, now: u64) -> Result<bool, String> {
+    let file = &server.program.file;
+    let Some(w) = file.workflows.iter().find(|w| w.name == wf) else {
+        return Ok(true);
+    };
+    if !w.body.schedules.iter().any(|s| s.cond.is_some()) {
+        return Ok(true);
+    }
+    let profile = match file.tenant.as_ref().map(|d| d.tool.is_some()) {
+        Some(true) => {
+            let mut h = crate::live::LiveHost::new(file);
+            crate::host::Host::act_for(
+                &mut h,
+                &server.tenant,
+                Some(std::path::Path::new(&server.runs)),
+            );
+            crate::tenant::fetch(file, &server.tenant, &mut h)?
+        }
+        Some(false) => crate::tenant::from_file(file, &server.tenant)?,
+        None => Value::Null,
+    };
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    for s in &w.body.schedules {
+        if crate::schedule::holds(file, w, s, &profile, Some(&board), now as i64)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
 /// default.
-fn begin_ready(server: &Arc<Server>, previous: &mut std::collections::HashMap<String, String>) {
+fn begin_ready(
+    server: &Arc<Server>,
+    previous: &mut std::collections::HashMap<String, String>,
+    held_said: &mut std::collections::HashMap<String, u32>,
+) {
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
     // A handoff whose time has passed escalates, once, at the first look.
@@ -1664,6 +1797,39 @@ fn begin_ready(server: &Arc<Server>, previous: &mut std::collections::HashMap<St
         };
         if busy {
             continue;
+        }
+        let tag = if server.tenant == "default" {
+            String::new()
+        } else {
+            format!("[tenant {}] ", server.tenant)
+        };
+        // Runs it began for this queue that failed one after another hold it
+        // back, longer each time, unless work came that they never saw.
+        if let Some(h) = ready_hold(runs, &wf) {
+            let fresh = crate::keep::ready_changed(&board, &queue, now) > h.began;
+            if !fresh && now < h.until {
+                if held_said.get(&wf) != Some(&h.failed) {
+                    eprintln!(
+                        "leash: {tag}work ready in `{queue}`: the last {} run(s) of `{wf}` begun for it failed ({}); the next is begun at {} UTC, or at once when work is added or changed",
+                        h.failed,
+                        h.why,
+                        crate::keep::stamp(h.until)
+                    );
+                    held_said.insert(wf.clone(), h.failed);
+                }
+                continue;
+            }
+        }
+        held_said.remove(&wf);
+        // The workflow's own `when`, where its schedules have one: what keeps
+        // its moments from a tenant keeps its ready work from it too.
+        match ready_when(server, &wf, now) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(m) => {
+                eprintln!("leash: {tag}work ready in `{queue}`: `{wf}` is not begun: its `when` cannot be read: {m}");
+                continue;
+            }
         }
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
@@ -2492,6 +2658,34 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 }
             }
             respond(&stream, 200, &json!({"schedules": list}))
+        }
+        // The workflows that begin when work is ready in a queue: whether there
+        // is some now, and whether runs that failed in a row hold it back.
+        ("GET", ["listeners"]) => {
+            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let ready: Vec<(String, String, String)> =
+                crate::keep::ready_listeners(&server.program.file, &board, now);
+            let mut list = vec![];
+            for w in &server.program.file.workflows {
+                for l in &w.body.ready_listens {
+                    let hold =
+                        ready_hold(std::path::Path::new(&server.runs), &w.name).filter(|h| {
+                            now < h.until
+                                && crate::keep::ready_changed(&board, &l.queue, now) <= h.began
+                        });
+                    list.push(json!({
+                        "workflow": w.name, "queue": l.queue, "as": l.role,
+                        "ready": ready.iter().any(|(wf, _, q)| wf == &w.name && q == &l.queue),
+                        "failed_in_a_row": hold.as_ref().map_or(0, |h| h.failed),
+                        "held_until": hold.as_ref().map(|h| crate::keep::stamp(h.until)),
+                        "held_until_ms": hold.as_ref().map(|h| h.until),
+                        "why": hold.as_ref().map(|h| h.why.clone()),
+                    }));
+                }
+            }
+            respond(&stream, 200, &json!({"listeners": list}))
         }
         // Over a transport: where it stands (`leash org --transport` reads who is up).
         ("GET", ["transport"]) => match &server.remote {
