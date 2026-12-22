@@ -185,6 +185,7 @@ What to notice:
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `owned by` | after a queue: the agent whose workflows take and close its items | [queue](#queue) |
+| `at most N attempts` | after a queue: how many runs may fail on an item before it is set aside (3 if not said) | [queue](#queue) |
 | `at most N taken` | after a queue: how many of its items may be held at once | [queue](#queue) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
@@ -4420,7 +4421,8 @@ let <name> = <queue>.status(<key>)
 
 `s.state` is a `CarriedState` (`"none"`, `"ready"`, `"deferred"`, `"taken"`,
 `"done"`, `"blocked"`), `s.by` the workflow whose run took, closed or last
-carried it, `s.owner` the queue's owner, `s.reason` and `s.attempts`; the
+carried it, `s.owner` the queue's owner, `s.reason` and `s.attempts`, `s.aside`
+whether it was set aside after runs failed on it; the
 look is a line `queue.looked` of the journal, read back when the run is
 played again. Of a queue `owned by` an agent, only the workflows that agent
 works in may take (`.ready`), close, or begin on ready work (`on ready`);
@@ -5972,7 +5974,7 @@ workflow weekly() -> Text {
 ### queue
 
 ```leash,fragment
-queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [evidence <type>]
+queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [at most <N> taken] [at most <N> attempts] [evidence <type>]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
@@ -5983,7 +5985,11 @@ Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-cl
 on its items; any workflow hands work over with `add` and `defer`, and reads
 where an item stands with `q.status(key)`. `helped by care`: workflows of
 `care` may add evidence and a comment with `mark`. `at most 2 taken`: no more
-than two items held at once. `evidence Photo`: what `evidence` says on the
+than two items held at once. An item whose run failed waits before it is
+ready again (five minutes, then four times longer each time, six hours at
+most) and comes after those that have not failed; after three failed runs, or
+the `at most 5 attempts` the queue says, it is set aside until `leash carried
+<program> <queue> ready ID`. `evidence Photo`: what `evidence` says on the
 items is a `Photo`, not a text. `leash carried <program>` shows them, and the
 owner; see [Work items](#work-items-mark-hand-refuse).
 

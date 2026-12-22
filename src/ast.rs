@@ -1228,6 +1228,9 @@ pub struct QueueDecl {
     pub helpers: Vec<String>,
     /// `at most 3 taken`: how many of its items may be held by runs at once.
     pub wip: Option<i64>,
+    /// `at most 5 attempts`: how many runs may fail on an item before it is
+    /// set aside (`keep::TRIES` when the queue does not say).
+    pub tries: Option<i64>,
     /// `evidence Receipt`: what an item is closed with, when it is not text.
     pub evidence: Option<Type>,
     pub line: usize,

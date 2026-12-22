@@ -7245,15 +7245,36 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   counting this one) and `f.reason` (the last reason given by whoever carried,
   deferred, closed or let go of it, `""` if none). Each item keeps its last 40
   lines of history (`added`, `deferred`, `taken`, `released`, `done`,
-  `blocked`, `reopened`: when, which run, why), which `leash carried` shows.
+  `blocked`, `reopened`, `failed`, `set aside`: when, which run, why), which `leash carried` shows.
   `f` can be given back to `defer`, `add` and `close` as it is.
 - *Taken, not shared.* Taking an item is one transaction: two runs side by
   side never take the same one, each takes what the other left. A taken item
   is held by the run; one the run does not close is let go as the run ends
-  (done, failed or cancelled), ready again with the reason on its history, its
-  attempts one more. A run parked on a `wait` or a question keeps what it
+  (done or cancelled), ready again with the reason on its history, its
+  attempts one more. One the run failed on waits first (*Failed*, below). A run parked on a `wait` or a question keeps what it
   took. A run that died without ending holds it until it is resumed, or until
   a person says `leash carried <program> fixes release ID`.
+- *Failed.* An item whose run failed is not ready again at once, whatever
+  else is queued: it waits five minutes after the first failure
+  (`LEASH_RETRY_SECS` sets that wait), four times longer after each one more
+  (twenty minutes, an hour and twenty), six hours at most. Ready again, it is
+  taken after every item no run has failed on. After three failed runs, or as
+  many as the queue says (`queue fixes: Fix by store at most 5 attempts`), it
+  is **set aside**: no run takes it and it begins none, until a person says
+  `leash carried <program> fixes ready ID` (or `POST
+  /carried/fixes/ID/ready`). It stays open, and found again it is the same
+  item. The run whose failure sets it aside says so once: a line
+  `queue.aside` (`queue`, `id`, `failed`, `why`), and the people its failure
+  would be told to are told.
+  - What counts is a run that failed with the item in hand and begun: the
+    items behind it in the same `for` are let go, ready, with nothing counted.
+    An item that failed in a loop that is `isolated` counts, though its run
+    went on. A run that is cancelled counts for nothing.
+  - What a program puts back itself (`defer`, `add`), closes or hands over is
+    no failure, and forgets those before.
+  - `f.reason` is the engine's own words. Why the last run failed may quote
+    what someone outside wrote: it is for people (`failure`, in `leash
+    carried` and over HTTP), and no program reads it.
 - *Ready.* An item is ready if it was added, if its moment has come on the
   clock of the run (`leash test` can move it), or if its rule holds when the
   run asks. A rule that fails, or answers something other than true or false,
@@ -7284,7 +7305,8 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 - *Where an item stands.* `let s = reviews.status(r.id)` reads one item by
   its key, without taking it: `s.state` is a `CarriedState` (`"none"` for an
   item the queue does not have, `"ready"`, `"deferred"`, `"taken"`, `"done"`
-  or `"blocked"`), `s.by` the workflow whose run took, closed or last carried
+  or `"blocked"`), `s.aside` whether it is set aside (its state is then
+  `"deferred"`), `s.by` the workflow whose run took, closed or last carried
   it (`a person` for a person, `""` for none), `s.owner` the queue's owner
   (`""` if it has none), `s.reason` and `s.attempts` as on a taken item. The
   answer is the type `Carried`, which the language declares where a program
@@ -7326,7 +7348,8 @@ item's, and the queue does not write over it (`q.status(key)` still says
 the queue's). What a step says of an item as work is the program's own
 words to the next run, so untrusted text in it is refused as in a field.
 
-- *The order of `.ready`.* The most pressing first (`urgent`, `high`,
+- *The order of `.ready`.* What no run has failed on, then what runs have,
+  the least often first; among these the most pressing first (`urgent`, `high`,
   `normal`, `low`), then the soonest due (none last), then the oldest.
 - *Overdue.* An open item past its `due` is overdue: `f.overdue`,
   `s.overdue`, `leash carried` (`OVERDUE since ...`, and `leash carried
@@ -7385,7 +7408,7 @@ for the next run. One transaction, as taking always is.
 
 **Work figures.** `let w = fixes.figures()` reads, from the queue's items
 and their history, a `CarriedFigures`: `w.open`, `w.ready`, `w.taken`,
-`w.done`, `w.blocked`, `w.overdue`, `w.reopened`, `w.escalated`,
+`w.done`, `w.blocked`, `w.aside`, `w.overdue`, `w.reopened`, `w.escalated`,
 `w.handed_in`, and the mean minutes from carried to taken
 (`w.take_minutes`), to closed (`w.close_minutes`) and from handed to
 accepted (`w.accept_minutes`). A step, a line `queue.counted`, read back
@@ -7399,10 +7422,10 @@ backup and how many nobody answered.
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
 is ready by `add`, by a `defer` whose moment has come, or by a person or the
 application saying so. `leash serve` looks every ten seconds, and begins one
-unless a run it began that way is still going; an item that has been taken
-three times without being closed no longer begins runs (a failing run does
-not begin itself without end: the item waits for the next scheduled or hand-made
-run). An item waiting on a rule does not begin one by itself, since a rule is
+unless a run it began that way is still going. An item a run failed on waits,
+and is set aside after three (*Failed*, above); one that runs that ended well
+have taken three times without closing it or putting it back no longer begins
+runs, and waits for the next scheduled or hand-made run. An item waiting on a rule does not begin one by itself, since a rule is
 asked by a run; the application, which knows when a store is connected, says
 so with `POST /carried/fixes/ID/ready`. The run's first line says what began
 it (`work ready in fixes`, in `leash team`).
@@ -7415,7 +7438,8 @@ four, and so on to an hour at most (`LEASH_READY_HOLD_SECS` sets the first
 wait), counted from the runs that failed in a row, newest first. The hold is
 read from those runs' journals, so a server started again keeps it. Work
 added to the queue, or an item changed, after the last failed run began lets
-the workflow go at once: the runs that failed never saw it. A run that ends
+the workflow go at once: the runs that failed never saw it. (What those runs added or put
+back themselves is not such work.) A run that ends
 in any other way ends the hold. The server says the hold once, with why the
 last run failed and when the next begins, and `GET /listeners` lists each
 `on ready` workflow with its queue, whether work is ready, how many runs
@@ -7431,7 +7455,7 @@ board is `--runs DIR`'s `board.json`.
 | write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
 | queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
-| the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue]` | `GET /carried/{queue}[?state=]` |
+| the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue\|aside]` | `GET /carried/{queue}[?state=]` |
 | work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
@@ -7461,13 +7485,14 @@ fixes has [Fix { ... }, { store: "b", problem: "x", priority: "urgent",
 state: "taken" }]` puts items in a queue as earlier runs left them (a field
 the item's type does not have is what the queue knows of it: `state`,
 `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`,
-`attempts`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
+`attempts`, `failed`, `reason`, `until`, and `handoff: { from: "fixes", by: "desk",
 accept_by: "...", done_by: "...", accepted: true }`); a `later 2d` the
 run never waited for is time that goes by after it ends, and a handoff
 whose time passes escalates; an `expect`
 reads each note as the run left it, each set of shared notes as a record of
 its notes, and each queue as a
-list of its items (their fields, with `id`, `state`, `attempts`, `reason`,
+list of its items (their fields, with `id`, `state`, `attempts`, `failed`,
+`aside`, `reason`,
 what each is as work, `accepted`, `escalated`, `refused`, `handed_by`, and
 `history`, the list of what it went through):
 `expect fixes.first.state == "done"`, `expect pricing.first.history ==

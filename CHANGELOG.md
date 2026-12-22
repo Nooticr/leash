@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Work a run fails on no longer begins it again without end.** An item whose run failed was ready
+  again at once: a workflow with `on ready` began on it four times in fourteen minutes, each time
+  paid for, and `for f in fixes.ready limit 1` never reached the items behind it. It now waits,
+  five minutes and then four times longer each time, comes after every item that has not failed,
+  and is set aside after three failed runs (`queue fixes: Fix by store at most 5 attempts` says
+  otherwise): kept open, shown by `leash carried` and `GET /carried` with why the last run failed,
+  said once (`queue.aside`, and to the people a failure is told to), and taken again once a person
+  makes it `ready`. What a program defers itself is no failure. `s.aside` and `w.aside` read it.
+  The hold on a workflow whose runs fail is no longer ended by what those runs did themselves.
 - **`should`: what a result is asked for and not refused for.** With real models, three runs of
   four ended on `ensure note.words <= 400`: the model wrote 433 to 533 words, twice, and the run
   was lost for an internal note. `should note.words <= 400 else "at most 400 words"`, in a task,

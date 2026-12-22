@@ -592,7 +592,7 @@ fn given_queue(
         let mut engine = Map::new();
         for k in [
             "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened",
-            "attempts", "reason", "until", "handoff",
+            "attempts", "failed", "reason", "until", "handoff",
         ] {
             if !own.iter().any(|f| f == k) {
                 if let Some(x) = o.remove(k) {
@@ -655,6 +655,7 @@ fn given_queue(
         let item = json!({
             "id": id, "value": value, "state": state, "until": until,
             "attempts": engine.get("attempts").cloned().unwrap_or(json!(if state == "taken" { 1 } else { 0 })),
+            "failed": engine.get("failed").cloned().unwrap_or(json!(0)),
             "reason": engine.get("reason").cloned().unwrap_or(json!("")),
             "taken_by": if state == "taken" { json!("an earlier run") } else { Value::Null },
             "by": "a test", "created": now, "updated": now,
@@ -766,6 +767,15 @@ fn scope_after(
                         json!(h["escalated"].as_array().is_some_and(|e| !e.is_empty())),
                     );
                     o.insert("refused".into(), json!(h["refused"].is_object()));
+                    // (A field of the item's own type keeps its name.)
+                    for (k, v) in [
+                        ("failed", json!(i["failed"].as_u64().unwrap_or(0))),
+                        ("aside", json!(crate::keep::is_aside(i))),
+                    ] {
+                        if !own.iter().any(|f| f == k) {
+                            o.insert(k.into(), v);
+                        }
+                    }
                     o.insert("handed_by".into(), json!(h["by"].as_str().unwrap_or("")));
                     let events: Vec<Value> = i["history"]
                         .as_array()

@@ -499,19 +499,20 @@ fn an_item_keeps_its_identity_attempts_and_last_reason_across_runs() {
     let it = d.item("east");
     assert_eq!(
         (it["state"].as_str(), it["attempts"].as_u64()),
-        (Some("ready"), Some(1))
+        (Some("deferred"), Some(1))
     );
     assert!(it["reason"].as_str().unwrap().contains("failed"), "{it}");
     let id = it["id"].clone();
     let created = it["created"].clone();
 
-    // Found again by the next run: the same item, not a second one.
+    // Found again by the next run, once its wait is over: the same item, not
+    // a second one.
     let out = d.go(
         &shop,
         &d.journal(),
         "desk",
         json!({"scan": [fix("east")]}),
-        0,
+        10 * 60_000,
     );
     assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     assert_eq!(d.items().len(), 1);
@@ -521,7 +522,7 @@ fn an_item_keeps_its_identity_attempts_and_last_reason_across_runs() {
 
     // The third time it is found tried too often: closed blocked, with the
     // reason that was last given, and nothing more is attempted.
-    let out = d.go(&shop, &d.journal(), "desk", json!({}), 0);
+    let out = d.go(&shop, &d.journal(), "desk", json!({}), 3_600_000);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     let it = d.item("east");
     assert_eq!(it["state"], "blocked");
@@ -619,6 +620,7 @@ fn two_runs_never_take_the_same_item() {
         &Op::Release {
             run: "one".into(),
             why: "gone".into(),
+            idle: false,
         },
         2,
     )

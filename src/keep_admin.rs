@@ -125,7 +125,8 @@ fn item_json(i: &Value, owner: &str) -> Value {
         }
         None => Value::Null,
     };
-    json!({"id": i["id"], "state": i["state"], "value": i["value"], "attempts": i["attempts"],
+    let aside = crate::keep::is_aside(i);
+    json!({"id": i["id"], "state": if aside { json!("aside") } else { i["state"].clone() }, "value": i["value"], "attempts": i["attempts"],
         "reason": i["reason"], "until": until_text(&i["until"]), "taken_by": i["taken_by"], "by": i["by"],
         "priority": i["priority"].as_str().unwrap_or("normal"),
         "due": i["due"].as_u64().map(show), "overdue": crate::keep::overdue(i, now()),
@@ -133,6 +134,8 @@ fn item_json(i: &Value, owner: &str) -> Value {
         "stage": i["stage"].as_str().unwrap_or(""), "next": i["next"].as_str().unwrap_or(""),
         "evidence": i.get("evidence").cloned().unwrap_or(json!([])),
         "reopened": i["reopened"].as_u64().unwrap_or(0), "handoff": handoff,
+        "failed": i["failed"].as_u64().unwrap_or(0), "failure": i["failure"],
+        "aside": i["aside"]["at"].as_u64().map(show),
         "created": i["created"].as_u64().map(show), "updated": i["updated"].as_u64().map(show),
         "history": i["history"]})
 }
@@ -265,7 +268,9 @@ pub fn approval_delays(file: &File, dir: &std::path::Path) -> Value {
 
 /// What an item waits for, in words.
 pub fn until_text(u: &Value) -> Value {
-    if let Some(at) = u["at"].as_u64() {
+    if u["aside"] == true {
+        json!("until a person makes it ready")
+    } else if let Some(at) = u["at"].as_u64() {
         json!(format!("until {}", show(at)))
     } else if let Some(r) = u["rule"].as_str() {
         let args: Vec<String> = u["args"]
@@ -296,7 +301,7 @@ pub fn counts(file: &File, board: &dyn Board) -> Result<Value, String> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|i| i["state"] == s)
+                .filter(|i| i["state"] == s && !crate::keep::is_aside(i))
                 .count();
             c.insert(s.into(), json!(n));
         }
@@ -310,7 +315,12 @@ pub fn counts(file: &File, board: &dyn Board) -> Result<Value, String> {
         if let Some(w) = q.wip {
             c.insert("at_most_taken".into(), json!(w));
         }
+        if let Some(n) = q.tries {
+            c.insert("at_most_attempts".into(), json!(n));
+        }
         let list = items.as_array().cloned().unwrap_or_default();
+        let aside = list.iter().filter(|i| crate::keep::is_aside(i)).count();
+        c.insert("aside".into(), json!(aside));
         let late = list
             .iter()
             .filter(|i| crate::keep::overdue(i, now()))
@@ -357,7 +367,8 @@ pub fn items(
             .filter(|i| match state {
                 None => true,
                 Some("overdue") => crate::keep::overdue(i, now()),
-                Some(s) => i["state"] == s,
+                Some("aside") => crate::keep::is_aside(i),
+                Some(s) => i["state"] == s && !crate::keep::is_aside(i),
             })
             .map(|i| item_json(i, &owner))
             .collect(),
@@ -736,7 +747,7 @@ pub fn carried_command(
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .filter(|(s, n)| s.as_str() != "at_most_taken" && n.as_u64().is_some_and(|n| n != 0))
+                    .filter(|(s, n)| !s.starts_with("at_most_") && n.as_u64().is_some_and(|n| n != 0))
                     .map(|(s, n)| format!("{n} {s}"))
                     .collect();
                 println!(
@@ -790,6 +801,20 @@ pub fn carried_command(
                         _ => String::new(),
                     }
                 );
+                if i["failed"].as_u64().unwrap_or(0) > 0 {
+                    println!(
+                        "    {} run(s) failed on it{}{}",
+                        i["failed"],
+                        match i["failure"].as_str() {
+                            Some(w) => format!(", the last: {w}"),
+                            None => String::new(),
+                        },
+                        match i["aside"].as_str() {
+                            Some(at) => format!(". Set aside {at}: `{q} ready {}` lets it be taken again", i["id"].as_str().unwrap_or("")),
+                            None => String::new(),
+                        }
+                    );
+                }
                 for (k, label) in [("stage", "stage"), ("next", "next")] {
                     if let Some(v) = i[k].as_str().filter(|v| !v.is_empty()) {
                         println!("    {label}: {v}");
@@ -858,7 +883,7 @@ pub fn carried_command(
             act(file, board, q, id, "close", how == "done", &reason)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
     }
     Ok(0)
 }

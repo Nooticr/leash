@@ -224,7 +224,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
 | `queue`, `add`, `defer`, `close`, `ready`, `status` | work carried between runs, and where an item stands | [Notes and carried work](ch12-03-notes.md) |
 | `owned by` | after a queue: the agent whose workflows take its items | [Notes and carried work](ch12-03-notes.md) |
-| `helped by`, `at most N taken`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
+| `helped by`, `at most N taken`, `at most N attempts`, `evidence` | after a queue: who may add evidence and comments; how many items held at once; how many runs may fail on one before it is set aside; the type of the evidence | [Notes and carried work](ch12-03-notes.md) |
 | `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
 | `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
 | `lock`, `at most N` | at the top: what one run holds at a time, or a few | [Locks and unique ids](ch12-04-locks.md) |

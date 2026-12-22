@@ -1602,6 +1602,7 @@ impl<'s> Parser<'s> {
                 // items; `helped by care, social`: agents that may add to
                 // them; `at most 3 taken`; `evidence Receipt`. In any order.
                 let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
+                let mut tries = None;
                 loop {
                     if self.is_kw("owned") && owner.is_none() {
                         self.bump();
@@ -1623,18 +1624,21 @@ impl<'s> Parser<'s> {
                             helpers.push(self.ident()?);
                         }
                     } else if self.is_kw("at")
-                        && wip.is_none()
+                        && (wip.is_none() || tries.is_none())
                         && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
                     {
                         self.bump();
                         self.bump();
                         let n = self.int()?;
-                        if !self.eat_kw("taken") || n < 1 {
+                        if n >= 1 && wip.is_none() && self.eat_kw("taken") {
+                            wip = Some(n);
+                        } else if n >= 1 && tries.is_none() && self.eat_kw("attempts") {
+                            tries = Some(n);
+                        } else {
                             return Err(format!(
-                                "line {line}: a queue limits the work in progress: `queue {name}: Item by id at most 3 taken`"
+                                "line {line}: a queue limits the work in progress and how often a run may fail on an item, each once: `queue {name}: Item by id at most 3 taken at most 5 attempts`"
                             ));
                         }
-                        wip = Some(n);
                     } else if self.is_kw("evidence") && evidence.is_none() {
                         self.bump();
                         evidence = Some(self.ty()?);
@@ -1649,6 +1653,7 @@ impl<'s> Parser<'s> {
                     owner,
                     helpers,
                     wip,
+                    tries,
                     evidence,
                     line,
                 });

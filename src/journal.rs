@@ -1594,6 +1594,13 @@ pub fn fmt_event(ev: &Value) -> String {
             d["items"].as_array().map(|i| i.len()).unwrap_or(0),
             d["waiting"]
         ),
+        "queue.aside" => format!(
+            "{} {}: set aside after {} failed run(s) ({})",
+            s(&d["queue"]),
+            s(&d["id"]),
+            d["failed"],
+            short(&d["why"], 100)
+        ),
         "queue.marked" => format!(
             "{} {}: marked {}",
             s(&d["queue"]),

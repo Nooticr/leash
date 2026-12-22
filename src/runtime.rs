@@ -234,6 +234,27 @@ struct Picking {
     kept: Option<Kept>,
 }
 
+/// The items of queues a run took, by the queue and the item's id: those a
+/// loop began, and those that failed in a loop that goes on without them.
+#[derive(Debug, Default)]
+struct Hands {
+    /// The queue behind each name a `for ... in q.ready` takes under.
+    queues: HashMap<String, String>,
+    begun: Vec<(String, String)>,
+    failed: Vec<(String, String)>,
+}
+
+/// The first wait of an item a run failed on: five minutes
+/// (`LEASH_RETRY_SECS` changes it). It is four times longer each time.
+fn retry_first_ms() -> u64 {
+    std::env::var("LEASH_RETRY_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(300)
+        * 1000
+}
+
 /// A result good enough to take, and what it falls short of.
 #[derive(Debug, Clone)]
 struct Kept {
@@ -1020,6 +1041,9 @@ pub struct Runtime<'a, 'h> {
     judged: i64,
     /// Whether a person has been told or asked about this run going wrong.
     told: Arc<AtomicBool>,
+    /// What the run did with the items it took from queues: said of each
+    /// when the run fails.
+    hands: Arc<Mutex<Hands>>,
     /// Whether the run was told to stop, asked at every step.
     halt: crate::host::Halt,
     /// The run is being wound up after a stop: what `on cancel` and `on
@@ -1125,6 +1149,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
+            hands: Arc::default(),
             halt: Default::default(),
             winding: false,
             spots: Default::default(),
@@ -1390,6 +1415,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
+            hands: self.hands.clone(),
             halt: self.halt.clone(),
             winding: self.winding,
             spots: self.spots.clone(),
@@ -1421,15 +1447,139 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Outcome::Waiting => None,
         };
         if let (Some(why), Some(board), false) = (why, &self.board, self.run_id.is_empty()) {
+            if let (Some(items), false) = (self.failed_on(&out), self.file.queues.is_empty()) {
+                let mut said = match &out {
+                    Outcome::Failed(m) => json!(expr::short(&json!(expr::one_line(m)), 300)),
+                    _ => json!("it failed in a loop that went on without it"),
+                };
+                crate::redact::value(&mut said);
+                let op = crate::keep::Op::Failed {
+                    run: self.run_id.clone(),
+                    items,
+                    why: said.as_str().unwrap_or("").to_string(),
+                    wait: retry_first_ms(),
+                    tries: self.tries(),
+                };
+                let _ = crate::board::kept(&**board, "", &op, self.clock());
+            }
             if !self.file.queues.is_empty() || !self.file.locks.is_empty() {
                 let op = crate::keep::Op::Release {
                     run: self.run_id.clone(),
                     why: why.to_string(),
+                    idle: matches!(out, Outcome::Done(_)),
                 };
                 let _ = crate::board::kept(&**board, "", &op, self.clock());
             }
         }
         out
+    }
+
+    /// The items a run that is over failed on. It failed: those it had begun
+    /// (the ones behind them in its loop did nothing), or all it holds when
+    /// it had begun none (`Some(None)`). It is done: those that failed in a
+    /// loop that went on without them. `None` for a run that failed on none.
+    #[allow(clippy::type_complexity)]
+    fn failed_on(&self, out: &Outcome) -> Option<Option<Vec<(String, String)>>> {
+        let h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+        match out {
+            Outcome::Failed(_) => Some(Some(h.begun.clone()).filter(|b| !b.is_empty())),
+            Outcome::Done(_) if !h.failed.is_empty() => Some(Some(h.failed.clone())),
+            _ => None,
+        }
+    }
+
+    /// How many runs may fail on an item of each queue.
+    fn tries(&self) -> Vec<(String, u64)> {
+        self.file
+            .queues
+            .iter()
+            .map(|q| {
+                let n = q.tries.map_or(crate::keep::TRIES, |n| n.max(1) as u64);
+                (q.name.clone(), n)
+            })
+            .collect()
+    }
+
+    /// Before the run says it is over: each item this failure sets aside is
+    /// said on the record and to a person, once. No run takes it after this
+    /// one, so no other would say it.
+    fn say_set_aside(&mut self, wf: &Workflow, out: &Outcome) {
+        let (Some(named), Some(board)) = (self.failed_on(out), self.board.clone()) else {
+            return;
+        };
+        let now = self.clock();
+        for (queue, most) in self.tries() {
+            let Ok(items) = crate::board::kept(
+                &*board,
+                "",
+                &crate::keep::Op::Items {
+                    queue: queue.clone(),
+                },
+                now,
+            ) else {
+                continue;
+            };
+            let gone: Vec<String> =
+                crate::keep::failing(&items, &queue, &self.run_id, named.as_deref())
+                    .iter()
+                    .filter(|i| i["failed"].as_u64().unwrap_or(0) + 1 >= most)
+                    .filter_map(|i| i["id"].as_str().map(String::from))
+                    .collect();
+            for id in gone {
+                let why = match out {
+                    Outcome::Failed(m) => expr::short(&json!(expr::one_line(m)), 300),
+                    _ => "it failed in a loop that went on without it".to_string(),
+                };
+                self.emit(
+                    "1",
+                    &wf.name,
+                    "queue.aside",
+                    key_of(&[&queue, &id]),
+                    json!({"queue": queue, "id": id, "failed": most, "why": why}),
+                );
+                let mut roles = heard_roles(self.file, wf);
+                if roles.is_empty() && !self.role.is_empty() {
+                    roles.push(self.role.clone());
+                }
+                for role in roles {
+                    self.note(
+                        "1",
+                        &wf.name,
+                        &role,
+                        &format!("`{id}` of `{queue}` is set aside: {most} run(s) failed on it, the last: {why}. No run takes it until it is made ready again (`leash carried <program> {queue} ready {id}`)"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The items of a queue a loop goes through, by their place in it; empty
+    /// for any other loop.
+    fn in_hand(&self, over: &Expr, items: &[Value]) -> Vec<(String, String)> {
+        let Expr::Var(name) = over else {
+            return vec![];
+        };
+        let h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(q) = h.queues.get(name).and_then(|q| self.file.queue(q)) else {
+            return vec![];
+        };
+        items
+            .iter()
+            .map(|i| {
+                let id = crate::keep::identity(i, &q.by).unwrap_or_default();
+                (q.name.clone(), id)
+            })
+            .collect()
+    }
+
+    /// An item of a queue is begun, in the loop that goes through them.
+    fn begin_item(&self, held: &[(String, String)], i: usize) {
+        if let Some(it) = held.get(i) {
+            let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+            if !h.begun.contains(it) {
+                h.begun.push(it.clone());
+            }
+        }
     }
 
     /// The moment, in milliseconds, as the run sees it.
@@ -1852,6 +2002,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         match result {
             Ok((v, steps)) => {
+                let out = Outcome::Done(v);
+                self.say_set_aside(wf, &out);
+                let Outcome::Done(v) = out else {
+                    unreachable!()
+                };
                 let unread = self.journal.with(|j| crate::unchecked::of(&j.events));
                 self.emit(
                     "1",
@@ -1897,8 +2052,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.note("1", &wf.name, &role, &format!("`{}` failed: {m}", wf.name));
                     }
                 }
+                let out = Outcome::Failed(m.clone());
+                self.say_set_aside(wf, &out);
                 self.emit("1", &wf.name, "run.failed", 0, json!({"reason": m}));
-                Outcome::Failed(m)
+                out
             }
         }
     }
@@ -2078,6 +2235,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let event = k.event();
         // Played already: what it answered is read back, and nothing is
         // written to the store again.
+        if let KeepOp::Take { queue, bind, .. } = &k.op {
+            let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+            h.queues.insert(bind.clone(), queue.clone());
+        }
         if let Some(ev) = self.journal.recorded(&a, event, 0) {
             match &k.op {
                 KeepOp::Note { set, name, .. } => {
@@ -2488,10 +2649,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map_err(&fail)?;
                 let mut ready = vec![];
                 let mut later = 0;
+                let mut aside = 0;
                 let mut unsure = vec![];
                 for it in all.as_array().into_iter().flatten() {
                     let until = it["until"].clone();
                     let go = match it["state"].as_str() {
+                        Some("deferred") if crate::keep::is_aside(it) => {
+                            aside += 1;
+                            continue;
+                        }
                         Some("ready") => true,
                         Some("deferred") => match crate::keep::due(&until, now) {
                             Some(d) => d,
@@ -2556,6 +2722,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut data = json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def});
                 if !escalated.is_empty() {
                     data["escalated"] = json!(escalated);
+                }
+                if aside > 0 {
+                    data["aside"] = json!(aside);
                 }
                 self.emit(&a, &p, event, 0, data);
                 let list: Vec<Value> = taken
@@ -4440,6 +4609,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": f.parallel, "isolated": f.isolated.is_some()}),
                     );
                     let count = items.len();
+                    let held = self.in_hand(&f.iter, &items);
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
                     let width = (f.parallel.unwrap_or(1).max(1) as usize).min(items.len());
@@ -4509,6 +4679,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
+                        let held = &held;
                         let mut workers: Vec<Runtime> =
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         std::thread::scope(|sc| {
@@ -4564,6 +4735,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             }
                                         }
                                         begun[i].store(true, Ordering::SeqCst);
+                                        w.begin_item(held, i);
                                         w.scopes.push(HashMap::from([(
                                             f.var.clone(),
                                             items[i].clone(),
@@ -4698,6 +4870,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut left = HashMap::new();
                         for (i, item) in items.into_iter().enumerate() {
                             begun_at.push(i);
+                            self.begin_item(&held, i);
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
                             self.scopes.push(scope);
@@ -4777,6 +4950,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     let out = self.yields.pop().unwrap();
+                    if !aside.is_empty() && !held.is_empty() {
+                        let mut h = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+                        h.failed
+                            .extend(aside.iter().filter_map(|(i, ..)| held.get(*i).cloned()));
+                    }
                     if let Some(name) = &f.isolated {
                         self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &aside);
                     }
