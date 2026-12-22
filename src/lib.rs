@@ -3241,6 +3241,7 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 | "tool.returned"
                 | "ensure.passed"
                 | "ensure.failed"
+                | "should.unmet"
                 | "task.done"
                 | "workflow.done"
                 | "ask.answered"
@@ -3280,6 +3281,14 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 add(m, "ms", d["ms"].as_u64().unwrap_or(0));
             }
             "tool.returned" => add(m, "ms", d["ms"].as_u64().unwrap_or(0)),
+            // Kept though it was not met: listed by itself, for the step is done.
+            "should.unmet" => {
+                let r = json!({"should": d["should"], "why": d["why"]});
+                match m["unmet"].as_array_mut() {
+                    Some(all) => all.push(r),
+                    None => m["unmet"] = json!([r]),
+                }
+            }
             "ensure.passed" | "ensure.failed" => {
                 let mut r = json!({"ensure": d["ensure"], "passed": kind == "ensure.passed"});
                 if let Some(why) = d["why"].as_str().filter(|w| !w.is_empty()) {

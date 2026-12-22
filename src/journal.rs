@@ -1878,6 +1878,18 @@ pub fn fmt_event(ev: &Value) -> String {
                 format!("{}  ({why})", s(&d["ensure"]))
             }
         }
+        "should.asked" => format!(
+            "asked once more: {}",
+            d["unmet"]
+                .as_array()
+                .map(|all| all
+                    .iter()
+                    .map(|u| s(&u["should"]))
+                    .collect::<Vec<_>>()
+                    .join("; "))
+                .unwrap_or_default()
+        ),
+        "should.unmet" => format!("kept, though not met: {}{}", s(&d["should"]), s(&d["why"])),
         "task.done" => format!("by {}  {}", s(&d["by"]), short(&d["output"], 60)),
         "ask.waiting" => format!(
             "{}: {}  [{}]",

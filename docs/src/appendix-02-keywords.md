@@ -111,6 +111,7 @@ every word below as taken.
 |---|---|---|
 | `goal` | what a task asks; what a team works towards | [Tasks](ch06-01-tasks.md) |
 | `by` | the agent of one task; the key of a queue or a watch | [Tasks](ch06-01-tasks.md) |
+| `should` | a condition asked for once more and never refused; a criterion of a rubric that refuses nothing | [`ensure`](ch06-02-ensure.md) |
 | `check` | inside `ensure`: the engine calls a tool to check | [`ensure`](ch06-02-ensure.md) |
 | `judge` | inside `ensure`: a model judges | [Judges](ch06-03-judges.md) |
 | `quorum` | how many judges, or how many people, must say yes | [Judges](ch06-03-judges.md), [Approvals and gates](ch09-02-approvals.md) |

@@ -1203,6 +1203,10 @@ skills/refunds/
   | `load_skill` | `name` | the instructions of the skill: its SKILL.md after the front matter, and the list of the skill's other text files with their sizes |
   | `read_skill_file` | `name`, `path` | one file of the skill, as it is |
 
+  What the two tools say of themselves names the skills and their files. A
+  file asked for in the place of its skill (`name: "limits.md"`) is read when
+  one file only can be meant; else the answer lists the skills and the files.
+
   `path` is from the skill's folder, written with `/`. It is looked up among
   the files the program holds, so it cannot leave the folder: an absolute
   path, a `..`, a `\` and a file that is not there are refused with what
@@ -3680,6 +3684,7 @@ ensure judge by [expert, critic, checker] quorum 2 "..."       // several do
 ensure judge by [haiku, sonnet] cascade "..."                  // the cheap one first
 ensure judge by expert "..." sample 10%                        // once trusted, one run in ten
 ensure judge by vision "..." with [frame1, frame2]             // a judge that looks
+should leads.len <= 20                                         // asked for once more, never refused
 ```
 
 `judge` is the weakest: a task cannot rest on it alone, and it exists only
@@ -3869,6 +3874,52 @@ first bytes, fails the attempt and says so. A text that is not a picture is
 read as a text, as ever. The task's `agent.turn` names what it was shown
 (`media`, by file name). Recordings, videos, documents and 3D models are
 shown too, each as far as the provider takes it (§3, *Files a model sees*).
+
+**`should`: what is asked for and not refused for.** An `ensure` that fails
+twice ends the task, and often the run with it. That is right for what a
+result must be, and too much for what it had better be: with a real model,
+three runs of four ended on a note of 433 words where 400 were allowed, after
+200 seconds of good work.
+
+```
+task week -> note: Text {
+  goal: "Sum up this week for the team: {report}"
+  ensure note.words >= 10    else "a paragraph at least"
+  should note.words <= 400   else "at most 400 words"
+}
+```
+
+- The agent is told it from the start, after the checks.
+- A result that passes every `ensure` and not every `should` is asked for
+  **once more, in the same conversation** (`should.asked`): the agent reads what
+  is not met and what was measured (`note.words is 433`), and mends the text it
+  has just handed in. It is one turn and no attempt: `on fail` is not touched,
+  no tool is called again.
+- Then a result is taken, whatever came back. Of the two that passed every
+  `ensure`, the one that falls short of the fewest `should`s, and by the least,
+  is kept: a model asked to shorten sometimes writes more. When the agent hands
+  in nothing, or something an `ensure` refuses, or its turns or the budget are
+  spent, the first stands. An agent with one turn left is not asked.
+- What was kept though it was not met is on the record: a `should.unmet` line
+  with the condition and what was measured, and `unmet` on `task.done`.
+
+A `should` is a computation, never a `check` or a `judge` (what a judge would
+rather see is a `should` of a `rubric`). It refuses nothing, so a task
+still says with an `ensure` what "ready" means. It belongs in a task, not among
+a workflow's steps. Use it for tidiness (the length of a note a person or the next
+step reads), and `ensure` where the result cannot be used otherwise: the 160
+characters of an SMS, the length a service refuses, a number that is a safety
+rule. In a test, the next `then returns` of the task's script answers when it
+is asked again; `expect event should.unmet in week` holds when it was kept.
+
+**A length is aimed at below its bound.** A model does not count as it writes:
+told "at most 400 words", it lands on both sides. Beside an upper bound on the
+words of a text (30 or more) or on the characters of one (100 or more), in an
+`ensure` or a `should`, the agent is told a length to write, four fifths of it:
+`note.words <= 400: at most 400 words (write about 320 words)`; between a least
+and a most, it stays above the least. And an attempt refused as too long is
+given back to the next one (`whole`, on its `ensure.failed`), which is told to
+shorten that text and not to write another.
 
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
@@ -4082,7 +4133,7 @@ checks with no model. What gets through is said, and closing it is a line:
 | So that the text | Write |
 |---|---|
 | is a sentence, not a word or a name | `ensure note.words >= 8` |
-| stops | `ensure note.words <= 40`, or `fix: note.first_words(40)` |
+| stops | `ensure note.words <= 40`, `should note.words <= 400` when a longer one is still good, or `fix: note.first_words(40)` |
 | is not what the task read, given back | `ensure reply.lower != said.lower` |
 | names what it must name | `ensure note.contains(name)`, with a floor on its length |
 | shares a word with what it is about | `ensure summary.split(" ").any(w => w.len > 4 && notes.lower.contains(w.lower))` |
@@ -8126,7 +8177,7 @@ expert picks 2 "why"` (the candidate's number among those that passed, from 1);
 and `trusted t` (or `trusted t since 3`) says before the run that the sampled
 checks of task `t` have their record already (and that so many runs have gone
 by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
-`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
+`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,

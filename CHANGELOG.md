@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **`should`: what a result is asked for and not refused for.** With real models, three runs of
+  four ended on `ensure note.words <= 400`: the model wrote 433 to 533 words, twice, and the run
+  was lost for an internal note. `should note.words <= 400 else "at most 400 words"`, in a task,
+  is told to the agent with the checks; a result that passes every `ensure` and not this is asked
+  for once more, in the same conversation, with what was measured; then the better of the two is
+  taken and the journal says what it falls short of (`should.asked`, `should.unmet`, `unmet` on
+  `task.done` and in `leash status`). It spends no attempt and ends no run. `ensure` is as it was.
+- **A length is aimed at below its bound, and a text too long is shortened.** Beside an upper
+  bound on a text's words or characters, an agent is told a length to write (`write about 320
+  words` for 400). An attempt refused as too long is given back to the next one, which is told to
+  shorten it: starting from nothing, a model wrote another as long, or longer.
+- **A skill's file asked for in the place of its skill.** `read_skill_file` answered "There is no
+  skill `procedure.md`" to a model that passed the file as the skill. The one file it can mean is
+  read; the two tools name the skills and their files, and so does a refusal.
 - **A queue emptied: `DELETE /carried/{queue}`.** An item is dropped by its key, written in the
   path, and a key with a space or a `/` could not be named there: an application that starts a
   client's work afresh had no way to empty a queue. Every item goes, open and closed.

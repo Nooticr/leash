@@ -228,6 +228,37 @@ struct Picking {
     path: String,
     /// The last check asked was a judge this run was not picked to meet.
     skipped: bool,
+    /// A result that passed every `ensure`, held while the agent is asked
+    /// once more for what a `should` says. Whatever comes of the asking, the
+    /// task has this one.
+    kept: Option<Kept>,
+}
+
+/// A result good enough to take, and what it falls short of.
+#[derive(Debug, Clone)]
+struct Kept {
+    output: Value,
+    turns: i64,
+    unmet: Vec<Unmet>,
+}
+
+/// A `should` a result does not meet: as written, what was measured with
+/// what it means in words, and by how much a bound is passed (0 when the
+/// condition has no measure).
+#[derive(Debug, Clone)]
+struct Unmet {
+    src: String,
+    why: String,
+    by: i64,
+}
+
+/// How the engine's answer begins when it asks once more.
+const AGAIN: &str = "Almost: everything required holds, and one more pass is asked for.";
+
+/// Whether the last thing said to the agent asks it once more for what a
+/// `should` of its task says.
+pub(crate) fn asked_again(messages: &[Msg]) -> bool {
+    matches!(messages.last(), Some(Msg::ToolResults(r)) if r.iter().any(|r| r.content.starts_with(AGAIN)))
 }
 
 /// Why a rule of the policy held a call back.
@@ -5050,7 +5081,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         output: &Value,
     ) -> (bool, String) {
         match en {
-            Ensure::Expr(e, _, _) => match self.eval_checked(e) {
+            Ensure::Expr(e, _, _) | Ensure::Should(e, _, _) => match self.eval_checked(e) {
                 Ok(Value::Bool(b)) => (b, String::new()),
                 Ok(v) => (false, format!("the condition is {v}, not true or false")),
                 Err(m) => (false, m),
@@ -6466,8 +6497,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// asked for one turn at a time; each tool it wants is checked against
     /// the task's list and the gates, then called by the runtime, never by
     /// the model. The attempt ends when the model hands in its result.
+    ///
+    /// A result that passes every `ensure` and not every `should` is asked
+    /// for once more, in one turn of the same conversation. Whatever ends
+    /// that turn (no answer, a refusal, the turns or the budget spent), the
+    /// first result stands: a wish never costs the work.
     #[allow(clippy::too_many_arguments)]
     fn attempt(
+        &mut self,
+        t: &'a Task,
+        agent: &AgentDecl,
+        given: &Value,
+        a: &str,
+        p: &str,
+        attempt: u32,
+    ) -> Result<(Value, i64), Fault> {
+        self.picking.kept = None;
+        let done = self.attempt_played(t, agent, given, a, p, attempt);
+        match (done, self.picking.kept.take()) {
+            (
+                Err(Fault::Attempt(..) | Fault::Kinded(..) | Fault::Budget(_) | Fault::Policy(_)),
+                Some(k),
+            ) => Ok((k.output, k.turns)),
+            (done, _) => done,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attempt_played(
         &mut self,
         t: &'a Task,
         agent: &AgentDecl,
@@ -6590,7 +6647,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
             match en {
-                Ensure::Expr(e, _, _) => expr::reads(e, &mut bound, &mut wanted),
+                Ensure::Expr(e, ..) | Ensure::Should(e, ..) => {
+                    expr::reads(e, &mut bound, &mut wanted)
+                }
                 Ensure::Judge(parts, ..) => expr::parts_read(parts, &mut bound, &mut wanted),
             }
         }
@@ -6898,7 +6957,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
             let mut asked = vec![];
-            for en in &t.ensures {
+            for en in t.ensures.iter().filter(|e| !e.soft()) {
                 // A rubric is shown criterion by criterion: what a writer
                 // is told it is judged on is the criteria, not their name.
                 if let Ensure::Judge(_, _, Some(by), _) = en {
@@ -6953,12 +7012,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The check's words may speak of the result, which is not
                 // there yet: it is named, not shown as missing.
                 let words = self.said_before(en, &t.out_name);
+                let aim = self.aim(t, en, &mut checks_vary);
                 if let (true, Some(said)) = (plain, words.strip_prefix(": ")) {
-                    contract.push_str(&format!("\n- {}", expr::one_line(said)));
+                    contract.push_str(&format!("\n- {}{aim}", expr::one_line(said)));
                     continue;
                 }
                 contract.push_str(&format!(
-                    "\n- {}",
+                    "\n- {}{aim}",
                     expr::one_line(&format!("{shown}{words}"))
                 ));
                 for line in below {
@@ -6979,6 +7039,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "\n  where `{}` is everything your tools answered in this task: what a tool worked out for you counts as given",
                     crate::types::WORKED_OUT
                 ));
+            }
+            // What a `should` says, from the start: it is met more often than
+            // mended. That it refuses nothing is not said to the agent.
+            let mut heading = false;
+            for en in t.ensures.iter().filter(|e| e.soft()) {
+                let Ensure::Should(_, src, _) = en else {
+                    continue;
+                };
+                if !heading {
+                    contract.push_str(&format!("\n\nAnd `{}` should be so:", t.out_name));
+                    heading = true;
+                }
+                let words = self.said_before(en, &t.out_name);
+                let aim = self.aim(t, en, &mut checks_vary);
+                let said = match words.strip_prefix(": ") {
+                    Some(said) if plain => said.to_string(),
+                    _ => format!("{src}{words}"),
+                };
+                contract.push_str(&format!("\n- {}{aim}", expr::one_line(&said)));
             }
             // What a type lists is part of the contract, and is said in
             // words where the model reasons: left in the shape alone, a
@@ -7034,6 +7113,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 prompt.push_str(&format!("\n- attempt {}: {}", i + 1, expr::one_line(why)));
             }
             prompt.push_str("\nThe result must get past all of these at once.");
+            // Too long, it is told what to shorten: starting from nothing, a
+            // model writes another text as long (433 words, then 533).
+            if let Some(whole) = self.refused_as_long(a) {
+                prompt.push_str(&format!(
+                    "\nIt was too long. Do not write it anew: shorten what you handed in last, which is this (as JSON), leaving out what matters least:\n{whole}"
+                ));
+            }
         }
         // What a person has already said about this task's calls. The model
         // starts again from nothing: it must be told which call was let
@@ -7643,6 +7729,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 text: reply.text.clone(),
                 calls: reply.calls.clone(),
             });
+            // Asked once more, it said something and handed in nothing: what
+            // it had handed in stands.
+            if self.picking.kept.is_some()
+                && !reply.calls.iter().any(|c| {
+                    c.name == "submit"
+                        || c.args
+                            .as_object()
+                            .is_some_and(|o| o.len() == 1 && o.contains_key(&t.out_name))
+                })
+            {
+                return Err(Fault::Attempt("nothing was handed in again".into(), turns));
+            }
             if reply.calls.is_empty() {
                 failed_last = None;
                 stuck = 0;
@@ -7662,7 +7760,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut certain = false;
             let mut calc_now = false;
             let mut submitted = None;
+            // The calls that handed it in, to be answered if it is asked for
+            // once more.
+            let mut handed_in: Vec<(String, String)> = vec![];
             for call in &reply.calls {
+                // Asked once more for the result, it is not at work again:
+                // no tool is called beside it.
+                if self.picking.kept.is_some()
+                    && call.name != "submit"
+                    && !call
+                        .args
+                        .as_object()
+                        .is_some_and(|o| o.contains_key(&t.out_name))
+                {
+                    continue;
+                }
                 // What the model wrote with placeholders (`[email#1]`) is
                 // read as the values they stand for, here and nowhere
                 // later: the contract, the policy, the tool and the result
@@ -7791,6 +7903,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Small models often hand the result in bare, without the
                     // name around it. It is still judged by its type and by
                     // every `ensure`: reading it is not accepting it.
+                    handed_in.push((call.id.clone(), call.name.clone()));
                     submitted = Some(match call.args.get(&t.out_name) {
                         Some(v) => v.clone(),
                         None => call.args.clone(),
@@ -8713,6 +8826,42 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let output = self.fixed(t, handed.clone(), a, p, attempt);
                 return match self.validate(t, Some(agent), &output, a, p, attempt) {
                     Ok(()) => {
+                        let unmet = self.unmet(t, &output);
+                        if let Some(k) = self.picking.kept.take() {
+                            // The better of the two: what it falls short of,
+                            // then by how much. (A model asked to shorten
+                            // sometimes hands in a longer text.)
+                            let off = |u: &[Unmet]| (u.len(), u.iter().map(|x| x.by).sum::<i64>());
+                            if off(&k.unmet) < off(&unmet) {
+                                return Ok((k.output, turns));
+                            }
+                        } else if !unmet.is_empty() && !handed_in.is_empty() && turn + 1 < max_turns
+                        {
+                            self.emit(
+                                a,
+                                p,
+                                "should.asked",
+                                attempt,
+                                json!({"unmet": unmet.iter().map(|u| json!({"should": u.src, "why": u.why})).collect::<Vec<_>>()}),
+                            );
+                            let said = again_said(&t.out_name, &unmet);
+                            for (id, name) in handed_in {
+                                results.push(ToolResult {
+                                    id,
+                                    name,
+                                    content: said.clone(),
+                                    is_error: false,
+                                    media: vec![],
+                                });
+                            }
+                            self.picking.kept = Some(Kept {
+                                output,
+                                turns,
+                                unmet,
+                            });
+                            messages.push(Msg::ToolResults(results));
+                            continue;
+                        }
                         self.find_holes(t, Some(agent), &output, &inputs, p);
                         Ok((output, turns))
                     }
@@ -10074,6 +10223,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => {}
             }
             let costly = match en {
+                // Looked at once every `ensure` has passed (`unmet`).
+                Ensure::Should(..) => continue,
                 Ensure::Judge(..) => true,
                 Ensure::Expr(e, _, _) => expr::has_check(e),
             };
@@ -10116,6 +10267,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Value::String(s) => Value::String(s.chars().take(2000).collect()),
                     other => Value::String(expr::short(other, 2000)),
                 };
+                // Refused as too long: kept whole, for the next attempt to
+                // shorten rather than write anew.
+                if self.bounds_above(t, en) && v.to_string().len() <= 40_000 {
+                    line["whole"] = v.clone();
+                }
             }
             // Passed because this run was not picked to be judged: said so.
             if std::mem::take(&mut self.picking.skipped) {
@@ -10159,6 +10315,216 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             Err(failed.join("; "))
         }
+    }
+
+    /// The `should`s of a task that this result does not meet.
+    fn unmet(&mut self, t: &'a Task, v: &Value) -> Vec<Unmet> {
+        if !t.ensures.iter().any(Ensure::soft) {
+            return vec![];
+        }
+        self.scopes.push(HashMap::from([
+            (
+                crate::types::WORKED_OUT.to_string(),
+                Value::String(self.worked.join("\n")),
+            ),
+            (t.out_name.clone(), v.clone()),
+        ]));
+        let mut out = vec![];
+        for en in &t.ensures {
+            let Ensure::Should(e, src, _) = en else {
+                continue;
+            };
+            let (ok, why) = self.verdict(en, None, "", v);
+            if ok {
+                continue;
+            }
+            let was = if why.is_empty() {
+                self.measured(e)
+            } else {
+                format!(" ({why})")
+            };
+            out.push(Unmet {
+                src: src.clone(),
+                why: format!("{was}{}", self.said(en)),
+                by: self.past(e),
+            });
+        }
+        self.scopes.pop();
+        out
+    }
+
+    /// By how much a result is past the bounds a condition sets, added up:
+    /// 33 for `note.words <= 400` of a note of 433 words. 0 for a condition
+    /// that measures nothing.
+    fn past(&mut self, e: &Expr) -> i64 {
+        match e {
+            Expr::Binary(l, "&&", r) => self.past(l).saturating_add(self.past(r)),
+            Expr::Binary(l, op, r) => {
+                let (Ok(l), Ok(r)) = (self.eval(l), self.eval(r)) else {
+                    return 0;
+                };
+                let (Some(l), Some(r)) = (l.as_i64(), r.as_i64()) else {
+                    return 0;
+                };
+                match *op {
+                    "<=" => l.saturating_sub(r).max(0),
+                    "<" => l.saturating_sub(r).saturating_add(1).max(0),
+                    ">=" => r.saturating_sub(l).max(0),
+                    ">" => r.saturating_sub(l).saturating_add(1).max(0),
+                    _ => 0,
+                }
+            }
+            Expr::Call(o, m, args) if m == "all" => {
+                let [Arg::Lambda(x, body)] = args.as_slice() else {
+                    return 0;
+                };
+                let Ok(Value::Array(items)) = self.eval(o) else {
+                    return 0;
+                };
+                let mut sum = 0i64;
+                for item in items {
+                    self.scopes.push(HashMap::from([(x.clone(), item)]));
+                    sum = sum.saturating_add(self.past(body));
+                    self.scopes.pop();
+                }
+                sum
+            }
+            _ => 0,
+        }
+    }
+
+    /// The upper bounds a check sets on the length of a text: what is
+    /// measured (`note.words`), its unit, the bound, and whether that is
+    /// `<`. The length of a list (`tags.len <= 5`) is not one.
+    fn lengths<'e>(
+        &self,
+        t: &Task,
+        e: &'e Expr,
+        ups: bool,
+        out: &mut Vec<(&'e Expr, &'static str, &'e Expr, bool)>,
+    ) {
+        match e {
+            Expr::Binary(l, "&&", r) => {
+                self.lengths(t, l, ups, out);
+                self.lengths(t, r, ups, out);
+            }
+            Expr::Binary(l, op, r)
+                if (ups && matches!(*op, "<=" | "<")) || (!ups && matches!(*op, ">=" | ">")) =>
+            {
+                let Expr::Field(of, f) = &**l else { return };
+                let unit = match f.as_str() {
+                    "words" => "words",
+                    "len" if self.is_text(t, of) => "characters",
+                    _ => return,
+                };
+                out.push((l, unit, r, matches!(*op, "<" | ">")));
+            }
+            Expr::Call(_, m, args) if m == "all" => {
+                if let [Arg::Lambda(_, body)] = args.as_slice() {
+                    self.lengths(t, body, ups, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether this is a text of the task's result: the result, or a field
+    /// of it whose type says so.
+    fn is_text(&self, t: &Task, e: &Expr) -> bool {
+        fn of(file: &File, t: &Task, e: &Expr) -> Option<Type> {
+            match e {
+                Expr::Var(v) if *v == t.out_name => Some(t.out_type.clone()),
+                Expr::Field(o, f) => match of(file, t, o)? {
+                    Type::Named(n) => file
+                        .type_decl(&n)?
+                        .fields
+                        .iter()
+                        .find(|(name, _)| name == f)
+                        .map(|(_, ty)| ty.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        matches!(of(self.file, t, e), Some(Type::Text))
+    }
+
+    /// Whether what a failed check says is that a text is too long.
+    fn bounds_above(&self, t: &Task, en: &Ensure) -> bool {
+        let Ensure::Expr(e, _, _) = en else {
+            return false;
+        };
+        let mut ups = vec![];
+        self.lengths(t, e, true, &mut ups);
+        !ups.is_empty()
+    }
+
+    /// ` (write about 320 words)`: the length to write for a bound of 400. A
+    /// model does not count as it writes: told the bound alone it lands on
+    /// both sides of it. Nothing for a bound too short to miss by counting.
+    fn aim(&mut self, t: &Task, en: &Ensure, vary: &mut bool) -> String {
+        let (Ensure::Expr(e, _, _) | Ensure::Should(e, _, _)) = en else {
+            return String::new();
+        };
+        let mut ups = vec![];
+        self.lengths(t, e, true, &mut ups);
+        let mut said: Vec<String> = vec![];
+        for (of, unit, most, under) in ups {
+            let Ok(Some(n)) = self.eval(most).map(|v| v.as_i64()) else {
+                continue;
+            };
+            let n = if under { n - 1 } else { n };
+            if n < if unit == "words" { 30 } else { 100 } {
+                continue;
+            }
+            // A least length of the same text: the aim stays above it.
+            let mut lows = vec![];
+            for other in &t.ensures {
+                if let Ensure::Expr(x, _, _) | Ensure::Should(x, _, _) = other {
+                    self.lengths(t, x, false, &mut lows);
+                }
+            }
+            let key = format!("{of:?}");
+            let least = lows
+                .iter()
+                .filter(|(o, ..)| format!("{o:?}") == key)
+                .filter_map(|(_, _, r, _)| self.eval(r).ok()?.as_i64())
+                .max()
+                .unwrap_or(0);
+            if least >= n {
+                continue;
+            }
+            let mut goal = (n * 4 / 5).max((least + n) / 2);
+            if goal >= 50 && goal / 10 * 10 > least {
+                goal = goal / 10 * 10;
+            }
+            *vary |= !matches!(most, Expr::Lit(_));
+            let one = format!("write about {goal} {unit}");
+            if !said.contains(&one) {
+                said.push(one);
+            }
+        }
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", said.join(", "))
+        }
+    }
+
+    /// What the last failed attempt handed in, when it was refused as too
+    /// long: kept with its refusal, so an attempt played again reads the same.
+    fn refused_as_long(&self, a: &str) -> Option<Value> {
+        self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .filter(|e| e["addr"] == a)
+                .skip_while(|e| e["kind"] != "task.attempt_failed")
+                .skip(1)
+                .take_while(|e| e["kind"] != "task.attempt_failed")
+                .find(|e| e["kind"] == "ensure.failed" && !e["data"]["whole"].is_null())
+                .map(|e| e["data"]["whole"].clone())
+        })
     }
 
     /// Why a result is the task itself said again, if it is: one of its
@@ -10354,6 +10720,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let judged = t.ensures.iter().any(|en| match en {
             Ensure::Judge(..) => true,
             Ensure::Expr(e, _, _) => expr::has_check(e),
+            Ensure::Should(..) => false,
         });
         // One place for every item of a list and every round of a loop:
         // `outline.parts[].title`, `main/read[]`.
@@ -10512,6 +10879,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if t.ensures.iter().any(|en| match en {
             Ensure::Judge(..) => true,
             Ensure::Expr(e, _, _) => expr::has_check(e),
+            Ensure::Should(..) => false,
         }) {
             return vec![];
         }
@@ -10557,7 +10925,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// Whether a made-up result gets past everything that can be played
     /// with no model and no tool: its type, the engine's own refusals, the
-    /// task's `fix` and every check that is a computation.
+    /// task's `fix` and every check that is a computation. A `should` counts:
+    /// what it does not hold for is asked about again and said, not passed
+    /// over.
     fn would_slip(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> bool {
         let v = &self.fix_quietly(t, v.clone());
         if conform(v, &t.out_type, self.file).is_err() {
@@ -10572,7 +10942,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
         let ok = t.ensures.iter().all(|en| match en {
-            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+            Ensure::Expr(e, _, _) | Ensure::Should(e, _, _) if !expr::has_check(e) => {
                 matches!(self.eval(e), Ok(Value::Bool(true)))
             }
             _ => true,
@@ -10596,7 +10966,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
         let ok = t.ensures.iter().all(|en| match en {
-            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+            Ensure::Expr(e, _, _) | Ensure::Should(e, _, _) if !expr::has_check(e) => {
                 matches!(self.eval(e), Ok(Value::Bool(true)))
             }
             _ => false,
@@ -10621,6 +10991,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What no check of the task read is written with its result: the
         // run says it at its end.
         let unread = self.unchecked(t, agent, &v);
+        // What it was kept without: said on the record, one line for each.
+        let unmet = self.unmet(t, &v);
+        for u in &unmet {
+            self.emit(
+                a,
+                p,
+                "should.unmet",
+                attempt,
+                json!({"should": u.src, "why": u.why}),
+            );
+        }
         // What the task proposes to write to memory, worked out now from
         // its result, and written once its line is on the record.
         let remembers = match self.kept_proposals(t, &v) {
@@ -10637,6 +11018,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def, "unchecked": unread})
         };
+        if !unmet.is_empty() {
+            done["unmet"] = json!(unmet.iter().map(|u| u.src.clone()).collect::<Vec<_>>());
+        }
         if !remembers.is_empty() {
             done["remembers"] = Value::Array(remembers.clone());
         }
@@ -11263,6 +11647,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
     }
+}
+
+/// What the agent reads when it is asked once more: what its result falls
+/// short of, and that the one to mend is the one it has just handed in.
+fn again_said(out: &str, unmet: &[Unmet]) -> String {
+    let mut said = format!("{AGAIN} `{out}` should be so and is not:");
+    for u in unmet {
+        said.push_str(&format!(
+            "\n- {}",
+            expr::one_line(&format!("{}{}", u.src, u.why))
+        ));
+    }
+    said.push_str("\nMend the result you have just handed in, do not write another: where it is too long, leave out what matters least. Call no other tool: hand it in again, whole, with `submit`.");
+    said
 }
 
 /// `calc` asked for `total = quantity * unit` or `total == ...`, where

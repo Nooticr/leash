@@ -547,6 +547,45 @@ fn a_path_that_leaves_the_folder_is_refused() {
     assert!(skill_returns(&j).iter().all(|r| r["data"]["ok"] == false));
 }
 
+/// Two employees were told "There is no skill `procedure.md`": the model had
+/// passed the file where the skill goes. The one file it can mean is read.
+#[test]
+fn a_file_asked_for_in_the_place_of_its_skill_is_read_when_it_can_be_one_only() {
+    let p = place("misnamed");
+    p.write("skills/refunds/procedure.md", "PROCEDURE-MARKER");
+    let prog = p.load();
+    let host = script(vec![vec![
+        ("read_skill_file", json!({"name": "references/windows.md"})),
+        read("procedure.md", "procedure.md"),
+        read("refund-policy/procedure.md", "procedure.md"),
+        read("tax-law", "limits.md"),
+        load("procedure.md"),
+        ("read_skill_file", json!({"name": "refund-policy"})),
+    ]]);
+    let j = p.journal("r1");
+    play(&prog, &j, &host);
+    let back = host.seen.lock().unwrap()[1].said.clone();
+    assert!(back.contains("WINDOWS-MARKER: shoes"), "{back}");
+    assert_eq!(back.matches("PROCEDURE-MARKER]").count(), 2, "{back}");
+    let rs = skill_returns(&j);
+    assert_eq!(rs[1]["data"]["skill"], "refunds");
+    assert_eq!(rs[1]["data"]["file"], "procedure.md");
+    // What cannot be meant is refused, with the skills and their files.
+    assert!(
+        back.contains(
+            "There is no skill `tax-law`: `name` is a skill, and `path` one of its files."
+        ),
+        "{back}"
+    );
+    assert!(back.contains("There is no skill `procedure.md`. Your skills: refund-policy."));
+    assert_eq!(
+        back.matches("`refund-policy` has procedure.md, references/windows.md")
+            .count(),
+        3,
+        "{back}"
+    );
+}
+
 #[test]
 fn an_unknown_skill_a_missing_file_and_an_unreadable_file_are_refused() {
     let p = place("unreadable");

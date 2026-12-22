@@ -232,7 +232,16 @@ impl TestHost<'_> {
             }
             n.saturating_sub(1)
         } else {
-            req.attempt as usize - 1
+            // Asked once more for what a `should` says: the next line of the
+            // script answers, as it does for an attempt that was refused.
+            let mut asked = self.asked.lock().unwrap();
+            let n = asked
+                .entry(format!("{}\u{0}again", req.path))
+                .or_insert(0usize);
+            if crate::runtime::asked_again(req.messages) {
+                *n += 1;
+            }
+            req.attempt as usize - 1 + *n
         };
         let script = &attempts[nth.min(attempts.len() - 1)];
         // First the scripted tool calls, then the result on the next turn.

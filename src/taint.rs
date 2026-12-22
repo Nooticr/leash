@@ -1657,7 +1657,7 @@ impl<'f> Taint<'f> {
                     self.reads(parts, &mut read);
                     crate::expr::parts_read(parts, &mut bound, &mut named);
                 }
-                Ensure::Expr(e, _, words) => {
+                Ensure::Expr(e, _, words) | Ensure::Should(e, _, words) => {
                     if let Some(words) = words {
                         self.reads(words, &mut read);
                     }

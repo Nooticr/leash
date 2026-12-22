@@ -3348,6 +3348,7 @@ main(name: Text = "Ana") {
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
 | `best of N by <agent> "…"` | see [best of](#best-of) |
 | `ensure …` | see [ensure](#ensure) |
+| `should <condition> [else "…"]` | asked for once more when it does not hold, then taken as it is: see [should](#should) |
 | `on fail { … }` | see [on fail](#on-fail) |
 
 **Meaning.** The agent reads only what the task mentions: the names in its
@@ -3521,6 +3522,38 @@ main(product: Text = "a ceramic mug") {
 ```
 
 [SPEC §4, Best of N](https://github.com/nooticr/leash/blob/main/SPEC.md#best-of-n-candidates-picked-by-another-agent)
+
+### should
+
+```leash,fragment
+should <condition> [else "<plain words>"]
+```
+
+**Meaning.** What a task's result had better be. The agent is told it with
+the checks. A result that passes every `ensure` and not this is asked for once
+more in the same conversation, with what was measured; then the better of the
+two is kept, and the journal says what it falls short of (`should.unmet`, and
+`unmet` on `task.done`). It fails no attempt, calls no tool again and never
+ends a run. The condition is a computation: no `check`, no `judge`. A task
+needs an `ensure` beside it, and it is written in a task only.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(report: Text = "Twelve orders, one return.") {
+  agent: writer
+  task week -> note: Text {
+    goal: "Sum up this week for the team: {report}"
+    ensure note.words >= 5     else "a sentence at least"
+    should note.words <= 400   else "at most 400 words"
+  }
+  return note
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
 
 ### ensure
 
@@ -4765,7 +4798,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is

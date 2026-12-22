@@ -4555,6 +4555,10 @@ impl<'a> Typer<'a> {
                 let t = self.expr(e, scopes, &mut vec![], line);
                 self.boolean(&t, line, &format!("`ensure {src}`"));
             }
+            Ensure::Should(e, src, _) => {
+                let t = self.expr(e, scopes, &mut vec![], line);
+                self.boolean(&t, line, &format!("`should {src}`"));
+            }
             Ensure::Judge(parts, _, by, _) => {
                 self.parts(parts, scopes, line);
                 // What a judge is shown: pictures, and texts that stand for

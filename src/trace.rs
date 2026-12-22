@@ -489,8 +489,9 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 }
             }
             "tool.denied" | "data.denied" | "gate.blocked" | "output.rejected"
-            | "ensure.failed" | "notify.sent" | "item.failed" | "budget.exceeded"
-            | "handler.failed" | "run.spawned" | "branch.taken" | "loop.broke" | "loop.tripped" => {
+            | "ensure.failed" | "should.unmet" | "notify.sent" | "item.failed"
+            | "budget.exceeded" | "handler.failed" | "run.spawned" | "branch.taken"
+            | "loop.broke" | "loop.tripped" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -503,6 +504,10 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     "ensure.failed" => (
                         "leash.ensure.failed",
                         vec![("leash.ensure", d["ensure"].clone())],
+                    ),
+                    "should.unmet" => (
+                        "leash.should.unmet",
+                        vec![("leash.should", d["should"].clone())],
                     ),
                     "item.failed" => (
                         "leash.item.failed",
