@@ -17,7 +17,8 @@
   the shift moves as one and stays in its day; what was written for a day no longer worked comes
   the next worked one. `POST /tenants/{id}/schedules/skip` skips one moment. All of it is kept in
   the tenant's folder, so the clock asks no profile for it. A run keeps the id of the moment the
-  program wrote: hours changed after the day's run do not begin it twice. Tenants that set nothing
+  program wrote: hours changed after the day's run do not begin it twice,
+  unless the change is sent with `"again": true`: then the day's run begins again at its new time. Tenants that set nothing
   keep the same moments and the same ids.
 - **`GET /schedules` says what will begin.** The next moment is the one of the tenant's own hours,
   its `when` asked as things stand, without those it skips or that have begun; `next_run` is its

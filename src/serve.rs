@@ -1490,6 +1490,7 @@ fn clock_tick(
             let Some(moment) = missed.into_iter().next_back() else {
                 continue;
             };
+            let moment = lock(&clock.shifts).set.run(moment);
             let at = moment.at;
             // The zone of a tenant's own shift is its day.
             let day_in = hours.own_zone.then(|| hours.zone.name().to_string());
@@ -1778,11 +1779,13 @@ fn schedules(server: &Arc<Server>, query: &str) -> (u16, Value) {
                     .following(now, i64::MAX, 1)
                     .into_iter()
                     .chain(hours.following(now, now + AHEAD_MS, 2_400))
+                    .map(|m| set.run(m))
                     .find(&mut comes);
                 if let Some((from, to)) = window {
                     moments = hours
                         .following(from - 1, to, 2_400)
                         .into_iter()
+                        .map(|m| set.run(m))
                         .filter(&mut comes)
                         .map(|m| json!({"at": m.at, "run": m.run}))
                         .collect();
@@ -1846,6 +1849,7 @@ fn skip(server: &Arc<Server>, body: &Value) -> (u16, Value) {
                 crate::shift::hours(file, w, i, s, &t.set, &server.tenant)
                     .following(now, now + AHEAD_MS, 2_400)
                     .into_iter()
+                    .map(|m| t.set.run(m))
                     .find(|m| m.run == run)
             })
         });
@@ -3070,8 +3074,12 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     Ok(())
                 } else {
                     let mut set = t.set.clone();
-                    set.own = own;
                     let now = chrono::Utc::now().timestamp_millis();
+                    if req.body["again"] == json!(true) {
+                        set.moved(own, file, &server.tenant, now, |run| has_begun(server, run));
+                    } else {
+                        set.own = own;
+                    }
                     set.keep(std::path::Path::new(&server.runs), now).map(|_| {
                         t.set = set;
                         t.version += 1;

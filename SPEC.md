@@ -5214,6 +5214,11 @@ PUT /tenants/{id}/shifts   {"shifts": {"pricing": {"time": "09:15", "zone": "Ame
   moment the program wrote, wherever it is moved to. So a run that began at
   7:30 is not begun again when the shift is moved to 9:15 the same day (the
   next is the day after's), and one skipped stays skipped.
+  `PUT … {"shifts": …, "again": true}` asks for the other reading: a shift this
+  call moves (its `time`, `cron`, `every` or `zone`), whose own run of the day
+  has begun and whose moment is now to come, begins that run again there, once
+  for each such change, as `<run>-again1`. What follows it in the shift does
+  not begin again.
 - `POST /tenants/{id}/schedules/skip` `{"run": "<next_run>"}` skips one moment,
   by the `next_run` that `GET …/schedules` gives; `"skip": false` takes it back.
   Asked again, it changes nothing more; a run that has begun is a `409`.
