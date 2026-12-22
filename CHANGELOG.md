@@ -44,6 +44,8 @@
   line or arm says `queued as asked`. In a test: `answer queued send with approve edits (body:
   "...")`. A yes that carries edits to a question that takes none is refused, never recorded
   without them.
+- **The analyzer reads a `shift`.** `leash analyze`, and an editor through `leash lsp`, said of every
+  `schedule shift x` that its cron was empty; `leash check` said it too beside any other mistake.
 
 ## 2.8.0 (2026-12-22)
 

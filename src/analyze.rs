@@ -608,6 +608,12 @@ fn read(path: &str) -> Report {
     // What a value is given to is settled first: past a refusal there,
     // nothing else can be read.
     let mut found: Vec<(&'static str, String)> = vec![];
+    // A schedule at a shift has its moments from there, as in the compiler.
+    found.extend(
+        crate::shift::settle(&mut file)
+            .into_iter()
+            .map(|e| ("rules", e)),
+    );
     // The type of a turn of each session, before anything reads a type.
     let mut linked = crate::memory::derive_types(&mut file);
     linked.extend(crate::generic::prepare(&mut file));
