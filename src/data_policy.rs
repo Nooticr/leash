@@ -737,7 +737,11 @@ impl Fence {
         if self.live && self.egress.deny_private {
             let mut urls: Vec<String> = vec![];
             urls.extend(crate::egress::tool_url(f, full));
-            urls.extend(crate::egress::sign_in_url(f, full));
+            urls.extend(
+                crate::egress::side_urls(f, full)
+                    .into_iter()
+                    .map(|(_, u)| u),
+            );
             urls.extend(
                 crate::egress::url_args(f, full, args)
                     .into_iter()

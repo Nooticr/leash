@@ -30,6 +30,21 @@ SECRET }` in a `tools` or `api` block, in place of `key:`: the engine asks for a
 token, sends it, renews it before it runs out, and shows it to no journal nor
 model. With `refresh: TOKEN per tenant` it acts for each tenant.
 
+**A purchase can be signed for by the person who agreed to it.** A shop (`ucp`)
+with a `mandate { key: KEY  kid: "..."  shop: "https://..."  payee: "..." }` is sent
+the two mandates of the Agent Payments Protocol (AP2). The engine signs them only
+on a person's yes to that very call, whose `terms` they were shown and the shop
+signed; a rule that lets calls go alone does not compile. `mandate.signed` is on
+the journal. Checked with other libraries for the signatures and the format, and
+against a stand-in shop: no real shop was tried.
+
+**`examples/cross-border`** pays a supplier abroad only after outside services for
+sanctions, duties and tax have answered. Leash holds no list, rate or law of its
+own.
+
+**Decimals are read exactly.** JSON numbers with many digits could be read one unit
+off in the last place (`333333333.33333329`).
+
 **A program can pay by the call.** A service that answers "402 Payment
 Required" (x402) is paid when the program says with what (`x402 { wallet: KEY
 network: "eip155:8453"  asset: "0x…"  currency: USD }`) and what a call may cost

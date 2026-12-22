@@ -16,6 +16,16 @@ pub struct LiveHost {
     specs: HashMap<String, Vec<ToolSpec>>,
     /// What was paid for the call being made, until the engine asks (`paid`).
     payment: std::cell::RefCell<Option<Value>>,
+    /// Who said yes to the call about to be made (`agreed`), what the call
+    /// just made signed for (`signed_for`), and the proof of each call that
+    /// is signed for, by its key, with the checkout it is of: a call sent
+    /// again is the same call to the last byte.
+    yes: Value,
+    signed: Option<Value>,
+    proofs: HashMap<String, (String, Value, Value)>,
+    /// The keys a shop signs with, by the address of its profile, and when
+    /// they were read.
+    shop_keys: HashMap<String, (std::time::Instant, Vec<Value>)>,
     /// MCP session id per tool set, once the server has been greeted.
     sessions: HashMap<String, Option<String>>,
     /// The tenant the calls are for, and its folder (`act_for`): where a set
@@ -222,6 +232,10 @@ impl LiveHost {
         };
         LiveHost {
             payment: Default::default(),
+            yes: Value::Null,
+            signed: None,
+            proofs: HashMap::new(),
+            shop_keys: HashMap::new(),
             from: json!({}),
             tools: file
                 .tools
@@ -2263,27 +2277,146 @@ impl LiveHost {
         key: &str,
     ) -> Result<Value, String> {
         let mut args = args.clone();
+        let mandate = self.tools.get(set).and_then(|e| e.mandate.clone());
+        // Good for the one call it was told of.
+        let yes = std::mem::take(&mut self.yes);
+        let mut signed = None;
         if remote == crate::ucp::COMPLETE {
-            let total = args
-                .as_object_mut()
-                .and_then(|m| m.shift_remove(crate::ucp::TOTAL))
-                .unwrap_or(Value::Null);
-            let agreed = crate::money::Money::read(&total)?;
+            let mut own = |input: &str| {
+                args.as_object_mut()
+                    .and_then(|m| m.shift_remove(input))
+                    .unwrap_or(Value::Null)
+            };
+            let agreed = crate::money::Money::read(&own(crate::ucp::TOTAL))?;
+            let shown = match &mandate {
+                Some(_) => own(crate::ap2::TERMS),
+                None => Value::Null,
+            };
+            if mandate.is_some() && yes.as_array().is_none_or(Vec::is_empty) {
+                return Err(crate::ap2::NOBODY.into());
+            }
             let asked = crate::ucp::stamped(&json!({"id": args["id"]}), profile, "");
-            let now = self.mcp(set, name, crate::ucp::GET, &asked, "", None)?;
+            let mut now = self.mcp(set, name, crate::ucp::GET, &asked, "", None)?;
             if let Some(why) = crate::ucp::refused(&now) {
                 return Err(why);
             }
             if crate::ucp::ready(&now, &agreed)? == crate::ucp::Ready::Placed {
+                if let Some((_, _, proof)) = self.proofs.get(key) {
+                    with_proof(&mut now, proof);
+                }
                 return Ok(now);
+            }
+            if let Some(m) = &mandate {
+                let of = |why: String| format!("nothing was paid: {why}");
+                let jwt = self.of_the_shop(m, &now).map_err(of)?;
+                if !shown["line_items"].is_array() {
+                    return Err(of(
+                        "`terms` shows no `line_items`: whoever approves sees what is bought"
+                            .into(),
+                    ));
+                }
+                if let Some(why) = crate::ap2::differs(&shown, &now, "") {
+                    return Err(of(format!(
+                        "what was approved is not what the shop sells now: {why}"
+                    )));
+                }
+                let kept = self.proofs.get(key).filter(|(of, _, _)| *of == jwt);
+                let (with, proof) = match kept.cloned() {
+                    Some((_, with, proof)) => (with, proof),
+                    None => {
+                        let p = self.prove(set, m, profile, (&now, &jwt), &agreed, &args, &yes)?;
+                        let proof = json!({"record": p.record, "checkout_mandate": p.checkout_mandate,
+                            "payment_mandate": p.payment_mandate});
+                        let made = (jwt, p.args.clone(), proof.clone());
+                        self.proofs.insert(key.to_string(), made);
+                        (p.args, proof)
+                    }
+                };
+                args = with;
+                signed = Some(proof);
             }
         }
         let sent = crate::ucp::stamped(&args, profile, key);
-        let answer = self.mcp(set, name, remote, &sent, key, None)?;
-        match crate::ucp::refused(&answer) {
-            Some(why) => Err(why),
-            None => Ok(answer),
+        let answer = self.mcp(set, name, remote, &sent, key, None);
+        if let Some(proof) = &signed {
+            let mut record = proof["record"].clone();
+            record["state"] = json!(match &answer {
+                Ok(v) if crate::ucp::refused(v).is_none() => "taken",
+                Ok(_) => "refused",
+                Err(_) => "unknown",
+            });
+            self.signed = Some(record);
         }
+        let mut answer = answer?;
+        if let Some(why) = crate::ucp::refused(&answer) {
+            return Err(why);
+        }
+        match (&signed, &mandate) {
+            (Some(proof), _) => with_proof(&mut answer, proof),
+            // What a person will be shown is the shop's, or is not shown.
+            (None, Some(m)) if remote.ends_with("_checkout") && remote != "cancel_checkout" => {
+                self.of_the_shop(m, &answer)?;
+            }
+            _ => {}
+        }
+        Ok(answer)
+    }
+
+    /// Checks that a checkout is signed by the shop, with a key its profile
+    /// lists: read once and kept a while, and read again for a key that is
+    /// not among those kept.
+    fn of_the_shop(&mut self, m: &crate::ast::Mandate, checkout: &Value) -> Result<String, String> {
+        const KEPT: Duration = Duration::from_secs(300);
+        let kept = self.shop_keys.get(&m.shop);
+        let fresh = kept.filter(|(at, _)| at.elapsed() < KEPT).cloned();
+        if let Some((_, keys)) = fresh {
+            match crate::ap2::signed_checkout(checkout, &keys) {
+                Err(crate::ap2::Unsigned::NoKey(_)) => {}
+                other => return other.map_err(|e| not_the_shops(e.why())),
+            }
+        }
+        let shown = crate::net::hide(&m.shop);
+        let profile = match self.get_json(&m.shop, &[], Duration::from_secs(30))? {
+            (200, v) if v.is_object() => v,
+            (200, _) => return Err(format!("{shown}: the shop's profile is not JSON")),
+            (code, _) => return Err(format!("HTTP {code} from {shown}: the shop's profile, which lists its keys, could not be read")),
+        };
+        let keys = crate::ap2::keys_of(&profile);
+        self.shop_keys
+            .insert(m.shop.clone(), (std::time::Instant::now(), keys.clone()));
+        crate::ap2::signed_checkout(checkout, &keys).map_err(|e| not_the_shops(e.why()))
+    }
+
+    /// Signs that the people of `yes` agreed to a purchase.
+    #[allow(clippy::too_many_arguments)]
+    fn prove(
+        &self,
+        set: &str,
+        m: &crate::ast::Mandate,
+        profile: &str,
+        checkout: (&Value, &str),
+        total: &crate::money::Money,
+        args: &Value,
+        yes: &Value,
+    ) -> Result<crate::ap2::Proof, String> {
+        let ep = &self.tools[set];
+        let key = self
+            .own_key(ep, &m.key.var, m.key.per_tenant)?
+            .ok_or_else(|| {
+                format!(
+                    "nothing was paid: `{set}` signs with {}, which is not set",
+                    m.key.var
+                )
+            })?;
+        let signer = crate::ap2::Signer::read(&key, &m.key.var, &m.kid, profile)?;
+        let payee = crate::ap2::Payee {
+            name: m.payee.clone(),
+            shop: m.shop.clone(),
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        crate::ap2::prove(&signer, &payee, checkout, total, args, yes, now)
     }
 
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
@@ -2560,6 +2693,23 @@ impl LiveHost {
 /// hash (`LiveHost::embed`).
 type Embedded = std::collections::HashMap<(String, String, String), Vec<f32>>;
 static EMBEDDED: std::sync::OnceLock<std::sync::Mutex<Embedded>> = std::sync::OnceLock::new();
+
+/// The answer of a shop, with the mandates it was given beside its own
+/// signature: the program keeps them, if its type for the answer has them.
+fn with_proof(answer: &mut Value, proof: &Value) {
+    if !answer["ap2"].is_object() {
+        answer["ap2"] = json!({});
+    }
+    for k in ["checkout_mandate", "payment_mandate"] {
+        if !proof[k].is_null() {
+            answer["ap2"][k] = proof[k].clone();
+        }
+    }
+}
+
+fn not_the_shops(why: String) -> String {
+    format!("the checkout is not taken for the shop's: {why}")
+}
 
 impl Host for LiveHost {
     fn live(&self) -> bool {
@@ -2903,6 +3053,14 @@ impl Host for LiveHost {
 
     fn paid(&mut self) -> Option<Value> {
         self.payment.borrow_mut().take()
+    }
+
+    fn agreed(&mut self, yes: Value) {
+        self.yes = yes;
+    }
+
+    fn signed_for(&mut self) -> Option<Value> {
+        self.signed.take()
     }
 
     fn judge(

@@ -432,11 +432,19 @@ pub fn tool_url(f: &File, full: &str) -> Option<String> {
     }
 }
 
-/// The address a tool's set is signed in to at, when it is.
-pub fn sign_in_url(f: &File, full: &str) -> Option<String> {
-    let set = full.split('.').next()?;
-    let e = f.tools.iter().find(|e| e.name == set)?;
-    e.oauth.as_ref().map(|o| o.token.clone())
+/// The other addresses a tool's set has the engine speak to, and what for:
+/// where it signs in, where a shop's keys are read.
+pub fn side_urls(f: &File, full: &str) -> Vec<(&'static str, String)> {
+    let set = full.split('.').next().unwrap_or("");
+    let Some(e) = f.tools.iter().find(|e| e.name == set) else {
+        return vec![];
+    };
+    let signs_in = e.oauth.iter().map(|o| ("signs in", o.token.clone()));
+    let keys = e
+        .mandate
+        .iter()
+        .map(|m| ("reads the shop's keys", m.shop.clone()));
+    signs_in.chain(keys).collect()
 }
 
 /// The address a handler is reached at.
@@ -497,10 +505,10 @@ pub fn tool_refusal(f: &File, agent: Option<&str>, full: &str, args: &Value) -> 
             return Some(format!("`{full}` is at {}: {why}", crate::net::hide(&url)));
         }
     }
-    if let Some(url) = sign_in_url(f, full) {
+    for (does, url) in side_urls(f, full) {
         if let Some(why) = r.refuses_url(&url) {
             return Some(format!(
-                "`{full}` signs in at {}: {why}",
+                "`{full}` {does} at {}: {why}",
                 crate::net::hide(&url)
             ));
         }

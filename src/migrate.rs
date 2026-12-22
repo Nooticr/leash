@@ -192,6 +192,14 @@ fn declarations(file: &File) -> u32 {
                             format!(" {x:?}")
                         })
                         .unwrap_or_default()
+                    + &e.mandate
+                        .as_ref()
+                        .map(|m| {
+                            let mut m = m.clone();
+                            m.line = 0;
+                            format!(" {m:?}")
+                        })
+                        .unwrap_or_default()
                     + &e.ucp
                         .as_ref()
                         .map(|p| format!(" ucp {p}"))

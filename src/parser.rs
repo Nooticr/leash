@@ -3155,6 +3155,64 @@ impl<'s> Parser<'s> {
         Ok(KeyVar { var, per_tenant })
     }
 
+    /// `mandate { key: MANDATE_KEY  kid: "buyer-1"  shop: "https://…"  payee: "…" }`,
+    /// from its first word.
+    fn mandate(&mut self, e: &mut Endpoint) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        if e.mandate.is_some() {
+            return Err(format!("line {line}: `{}` has two `mandate`", e.name));
+        }
+        let mut m = Mandate {
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("key")? {
+                m.key = self.key_var()?;
+            } else if self.setting("kid")? {
+                m.kid = self.string()?;
+            } else if self.setting("shop")? {
+                m.shop = self.string()?;
+                if !(m.shop.starts_with("https://")
+                    || m.shop.starts_with("http://") && crate::net::is_local(&m.shop))
+                {
+                    return Err(format!(
+                        "line {at}: `shop` is the address of the shop's profile, on https:// (\"https://shop.example/.well-known/ucp\"): the keys it signs with are read there"
+                    ));
+                }
+            } else if self.setting("payee")? {
+                m.payee = self.string()?;
+            } else {
+                return Err(format!(
+                    "line {at}: `mandate` holds `key` (the variable of the key that signs), `kid` (its name in the buyer's profile), `shop` (the address of the shop's profile) and `payee` (the shop's name)"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        for (what, missing) in [
+            ("key: MY_MANDATE_KEY", m.key.var.is_empty()),
+            ("kid: \"buyer-1\"", m.kid.trim().is_empty()),
+            (
+                "shop: \"https://shop.example/.well-known/ucp\"",
+                m.shop.is_empty(),
+            ),
+            ("payee: \"Shop Ltd\"", m.payee.trim().is_empty()),
+        ] {
+            if missing {
+                return Err(format!(
+                    "line {line}: `mandate` of `{}` has no `{what}`",
+                    e.name
+                ));
+            }
+        }
+        e.mandate = Some(m);
+        Ok(())
+    }
+
     /// `x402 { wallet: WALLET_KEY  network: "eip155:8453"  asset: "0x…"
     ///   decimals: 6  currency: USD }`: what the set is paid with by the call.
     fn x402(&mut self, e: &mut Endpoint) -> PResult<()> {
@@ -3683,6 +3741,11 @@ impl<'s> Parser<'s> {
             }
             if !handlers && self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.x402(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
+            if !handlers && self.is_kw("mandate") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.mandate(&mut e)?;
                 self.eat_sym(",");
                 continue;
             }

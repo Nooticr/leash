@@ -1551,6 +1551,12 @@ pub fn fmt_event(ev: &Value) -> String {
         }
         "lock.released" => words(&d["locks"]),
         "uuid.made" => s(&d["value"]),
+        "mandate.signed" => format!(
+            "{} for checkout {}: {}",
+            s(&d["total"]),
+            s(&d["checkout"]),
+            s(&d["state"])
+        ),
         "payment.signed" => format!("{} to {}: {}", s(&d["paid"]), s(&d["to"]), s(&d["state"])),
         "queue.put" => format!(
             "{} {}: {}{}",

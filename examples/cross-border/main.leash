@@ -1,0 +1,137 @@
+// Pays a supplier in another country, and only after three outside services
+// have answered: one that screens names against sanctions lists, one that
+// works out duties and tax, and the bank. The program holds no list, no rate and
+// no law: whoever runs it chooses the services and answers for them. What it
+// does hold is the order: no answer, a doubt or a match, and nothing is paid.
+//
+//   leash check examples/cross-border
+//   leash test  examples/cross-border
+
+use roles { buyer, compliance, finance }
+
+agent classifier { provider: anthropic  model: "claude-haiku-5-5"  max_tokens: 1000  thinking: off }
+
+type Party { name: Text pii, country: Text, account: Text secret }
+type Order { number: Text, goods: Text, origin: Text, to: Text, value: Money }
+
+type Verdict   = "clear" | "review" | "match"
+type Screening { reference: Text, verdict: Verdict, why: Text? }
+type Code      { code: Text, says: Text }
+type Landed    { reference: Text, duty: Money, tax: Money }
+type Receipt   { id: Text }
+
+// A service that does not answer in time is an answer missing: the run fails,
+// and it can be played again from where it stopped.
+api screening {
+  url: SCREENING_URL
+  oauth { token: "https://login.screening.example/token"  client: SCREENING_ID  secret: SCREENING_SECRET }
+  timeout: 20s
+  tool screen(name: Text, country: Text) -> Screening  reads  post "/screenings"  "Look a name up in the sanctions lists."
+}
+
+api customs {
+  url: CUSTOMS_URL
+  key: CUSTOMS_KEY
+  timeout: 20s
+  tool codes(goods: Text) -> List<Code>  reads  get "/codes"  "The customs codes that may fit some goods."
+  tool landed(code: Text, origin: Text, to: Text, value: Money) -> Landed  reads  post "/landed-cost"  "The duty and the tax due."
+}
+
+api bank {
+  url: BANK_URL
+  key: BANK_KEY
+  tool pay(order: Text, account: Text, amount: Money, screening: Text) -> Receipt  once by order  post "/payments"  "Pay a supplier."
+    require screening.starts_with("SCR-")  else "a payment names the screening that cleared it"
+}
+
+policy {
+  rule payments for bank.pay {
+    auto         when amount <= 1000 EUR
+    ask finance  when amount <= 50000 EUR
+    never        otherwise
+  }
+  limit total bank.pay.amount to 100000 EUR per day
+}
+
+type Pick { code: Text, reason: Text }
+
+workflow main(order: Order, supplier: Party) -> Text {
+  agent: classifier
+  access { run: [buyer]  decide: [compliance, finance] }
+
+  // Sanctions first: nobody works on an order that cannot be paid.
+  call screen(name: supplier.name, country: supplier.country) -> check: Screening
+  ensure check.verdict != "match"  else "the supplier is on a sanctions list ({check.reference})"
+  if check.verdict == "review" {
+    ask compliance -> cleared: Approval { label: "Clear this supplier?"  show: check }
+  }
+
+  // The agent picks a code among those customs gave, and never the duty.
+  call codes(goods: order.goods) -> offered: List<Code>
+  pick: Pick = task classify {
+    goal: "Pick the customs code that fits these goods best: {order.goods}. Codes: {offered.to_json}"
+    ensure offered.any(c => c.code == pick.code)  else "one of the codes customs gave"
+    ensure pick.reason.words <= 30                else "in a few words"
+  }
+
+  call landed(code: pick.code, origin: order.origin, to: order.to, value: order.value) -> due: Landed
+  // Amounts of two currencies do not add up: the run stops here if they differ.
+  let total = order.value + due.duty + due.tax
+
+  call pay(order: order.number, account: supplier.account, amount: order.value, screening: check.reference) -> paid: Receipt
+  return "{paid.id}: {order.value} paid, {due.duty} of duty and {due.tax} of tax due, {total} in all"
+}
+
+test "a clear order is paid, and what is due is said" {
+  run main(order: { number: "PO-1", goods: "steel coffee grinders", origin: "JP", to: "FR", value: 800 EUR }, supplier: { name: "Sato Works", country: "JP", account: "JP-1" }) as buyer
+  tool screen returns { reference: "SCR-1", verdict: "clear" }
+  tool codes returns [{ code: "8210.00", says: "hand-operated appliances" }, { code: "8509.40", says: "food grinders" }]
+  task classify returns { code: "8210.00", reason: "worked by hand" }
+  tool landed returns { reference: "LC-1", duty: 21.60 EUR, tax: 164.32 EUR }
+  tool pay returns { id: "P-1" }
+  expect done
+  expect result == "P-1: 800.00 EUR paid, 21.60 EUR of duty and 164.32 EUR of tax due, 985.92 EUR in all"
+}
+
+test "a name on a list is never paid" {
+  run main(order: { number: "PO-2", goods: "valves", origin: "XX", to: "FR", value: 800 EUR }, supplier: { name: "Blocked Trading", country: "XX", account: "XX-1" }) as buyer
+  tool screen returns { reference: "SCR-2", verdict: "match", why: "listed" }
+  tool pay returns { id: "P-9" }                    // the bank would take it
+  expect failed
+  expect event ensure.failed
+}
+
+test "a doubt waits for compliance" {
+  run main(order: { number: "PO-3", goods: "valves", origin: "TR", to: "FR", value: 800 EUR }, supplier: { name: "Similar Name", country: "TR", account: "TR-1" }) as buyer
+  tool screen returns { reference: "SCR-3", verdict: "review", why: "a name like it is listed" }
+  expect waiting
+}
+
+test "compliance may say no" {
+  run main(order: { number: "PO-3", goods: "valves", origin: "TR", to: "FR", value: 800 EUR }, supplier: { name: "Similar Name", country: "TR", account: "TR-1" }) as buyer
+  tool screen returns { reference: "SCR-3", verdict: "review", why: "a name like it is listed" }
+  answer cleared with reject
+  tool pay returns { id: "P-9" }                    // the bank would take it
+  expect failed
+  expect event ask.rejected
+}
+
+test "duties in another currency stop the run before it pays" {
+  run main(order: { number: "PO-4", goods: "grinders", origin: "JP", to: "FR", value: 800 EUR }, supplier: { name: "Sato Works", country: "JP", account: "JP-1" }) as buyer
+  tool screen returns { reference: "SCR-4", verdict: "clear" }
+  tool codes returns [{ code: "8210.00", says: "hand-operated appliances" }]
+  task classify returns { code: "8210.00", reason: "the only one" }
+  tool landed returns { reference: "LC-4", duty: 3500 JPY, tax: 164.32 EUR }
+  tool pay returns { id: "P-9" }                    // the bank would take it
+  expect failed
+}
+
+test "a large payment waits for finance" {
+  run main(order: { number: "PO-5", goods: "grinders", origin: "JP", to: "FR", value: 9000 EUR }, supplier: { name: "Sato Works", country: "JP", account: "JP-1" }) as buyer
+  tool screen returns { reference: "SCR-5", verdict: "clear" }
+  tool codes returns [{ code: "8210.00", says: "hand-operated appliances" }]
+  task classify returns { code: "8210.00", reason: "the only one" }
+  tool landed returns { reference: "LC-5", duty: 243 EUR, tax: 1848.60 EUR }
+  expect waiting
+  expect rule payments ask finance
+}

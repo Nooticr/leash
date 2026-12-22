@@ -929,3 +929,367 @@ fn what_pays_by_the_call_is_written_whole() {
         assert!(!why.contains(KNOWN_KEY), "{why}");
     }
 }
+
+// ---------------------------------------------------- signed for by a person
+
+/// A P-256 key made for one test, and its public half as a profile lists it.
+fn new_key(kid: &str) -> (Vec<u8>, Value) {
+    use base64::Engine as _;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING as ES256};
+    let rng = ring::rand::SystemRandom::new();
+    let der = EcdsaKeyPair::generate_pkcs8(&ES256, &rng).unwrap();
+    let pair = EcdsaKeyPair::from_pkcs8(&ES256, der.as_ref(), &rng).unwrap();
+    let p = pair.public_key().as_ref();
+    let part = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+    let public =
+        json!({"kid": kid, "kty": "EC", "crv": "P-256", "x": part(&p[1..33]), "y": part(&p[33..])});
+    (der.as_ref().to_vec(), public)
+}
+
+/// A checkout signed as a shop signs it.
+fn by_the_shop(der: &[u8], mut c: Value) -> Value {
+    use base64::Engine as _;
+    use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING as ES256};
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let rng = ring::rand::SystemRandom::new();
+    let pair = EcdsaKeyPair::from_pkcs8(&ES256, der, &rng).unwrap();
+    let head = b64.encode(json!({"alg": "ES256", "kid": "shop-1"}).to_string());
+    let input = format!("{head}.{}", b64.encode(leash::ap2::jcs(&c)));
+    let sig = pair.sign(&rng, input.as_bytes()).unwrap();
+    c["ap2"] = json!({"merchant_authorization": format!("{head}..{}", b64.encode(sig.as_ref()))});
+    c
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Signs {
+    Fair,
+    /// Says nothing of who it is.
+    Not,
+    /// Signs with a key its profile does not list.
+    Another,
+    /// Puts another item in the cart, at the same price, once it is open.
+    Swaps,
+    /// Fails the first time it is asked to complete, before it does.
+    Stumbles,
+}
+
+/// A shop that takes mandates, and what it was asked.
+fn signing_shop(kind: Signs) -> (String, Seen) {
+    let (der, public) = new_key("shop-1");
+    let (other, _) = new_key("shop-1");
+    let (mut opened, mut stumbled) = (false, false);
+    serve(move |a| {
+        if a.path == "/.well-known/ucp" {
+            return ok(json!({"ucp": {"version": "2026-08-25"}, "keys": [public]}));
+        }
+        let req = a.json();
+        let answer = |v: Value| ok(json!({"jsonrpc": "2.0", "id": req["id"], "result": v}));
+        if req["method"] != "tools/call" {
+            return answer(json!({}));
+        }
+        let done = req["params"]["name"] == "complete_checkout";
+        if done && kind == Signs::Stumbles && !stumbled {
+            stumbled = true;
+            return Said(503, vec![], "{}".into());
+        }
+        let item = if kind == Signs::Swaps && opened {
+            "gravel"
+        } else {
+            "grinder"
+        };
+        opened = true;
+        let c = json!({"ucp": {"version": "2026-08-25", "status": "success"}, "id": "chk_1", "currency": "EUR", "links": [],
+            "status": if done { "completed" } else { "ready_for_complete" },
+            "line_items": [{"id": "li_1", "item": {"id": item, "title": item, "price": 4990}, "quantity": 1}],
+            "totals": [{"type": "total", "amount": 4990}]});
+        let c = match kind {
+            Signs::Not => c,
+            Signs::Another => by_the_shop(&other, c),
+            _ => by_the_shop(&der, c),
+        };
+        answer(json!({"structuredContent": c, "content": []}))
+    })
+}
+
+fn signed_purchase(url: &str, policy: &str) -> String {
+    format!(
+        r#"
+use roles {{ buyer, owner }}
+type Item {{ id: Text, title: Text? }}
+type Line {{ item: Item, quantity: Int }}
+type Cart {{ line_items: List<Line> }}
+type Total {{ type: Text, amount: Int }}
+type Checkout {{ id: Text, status: Text, currency: Text, line_items: List<Line>, totals: List<Total> }}
+type Credential {{ type: Text, token: Text? }}
+type Instrument {{ id: Text, handler_id: Text, type: Text, credential: Credential }}
+type Instruments {{ instruments: List<Instrument> }}
+type Payment {{ payment: Instruments }}
+tools shop {{
+  url: "{url}/mcp"
+  ucp: "{PROFILE}"
+  mandate {{ key: COMMERCE_MANDATE_KEY  kid: "buyer-1"  shop: "{url}/.well-known/ucp"  payee: "The Mill" }}
+  tool create_checkout(checkout: Cart) -> Checkout  acts  "Open a checkout."
+  tool complete_checkout(id: Text, total: Money, terms: Checkout, checkout: Payment) -> Checkout  acts  "Pay."
+}}
+policy {{ {policy} }}
+workflow main() -> Text {{
+  call create_checkout(checkout: {{ line_items: [{{ item: {{ id: "grinder" }}, quantity: 1 }}] }}) -> open: Checkout
+  let how = Payment {{ payment: {{ instruments: [{{ id: "i1", handler_id: "w", type: "card", credential: {{ type: "AP2" }} }}] }} }}
+  call complete_checkout(id: open.id, total: 49.90 EUR, terms: open, checkout: how) -> done: Checkout
+  return done.status
+}}
+"#
+    )
+}
+
+const ASKS: &str = "approve tool_call shop.complete_checkout by buyer";
+
+/// The key the buyer signs with in these tests, one for them all.
+fn buyers_key() -> &'static Value {
+    static KEY: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        use base64::Engine as _;
+        let (der, public) = new_key("buyer-1");
+        let body = base64::engine::general_purpose::STANDARD.encode(der);
+        let pem = format!("-----BEGIN PRIVATE KEY-----\\n{body}\\n-----END PRIVATE KEY-----");
+        std::env::set_var("COMMERCE_MANDATE_KEY", pem);
+        public
+    })
+}
+
+/// Plays a purchase, answers its question if there is one, and plays on:
+/// the questions that were put, the journal, and how it ended.
+fn signs(src: &str, says: &str) -> (usize, Vec<Value>, Outcome) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    buyers_key();
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("leash-mandate-{}-{n}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let journal = path.to_str().unwrap();
+    let p = parse(src);
+    let play = || {
+        Engine::new(&p, LiveHost::new(&p.file))
+            .without_sleeping()
+            .journal(journal)
+            .run(None, &json!({}), &json!({}), "")
+            .unwrap()
+            .outcome
+    };
+    let mut end = play();
+    let asked = leash::pending(journal).unwrap();
+    for q in &asked {
+        let id = q["data"]["id"].as_str().unwrap();
+        leash::answer_as(journal, id, says, None, "buyer", Some("ada")).unwrap();
+        end = play();
+    }
+    let events = std::fs::read_to_string(journal)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let _ = std::fs::remove_file(&path);
+    (asked.len(), events, end)
+}
+
+fn why(end: &Outcome) -> String {
+    match end {
+        Outcome::Failed(why) => why.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The bodies of the calls that complete a checkout.
+fn completed(seen: &Seen) -> Vec<Value> {
+    let all = seen.lock().unwrap();
+    all.iter()
+        .map(Asked::json)
+        .filter(|r| r["params"]["name"] == "complete_checkout")
+        .map(|r| r["params"]["arguments"].clone())
+        .collect()
+}
+
+/// What an SD-JWT of one mandate says, its signature checked with `key`.
+fn opened(token: &str, key: &Value) -> (Value, Value) {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let json_of = |s: &str| -> Value { serde_json::from_slice(&b64.decode(s).unwrap()).unwrap() };
+    let mut parts = token.split('~');
+    let jwt = parts.next().unwrap();
+    let (input, sig) = jwt.rsplit_once('.').unwrap();
+    let point = [
+        vec![4u8],
+        b64.decode(key["x"].as_str().unwrap()).unwrap(),
+        b64.decode(key["y"].as_str().unwrap()).unwrap(),
+    ]
+    .concat();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, point)
+        .verify(input.as_bytes(), &b64.decode(sig).unwrap())
+        .expect("signed by the buyer");
+    let body = json_of(input.split_once('.').unwrap().1);
+    let first = parts.next().unwrap();
+    assert_eq!(
+        body["delegate_payload"][0]["..."],
+        b64.encode(sha2::Sha256::digest(first.as_bytes()))
+    );
+    (body, json_of(first)[1].clone())
+}
+
+#[test]
+fn a_purchase_a_person_agreed_to_is_signed_for() {
+    let (url, seen) = signing_shop(Signs::Fair);
+    let (asked, events, end) = signs(&signed_purchase(&url, ASKS), "approve");
+    assert!(
+        matches!(&end, Outcome::Done(v) if v == "completed"),
+        "{end:?}"
+    );
+    assert_eq!(asked, 1);
+    let sent = completed(&seen);
+    assert_eq!(sent.len(), 1);
+    let keys: Vec<&String> = sent[0].as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        ["meta", "id", "checkout"],
+        "neither `total` nor `terms`"
+    );
+    let mandate = sent[0]["checkout"]["ap2"]["checkout_mandate"]
+        .as_str()
+        .unwrap();
+    let (body, m) = opened(mandate, buyers_key());
+    assert_eq!(
+        (&body["iss"], &m["vct"]),
+        (&json!(PROFILE), &json!("mandate.checkout.1"))
+    );
+    let paid = &sent[0]["checkout"]["payment"]["instruments"][0]["credential"]["token"];
+    let (_, pay) = opened(paid.as_str().unwrap(), buyers_key());
+    assert_eq!(pay["transaction_id"], m["checkout_hash"]);
+    assert_eq!(
+        pay["payment_amount"],
+        json!({"amount": 4990, "currency": "EUR"})
+    );
+    let of: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["kind"] == "mandate.signed")
+        .collect();
+    assert_eq!(of.len(), 1);
+    let d = &of[0]["data"];
+    assert_eq!(
+        (&d["approved"][0]["who"], &d["approved"][0]["role"]),
+        (&json!("ada"), &json!("buyer"))
+    );
+    assert_eq!(
+        (&d["state"], &d["checkout_hash"]),
+        (&json!("taken"), &m["checkout_hash"])
+    );
+    // The line of the signature has its hash; the shop's answer, as any
+    // answer of a tool, is on the journal whole, which is the evidence.
+    assert!(!d.to_string().contains(&mandate[..60]));
+    let all = json!(events).to_string();
+    assert!(all.contains(mandate) && !all.contains("PRIVATE KEY"));
+}
+
+#[test]
+fn nothing_is_signed_without_a_yes_to_that_very_purchase() {
+    // No.
+    let (url, seen) = signing_shop(Signs::Fair);
+    let (_, events, end) = signs(&signed_purchase(&url, ASKS), "reject");
+    assert!(why(&end).contains("a person refused it"), "{end:?}");
+    assert!(completed(&seen).is_empty());
+    assert!(!events.iter().any(|e| e["kind"] == "mandate.signed"));
+    // Another item than the one that was shown, for the same price.
+    let (url, seen) = signing_shop(Signs::Swaps);
+    let (_, events, end) = signs(&signed_purchase(&url, ASKS), "approve");
+    let said = why(&end);
+    assert!(said.contains("nothing was paid: what was approved is not what the shop sells now: `line_items[0].item.id`"), "{said}");
+    assert!(completed(&seen).is_empty());
+    assert!(!events.iter().any(|e| e["kind"] == "mandate.signed"));
+    // An answer that lets later calls go alone is no yes to them.
+    let rule = "rule purchases for shop.complete_checkout { ask buyer when total <= 100 EUR  never otherwise }";
+    let (url, seen) = signing_shop(Signs::Fair);
+    let src = signed_purchase(&url, rule);
+    let p = parse(&src);
+    let mut host = LiveHost::new(&p.file);
+    buyers_key();
+    use leash::host::Host as _;
+    let args = json!({"id": "chk_1", "total": {"money": "49.90", "currency": "EUR"}, "terms": {"line_items": []}, "checkout": {}});
+    for yes in [None, Some(json!([]))] {
+        if let Some(yes) = yes {
+            host.agreed(yes);
+        }
+        let no = host
+            .tool_keyed("shop.complete_checkout", &args, "k")
+            .unwrap_err();
+        assert!(no.contains("nobody was asked about it"), "{no}");
+    }
+    assert!(completed(&seen).is_empty());
+}
+
+#[test]
+fn a_checkout_the_shop_did_not_sign_is_shown_to_nobody() {
+    for (kind, says) in [
+        (Signs::Not, "it is not signed"),
+        (Signs::Another, "its signature is not the shop's"),
+    ] {
+        let (url, seen) = signing_shop(kind);
+        let (asked, _, end) = signs(&signed_purchase(&url, ASKS), "approve");
+        assert_eq!(asked, 0);
+        assert!(why(&end).contains(says), "{end:?}");
+        assert!(completed(&seen).is_empty());
+    }
+}
+
+#[test]
+fn a_signed_purchase_sent_again_is_the_same_to_the_last_byte() {
+    let (url, seen) = signing_shop(Signs::Stumbles);
+    let (_, events, end) = signs(&signed_purchase(&url, ASKS), "approve");
+    assert!(matches!(&end, Outcome::Done(_)), "{end:?}");
+    let sent = completed(&seen);
+    assert!(sent.len() > 1);
+    assert!(sent.windows(2).all(|w| w[0] == w[1]));
+    let taken = |e: &&Value| e["kind"] == "mandate.signed" && e["data"]["state"] == "taken";
+    assert_eq!(events.iter().filter(taken).count(), 1);
+}
+
+#[test]
+fn a_mandate_goes_with_a_person_who_is_asked_and_shown_what_is_bought() {
+    let said = |src: &str| Program::parse(src).err().unwrap_or_default().join("\n");
+    let src = signed_purchase("http://127.0.0.1:1", ASKS);
+    assert_eq!(said(&src), "");
+    let one = |a: &str, b: &str| {
+        assert!(src.contains(a), "{a}");
+        said(&src.replace(a, b))
+    };
+    let auto = "rule purchases for shop.complete_checkout { auto when total <= 10 EUR  ask buyer otherwise }";
+    for (why, says) in [
+        (
+            one(ASKS, ""),
+            "the policy asks one each time (`approve tool_call shop.complete_checkout by buyer`)",
+        ),
+        (one(ASKS, auto), "no call of it goes alone"),
+        (
+            one("terms: Checkout, ", ""),
+            "write `terms: Checkout` among what it takes",
+        ),
+        (
+            one("terms: Checkout, ", "terms: Total, "),
+            "a type with the shop's `line_items`",
+        ),
+        (one("  kid: \"buyer-1\"", ""), "has no `kid: "),
+        (
+            one(
+                "shop: \"http://127.0.0.1:1/",
+                "shop: \"http://shop.example/",
+            ),
+            "on https://",
+        ),
+        (one(&format!("  ucp: \"{PROFILE}\"\n"), ""), "is no shop"),
+    ] {
+        assert!(why.contains(says), "{says}\n{why}");
+    }
+    let bare: String = src
+        .lines()
+        .filter(|l| !l.contains("mandate {"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(said(&bare).contains("it goes with a `mandate { ... }`"));
+}

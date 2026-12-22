@@ -553,6 +553,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut ctx = context.clone();
             ctx["tool"] = json!(full);
             ctx["args"] = args.clone();
+            // A yes that will be signed for is a yes to this very call.
+            if crate::ap2::covers(self.file, full) {
+                ctx["call"] = json!(crate::ap2::call_digest(full, args));
+            }
             ctx["timeout_ms"] = json!(limit);
             // `else admin after 4h`: who is asked as well, and when.
             if let Some((to, after)) = &need.backup {

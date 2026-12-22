@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 104] = [
+pub const EVENT_KINDS: [&str; 105] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -125,6 +125,7 @@ pub const EVENT_KINDS: [&str; 104] = [
     "note.written",
     "uuid.made",
     "payment.signed",
+    "mandate.signed",
     "lock.waiting",
     "lock.taken",
     "lock.timeout",
@@ -920,6 +921,7 @@ impl<'a> Checker<'a> {
             .contracts
             .iter()
             .find(|t| e.remote_name(&t.name) == crate::ucp::COMPLETE);
+        self.mandate(e, contract);
         let line = match (contract, paying) {
             (Some(t), _)
                 if t.inputs
@@ -935,6 +937,62 @@ impl<'a> Checker<'a> {
             line,
             "`complete_checkout` pays: write what it takes, with `total: Money` among it (`tool complete_checkout(id: Text, total: Money, checkout: Payment) -> Checkout once by id \"...\"`). The policy, its limits and who approves read it, and the engine completes the checkout only if the shop asks just that".into(),
         );
+    }
+
+    /// A purchase that is signed for: `complete_checkout` shows what is
+    /// bought, and a person is always asked.
+    fn mandate(&mut self, e: &'a Endpoint, pays: Option<&'a ApiTool>) {
+        const TERMS: &str = crate::ap2::TERMS;
+        let shown = pays.and_then(|t| t.inputs.iter().find(|(n, _)| n == TERMS));
+        let Some(m) = &e.mandate else {
+            if let (Some(t), Some(_)) = (pays, shown) {
+                self.err(t.line, format!("tool `{}` takes `{TERMS}`, which is for whoever approves and is never sent: it goes with a `mandate {{ ... }}`", t.name));
+            }
+            return;
+        };
+        let Some(t) = pays else {
+            self.err(
+                m.line,
+                format!(
+                    "`{}` signs for what is bought (`mandate`), and has no `complete_checkout`",
+                    e.name
+                ),
+            );
+            return;
+        };
+        let lists = |ty: &Type| match ty.solid() {
+            Type::Named(n) => self
+                .f
+                .type_decl(n)
+                .is_some_and(|d| d.fields.iter().any(|(f, _)| f == "line_items")),
+            _ => false,
+        };
+        if !shown.is_some_and(|(_, ty)| lists(ty)) {
+            self.err(
+                t.line,
+                format!("tool `{}` is signed for (`mandate`): write `{TERMS}: Checkout` among what it takes, a type with the shop's `line_items`. Whoever approves sees it, the engine holds the shop's signed checkout to it, and it is not sent", t.name),
+            );
+        }
+        let full = format!("{}.{}", e.name, t.name);
+        if !crate::policy_scope::needs(self.f, None, &full).is_empty() {
+            return;
+        }
+        let rules = crate::autonomy::rules_for(self.f, &full);
+        let alone = rules.iter().flat_map(|r| &r.arms).find(|arm| {
+            matches!(
+                arm.level,
+                crate::ast::Level::Auto | crate::ast::Level::Notify
+            )
+        });
+        let asks = rules
+            .iter()
+            .flat_map(|r| &r.arms)
+            .any(|arm| matches!(arm.level, crate::ast::Level::Ask(_)));
+        if let Some(arm) = alone {
+            self.err(arm.line, format!("`{full}` is signed for (`mandate`), which says that a person agreed: no call of it goes alone. Have one asked each time (`approve tool_call {full} by buyer`), or take the `mandate` away"));
+        } else if !asks {
+            self.err(t.line, format!("`{full}` is signed for (`mandate`), which says that a person agreed: the policy asks one each time (`approve tool_call {full} by buyer`)"));
+        }
     }
 
     /// What the program says of its tools, and, under `tools verified only`,
@@ -1020,6 +1078,11 @@ impl<'a> Checker<'a> {
             }
             if e.ucp.is_some() {
                 self.shop(e);
+            } else if let Some(m) = &e.mandate {
+                self.err(
+                    m.line,
+                    format!("`{}` has a `mandate` and is no shop: `ucp: \"https://...\"` says that it is one, and who buys", e.name),
+                );
             }
             let mut names = HashSet::new();
             for t in &e.contracts {

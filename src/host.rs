@@ -341,6 +341,13 @@ pub trait Host: Send {
     fn paid(&mut self) -> Option<Value> {
         None
     }
+    /// Told, before a call, which people said yes to that very call, for a
+    /// purchase that is signed for (`src/ap2.rs`). Empty: nobody did.
+    fn agreed(&mut self, _yes: Value) {}
+    /// What the last call signed for, for the journal.
+    fn signed_for(&mut self) -> Option<Value> {
+        None
+    }
     /// A model's verdict for `ensure judge "..."`. None: no judge answered.
     fn judge(
         &mut self,

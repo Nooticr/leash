@@ -1312,6 +1312,64 @@ answers 401 is sent another token once. Steps side by side share one.
   use is followed while the process lasts and not written down, so such a
   service is signed in to again after a restart.
 
+### Proof that the buyer agreed: `mandate`
+
+```
+tools shop {
+  url: SHOP_MCP
+  ucp: "https://buyer.example.com/ucp-profile.json"
+  mandate {
+    key: MANDATE_KEY                                    // a variable: the private key that signs
+    kid: "buyer-1"                                      // its name in the profile of `ucp`
+    shop: "https://shop.example/.well-known/ucp"        // the shop's profile, with the keys it signs with
+    payee: "The Mill"                                   // who is paid, as the buyer knows them
+  }
+  tool create_checkout(checkout: Cart) -> Checkout  acts  "Open a checkout."
+  tool complete_checkout(id: Text, total: Money, terms: Checkout, checkout: Payment) -> Checkout  once by id  "Pay."
+}
+policy { approve tool_call shop.complete_checkout by buyer }
+```
+
+A shop, or whoever pays it, may want proof that a person agreed to a purchase:
+the *mandates* of the Agent Payments Protocol (AP2, version 0.2), as UCP carries
+them. With a `mandate`, the engine signs that proof, and only on a person's yes.
+
+- **A person says yes to each purchase.** The policy must ask for
+  `complete_checkout` (`approve ... by`, or a rule whose every arm is `ask` or
+  `never`), or the program does not compile. The engine signs if the journal has
+  a yes to this very call: the tool and all its inputs, in this step. A rule, a
+  standing approval (`approve --always`), a time that ran out or a model is no
+  yes, and then nothing is paid.
+- **`terms` is what they saw.** `complete_checkout` takes it beside `total`: a type
+  with the shop's `line_items`, usually the checkout as `create_checkout`
+  answered it. It is put to whoever approves, and is not sent. Before paying, the
+  engine asks the shop for the checkout again: each thing in `terms` must be in
+  it, the same, and it must come to `total`.
+- **The shop signs too.** Each checkout a call opens, reads or changes must carry
+  the shop's signature (`ap2.merchant_authorization`, ES256 or ES384), made with
+  a key its profile lists. One that does not is a failure, so nobody is shown it.
+- **What is signed**: a checkout mandate, which holds the whole signed checkout,
+  sent as `ap2.checkout_mandate`; and a payment mandate (to whom, how much, with
+  which instrument, for that checkout), which becomes the `token` of the one
+  instrument whose `credential` has none. An instrument that has a token keeps it.
+  Both are SD-JWTs signed with ES256, good for an hour.
+- **`mandate.signed`** is on the journal: the checkout, the total, who said yes (role,
+  name, when), the hashes of both mandates, and whether the shop took it (`taken`,
+  `refused`, `unknown`). The mandates themselves are in the call's answer, as
+  `ap2.checkout_mandate` and `ap2.payment_mandate`: the journal keeps them with it,
+  for a dispute, and a program whose type for the answer has them can too. They
+  say what was bought and by whom in an encoded form, where the masks of personal
+  data (§8) do not reach: such a journal is kept as the orders are.
+
+The key is a private key of the curve P-256, as `openssl genpkey -algorithm EC
+-pkeyopt ec_paramgen_curve:P-256` writes it, or a JWK; the profile of `ucp` lists its
+public half under `kid`. In the protocol's words, whoever runs the program is a
+*trusted agent provider*: shops trust that key to be used on a person's yes, and
+who that person is, is what the host that takes the answers says. Not done:
+mandates given ahead of time for an agent to use alone (*open* mandates), a
+buyer's own wallet as the signer, handing a payment mandate to a wallet before
+the shop, and reading the receipts of the protocol.
+
 ### Paid by the call: `x402`
 
 ```
@@ -1402,7 +1460,7 @@ contract like any other. What changes is what the engine does:
   `ucp.status` is `error` holds no checkout.
 
 What the protocol leaves to others is left to them: the program is given the
-endpoint (the engine does not read `/.well-known/ucp`), the profile is hosted
+endpoint (the engine reads `/.well-known/ucp` only for the keys of a `mandate`), the profile is hosted
 by whoever runs the program, requests are not signed (a shop that asks for HTTP
 Message Signatures refuses them), and the token that pays comes from a wallet
 the program names. `examples/shop-checkout` is a whole purchase.

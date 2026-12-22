@@ -3316,6 +3316,20 @@ pub struct OAuth {
     pub line: usize,
 }
 
+/// `mandate { key: KEY  kid: "buyer-1"  shop: "https://shop.example/.well-known/ucp"
+/// payee: "Shop Ltd" }`: purchases from a shop are signed for, on a
+/// person's yes (`src/ap2.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mandate {
+    pub key: KeyVar,
+    /// The name of the key in the buyer's profile.
+    pub kid: String,
+    /// The shop's profile, which lists the keys it signs with.
+    pub shop: String,
+    pub payee: String,
+    pub line: usize,
+}
+
 /// `x402 { wallet: KEY  network: "eip155:8453"  asset: "0x…"  currency: USD }`:
 /// how the engine pays a service by the call (`src/x402.rs`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -3348,6 +3362,8 @@ pub struct Endpoint {
     pub oauth: Option<OAuth>,
     /// `x402 { ... }`: paid by the call.
     pub x402: Option<X402>,
+    /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
+    pub mandate: Option<Mandate>,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
@@ -3433,11 +3449,13 @@ impl Endpoint {
                 .map(|k| k.var.as_str())
         });
         let wallet = self.x402.iter().map(|x| x.wallet.var.as_str());
+        let signs = self.mandate.iter().map(|m| m.key.var.as_str());
         self.key
             .as_deref()
             .into_iter()
             .chain(o)
             .chain(wallet)
+            .chain(signs)
             .collect()
     }
 

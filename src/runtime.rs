@@ -5656,20 +5656,57 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Result<Value, String> {
         let run = self.run_id.clone();
         self.host.called_from(&run, a, agent);
+        if crate::ap2::covers(self.file, full) {
+            let yes = self.yes_to(a, full, args);
+            self.host.agreed(yes);
+        }
         let answer = self.host.tool_keyed(full, args, key);
-        if let Some(mut paid) = self.host.paid() {
-            paid["tool"] = json!(full);
-            paid["agent"] = json!(agent);
+        let signed = [
+            ("payment.signed", self.host.paid()),
+            ("mandate.signed", self.host.signed_for()),
+        ];
+        for (kind, what) in signed {
+            let Some(mut what) = what else { continue };
+            what["tool"] = json!(full);
+            what["agent"] = json!(agent);
             let path = self.journal.with(|j| {
                 let last = j.events.iter().rev().find(|e| e["addr"] == a);
                 last.and_then(|e| e["path"].as_str())
                     .unwrap_or("")
                     .to_string()
             });
-            let n = crate::journal::key_of(&[key, paid["state"].as_str().unwrap_or("")]);
-            self.emit(a, &path, "payment.signed", n, paid);
+            let n = crate::journal::key_of(&[key, what["state"].as_str().unwrap_or("")]);
+            self.emit(a, &path, kind, n, what);
         }
         answer
+    }
+
+    /// The people whose yes to this very call, all its inputs the same, is
+    /// on the journal: their role, their name if they have one, and when. A
+    /// call a rule let go alone has none.
+    fn yes_to(&self, a: &str, full: &str, args: &Value) -> Value {
+        let call = crate::ap2::call_digest(full, args);
+        self.journal.with(|j| {
+            let asked: Vec<&Value> = j
+                .events
+                .iter()
+                .filter(|e| e["kind"] == "ask.waiting" && e["addr"] == a)
+                .filter(|e| e["data"]["context"]["call"] == call)
+                .map(|e| &e["data"]["id"])
+                .collect();
+            j.events
+                .iter()
+                .filter(|e| e["kind"] == "ask.answered" && e["data"]["answer"] == "approve")
+                .filter(|e| asked.contains(&&e["data"]["id"]))
+                .map(|e| {
+                    let mut yes = json!({"role": e["data"]["by"], "at": e["ts"]});
+                    if !e["data"]["who"].is_null() {
+                        yes["who"] = e["data"]["who"].clone();
+                    }
+                    yes
+                })
+                .collect()
+        })
     }
 
     fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {

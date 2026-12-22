@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Leash: a workflow language for agents, with a fixed plan, verified completion and a live journal"
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 # The map `serde_json` keeps its objects in, for the values an evaluation shares.
 indexmap = "2"
 sha2 = "0.10"
