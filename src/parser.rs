@@ -4341,6 +4341,16 @@ impl<'s> Parser<'s> {
                         let tool = self.ident()?;
                         a.calls.push((tool, self.named_args()?));
                     }
+                    if self.eat_kw("takes") {
+                        a.takes = match self.bump() {
+                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => Some(d),
+                            _ => {
+                                return Err(format!(
+                                    "line {l}: `takes` says how long the answer takes to come: `task {n} takes 20m returns ...`"
+                                ))
+                            }
+                        };
+                    }
                     if self.eat_kw("returns") {
                         a.returns = Some(self.expr()?);
                     }
@@ -8192,6 +8202,8 @@ impl<'s> Parser<'s> {
             self.match_step(None, n)
         } else if self.is_kw("repeat") {
             Ok(Step::Repeat(self.repeat(None, n)?))
+        } else if self.races(self.pos) {
+            self.race(None, n)
         } else if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Sym("{")) {
             self.bump();
             let steps = self.block(n)?;
@@ -8210,10 +8222,14 @@ impl<'s> Parser<'s> {
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
-                || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold"))
+                || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold")
+                || self.races(self.pos + 2))
         {
             let bind = self.ident()?;
             self.bump();
+            if self.is_kw("race") {
+                return self.race(Some(bind), n);
+            }
             if self.is_kw("hold") {
                 return self.step_hold(Some(bind), n, line);
             }
@@ -8297,7 +8313,8 @@ impl<'s> Parser<'s> {
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
                 || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
                     && self.holds_steps(self.pos + 2))
-                || self.holds_a_lock(self.pos + 2))
+                || self.holds_a_lock(self.pos + 2)
+                || self.races(self.pos + 2))
         {
             return self.step(n);
         }
@@ -9238,6 +9255,69 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// Whether a `race` begins here, and not a value of that name.
+    fn races(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(r), Some(next))
+            if matches!(&r.tok, Tok::Ident(k) if k == "race")
+                && (matches!(next.tok, Tok::Sym("{"))
+                    || (matches!(&next.tok, Tok::Ident(k) if k == "isolated") && r.line == next.line)))
+    }
+
+    /// `race { ... } or { ... }`, `race isolated as lost { ... } or { ... }`.
+    #[inline(never)]
+    fn race(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        // `name = race`: the name is part of what the block is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        let seq = self.next_block();
+        self.expect_kw("race")?;
+        let (isolated, isolated_kind) = self.isolated(line, "the ways that fail")?;
+        let (mut ways, mut lines) = (vec![], vec![]);
+        loop {
+            lines.push(self.line());
+            ways.push(self.block(n)?);
+            if !self.eat_kw("or") {
+                break;
+            }
+        }
+        if ways.len() < 2 {
+            return Err(format!(
+                "line {line}: a `race` is run by two ways or more: `race {{ ... }} or {{ ... }}`"
+            ));
+        }
+        Ok(Step::Race(Race {
+            bind,
+            ways,
+            lines,
+            isolated,
+            isolated_kind,
+            line,
+            seq,
+            // The whole of it: once a way has won, the race is history.
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// `isolated as lost`, `isolated as lost with kind`: what fails is set
+    /// aside, under the name written here.
+    fn isolated(&mut self, line: usize, what: &str) -> PResult<(Option<String>, bool)> {
+        if !self.eat_kw("isolated") {
+            return Ok((None, false));
+        }
+        if !self.eat_kw("as") {
+            return Err(format!(
+                "line {line}: `isolated` says where {what} go: `isolated as skipped`"
+            ));
+        }
+        let name = self.ident()?;
+        // `with kind`: and the kind of each failure.
+        let kind = self.eat_kw("with");
+        if kind {
+            self.expect_kw("kind")?;
+        }
+        Ok((Some(name), kind))
+    }
+
     fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
         let line = self.line();
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
@@ -9289,23 +9369,14 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        // `isolated as skipped`: an item that fails is set aside, and the
-        // loop says which, under the name written here.
-        let isolated = if self.eat_kw("isolated") {
-            if !self.eat_kw("as") {
-                return Err(format!(
-                    "line {line}: `isolated` says where the failed items go: `isolated as skipped`"
-                ));
-            }
-            Some(self.ident()?)
+        // `first 3`: it ends once so many have yielded something.
+        let (first, first_src) = if self.eat_kw("first") {
+            let (e, src) = self.expr_src()?;
+            (Some(e), src)
         } else {
-            None
+            (None, String::new())
         };
-        // `isolated as lost with kind`: and the kind of each failure.
-        let isolated_kind = isolated.is_some() && self.eat_kw("with") && {
-            self.expect_kw("kind")?;
-            true
-        };
+        let (isolated, isolated_kind) = self.isolated(line, "the failed items")?;
         // `trip 5`, `trip 50%`, `trip never`: when the failures are taken for
         // the loop's and not an item's.
         let trip = if isolated.is_some() && self.eat_kw("trip") {
@@ -9354,6 +9425,8 @@ impl<'s> Parser<'s> {
             isolated,
             isolated_kind,
             trip,
+            first,
+            first_src,
             steps,
             line,
             seq,
@@ -9646,6 +9719,8 @@ impl<'s> Parser<'s> {
             isolated: None,
             isolated_kind: false,
             trip: TRIP_DEFAULT,
+            first: None,
+            first_src: String::new(),
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),

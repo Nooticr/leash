@@ -22,6 +22,7 @@ mod kept;
 mod learn;
 mod once;
 pub mod queued;
+mod race;
 mod rubric;
 
 pub enum Stop {
@@ -1081,6 +1082,8 @@ pub struct Runtime<'a, 'h> {
     /// The run is being wound up after a stop: what `on cancel` and `on
     /// finalize` do is done, not stopped in its turn.
     winding: bool,
+    /// A lane of a race is being played (`runtime/race.rs`).
+    racing: bool,
     /// What each task of the program reads that came in from outside, for
     /// the engine to spotlight: worked out once, when a program asks.
     spots: Arc<std::sync::OnceLock<crate::hardening::Sources>>,
@@ -1190,6 +1193,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hands: Arc::default(),
             halt: Default::default(),
             winding: false,
+            racing: false,
             spots: Default::default(),
             unread: Default::default(),
             relied: Default::default(),
@@ -1461,6 +1465,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hands: self.hands.clone(),
             halt: self.halt.clone(),
             winding: self.winding,
+            racing: self.racing,
             spots: self.spots.clone(),
             unread: self.unread.clone(),
             relied: self.relied.clone(),
@@ -4252,7 +4257,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let long = expr::duration_ms(&w.time).unwrap_or(0) as u64;
                         // Past an hour no process is kept asleep: the run is
                         // parked, with the moment it goes on on record.
-                        let parked = long > 3_600_000;
+                        // In a test, so is a wait that races: `later` is
+                        // what says whether its moment came first.
+                        let parked = long > 3_600_000 || (self.racing && self.no_sleep);
                         // The moment it ends is written down when it begins:
                         // a run killed while it waits waits only what is left.
                         self.emit(
@@ -4443,6 +4450,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&r.out_name, v);
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
+                Step::Race(r) => self.race_step(r, addr, path, idx)?,
                 Step::Seq(list) => match self.steps(list, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),
@@ -4569,8 +4577,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // A `break` or a `continue` in the branch leaves the
                     // item around it: what follows the `if` is not played.
                     let flow = r?;
-                    if let Some(b) = &i.bind {
-                        self.bind(b, out.into_iter().last().unwrap_or(Value::Null));
+                    match (&i.bind, self.yields.last_mut()) {
+                        (Some(b), _) => self.bind(b, out.into_iter().last().unwrap_or(Value::Null)),
+                        // With no name, it hands on what it yields.
+                        (None, Some(around)) => around.extend(out),
+                        (None, None) => {}
                     }
                     if !matches!(flow, Flow::Next) {
                         return Ok(flow);
@@ -4780,6 +4791,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": f.parallel, "isolated": f.isolated.is_some()}),
                     );
                     let count = items.len();
+                    let need = self.first_of(f)?;
+                    if let (Some(need), Some(width)) = (need, f.parallel) {
+                        self.first_items(f, items, need, width, addr, path, idx)?;
+                        continue;
+                    }
                     let held = self.in_hand(&f.iter, &items);
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
@@ -5045,6 +5061,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let mut stopped = false;
                         // What the item before left, read with `previous(name)`.
                         let mut left = HashMap::new();
+                        // `first N`: how many items have yielded something.
+                        let mut came = 0;
                         for (i, item) in items.into_iter().enumerate() {
                             begun_at.push(i);
                             self.begin_item(&held, i);
@@ -5070,7 +5088,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             }
                             if r.is_ok() {
                                 breaker.lock().unwrap().passed();
+                                came +=
+                                    usize::from(self.yields.last().map_or(0, |y| y.len()) > had);
                             }
+                            let enough = need.is_some_and(|n| came >= n);
                             match r {
                                 Ok(Flow::Next) => {}
                                 // `continue`: the rest of this item is not
@@ -5121,6 +5142,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     self.yields.pop();
                                     return other;
                                 }
+                            }
+                            // The items after it are never begun.
+                            if enough {
+                                self.enough(f, i, count, addr, path, idx);
+                                break;
                             }
                         }
                         if stopped {
@@ -5310,18 +5336,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.note(loop_addr, path, &role, &message);
             }
         }
-        // Numbered from 1, as `.at(n)` takes it: `items.at(position)` is the item.
-        let list: Vec<Value> = aside
-            .iter()
-            .map(|(i, why, kind)| {
-                if f.isolated_kind {
-                    json!([i + 1, why, kind])
-                } else {
-                    json!([i + 1, why])
-                }
-            })
-            .collect();
-        self.bind(name, Value::Array(list));
+        // `items.at(position)` is the item.
+        self.bind(name, race::set_aside_list(aside, f.isolated_kind));
     }
 
     /// Writes down the tool calls an `ensure` made through `check`.
@@ -6683,6 +6699,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
+    /// In a test, `task draft takes 20m returns ...`: the answer is there once
+    /// so much time has gone by (`later`), and the run waits for it until then.
+    fn answer_takes(
+        &mut self,
+        t: &Task,
+        a: &str,
+        p: &str,
+        attempt: u32,
+        scope: &Value,
+    ) -> Result<(), Fault> {
+        let ms = self.host.takes(&t.name, attempt, scope);
+        let at = format!("{a}#answer{attempt}");
+        if ms == 0 || self.journal.recorded(&at, "wait.done", 0).is_some() {
+            return Ok(());
+        }
+        let now = now_ms() + self.skew_ms;
+        self.emit(
+            &at,
+            p,
+            "wait.started",
+            0,
+            json!({"for": format!("{ms}ms"), "until": now + ms, "parked": true, "why": "answer", "ms": ms}),
+        );
+        let begun = self.journal.recorded(&at, "wait.started", 0);
+        let until = begun.and_then(|e| e["data"]["until"].as_u64()).unwrap_or(0);
+        if now < until {
+            return Err(Fault::Waiting);
+        }
+        self.emit(&at, p, "wait.done", 0, json!({"why": "answer"}));
+        Ok(())
+    }
+
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
     /// N candidates, one after the other and each as a whole attempt (its
     /// tools, its turns); each is held to the task's computed checks, and
@@ -7923,6 +7971,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // conversation so far): what the model answered is in the
             // journal, and is not paid for twice.
             let key = format!("{turn_key}:{turn}");
+            if turn == 0 && self.no_sleep {
+                self.answer_takes(t, a, p, attempt, &scope)?;
+            }
             // What the model is sent: masked, spotlit, and held to what the
             // policy lets go to it.
             let sent: Option<crate::data_policy::Sent> = if sieve.active() {
@@ -8138,6 +8189,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(fault) => {
                     if replayed.is_none() {
                         self.flying.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    // Another way of its race came in while the model was
+                    // answering: nobody waits for it, and what it cost is
+                    // known to its provider only.
+                    if self.halted().is_some() && self.halt.lost() {
+                        let ms = began.elapsed().as_millis() as i64;
+                        self.emit(
+                            a,
+                            p,
+                            "turn.dropped",
+                            attempt,
+                            json!({"turn": turn, "agent": agent.name, "ms": ms}),
+                        );
+                        return Err(Fault::Cancelled);
                     }
                     return Err(fault);
                 }

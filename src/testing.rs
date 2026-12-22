@@ -289,6 +289,28 @@ impl TestHost<'_> {
     }
 }
 
+/// Whether a race of this run was over while task `name` stood in one of its
+/// ways: it may well have been stopped before it was asked anything.
+fn lost_race(file: &File, journal: &Journal, name: &str) -> bool {
+    fn stands(steps: &[crate::ast::Step], name: &str, racing: bool) -> bool {
+        use crate::ast::Step;
+        steps.iter().any(|s| match s {
+            Step::Task(t) => racing && t.name == name,
+            Step::Workflow(w) => stands(&w.body.steps, name, racing),
+            _ => {
+                let racing = racing || matches!(s, Step::Race(_));
+                s.blocks().into_iter().any(|b| stands(b, name, racing))
+            }
+        })
+    }
+    let over = |e: &Value| e["kind"] == "race.won" || e["kind"] == "race.failed";
+    journal.events.iter().any(over)
+        && file
+            .workflows
+            .iter()
+            .any(|w| stands(&w.body.steps, name, false))
+}
+
 impl Host for TestHost<'_> {
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         // The same script, and one shared record of what was called.
@@ -370,6 +392,23 @@ impl Host for TestHost<'_> {
             answer,
         });
         answered
+    }
+
+    fn takes(&mut self, task: &str, attempt: u32, scope: &Value) -> u64 {
+        let line = |s: &TestStep| matches!(s, TestStep::Task(n, ..) if n == task);
+        let lines = self.test.steps.iter().enumerate();
+        let lines = lines.filter(|(_, s)| line(s)).filter_map(|(i, s)| match s {
+            TestStep::Task(_, _, when) => Some((i, when)),
+            _ => None,
+        });
+        let at = self.pick(lines.collect(), scope, &format!("task {task}"));
+        let Ok(Some(TestStep::Task(_, tries, _))) = at.map(|i| i.map(|i| &self.test.steps[i]))
+        else {
+            return 0;
+        };
+        let nth = (attempt.max(1) as usize - 1).min(tries.len().saturating_sub(1));
+        let takes = tries.get(nth).and_then(|a| a.takes.as_deref());
+        takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
     }
 
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
@@ -1589,12 +1628,13 @@ pub fn run_test_debugged<'f>(
                 if !played.contains(&i)
                     && (test.steps.iter().enumerate().any(|(j, x)| {
                         matches!(x, TestStep::Task(m, ..) if m == n) && played.contains(&j)
-                    }) || !journal.events.iter().any(|ev| {
-                        ev["kind"]
-                            .as_str()
-                            .is_some_and(|k| k == "task.started" || k.starts_with("ask."))
-                            && step_name(ev["path"].as_str().unwrap_or("")) == n.as_str()
-                    })) =>
+                    }) || !lost_race(file, &journal, n)
+                        && !journal.events.iter().any(|ev| {
+                            ev["kind"]
+                                .as_str()
+                                .is_some_and(|k| k == "task.started" || k.starts_with("ask."))
+                                && step_name(ev["path"].as_str().unwrap_or("")) == n.as_str()
+                        })) =>
             {
                 let k = nth(&|x| matches!(x, TestStep::Task(m, ..) if m == n));
                 let ran = test.steps.iter().enumerate().any(|(j, x)| {

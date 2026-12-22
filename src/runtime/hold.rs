@@ -84,10 +84,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             n += 1;
         }
-        self.stop_here()?;
+        // Told to stop. One that holds them goes on: its steps are wound up
+        // under them, and they are let go of. One that never asked has
+        // nothing to give back.
+        let halted = self.halted().is_some();
+        let on_record = |k: &str| self.journal.recorded(&a, k, n).is_some();
+        let (took, asked) = (on_record("lock.taken"), on_record("lock.waiting"));
+        if halted && !took && !asked {
+            return Err(Stop::Cancelled);
+        }
         let on = self.wants(h)?;
         let at = self.meet.clone().filter(|_| crate::meet::asked(&on));
         let id = format!("{}:{a}", self.holder(at.as_ref()));
+        if halted && !took {
+            let _ = self.lock_op(at.as_ref(), Lop::Go { id });
+            return Err(Stop::Cancelled);
+        }
         self.active.with(|l| l.insert(id.clone()));
         let had = self.have(h, &id, &on, &a, &p, n, at.as_ref());
         let out = match had {

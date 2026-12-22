@@ -90,6 +90,7 @@ pub mod plan;
 pub mod policy_scope;
 pub mod private;
 pub mod process;
+pub mod race;
 pub mod redact;
 pub mod repl;
 mod repl_line;
@@ -3006,12 +3007,15 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .filter(|e| e["kind"] == "branch.taken")
         .map(|e| json!({"addr": e["addr"], "seq": e["data"]["seq"], "taken": e["data"]["taken"]}))
         .collect();
+    // What the losers of a race were waiting for wakes nobody.
+    let behind = race::Behind::of(&j.events);
     // A long `wait` parks the run on the journal: it waits for a moment, not
     // for a person. The earliest such moment still ahead is when it goes on.
     let wakes_at = j
         .events
         .iter()
         .filter(|e| e["kind"] == "wait.started" && e["data"]["parked"] == true)
+        .filter(|e| !behind.holds(e))
         .filter(|e| {
             !j.events
                 .iter()
@@ -3043,7 +3047,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     } else {
         j.events
             .iter()
-            .filter(|e| e["kind"] == "follow.started")
+            .filter(|e| e["kind"] == "follow.started" && !behind.holds(e))
             .filter(|e| {
                 !j.events
                     .iter()

@@ -632,7 +632,11 @@ impl LiveHost {
         let resp = self.send(url, headers, body, limit, most)?;
         let ctype = resp.header("content-type").unwrap_or("").to_string();
         let session = resp.header("mcp-session-id").map(String::from);
-        let body = resp.into_string().map_err(|e| format!("{url}: {e}"))?;
+        let body = match in_a_race() {
+            None => resp.into_string(),
+            Some(halt) => unless_lost(&halt, move || resp.into_string())?,
+        };
+        let body = body.map_err(|e| format!("{url}: {e}"))?;
         Ok(Reply {
             ctype,
             body,
@@ -653,6 +657,7 @@ impl LiveHost {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
         let shown = crate::net::hide(url);
         let agent = self.agent_for(url);
+        let race = in_a_race();
         let mut req = agent.post(url).set("content-type", "application/json");
         if let Some(limit) = limit {
             req = req.timeout(limit);
@@ -666,7 +671,14 @@ impl LiveHost {
         let mut tries = 0;
         let resp = loop {
             tries += 1;
-            let again = match req.clone().send_string(&text) {
+            let sent = match &race {
+                None => req.clone().send_string(&text),
+                Some(halt) => {
+                    let (req, text) = (req.clone(), text.clone());
+                    unless_lost(halt, move || req.send_string(&text))?
+                }
+            };
+            let again = match sent {
                 Ok(r) => match crate::net::redirected(url, &r) {
                     Some(why) => return Err(why),
                     None => break r,
@@ -695,6 +707,9 @@ impl LiveHost {
                 }
             };
             self.nap(again);
+            if race.as_ref().is_some_and(crate::host::Halt::lost) {
+                return Err(LOST.into());
+            }
         };
         Ok(resp)
     }
@@ -712,7 +727,11 @@ impl LiveHost {
         let resp = self.send(url, headers, body, None, 4)?;
         let reader = std::io::BufReader::new(resp.into_reader());
         let mut event = String::new();
-        for line in reader.lines() {
+        let lines: Box<dyn Iterator<Item = std::io::Result<String>>> = match in_a_race() {
+            None => Box::new(reader.lines()),
+            Some(halt) => Box::new(until_lost(halt, reader)),
+        };
+        for line in lines {
             let line = line.map_err(|e| format!("{url}: the stream broke off ({e})"))?;
             if let Some(name) = line.strip_prefix("event:") {
                 event = name.trim().to_string();
@@ -2914,6 +2933,9 @@ impl Host for LiveHost {
         if let Some(kind) = req.agent.does {
             return self.media(req, kind);
         }
+        // A model that answers another way's question when a race is won is
+        // not waited for. (A run begun on another server is: it is told.)
+        let _race = Racing::with(req.halt);
         match req.agent.provider.as_str() {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),
@@ -4017,4 +4039,84 @@ fn custom_file(m: &crate::host::Attachment) -> Value {
             "data": crate::endpoint::base64(bytes)}),
         Attachment::Url(u) => json!({"name": m.name(), "url": u}),
     }
+}
+
+/// Said of a model whose answer nobody waits for any more.
+const LOST: &str = "another way of its `race` came in first: its answer was not waited for";
+
+thread_local! {
+    /// The race the turn this thread asks a model for is part of.
+    static RACE: std::cell::RefCell<Option<crate::host::Halt>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While it stands, a request to a model may be left behind.
+struct Racing;
+
+impl Racing {
+    fn with(halt: &crate::host::Halt) -> Racing {
+        let race = halt.races().then(|| halt.clone());
+        RACE.with(|r| *r.borrow_mut() = race);
+        Racing
+    }
+}
+
+impl Drop for Racing {
+    fn drop(&mut self) {
+        RACE.with(|r| *r.borrow_mut() = None);
+    }
+}
+
+fn in_a_race() -> Option<crate::host::Halt> {
+    RACE.with(|r| r.borrow().clone())
+}
+
+/// How often one who waits looks whether the race is over.
+const GLANCE: Duration = Duration::from_millis(50);
+
+/// What `f` gives, unless the race is won first. `f` then goes on by itself
+/// until its answer comes, and drops it: a request that left cannot be unmade.
+fn unless_lost<T: Send + 'static>(
+    halt: &crate::host::Halt,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    loop {
+        match rx.recv_timeout(GLANCE) {
+            Ok(v) => return Ok(v),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("the request ended without an answer".into())
+            }
+            Err(_) if halt.lost() => return Err(LOST.into()),
+            Err(_) => {}
+        }
+    }
+}
+
+/// The lines of an answer that comes in pieces, until the race is won: the
+/// connection is then closed, and the model stops writing.
+fn until_lost(
+    halt: crate::host::Halt,
+    reader: impl std::io::BufRead + Send + 'static,
+) -> impl Iterator<Item = std::io::Result<String>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    std::thread::spawn(move || {
+        for line in reader.lines() {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    std::iter::from_fn(move || loop {
+        if halt.lost() {
+            return Some(Err(std::io::Error::other(LOST)));
+        }
+        match rx.recv_timeout(GLANCE) {
+            Ok(line) => return Some(line),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(_) => {}
+        }
+    })
 }

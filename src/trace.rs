@@ -491,7 +491,8 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
             "tool.denied" | "data.denied" | "gate.blocked" | "output.rejected"
             | "ensure.failed" | "should.unmet" | "notify.sent" | "item.failed"
             | "budget.exceeded" | "handler.failed" | "run.spawned" | "branch.taken"
-            | "loop.broke" | "loop.tripped" => {
+            | "loop.broke" | "loop.tripped" | "race.won" | "race.failed" | "loop.enough"
+            | "way.failed" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -517,6 +518,38 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                         ],
                     ),
                     "branch.taken" => ("leash.branch", vec![("leash.taken", d["taken"].clone())]),
+                    // The way that came in first, from 1.
+                    "race.won" => (
+                        "leash.race.won",
+                        vec![
+                            ("leash.way", json!(d["won"].as_u64().unwrap_or(0) + 1)),
+                            ("leash.of", d["of"].clone()),
+                        ],
+                    ),
+                    "race.failed" | "way.failed" => (
+                        if kind == "way.failed" {
+                            "leash.way.failed"
+                        } else {
+                            "leash.race.failed"
+                        },
+                        vec![
+                            (
+                                "leash.way",
+                                json!(d["way"].as_u64().or(d["lane"].as_u64()).unwrap_or(0) + 1),
+                            ),
+                            ("leash.reason", d["reason"].clone()),
+                        ],
+                    ),
+                    "loop.enough" => (
+                        "leash.loop.enough",
+                        vec![
+                            (
+                                "leash.items",
+                                json!(d["items"].as_array().map_or(0, Vec::len)),
+                            ),
+                            ("leash.of", d["of"].clone()),
+                        ],
+                    ),
                     "loop.tripped" => (
                         "leash.loop.tripped",
                         vec![

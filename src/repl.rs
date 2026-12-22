@@ -54,8 +54,9 @@ const REACHES: [&str; 12] = [
 ];
 
 /// Steps that only mean something inside a workflow.
-const STEPS: [&str; 10] = [
+const STEPS: [&str; 11] = [
     "say", "return", "yield", "fail", "ensure", "for", "repeat", "break", "continue", "parallel",
+    "race",
 ];
 
 /// The program a session was started on.

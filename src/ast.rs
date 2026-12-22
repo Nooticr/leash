@@ -665,7 +665,10 @@ impl Step {
                     actions_mut(acts, &mut out);
                 }
             }
-            Step::For(f) => out.push(&mut f.iter),
+            Step::For(f) => {
+                out.push(&mut f.iter);
+                out.extend(f.first.iter_mut());
+            }
             Step::If(i) => out.push(&mut i.cond),
             Step::Repeat(r) => out.push(&mut r.until),
             Step::Ensure(e, ..) => e.exprs_mut(&mut out),
@@ -741,6 +744,7 @@ impl Step {
             Step::Wait(_)
             | Step::Uuid(_)
             | Step::Parallel(..)
+            | Step::Race(_)
             | Step::Seq(_)
             | Step::Break(_)
             | Step::Continue(_) => {}
@@ -757,6 +761,7 @@ impl Step {
             Step::Follow(f) => vec![&mut f.look, &mut f.steps],
             Step::Watch(w) => vec![&mut w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Race(r) => r.ways.iter_mut().collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
             _ => vec![],
         }
@@ -2549,10 +2554,33 @@ pub struct For {
     /// When an `isolated` loop stops setting failures aside and fails
     /// itself (`trip 5`, `trip 50%`, `trip never`).
     pub trip: Trip,
+    /// `first 3`: the loop ends once so many of its items have yielded
+    /// something, and those still under way are stopped.
+    pub first: Option<Expr>,
+    pub first_src: String,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
     /// A fingerprint of what it loops over.
+    pub def: u32,
+}
+
+/// `race { ... } or { ... }`: each way begins at the same moment. The first
+/// to come to its end is the one that counts; the others are told to stop,
+/// and what they were waiting for is waited for no more.
+#[derive(Debug, Clone)]
+pub struct Race {
+    pub bind: Option<String>,
+    pub ways: Vec<Vec<Step>>,
+    /// Where each way is written: the line of its brace.
+    pub lines: Vec<usize>,
+    /// `isolated as lost`: a way that fails is set aside, as an item of a
+    /// loop is, and the race goes on with the others.
+    pub isolated: Option<String>,
+    pub isolated_kind: bool,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
     pub def: u32,
 }
 
@@ -2742,6 +2770,8 @@ pub enum Step {
     /// `parallel { ... }`: different steps side by side. None reads what
     /// another produces; all of it is there once the block ends.
     Parallel(Vec<Step>, usize),
+    /// `race { ... } or { ... }`.
+    Race(Race),
     /// The check, its line, its number among the blocks of its workflow, and
     /// its fingerprint.
     Ensure(Ensure, usize, usize, u32),
@@ -2798,11 +2828,47 @@ impl Step {
             Step::Follow(f) => vec![&f.look, &f.steps],
             Step::Watch(w) => vec![&w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
             Step::Hold(h) => std::iter::once(&h.steps)
                 .chain(&h.els)
                 .map(Vec::as_slice)
                 .collect(),
             _ => vec![],
+        }
+    }
+
+    /// The number of the step in its workflow: what its address ends on.
+    /// Blocks and values have none.
+    pub fn num(&self) -> Option<usize> {
+        match self {
+            Step::Task(t) => Some(t.num),
+            Step::Workflow(w) => Some(w.num),
+            Step::Run(r) => Some(r.num),
+            Step::Ask(a) => Some(a.num),
+            Step::Call(c) => Some(c.num),
+            Step::Say(s) => Some(s.num),
+            Step::Wait(w) => Some(w.num),
+            Step::Emit(e) => Some(e.num),
+            Step::WaitSignal(w) => Some(w.num),
+            Step::Follow(f) => Some(f.num),
+            Step::Watch(w) => Some(w.num),
+            Step::Post(p) => Some(p.num),
+            Step::Keep(k) => Some(k.num),
+            Step::Hold(h) => Some(h.num),
+            Step::Uuid(u) => Some(u.num),
+            Step::For(_)
+            | Step::If(_)
+            | Step::Repeat(_)
+            | Step::Parallel(..)
+            | Step::Race(_)
+            | Step::Ensure(..)
+            | Step::Return(..)
+            | Step::Yield(..)
+            | Step::Break(_)
+            | Step::Continue(_)
+            | Step::Let(..)
+            | Step::Fail(..)
+            | Step::Seq(_) => None,
         }
     }
 
@@ -2817,6 +2883,7 @@ impl Step {
             Step::For(f) => f.line,
             Step::If(i) => i.line,
             Step::Repeat(r) => r.line,
+            Step::Race(r) => r.line,
             Step::Parallel(_, l)
             | Step::Ensure(_, l, _, _)
             | Step::Return(_, l)
@@ -2854,6 +2921,7 @@ impl Step {
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
             Step::Parallel(..) => "parallel".into(),
+            Step::Race(_) => "race".into(),
             Step::Ensure(e, ..) => format!("ensure {}", e.src()),
             Step::Return(..) => "return".into(),
             Step::Yield(..) => "yield".into(),
@@ -2877,17 +2945,40 @@ impl Step {
     }
 }
 
+impl Step {
+    /// An `if`, a `race` or a `hold` with no name of its own: what its steps
+    /// yield is handed on to the block around it.
+    pub fn hands_on(&self) -> bool {
+        match self {
+            Step::If(i) => i.bind.is_none(),
+            Step::Race(r) => r.bind.is_none(),
+            Step::Hold(h) => h.bind.is_none(),
+            _ => false,
+        }
+    }
+}
+
 /// Whether steps hand a value out of the block they stand in: a `yield` of
-/// their own, or of a `hold` among them with no name, which hands on what its
-/// steps do.
-/// `always`: whichever way a `hold` with an `else` goes.
+/// their own, or of an `if`, a `race` or a `hold` among them with no name,
+/// which hands on what its steps do.
+/// `always`: whichever way the `if` or the `hold` goes, whoever wins the race.
 pub fn yields(steps: &[Step], always: bool) -> bool {
     steps.iter().any(|s| match s {
         Step::Yield(..) => true,
-        Step::Hold(h) if h.bind.is_some() => false,
-        Step::Hold(_) if always => s.blocks().into_iter().all(|b| yields(b, true)),
-        Step::Hold(_) => s.blocks().into_iter().any(|b| yields(b, false)),
-        _ => false,
+        s if !s.hands_on() => false,
+        s if always => s.blocks().into_iter().all(|b| yields(b, true)),
+        s => s.blocks().into_iter().any(|b| yields(b, false)),
+    })
+}
+
+/// The same, where an `if` that yields on one side only is not enough and a
+/// `hold` that does is.
+pub fn yields_each_round(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Yield(..) => true,
+        s if !s.hands_on() => false,
+        Step::Hold(_) => s.blocks().into_iter().any(yields_each_round),
+        s => s.blocks().into_iter().all(yields_each_round),
     })
 }
 
@@ -3646,6 +3737,9 @@ pub struct ApiTool {
 #[derive(Debug, Clone, Default)]
 pub struct ScriptAttempt {
     pub calls: Vec<(String, Vec<(String, Expr)>)>,
+    /// `takes 20m`: when its answer comes. The run waits for it, as for a
+    /// `wait` of that long: `later` moves the time.
+    pub takes: Option<String>,
     pub returns: Option<Expr>,
 }
 

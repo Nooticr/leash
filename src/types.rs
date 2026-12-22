@@ -2076,8 +2076,52 @@ impl<'a> Typer<'a> {
         match steps.last() {
             Some(Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_)) => true,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
-            Some(s @ Step::Hold(_)) => s.blocks().into_iter().all(Self::leaves),
+            Some(s @ (Step::Hold(_) | Step::Race(_))) => s.blocks().into_iter().all(Self::leaves),
             _ => false,
+        }
+    }
+
+    /// The sides of a block (the branches of an `if`, the ways of a `race`)
+    /// must yield one kind of thing, whichever of them is played. Returns
+    /// what is said where they yield two sets of choices.
+    fn alike(
+        &mut self,
+        types: &[Ty],
+        line: usize,
+        what: &str,
+        name: &Option<String>,
+        mix: Option<String>,
+    ) -> Option<String> {
+        let known: Vec<&Type> = types.iter().flatten().collect();
+        let first = known.first()?;
+        if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
+            let name = name.as_deref().unwrap_or("this `if`");
+            return Some(format!(
+                "one branch of `{name}` yields {}, another {}",
+                article(first),
+                article(other)
+            ));
+        }
+        if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
+            self.err(
+                line,
+                format!(
+                    "{what} yields {}, another {}",
+                    article(first),
+                    article(other)
+                ),
+            );
+        }
+        mix
+    }
+
+    /// What a block with no name yields goes to the block around it.
+    fn handed_on(&mut self, types: Vec<Ty>, mix: Option<String>) {
+        if let Some(open) = self.yields.last_mut() {
+            open.extend(types);
+        }
+        if let (Some(m), Some(why)) = (self.yield_mix.last_mut(), mix) {
+            m.get_or_insert(why);
         }
     }
 
@@ -5369,6 +5413,10 @@ impl<'a> Typer<'a> {
                         }
                         None => None,
                     };
+                    if let Some(k) = &f.first {
+                        let got = self.expr(k, scopes, &mut vec![], f.line);
+                        self.fits(&got, &Type::Int, f.line, "how many items `first` waits for");
+                    }
                     let over_mix = self.mixed_in(&f.iter, scopes, &[]);
                     scopes.push(if f.parallel.is_none() {
                         carried(&f.steps)
@@ -5388,12 +5436,26 @@ impl<'a> Typer<'a> {
                     }
                     // The items set aside: where each was, and why.
                     if let Some(b) = &f.isolated {
-                        let mut parts = vec![Type::Int, Type::Text];
-                        if f.isolated_kind {
-                            parts.push(Type::Text);
-                        }
-                        let aside = Type::List(Box::new(Type::Tuple(parts)));
-                        bind(scopes, b, Some(aside), None);
+                        bind(scopes, b, Some(set_aside(f.isolated_kind)), None);
+                    }
+                }
+                Step::Race(r) => {
+                    self.yields.push(vec![]);
+                    self.yield_mix.push(None);
+                    for way in &r.ways {
+                        scopes.push(HashMap::new());
+                        self.steps(way, scopes, out, wf);
+                        scopes.pop();
+                    }
+                    let types = self.yields.pop().unwrap_or_default();
+                    let mix = self.yield_mix.pop().flatten();
+                    let mix = self.alike(&types, r.line, "one way of this `race`", &r.bind, mix);
+                    match &r.bind {
+                        Some(b) => bind(scopes, b, Self::yielded(types), mix),
+                        None => self.handed_on(types, mix),
+                    }
+                    if let Some(b) = &r.isolated {
+                        bind(scopes, b, Some(set_aside(r.isolated_kind)), None);
                     }
                 }
                 Step::If(i) => {
@@ -5419,37 +5481,19 @@ impl<'a> Typer<'a> {
                         }
                     }
                     let types = self.yields.pop().unwrap_or_default();
-                    let mut mixed_bind = self.yield_mix.pop().flatten();
-                    // Both branches must hand out the same kind of thing.
-                    let known: Vec<&Type> = types.iter().flatten().collect();
-                    if let Some(first) = known.first() {
-                        // An `if` the engine wrote for a `match` is
-                        // spoken of as what was written.
-                        let what = if matches!(i.cond, Expr::Match(_, _, Some(_))) {
-                            "one arm of this `match`"
-                        } else {
-                            "one branch of this `if`"
-                        };
-                        if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
-                            let name = i.bind.as_deref().unwrap_or("this `if`");
-                            mixed_bind = Some(format!(
-                                "one branch of `{name}` yields {}, another {}",
-                                article(first),
-                                article(other)
-                            ));
-                        } else if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
-                            self.err(
-                                i.line,
-                                format!(
-                                    "{what} yields {}, another {}",
-                                    article(first),
-                                    article(other)
-                                ),
-                            );
-                        }
-                    }
-                    if let Some(b) = &i.bind {
-                        bind(scopes, b, Self::yielded(types), mixed_bind);
+                    let mix = self.yield_mix.pop().flatten();
+                    // Both branches must hand out the same kind of thing. An
+                    // `if` the engine wrote for a `match` is spoken of as
+                    // what was written.
+                    let what = if matches!(i.cond, Expr::Match(_, _, Some(_))) {
+                        "one arm of this `match`"
+                    } else {
+                        "one branch of this `if`"
+                    };
+                    let mix = self.alike(&types, i.line, what, &i.bind, mix);
+                    match &i.bind {
+                        Some(b) => bind(scopes, b, Self::yielded(types), mix),
+                        None => self.handed_on(types, mix),
                     }
                 }
                 Step::Repeat(r) => {
@@ -5923,6 +5967,16 @@ impl<'a> Typer<'a> {
             }
         }
     }
+}
+
+/// What `isolated as lost` names: where each was in the list, why it failed
+/// and, `with kind`, how.
+fn set_aside(kind: bool) -> Type {
+    let mut parts = vec![Type::Int, Type::Text];
+    if kind {
+        parts.push(Type::Text);
+    }
+    Type::List(Box::new(Type::Tuple(parts)))
 }
 
 /// Two different types that are each one of a few texts.

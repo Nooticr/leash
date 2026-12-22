@@ -380,7 +380,7 @@ pub fn seal(file: &mut File) {
                 }
                 Step::For(f) => steps(&mut f.steps, types),
                 Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
-                Step::Hold(_) => {
+                Step::Hold(_) | Step::Race(_) => {
                     for b in s.blocks_mut() {
                         steps(b, types);
                     }
@@ -529,6 +529,15 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                 places(file, &i.then, addr, idx, out);
                 places(file, &i.els, addr, idx, out);
             }
+            Step::Race(r) => {
+                out.insert(
+                    format!("{addr}{idx}#{}", r.seq),
+                    ("race".to_string(), r.def),
+                );
+                for b in &r.ways {
+                    places(file, b, addr, &format!("{idx}[]"), out);
+                }
+            }
             Step::Parallel(list, _) | Step::Seq(list) => places(file, list, addr, idx, out),
             Step::Hold(h) => {
                 out.insert(
@@ -636,6 +645,11 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
                 points(file, &i.then, addr, idx, out);
                 points(file, &i.els, addr, idx, out);
             }
+            Step::Race(r) => {
+                for b in &r.ways {
+                    points(file, b, addr, &format!("{idx}[]"), out);
+                }
+            }
             Step::Parallel(list, _) | Step::Seq(list) => points(file, list, addr, idx, out),
             Step::Hold(_) => {
                 for b in s.blocks() {
@@ -657,6 +671,8 @@ fn points_of(program: &Program, wf: &Workflow) -> HashMap<String, Point> {
 /// by address (loops open), with what it is called in the journal.
 fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
     let mut at: Vec<(String, String, Value)> = vec![];
+    // What the losers of a race were waiting for is waited for no more.
+    let behind = crate::race::Behind::of(&j.events);
     // A question asked and not played to its end: open, or answered and
     // not yet read back by the run. The last time it was asked is the one.
     for q in j.events.iter().filter(|e| e["kind"] == "ask.waiting") {
@@ -665,7 +681,7 @@ fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
             .events
             .iter()
             .any(|d| d["kind"] == "ask.done" && d["addr"] == q["addr"]);
-        if over {
+        if over || behind.has(a) {
             continue;
         }
         at.retain(|(x, _, e)| {
@@ -679,10 +695,11 @@ fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
     }
     for w in j.events.iter().filter(|e| e["kind"] == "wait.started") {
         let a = w["addr"].as_str().unwrap_or("");
-        if !j
-            .events
-            .iter()
-            .any(|d| d["kind"] == "wait.done" && d["addr"] == w["addr"])
+        if !behind.has(a)
+            && !j
+                .events
+                .iter()
+                .any(|d| d["kind"] == "wait.done" && d["addr"] == w["addr"])
         {
             at.push((
                 open_loops(a),
@@ -920,7 +937,8 @@ pub fn prove(
             "task.done" | "ask.done" => (open_loops(addr), "def", "played"),
             // The run's own workflow is still open: it is the one changing.
             "workflow.done" if addr != "1" => (open_loops(addr), "def", "played"),
-            "loop.expanded" | "repeat.round" | "loop.broke" | "item.skipped" => {
+            "loop.expanded" | "repeat.round" | "loop.broke" | "item.skipped" | "race.won"
+            | "loop.enough" | "race.failed" => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "begun")
             }
             "branch.taken" => (

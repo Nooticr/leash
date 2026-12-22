@@ -207,6 +207,36 @@ fn letter(addr: &str, idx: &str) -> char {
     (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char
 }
 
+/// `race { ... } or { ... }`: its ways, each with the steps it would play.
+fn race(f: &File, r: &Race, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
+    let mut n = Node::new(
+        format!("{addr}{idx}"),
+        "race, the first to end counts",
+        "race",
+        "",
+        String::new(),
+        depth,
+        r.line,
+    )
+    .with("seq", json!(r.seq));
+    for (k, way) in r.ways.iter().enumerate() {
+        let mut side = Node::new(
+            format!("{addr}{idx}[{k}]"),
+            if k == 0 { "way 1" } else { "or" },
+            "way",
+            "",
+            String::new(),
+            depth,
+            r.lines[k],
+        );
+        // The first is under the word `race` itself.
+        side.shown = k > 0;
+        side.children = steps(f, way, addr, depth + 1, &format!("{idx}[{k}]"), agent);
+        n.children.push(side);
+    }
+    n
+}
+
 /// `hold account(id) { ... } else { ... }`: what is played while the locks
 /// are held, and what is instead when they cannot be had in time.
 fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
@@ -358,6 +388,7 @@ fn steps(
                 n.children = steps(f, list, addr, depth + 1, idx, agent);
                 out.push(n);
             }
+            Step::Race(r) => out.push(race(f, r, addr, depth, idx, agent)),
             Step::Seq(list) => out.extend(steps(f, list, addr, depth, idx, agent)),
             Step::Hold(h) => out.push(hold(f, h, addr, depth, idx, agent)),
             Step::Uuid(u) => out.push(Node::new(
@@ -597,6 +628,9 @@ fn steps(
                 if let Some(p) = l.parallel {
                     n = n.with("parallel", json!(p));
                 }
+                if l.first.is_some() {
+                    n = n.with("first", json!(l.first_src));
+                }
                 n.shown = false;
                 n.children = steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), agent);
                 out.push(n);
@@ -788,6 +822,8 @@ fn mark(
             | "for"
             | "repeat"
             | "parallel"
+            | "race"
+            | "way"
             | "start"
             | "break"
             | "continue"

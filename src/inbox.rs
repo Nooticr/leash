@@ -322,9 +322,10 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
     }) {
         return vec![];
     }
+    let behind = crate::race::Behind::of(events);
     events
         .iter()
-        .filter(|e| e["kind"] == "signal.waiting")
+        .filter(|e| e["kind"] == "signal.waiting" && !behind.holds(e))
         .filter(|w| {
             !events.iter().any(|e| {
                 matches!(

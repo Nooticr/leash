@@ -492,9 +492,10 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .first()
         .map(crate::scoring::run_id)
         .unwrap_or_default();
+    let behind = crate::race::Behind::of(events);
     events
         .iter()
-        .filter(|e| e["kind"] == "lock.waiting")
+        .filter(|e| e["kind"] == "lock.waiting" && !behind.holds(e))
         .filter(|w| {
             !events.iter().any(|e| {
                 matches!(e["kind"].as_str(), Some("lock.taken" | "lock.timeout"))

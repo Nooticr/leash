@@ -180,7 +180,7 @@ impl Linker {
                 Step::Repeat(r) => self.steps(&mut r.steps),
                 Step::Follow(f) => self.steps(&mut f.steps),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list),
-                Step::Hold(_) => {
+                Step::Hold(_) | Step::Race(_) => {
                     for b in s.blocks_mut() {
                         self.steps(b);
                     }
@@ -236,6 +236,10 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
                 out.extend(f.isolated.clone().map(|n| (n, None)));
             }
             Step::If(i) => out.extend(i.bind.clone().map(|n| (n, None))),
+            Step::Race(r) => {
+                out.extend(r.bind.clone().map(|n| (n, None)));
+                out.extend(r.isolated.clone().map(|n| (n, None)));
+            }
             Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
             Step::WaitSignal(w) => out.push((w.out_name.clone(), None)),
             Step::Follow(f) => loop_names(&f.look, out),
@@ -286,6 +290,10 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
                 out.extend(f.isolated.clone());
             }
             Step::If(i) => out.extend(i.bind.clone()),
+            Step::Race(r) => {
+                out.extend(r.bind.clone());
+                out.extend(r.isolated.clone());
+            }
             Step::Repeat(r) => out.extend(r.bind.clone()),
             Step::Hold(h) => out.extend(h.bind.clone()),
             Step::WaitSignal(w) => {

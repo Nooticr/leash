@@ -90,7 +90,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 110] = [
+pub const EVENT_KINDS: [&str; 116] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -191,6 +191,12 @@ pub const EVENT_KINDS: [&str; 110] = [
     "item.skipped",
     "loop.broke",
     "loop.tripped",
+    "loop.enough",
+    "race.won",
+    "race.failed",
+    "race.settled",
+    "way.failed",
+    "turn.dropped",
     "item.ended",
     "ask.waiting",
     "ask.answered",
@@ -2619,6 +2625,10 @@ impl<'a> Checker<'a> {
                     out.insert(f.var.clone());
                 }
                 Step::If(i) => out.extend(i.bind.clone()),
+                Step::Race(r) => {
+                    out.extend(r.bind.clone());
+                    out.extend(r.isolated.clone());
+                }
                 Step::Repeat(r) => out.extend(r.bind.clone()),
                 Step::Hold(h) => out.extend(h.bind.clone()),
                 Step::Uuid(u) => {
@@ -3227,6 +3237,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Race(_)
                     | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -3268,6 +3279,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Race(_)
                     | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -4137,6 +4149,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Race(_)
                     | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -4174,17 +4187,25 @@ impl<'a> Checker<'a> {
         self.around = around;
     }
 
-    /// A `yield` in a `hold` with no name goes to the block around it: one that
-    /// stands in the workflow itself has nobody to hand a value to.
+    /// A `yield` in an `if`, a `race` or a `hold` with no name goes to the
+    /// block around it: one that stands in the workflow itself has nobody to
+    /// hand a value to.
     fn held_out(&mut self, steps: &[Step]) {
-        let nameless = |s: &&Step| matches!(s, Step::Hold(h) if h.bind.is_none());
-        for s in steps.iter().filter(nameless) {
+        for s in steps.iter().filter(|s| s.hands_on()) {
+            let word = match s {
+                Step::If(_) => "if",
+                Step::Race(_) => "race",
+                _ => "hold",
+            };
+            let mut said = false;
             for b in s.blocks() {
                 for y in b {
-                    if let Step::Yield(_, line) = y {
+                    if let (Step::Yield(_, line), false) = (y, said) {
+                        // An `if` is spoken of once, where it is written.
+                        said = word != "hold";
                         self.err(
-                            *line,
-                            "this `hold` yields a value: give it a name (`name = hold ...`)".into(),
+                            if said { s.line() } else { *line },
+                            format!("this `{word}` yields a value: give it a name (`name = {word} ...`)"),
                         );
                     }
                 }
@@ -4820,11 +4841,40 @@ impl<'a> Checker<'a> {
                             }
                             self.bind(scopes, b, i.line);
                         }
-                        None if yields(&i.then, false) || yields(&i.els, false) => self.err(
-                            i.line,
-                            "this `if` yields a value: give it a name (`name = if ...`)".into(),
-                        ),
+                        // With no name, it hands on what it yields (`held_out`).
                         None => {}
+                    }
+                }
+                Step::Race(r) => {
+                    self.leave.push(Some(
+                        "a `race`: its ways are played side by side, in no order to stop in",
+                    ));
+                    for way in &r.ways {
+                        // What a way makes is gone when another wins: it
+                        // comes out through `yield`.
+                        scopes.push(HashSet::new());
+                        self.steps(way, scopes, inh, true);
+                        scopes.pop();
+                    }
+                    self.leave.pop();
+                    if let Some(b) = &r.bind {
+                        if let Some(k) = r.ways.iter().position(|w| !yields(w, true)) {
+                            self.err(
+                                r.lines[k],
+                                format!("`{b} = race ...` needs a `yield` in each of its ways: any of them may come in first"),
+                            );
+                        }
+                        self.bind(scopes, b, r.line);
+                    } else if r.ways.iter().any(|w| yields(w, false)) {
+                        if let Some(k) = r.ways.iter().position(|w| !yields(w, true)) {
+                            self.err(
+                                r.lines[k],
+                                "one way of this `race` yields a value, and this one does not: any of them may come in first".into(),
+                            );
+                        }
+                    }
+                    if let Some(b) = &r.isolated {
+                        self.bind(scopes, b, r.line);
                     }
                 }
                 Step::Repeat(r) => {
@@ -4861,6 +4911,8 @@ impl<'a> Checker<'a> {
                         Some(b) => {
                             if !yields {
                                 self.err(r.line, format!("`{b} = repeat ...` never yields"));
+                            } else if !yields_each_round(&r.steps) {
+                                self.err(r.line, format!("`{b} = repeat ...` yields in one branch of an `if` and not in the other: a round could end with nothing to hand out. Yield in both, or once after the `if`"));
                             }
                             self.bind(scopes, b, r.line);
                         }
@@ -4874,6 +4926,22 @@ impl<'a> Checker<'a> {
                 }
                 Step::For(f) => {
                     self.names(&f.iter, scopes, &mut vec![], f.line);
+                    if let Some(k) = &f.first {
+                        self.names(k, scopes, &mut vec![], f.line);
+                        if matches!(k, Expr::Lit(serde_json::Value::Number(n)) if n.as_i64().is_some_and(|n| n < 1))
+                        {
+                            self.err(f.line, "`first` needs a count of at least 1".into());
+                        }
+                        if f.bind.is_none() || !yields(&f.steps, false) {
+                            self.err(f.line, "`first` counts the items that yield something: give the loop a name and a `yield` (`good = for x in xs first 3 { ... yield y }`)".into());
+                        }
+                        if f.trip != Trip::Never {
+                            self.err(
+                                f.line,
+                                "`first` and `trip` both say when the loop stops: keep one".into(),
+                            );
+                        }
+                    }
                     if f.parallel.is_some_and(|p| p < 1) {
                         self.err(f.line, "`parallel` needs a count of at least 1".into());
                     }
@@ -6308,6 +6376,7 @@ impl<'a> Checker<'a> {
                     | Step::Follow(_)
                     | Step::Watch(_)
                     | Step::Parallel(..)
+                    | Step::Race(_)
                     | Step::Hold(_)
                     | Step::Seq(_) => {
                         for b in s.blocks() {

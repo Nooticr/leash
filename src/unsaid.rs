@@ -119,10 +119,14 @@ fn steps<'a>(
             Step::For(f) => {
                 flush(depth, notes, out);
                 out.push(format!(
-                    "{pad}for {} in …{}{}",
+                    "{pad}for {} in …{}{}{}",
                     f.var,
                     f.parallel
                         .map(|n| format!(" parallel {n}"))
+                        .unwrap_or_default(),
+                    f.first
+                        .as_ref()
+                        .map(|_| format!(" first {}", f.first_src))
                         .unwrap_or_default(),
                     f.isolated
                         .as_ref()
@@ -144,6 +148,9 @@ fn steps<'a>(
                     (None, None) => out.push(format!(
                         "{pad}    one item after the other, in the order of the list; once an item fails, the loop fails"
                     )),
+                }
+                if f.first.is_some() {
+                    out.push(format!("{pad}    it ends once so many items have yielded something; those still under way are stopped"));
                 }
                 if f.isolated.is_some() {
                     out.push(match f.trip {
@@ -221,6 +228,23 @@ fn steps<'a>(
                 let mut inner = vec![];
                 steps(file, &r.steps, agent, policy, depth + 1, &mut inner, out);
                 flush(depth + 1, &mut inner, out);
+            }
+            Step::Race(r) => {
+                flush(depth, notes, out);
+                out.push(format!("{pad}race"));
+                out.push(format!(
+                    "{pad}    its {} ways run side by side; the first to end counts, the others are stopped",
+                    r.ways.len()
+                ));
+                out.push(match &r.isolated {
+                    Some(n) => format!("{pad}    a way that fails is set aside, and `{n}` lists (position, reason); the race fails once every way has"),
+                    None => format!("{pad}    once a way fails, the race fails"),
+                });
+                for b in &r.ways {
+                    let mut inner = vec![];
+                    steps(file, b, agent, policy, depth + 1, &mut inner, out);
+                    flush(depth + 1, &mut inner, out);
+                }
             }
             Step::Parallel(..) => {
                 flush(depth, notes, out);

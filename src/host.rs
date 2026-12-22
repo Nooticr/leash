@@ -5,6 +5,7 @@
 
 use crate::ast::AgentDecl;
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A run was told to stop: by whom, and what they said of it.
@@ -35,22 +36,46 @@ impl Stopped {
 /// on something outside (a run it began on another server) asks while it
 /// waits, and lets go of what it waits for.
 #[derive(Clone, Default)]
-pub struct Halt(Option<Arc<dyn Fn() -> Option<Stopped> + Send + Sync>>);
+pub struct Halt {
+    asked: Option<Arc<dyn Fn() -> Option<Stopped> + Send + Sync>>,
+    /// Up once a `race` this is part of was won by another of its ways.
+    lost: Vec<Arc<AtomicBool>>,
+}
 
 impl Halt {
     pub fn when(asked: impl Fn() -> Option<Stopped> + Send + Sync + 'static) -> Halt {
-        Halt(Some(Arc::new(asked)))
+        Halt {
+            asked: Some(Arc::new(asked)),
+            lost: vec![],
+        }
     }
     pub fn asked(&self) -> Option<Stopped> {
-        self.0.as_ref().and_then(|f| f())
+        self.asked.as_ref().and_then(|f| f())
+    }
+    /// Whether what is asked is part of a `race`: another way may win it
+    /// while the answer is waited for.
+    pub fn races(&self) -> bool {
+        !self.lost.is_empty()
+    }
+    /// Another way has won. An answer still on its way is of no use to
+    /// anyone: it is not waited for, as it is when a run is told to stop.
+    pub fn lost(&self) -> bool {
+        self.lost.iter().any(|l| l.load(Ordering::SeqCst))
     }
     /// Either of two: a run stops when whoever embeds it says so, or when
     /// the word was left beside its journal.
     pub fn or(self, other: Halt) -> Halt {
-        match (self.0, other.0) {
+        let mut lost = self.lost;
+        lost.extend(other.lost);
+        let mut either = match (self.asked, other.asked) {
             (Some(a), Some(b)) => Halt::when(move || a().or_else(|| b())),
-            (a, b) => Halt(a.or(b)),
-        }
+            (a, b) => Halt {
+                asked: a.or(b),
+                lost: vec![],
+            },
+        };
+        either.lost = lost;
+        either
     }
 }
 
@@ -80,6 +105,22 @@ impl Stopper {
     pub fn halt(&self) -> Halt {
         let held = self.0.clone();
         Halt::when(move || held.lock().ok().and_then(|s| s.clone()))
+    }
+}
+
+/// How the ways of a `race` are told that it is over.
+#[derive(Clone, Default)]
+pub(crate) struct Finish(Stopper, Arc<AtomicBool>);
+
+impl Finish {
+    pub fn over(&self) {
+        self.0.stop("race", "the race is over");
+        self.1.store(true, Ordering::SeqCst);
+    }
+    pub fn halt(&self) -> Halt {
+        let mut halt = self.0.halt();
+        halt.lost.push(self.1.clone());
+        halt
     }
 }
 
@@ -316,6 +357,11 @@ pub trait Host: Send {
     fn hold_long_waits(&mut self, _on: bool) {}
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
+    /// In a test: how long this attempt of a task takes to be answered, in
+    /// milliseconds (`task draft takes 20m returns ...`).
+    fn takes(&mut self, _task: &str, _attempt: u32, _scope: &Value) -> u64 {
+        0
+    }
     /// What an agent that `does: embedding` makes of each text, in order: the
     /// vectors `index: meaning` and `recall` compare.
     fn embed(&mut self, agent: &AgentDecl, _texts: &[String]) -> Result<Vec<Vec<f32>>, String> {

@@ -11,10 +11,10 @@ use super::*;
 use crate::fault;
 
 /// The first words of the steps, for one that is a letter or two away.
-const STEPS: [&str; 25] = [
+const STEPS: [&str; 26] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
-    "fail", "workflow", "post", "hold",
+    "fail", "workflow", "post", "hold", "race",
 ];
 
 /// The first words of what a file declares, for the same.

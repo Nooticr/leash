@@ -413,6 +413,13 @@ impl<'f> Walk<'f> {
                         self.steps(b, &inner);
                     }
                 }
+                Step::Race(r) => {
+                    let mut inner = at.clone();
+                    inner.yields = r.bind.clone().or(at.yields.clone());
+                    for b in &r.ways {
+                        self.steps(b, &inner);
+                    }
+                }
                 Step::Ensure(..)
                 | Step::Say(_)
                 | Step::Wait(_)

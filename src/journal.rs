@@ -29,6 +29,9 @@ struct Tail {
     pos: u64,
     prev: Option<String>,
     legacy: crate::chain::Legacy,
+    /// The events other processes wrote since this one opened the file, not
+    /// looked at yet (`Journal::catch_up`).
+    others: Vec<Value>,
 }
 
 impl Tail {
@@ -47,6 +50,32 @@ impl Tail {
                 None => {}
             }
         }
+    }
+
+    /// Reads what the file holds past where this process left off. Returns
+    /// whether it ends on half a line, which a crash left.
+    fn catch_up(&mut self, f: &std::fs::File) -> Result<bool, String> {
+        use std::io::{Read, Seek};
+        let len = f.metadata().map_err(|e| e.to_string())?.len();
+        if len <= self.pos {
+            return Ok(false);
+        }
+        let mut chunk = vec![];
+        let mut r = f;
+        r.seek(std::io::SeekFrom::Start(self.pos))
+            .map_err(|e| e.to_string())?;
+        r.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&chunk);
+        let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
+        self.read(&text[..complete]);
+        self.others.extend(
+            text[..complete]
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .filter(|e| e["kind"].is_string()),
+        );
+        self.pos += complete as u64;
+        Ok(complete < text.len())
     }
 }
 
@@ -734,7 +763,7 @@ impl Journal {
     /// for the length of this write and read from where this process left
     /// off.
     fn write_line(&mut self, ev: &mut Value) -> Result<(), String> {
-        use std::io::{Read, Seek, Write};
+        use std::io::Write;
         if self.path.is_none() {
             return Ok(());
         }
@@ -748,22 +777,9 @@ impl Journal {
         // on: the chain then holds as long as writers do not meet.
         let locked = f.lock().is_ok();
         let result = (|| -> Result<(), String> {
+            let half = self.tail.catch_up(f)?;
             let len = f.metadata().map_err(|e| e.to_string())?.len();
-            let mut lead = "";
-            if len > self.tail.pos {
-                let mut chunk = vec![];
-                let mut r = f;
-                r.seek(std::io::SeekFrom::Start(self.tail.pos))
-                    .map_err(|e| e.to_string())?;
-                r.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
-                let text = String::from_utf8_lossy(&chunk);
-                let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-                self.tail.read(&text[..complete]);
-                self.tail.pos += complete as u64;
-                if complete < text.len() {
-                    lead = "\n";
-                }
-            }
+            let lead = if half { "\n" } else { "" };
             // Half a line left by a crash is what the file ends on beyond
             // `tail.pos`: it is read above, and this line starts on its own.
             self.ragged = false;
@@ -895,6 +911,13 @@ impl Journal {
         else {
             return false;
         };
+        // In a test, an answer that `takes` its time (`answer_takes`).
+        let later = format!("{addr}#answer");
+        let comes = |(i, e): (usize, &Value)| {
+            let its = e["kind"] == "wait.started" && e["data"]["why"] == "answer";
+            (its && e["addr"].as_str().is_some_and(|a| a.starts_with(&later))).then_some(i)
+        };
+        let comes = self.events.iter().enumerate().filter_map(comes);
         // A workflow it started as a tool that waits on a person waits for
         // it: what that workflow writes is under its own place.
         let asked = mine()
@@ -902,7 +925,8 @@ impl Journal {
                 *i > began && (e["kind"] == "ask.waiting" || e["kind"] == "workflow.waiting")
             })
             .map(|(i, _)| i)
-            .next_back();
+            .next_back()
+            .max(comes.filter(|i| *i > began).max());
         let worked = mine()
             .filter(|(i, e)| {
                 *i > began
@@ -1109,6 +1133,39 @@ impl Journal {
         self.ord.clear();
     }
 
+    /// The same for some addresses only: what is played there is walked again
+    /// from its beginning, while the rest of the run goes on from where it is.
+    pub fn rewind_where(&mut self, at: impl Fn(&str) -> bool) {
+        self.ord
+            .retain(|k, _| !at(k.split_once('|').map_or(k.as_str(), |(a, _)| a)));
+    }
+
+    /// What people answered since this process opened the journal: an answer
+    /// is written to the file by whoever takes it, and a run that is being
+    /// played reads it here instead of when it is next picked up.
+    pub fn catch_up(&mut self) {
+        let Some(f) = self.out.as_ref() else {
+            return;
+        };
+        let locked = f.lock().is_ok();
+        let _ = self.tail.catch_up(f);
+        if locked {
+            let _ = f.unlock();
+        }
+        for mut ev in std::mem::take(&mut self.tail.others) {
+            let key = ev["k"].as_str().unwrap_or("").to_string();
+            if ev["kind"] != "ask.answered" || self.seen.contains(&key) {
+                continue;
+            }
+            self.seq += 1;
+            ev["seq"] = json!(self.seq);
+            self.by_key.insert(key.clone(), self.events.len());
+            self.seen.insert(key);
+            self.apply(&ev);
+            self.events.push(ev);
+        }
+    }
+
     /// Records a human's answer to a pending question.
     pub fn record_answer(
         &mut self,
@@ -1196,6 +1253,16 @@ impl Journal {
                 return Err(format!(
                     "nothing is waiting under `{id}`: the run was {}",
                     who.told()
+                ));
+            }
+            let behind = crate::race::Behind::of(&self.events);
+            if self
+                .events
+                .iter()
+                .any(|e| e["kind"] == "ask.waiting" && e["data"]["id"] == id && behind.holds(e))
+            {
+                return Err(format!(
+                    "nothing is waiting under `{id}`: another way of its `race` came in first, and the question was withdrawn"
                 ));
             }
             let open: Vec<&str> = pending
@@ -1299,9 +1366,11 @@ impl Journal {
         }) {
             return vec![];
         }
+        // What the losers of a race asked is asked no more.
+        let behind = crate::race::Behind::of(&self.events);
         self.events
             .iter()
-            .filter(|e| e["kind"] == "ask.waiting")
+            .filter(|e| e["kind"] == "ask.waiting" && !behind.holds(e))
             .filter(|e| {
                 let d = &e["data"];
                 d["n"].as_u64().unwrap_or(0) as usize
@@ -1951,6 +2020,18 @@ pub fn fmt_event(ev: &Value) -> String {
         "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
         "loop.broke" => left_early(d, "broke"),
         "item.skipped" => left_early(d, "skipped"),
+        "race.won" | "race.failed" | "loop.enough" | "race.settled" => race_told(ev),
+        "way.failed" => format!(
+            "way {} of {}: {}",
+            d["way"].as_u64().unwrap_or(0) + 1,
+            d["of"],
+            s(&d["reason"])
+        ),
+        "turn.dropped" => format!(
+            "{} was still answering after {} ms: not waited for",
+            s(&d["agent"]),
+            d["ms"]
+        ),
         _ => s(&d["reason"]),
     };
     let path = s(&ev["path"]);
@@ -1972,6 +2053,31 @@ pub fn left_early(d: &Value, how: &str) -> String {
     match d["item"].as_u64() {
         Some(i) => format!("{word} in item {} of {}", i + 1, d["of"]),
         None => format!("{word} in round {}", d["round"]),
+    }
+}
+
+/// How a race ended, in words, its ways counted from 1.
+pub fn race_told(ev: &Value) -> String {
+    let d = &ev["data"];
+    let from_1 = |v: &Value| v.as_u64().unwrap_or(0) + 1;
+    match ev["kind"].as_str().unwrap_or("") {
+        "race.won" => format!("way {} of {} came in first", from_1(&d["won"]), d["of"]),
+        "race.failed" => format!(
+            "{} of {} failed: {}",
+            from_1(&d["lane"]),
+            d["of"],
+            d["reason"].as_str().unwrap_or("")
+        ),
+        "loop.enough" => {
+            let items: Vec<String> = d["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| from_1(i).to_string())
+                .collect();
+            format!("item {} of {}: enough", items.join(", "), d["of"])
+        }
+        _ => "the others have ended".to_string(),
     }
 }
 

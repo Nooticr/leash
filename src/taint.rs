@@ -1363,6 +1363,21 @@ impl<'f> Taint<'f> {
                         self.bind(name, acc);
                     }
                 }
+                Step::Race(r) => {
+                    self.line = r.line;
+                    let mut acc = r.bind.as_ref().map(|_| V::default());
+                    let to = if acc.is_some() {
+                        &mut acc
+                    } else {
+                        &mut *yields
+                    };
+                    for way in &r.ways {
+                        self.steps(way, ret, to);
+                    }
+                    if let (Some(name), Some(acc)) = (&r.bind, acc) {
+                        self.bind(name, acc);
+                    }
+                }
                 // Made by the engine: nobody outside wrote it.
                 Step::Uuid(u) => self.bind(
                     &u.name,

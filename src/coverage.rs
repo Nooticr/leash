@@ -211,6 +211,10 @@ impl Index {
             let seq = ev["data"]["seq"].as_u64().unwrap_or(0);
             let at = (addr.clone(), seq);
             match kind.as_str() {
+                "race.won" => {
+                    let k = ev["data"]["won"].to_string();
+                    ix.taken.entry(at).or_default().insert(k);
+                }
                 "branch.taken" => {
                     let t = ev["data"]["taken"].as_str().unwrap_or("").to_string();
                     ix.taken.entry(at).or_default().insert(t);
@@ -393,6 +397,14 @@ impl<'a> Marker<'a> {
                 }
                 Step::Uuid(x) => self.mark(key(x, STEP), self.ix.at.contains(&num(x.num))),
                 Step::Parallel(list, _) => self.steps(list, addr, entered, looped),
+                Step::Race(r) => {
+                    let won = self.ix.taken.get(&(addr.to_string(), r.seq as u64));
+                    for (k, way) in r.ways.iter().enumerate() {
+                        let won = won.is_some_and(|w| w.contains(&k.to_string()));
+                        self.mark(key(way, THEN), won);
+                        self.steps(way, addr, entered, looped);
+                    }
+                }
                 Step::If(i) => {
                     let taken = self.ix.taken.get(&(addr.to_string(), i.seq as u64));
                     let then = taken.is_some_and(|t| t.contains("then"));
@@ -628,6 +640,17 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&w.look, policy, in_loop);
                 }
                 Step::Seq(list) | Step::Parallel(list, _) => self.steps(list, policy, in_loop),
+                Step::Race(r) => {
+                    for (k, way) in r.ways.iter().enumerate() {
+                        self.push(
+                            key(way, THEN),
+                            true,
+                            format!("way {} of this `race`: it never came in first", k + 1),
+                            r.lines[k],
+                        );
+                        self.steps(way, policy, in_loop);
+                    }
+                }
                 Step::Hold(h) => {
                     let what = format!("hold `{}`", h.names());
                     self.push(key(h, STEP), false, what.clone(), h.line);

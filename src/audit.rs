@@ -29,6 +29,9 @@ struct Walker<'a> {
     set_aside: HashSet<(String, u64, usize)>,
     /// (address, block number) -> the branch an `if` took.
     branches: HashMap<(String, u64), String>,
+    /// (address, block number) -> of a race that was decided, or a loop that
+    /// had the `first N` it asked for: the lanes that are owed whole.
+    decided: HashMap<(String, u64), HashSet<usize>>,
     /// (address, block number) -> for each round played, whether its condition was met.
     rounds: HashMap<(String, u64), Vec<bool>>,
     /// (address, step number) -> for each look a `follow` made, whether its
@@ -71,6 +74,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         loops: HashMap::new(),
         set_aside: HashSet::new(),
         branches: HashMap::new(),
+        decided: HashMap::new(),
         rounds: HashMap::new(),
         looks: HashMap::new(),
         expected: HashSet::new(),
@@ -104,6 +108,13 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                     ev["data"]["seq"].as_u64().unwrap_or(0),
                     ev["data"]["item"].as_u64().unwrap_or(0) as usize,
                 ));
+            }
+            "race.won" | "loop.enough" => {
+                let kept = ev["data"]["left"]["but"].as_array().into_iter().flatten();
+                let kept = kept
+                    .filter_map(|n| n.as_u64().map(|n| n as usize))
+                    .collect();
+                w.decided.insert(at_line, kept);
             }
             "branch.taken" => {
                 w.branches.insert(
@@ -247,6 +258,26 @@ impl Walker<'_> {
                 None
             }
         }
+    }
+
+    /// An item of a loop, or a way of a race. One that is not `owed` (it was
+    /// set aside, or another came in first) owes nothing more: what it did
+    /// stays in the plan (it is on record), what it did not do is not missed.
+    fn lane(&mut self, steps: &[Step], addr: &str, idx: &str, after: usize, owed: bool) -> usize {
+        let kept = (
+            self.audit.planned,
+            self.audit.done,
+            self.audit.problems.len(),
+            self.audit.remaining.len(),
+        );
+        let end = self.steps(steps, addr, idx, after);
+        if !owed {
+            self.audit.planned = kept.0;
+            self.audit.done = kept.1;
+            self.audit.problems.truncate(kept.2);
+            self.audit.remaining.truncate(kept.3);
+        }
+        end
     }
 
     /// Walks steps in plan order. `after` is where the previous step ended.
@@ -396,6 +427,27 @@ impl Walker<'_> {
                     }
                     after = end;
                 }
+                Step::Race(r) => {
+                    let won = self
+                        .decided
+                        .get(&(format!("{addr}{idx}"), r.seq as u64))
+                        .cloned();
+                    if won.is_none() {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} race (nobody has come in yet)"));
+                    }
+                    let mut end = after;
+                    for (k, way) in r.ways.iter().enumerate() {
+                        let owed = won.as_ref().is_some_and(|w| w.contains(&k));
+                        let last = self.lane(way, addr, &format!("{idx}[{k}]"), after, owed);
+                        if owed {
+                            end = end.max(last);
+                        }
+                    }
+                    after = end;
+                }
                 Step::If(i) => {
                     let taken = self
                         .branches
@@ -439,33 +491,19 @@ impl Walker<'_> {
                             // Items may run side by side: each starts where
                             // the loop started, and the loop ends with the last.
                             let mut end = after;
+                            let enough = self.decided.get(&(format!("{addr}{idx}"), f.seq as u64));
+                            let enough = enough.cloned();
                             for i in 0..count {
                                 let aside = self.set_aside.contains(&(
                                     format!("{addr}{idx}"),
                                     f.seq as u64,
                                     i,
                                 ));
-                                // An item set aside owes nothing more: what it
-                                // did before it failed stays in the plan (it is
-                                // on record), what it did not do is not owed.
-                                let kept = (
-                                    self.audit.planned,
-                                    self.audit.done,
-                                    self.audit.problems.len(),
-                                    self.audit.remaining.len(),
-                                );
-                                end = end.max(self.steps(
-                                    &f.steps,
-                                    addr,
-                                    &format!("{idx}[{i}]"),
-                                    after,
-                                ));
-                                if aside {
-                                    self.audit.planned = kept.0;
-                                    self.audit.done = kept.1;
-                                    self.audit.problems.truncate(kept.2);
-                                    self.audit.remaining.truncate(kept.3);
-                                }
+                                // Nor does one that was not among the
+                                // `first N`, wherever it had got to.
+                                let owed = !aside && enough.as_ref().is_none_or(|e| e.contains(&i));
+                                let item = format!("{idx}[{i}]");
+                                end = end.max(self.lane(&f.steps, addr, &item, after, owed));
                                 // After a `break` no item is begun.
                                 if self.left.take() == Some(true) {
                                     break;

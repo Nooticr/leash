@@ -185,6 +185,11 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                     out.extend(steps(f, b, addr, idx, depth));
                 }
             }
+            Step::Race(r) => {
+                for (k, way) in r.ways.iter().enumerate() {
+                    out.extend(steps(f, way, addr, &format!("{idx}[{k}]"), depth));
+                }
+            }
             Step::If(i) => {
                 out.extend(steps(f, &i.then, addr, idx, depth));
                 out.extend(steps(f, &i.els, addr, idx, depth));
