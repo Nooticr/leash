@@ -1726,39 +1726,6 @@ pub fn ready_hold(runs: &std::path::Path, wf: &str) -> Option<ReadyHold> {
     })
 }
 
-/// Whether `wf` may begin for ready work now: where its schedules have a
-/// `when`, one of them must hold (as for its moments); with none, always.
-/// The profile is read only for a workflow that has one.
-fn ready_when(server: &Arc<Server>, wf: &str, now: u64) -> Result<bool, String> {
-    let file = &server.program.file;
-    let Some(w) = file.workflows.iter().find(|w| w.name == wf) else {
-        return Ok(true);
-    };
-    if !w.body.schedules.iter().any(|s| s.cond.is_some()) {
-        return Ok(true);
-    }
-    let profile = match file.tenant.as_ref().map(|d| d.tool.is_some()) {
-        Some(true) => {
-            let mut h = crate::live::LiveHost::new(file);
-            crate::host::Host::act_for(
-                &mut h,
-                &server.tenant,
-                Some(std::path::Path::new(&server.runs)),
-            );
-            crate::tenant::fetch(file, &server.tenant, &mut h)?
-        }
-        Some(false) => crate::tenant::from_file(file, &server.tenant)?,
-        None => Value::Null,
-    };
-    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
-    for s in &w.body.schedules {
-        if crate::schedule::holds(file, w, s, &profile, Some(&board), now as i64)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
 /// default.
@@ -1821,16 +1788,6 @@ fn begin_ready(
             }
         }
         held_said.remove(&wf);
-        // The workflow's own `when`, where its schedules have one: what keeps
-        // its moments from a tenant keeps its ready work from it too.
-        match ready_when(server, &wf, now) {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(m) => {
-                eprintln!("leash: {tag}work ready in `{queue}`: `{wf}` is not begun: its `when` cannot be read: {m}");
-                continue;
-            }
-        }
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
         match begin(server, &id, &wf, json!({}), json!({}), &role, origin) {

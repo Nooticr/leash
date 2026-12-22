@@ -13,9 +13,6 @@
   the workflow go at once. It is said once, with the reason and the time of the next try.
   `GET /listeners` lists each listener: its queue, whether work is ready, how many runs failed
   in a row, and until when it is held.
-- **The `when` of a workflow's schedules holds for its ready work too.** A workflow with
-  `schedule … when …` and `on ready` was begun for ready work even for a tenant whose `when`
-  kept its moments from it. It now begins only while one of those `when`s holds.
 - **A tenant whose profile cannot be read is said once, not once per schedule.** Each
   schedule whose `when` reads the profile printed a line of its own ("its `when` cannot be read,
   the moment of … is passed over: …"), and printed it again after each restart. A server that serves tenants also keeps the

@@ -7208,10 +7208,7 @@ the workflow go at once: the runs that failed never saw it. A run that ends
 in any other way ends the hold. The server says the hold once, with why the
 last run failed and when the next begins, and `GET /listeners` lists each
 `on ready` workflow with its queue, whether work is ready, how many runs
-failed in a row and until when it is held. A workflow whose schedules have a
-`when` is begun for ready work only while one of those holds, as its moments
-are: what keeps it from a tenant (`tenant.hired.contains(...)`) keeps that
-tenant's ready work from it too. `on ready` itself takes no `when`.
+failed in a row and until when it is held.
 
 **Showing, editing, clearing.** Whoever may reach the server's own routes (the
 `LEASH_TOKEN`, or the machine itself) may use them; on the command line the

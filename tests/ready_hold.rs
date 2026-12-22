@@ -6,9 +6,8 @@
 //! every ten seconds, all night. The hold is read from the journals, so a
 //! server started again holds back as the one before did; work added or
 //! changed after the last failed run lets it go at once; `GET /listeners`
-//! says where each listener stands. And a workflow whose schedules have a
-//! `when` is not begun for ready work while none of them holds. In a binary
-//! of its own: it runs `leash serve`.
+//! says where each listener stands. In a binary of its own: it runs
+//! `leash serve`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -46,8 +45,7 @@ fn free_port() -> u16 {
 }
 
 /// `work` begins for each job ready, and fails at once: the service it calls
-/// is a port nobody listens on. `gated` begins for ready work too, but only
-/// while its schedule's `when` holds, which it never does here.
+/// is a port nobody listens on.
 fn program(dead: u16) -> String {
     format!(
         r#"
@@ -55,7 +53,6 @@ use roles {{ owner }}
 
 type Job {{ key: Text }}
 queue jobs: Job by key
-queue other: Job by key
 
 api svc {{
   url: "http://127.0.0.1:{dead}"
@@ -68,12 +65,6 @@ workflow put(key: Text = "a") -> Text {{
   return "added {{key}}"
 }}
 
-workflow put_other(key: Text = "a") -> Text {{
-  access {{ run: [owner]  watch: [owner] }}
-  add other Job {{ key: key }}
-  return "added {{key}}"
-}}
-
 workflow work() -> Text {{
   access {{ run: [owner]  watch: [owner] }}
   on ready jobs as owner
@@ -81,12 +72,6 @@ workflow work() -> Text {{
   return p
 }}
 
-workflow gated() -> Text {{
-  access {{ run: [owner]  watch: [owner] }}
-  on ready other as owner
-  schedule cron "0 3 1 1 *" as owner when today == "1999-01-01"
-  return "began"
-}}
 "#
     )
 }
@@ -262,16 +247,5 @@ fn a_listener_whose_runs_fail_is_held_back_across_a_restart_and_let_go_by_new_wo
     std::thread::sleep(Duration::from_secs(12));
     assert_eq!(work_runs(&runs).len(), 2, "held again:\n{}", served.said());
 
-    // `gated`: work is ready in its queue, but its schedule's `when` never
-    // holds, so no run of it begins.
-    put(port, "put_other", "x");
-    std::thread::sleep(Duration::from_secs(14));
-    let gated: Vec<String> = std::fs::read_dir(&runs)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("ready-gated-"))
-        .collect();
-    let said = served.stop();
-    assert!(gated.is_empty(), "its `when` kept it: {gated:?}\n{said}");
+    served.stop();
 }
