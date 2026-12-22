@@ -387,3 +387,220 @@ fn a_shop_that_pays_says_what_it_pays() {
         ""
     );
 }
+
+// ------------------------------------------------------------- signing in
+
+/// A sign-in address: gives a token to who it knows, in the way it wants the
+/// client's name and secret (in a header, or in the form).
+fn sign_in(in_form: bool, lasts: u64) -> (String, Arc<Mutex<Vec<Asked>>>) {
+    use base64::Engine as _;
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("the-client:the+secret%2F1")
+    );
+    let mut given = 0;
+    serve(move |a| {
+        let form: Vec<(String, String)> = url::form_urlencoded::parse(a.body.as_bytes())
+            .into_owned()
+            .collect();
+        let field = |n: &str| form.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+        let known = if in_form {
+            field("client_id") == Some("the-client")
+                && field("client_secret") == Some("the secret/1")
+        } else {
+            a.header("authorization") == basic
+        };
+        if !known {
+            return Said(401, vec![], json!({"error": "invalid_client"}).to_string());
+        }
+        let ok = match field("grant_type") {
+            Some("refresh_token") => field("refresh_token") == Some("the-refresh"),
+            Some("client_credentials") => true,
+            _ => false,
+        };
+        if !ok {
+            return Said(
+                400,
+                vec![],
+                json!({"error": "invalid_grant", "error_description": "revoked"}).to_string(),
+            );
+        }
+        given += 1;
+        self::ok(
+            json!({"access_token": format!("token-number-{given}"), "token_type": "bearer", "expires_in": lasts}),
+        )
+    })
+}
+
+/// A service that lets in who holds one of these tokens.
+fn guarded(lets_in: &'static [&'static str]) -> (String, Arc<Mutex<Vec<Asked>>>) {
+    serve(move |a| {
+        let sent = a
+            .header("authorization")
+            .trim_start_matches("Bearer ")
+            .to_string();
+        if !lets_in.contains(&sent.as_str()) {
+            return Said(401, vec![], json!({"error": "invalid_token"}).to_string());
+        }
+        match a.json()["method"].as_str() {
+            Some("tools/call") => ok(json!({"jsonrpc": "2.0", "id": a.json()["id"], "result":
+                {"content": [], "structuredContent": {"result": format!("let in, {sent}")}}})),
+            Some(_) => ok(json!({"jsonrpc": "2.0", "id": a.json()["id"], "result": {}})),
+            None => ok(json!("let in")),
+        }
+    })
+}
+
+fn signed(kind: &str, service: &str, at: &str, more: &str) -> String {
+    std::env::set_var("COMMERCE_CLIENT_ID", "the-client");
+    std::env::set_var("COMMERCE_CLIENT_SECRET", "the secret/1");
+    std::env::set_var("COMMERCE_REFRESH_TOKEN", "the-refresh");
+    let ask = if kind == "api" { "get \"/stock\"" } else { "" };
+    format!(
+        r#"
+{kind} stock {{
+  url: "{service}/s"
+  oauth {{ token: "{at}/token"  client: COMMERCE_CLIENT_ID  secret: COMMERCE_CLIENT_SECRET {more} }}
+  tool look(item: Text) -> Text reads {ask} "Look."
+}}
+workflow main() -> Text {{
+  call look(item: "a") -> a: Text
+  call look(item: "b") -> b: Text
+  return "{{a}}; {{b}}"
+}}
+"#
+    )
+}
+
+#[test]
+fn a_token_is_asked_for_once_and_sent_as_a_key() {
+    for in_form in [false, true] {
+        let (at, asked) = sign_in(in_form, 3600);
+        let (service, seen) = guarded(&["token-number-1"]);
+        let src = signed(
+            "api",
+            &service,
+            &at,
+            "scopes: [\"stock:read\", \"stock:hold\"]",
+        );
+        assert_eq!(run(&src), Ok(json!("let in; let in")));
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        let asked = asked.lock().unwrap();
+        let last = asked.last().unwrap();
+        assert_eq!(asked.len(), if in_form { 2 } else { 1 }, "{asked:?}");
+        assert_eq!(
+            (last.method.as_str(), last.path.as_str()),
+            ("POST", "/token")
+        );
+        assert_eq!(
+            last.header("content-type"),
+            "application/x-www-form-urlencoded"
+        );
+        assert!(
+            last.body
+                .contains("grant_type=client_credentials&scope=stock%3Aread+stock%3Ahold"),
+            "{}",
+            last.body
+        );
+    }
+}
+
+#[test]
+fn a_token_that_is_refused_or_ran_out_is_asked_for_again() {
+    // Taken back: the service only knows the second one.
+    for kind in ["api", "tools"] {
+        let (at, asked) = sign_in(false, 3600);
+        let (service, _) = guarded(&["token-number-2"]);
+        let src = signed(kind, &service, &at, "refresh: COMMERCE_REFRESH_TOKEN");
+        let said = run(&src).unwrap();
+        assert!(said.as_str().unwrap().contains("let in"), "{said}");
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].body.contains("refresh_token=the-refresh"));
+        // An MCP server's token is for that server alone.
+        assert_eq!(
+            asked[0].body.contains("resource=http"),
+            kind == "tools",
+            "{}",
+            asked[0].body
+        );
+    }
+    // Good for no time at all: one is asked for at each call.
+    let (at, asked) = sign_in(false, 0);
+    let (service, _) = guarded(&["token-number-1", "token-number-2"]);
+    assert!(run(&signed("api", &service, &at, "")).is_ok());
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    // Never let in: it does not ask for ever.
+    let (at, asked) = sign_in(false, 3600);
+    let (service, _) = guarded(&[]);
+    let why = run(&signed("api", &service, &at, "")).unwrap_err();
+    assert!(why.contains("HTTP 401"), "{why}");
+    assert!(asked.lock().unwrap().len() < 10);
+}
+
+#[test]
+fn a_sign_in_that_fails_says_why_and_shows_no_secret() {
+    let (at, _) = sign_in(false, 3600);
+    let (service, seen) = guarded(&["token-number-1"]);
+    let src = signed("api", &service, &at, "");
+    std::env::set_var("COMMERCE_WRONG_SECRET", "another-secret-value");
+    let why = run(&src.replace(
+        "secret: COMMERCE_CLIENT_SECRET",
+        "secret: COMMERCE_WRONG_SECRET",
+    ))
+    .unwrap_err();
+    assert!(
+        why.contains("from the sign-in at") && why.contains("invalid_client"),
+        "{why}"
+    );
+    assert!(!why.contains("another-secret-value"), "{why}");
+    let why = run(&src.replace(
+        "secret: COMMERCE_CLIENT_SECRET",
+        "secret: COMMERCE_NO_SUCH_SECRET",
+    ))
+    .unwrap_err();
+    assert!(
+        why.contains("signs in with COMMERCE_NO_SUCH_SECRET, which is not set"),
+        "{why}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_sign_in_is_written_whole_and_goes_where_the_policy_lets_it() {
+    let said = |what: &str| {
+        let src = format!("{what}\nworkflow main() -> Text {{ return \"x\" }}\n");
+        Program::parse(&src).err().unwrap_or_default().join("\n")
+    };
+    let api = |oauth: &str| {
+        said(&format!("api a {{\n  url: \"https://a.example\"\n  {oauth}\n  tool t() -> Text get \"/t\" \"T.\"\n}}"))
+    };
+    let whole = "oauth { token: \"https://auth.example/t\" client: C_ID secret: C_SECRET }";
+    assert_eq!(api(whole), "");
+    for (oauth, says) in [
+        (
+            "oauth { client: C_ID secret: C_SECRET }".to_string(),
+            "has no `token: ",
+        ),
+        (
+            "oauth { token: \"https://auth.example/t\" client: C_ID }".into(),
+            "has no `secret: ",
+        ),
+        (
+            "oauth { token: \"http://auth.example/t\" client: C_ID secret: C_SECRET }".into(),
+            "on `https://`",
+        ),
+        (
+            "oauth { token: \"https://auth.example/t\" client: C_ID secret: \"s3cret\" }".into(),
+            "never written in a program",
+        ),
+        ("oauth { login: \"x\" }".into(), "`oauth` holds `token`"),
+        (format!("key: K {whole}"), "has both `key` and `oauth`"),
+        (format!("{whole} {whole}"), "has two `oauth`"),
+    ] {
+        let said = api(&oauth);
+        assert!(said.contains(says), "{oauth}\n{said}");
+    }
+    let fenced = said(&format!("policy {{ egress allow [a.example] }}\napi a {{\n  url: \"https://a.example\"\n  {whole}\n  tool t() -> Text get \"/t\" \"T.\"\n}}"));
+    assert!(fenced.contains("auth.example"), "{fenced}");
+}

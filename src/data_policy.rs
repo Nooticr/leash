@@ -736,21 +736,26 @@ impl Fence {
         // The resolved address, pinned for the call.
         if self.live && self.egress.deny_private {
             let mut urls: Vec<String> = vec![];
-            if let Some(u) = crate::egress::tool_url(f, full) {
-                urls.push(u);
-            }
+            urls.extend(crate::egress::tool_url(f, full));
+            urls.extend(crate::egress::sign_in_url(f, full));
             urls.extend(
                 crate::egress::url_args(f, full, args)
                     .into_iter()
                     .map(|(_, u)| u),
             );
-            let mut pin = None;
+            let mut pin: Option<crate::egress::Pin> = None;
             for u in urls {
                 if crate::net::is_local(&u) || crate::net::host_of(&u).is_empty() {
                     continue;
                 }
                 match crate::egress::resolve_public(&u) {
-                    Ok(addrs) => pin = Some(crate::egress::pin(&u, addrs)),
+                    Ok(addrs) => {
+                        let to = crate::egress::pin(&u, addrs);
+                        pin = Some(match pin.take() {
+                            Some(p) => p.and(to),
+                            None => to,
+                        });
+                    }
                     Err(why) => {
                         return Err(Refusal {
                             reason: "egress",

@@ -3114,6 +3114,8 @@ impl<'s> Parser<'s> {
                 e.key = Some(self.key_name()?);
             } else if self.setting("header")? {
                 e.header = Some(self.string()?);
+            } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.oauth(&mut e)?;
             } else if self.setting("timeout")? {
                 match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
@@ -3131,13 +3133,99 @@ impl<'s> Parser<'s> {
                 e.apis.push(t);
             } else {
                 return Err(format!(
-                    "line {line}: an api holds `url`, `key`, `header`, `timeout` and its `tool`s"
+                    "line {line}: an api holds `url`, `key` or `oauth {{ ... }}`, `header`, `timeout` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    /// `oauth { token: "https://auth.example.com/token"  client: SHOP_CLIENT_ID
+    ///   secret: SHOP_CLIENT_SECRET  refresh: SHOP_REFRESH per tenant
+    ///   scopes: ["orders:write"] }`: how the engine signs in to the set.
+    fn oauth(&mut self, e: &mut Endpoint) -> PResult<()> {
+        let line = self.line();
+        self.bump();
+        if e.oauth.is_some() {
+            return Err(format!("line {line}: `{}` has two `oauth`", e.name));
+        }
+        let mut o = OAuth {
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            let key = match self.peek() {
+                Tok::Ident(k) if matches!(self.peek_n(1), Tok::Sym(":")) => k.clone(),
+                _ => String::new(),
+            };
+            let address = |p: &mut Self| -> PResult<String> {
+                let u = p.string()?;
+                if u.starts_with("https://") || u.starts_with("http://") && crate::net::is_local(&u)
+                {
+                    return Ok(u);
+                }
+                Err(format!(
+                    "line {at}: `{key}` is an address on `https://`: a secret goes there"
+                ))
+            };
+            if !matches!(
+                key.as_str(),
+                "token" | "client" | "secret" | "refresh" | "scopes" | "resource"
+            ) {
+                return Err(format!(
+                    "line {at}: `oauth` holds `token` (the sign-in address), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `scopes: [\"...\"]` and `resource`"
+                ));
+            }
+            self.bump();
+            self.bump();
+            match key.as_str() {
+                "token" => o.token = address(self)?,
+                "resource" => o.resource = Some(address(self)?),
+                "scopes" => {
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        let s = self.string()?;
+                        o.scopes.push(s);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                }
+                _ => {
+                    let var = self.key_name()?;
+                    let per_tenant = self.is_kw("per") && self.is_kw_at(1, "tenant");
+                    if per_tenant {
+                        self.bump();
+                        self.bump();
+                    }
+                    let k = KeyVar { var, per_tenant };
+                    match key.as_str() {
+                        "client" => o.client = k,
+                        "secret" => o.secret = k,
+                        _ => o.refresh = Some(k),
+                    }
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        for (what, missing) in [
+            ("token: \"https://...\"", o.token.is_empty()),
+            ("client: MY_CLIENT_ID", o.client.var.is_empty()),
+            ("secret: MY_CLIENT_SECRET", o.secret.var.is_empty()),
+        ] {
+            if missing {
+                return Err(format!(
+                    "line {line}: `oauth` of `{}` has no `{what}`",
+                    e.name
+                ));
+            }
+        }
+        e.oauth = Some(o);
+        Ok(())
     }
 
     /// `db stats { url: STATS_DB per tenant  timeout: 10s
@@ -3497,6 +3585,11 @@ impl<'s> Parser<'s> {
                 continue;
             }
             let key_line = self.line();
+            if !handlers && self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.oauth(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {

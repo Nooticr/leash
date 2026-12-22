@@ -267,12 +267,22 @@ thread_local! {
 /// While it lives, the requests this thread makes to the address go to the
 /// addresses that were checked (`pinned`), whatever the name resolves to
 /// next. Dropped, the pin is gone.
-pub struct Pin(String);
+pub struct Pin(Vec<String>);
+
+impl Pin {
+    /// Both, for a call that goes to two places.
+    pub fn and(mut self, mut other: Pin) -> Pin {
+        self.0.append(&mut other.0);
+        self
+    }
+}
 
 impl Drop for Pin {
     fn drop(&mut self) {
         PINS.with(|p| {
-            p.borrow_mut().remove(&self.0);
+            for at in &self.0 {
+                p.borrow_mut().remove(at);
+            }
         });
     }
 }
@@ -284,7 +294,7 @@ fn netloc(url: &str) -> String {
 pub fn pin(url: &str, addrs: Vec<SocketAddr>) -> Pin {
     let key = netloc(url);
     PINS.with(|p| p.borrow_mut().insert(key.clone(), addrs));
-    Pin(key)
+    Pin(vec![key])
 }
 
 /// The addresses the call being made to this address is pinned to.
@@ -353,6 +363,16 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             line: set.line,
         });
     }
+    for (e, o) in f.tools.iter().filter_map(|e| Some((e, e.oauth.as_ref()?))) {
+        out.push(Dest {
+            what: format!("tools {} (its sign-in)", e.name),
+            url: o.token.clone(),
+            literal: true,
+            var: None,
+            agent: None,
+            line: o.line,
+        });
+    }
     // The search service of `leash.web_search`.
     for s in f.screens.iter().filter(|s| s.which == "web_search") {
         let (url, literal) = match (&s.url, &s.url_var) {
@@ -412,6 +432,13 @@ pub fn tool_url(f: &File, full: &str) -> Option<String> {
     }
 }
 
+/// The address a tool's set is signed in to at, when it is.
+pub fn sign_in_url(f: &File, full: &str) -> Option<String> {
+    let set = full.split('.').next()?;
+    let e = f.tools.iter().find(|e| e.name == set)?;
+    e.oauth.as_ref().map(|o| o.token.clone())
+}
+
 /// The address a handler is reached at.
 pub fn handler_url(f: &File, name: &str) -> Option<String> {
     let e = f
@@ -468,6 +495,14 @@ pub fn tool_refusal(f: &File, agent: Option<&str>, full: &str, args: &Value) -> 
     if let Some(url) = tool_url(f, full) {
         if let Some(why) = r.refuses_url(&url) {
             return Some(format!("`{full}` is at {}: {why}", crate::net::hide(&url)));
+        }
+    }
+    if let Some(url) = sign_in_url(f, full) {
+        if let Some(why) = r.refuses_url(&url) {
+            return Some(format!(
+                "`{full}` signs in at {}: {why}",
+                crate::net::hide(&url)
+            ));
         }
     }
     for (name, url) in url_args(f, full, args) {

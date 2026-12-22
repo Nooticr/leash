@@ -3,7 +3,7 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
-use crate::ast::{AgentDecl, ApiTool, Endpoint, File, Type};
+use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Type};
 use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -204,7 +204,8 @@ impl LiveHost {
             file.tools
                 .iter()
                 .chain(&file.handler_sets)
-                .filter_map(|e| e.key.clone())
+                .flat_map(|e| e.keys())
+                .map(str::to_string)
                 .chain(file.agents.iter().filter_map(|a| a.key.clone()))
                 .chain(file.screens.iter().filter_map(|s| s.key.clone())),
         );
@@ -338,7 +339,8 @@ impl LiveHost {
             url.push_str(if url.contains('?') { "&" } else { "?" });
             url.push_str(&q.join("&"));
         }
-        let key_set = self.key_for(ep)?;
+        let mut key_set = self.key_for(ep)?;
+        let mut renewed = false;
         crate::net::guard(&url, key_set.is_some())?;
         let shown = crate::net::hide(&url);
         let agent = self.agent_for(&url);
@@ -401,6 +403,15 @@ impl LiveHost {
                 {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     self.nap(wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS));
+                }
+                // The token ran out before its time, or was taken back: it
+                // was not let in, so nothing was done, and it asks again
+                // once with another.
+                Err(ureq::Error::Status(401, _))
+                    if !renewed && key_set.as_ref().is_some_and(|k| self.signed_out(ep, k)) =>
+                {
+                    renewed = true;
+                    key_set = self.key_for(ep)?;
                 }
                 // A tool that may give nothing (`-> Company?`): "there is no
                 // such thing" is its answer, not a failure of the run.
@@ -2235,6 +2246,16 @@ impl LiveHost {
                 self.sessions.remove(set);
                 self.rpc_once(set, method, params)
             }
+            Err(e) if e.contains("HTTP 401 ") => {
+                let ep = self.tools.get(set).filter(|e| e.oauth.is_some()).cloned();
+                match ep.map(|ep| (self.key_for(&ep), ep)) {
+                    Some((Ok(Some(k)), ep)) if self.signed_out(&ep, &k) => {
+                        self.sessions.remove(set);
+                        self.rpc_once(set, method, params)
+                    }
+                    _ => Err(e),
+                }
+            }
             other => other,
         }
     }
@@ -2310,11 +2331,101 @@ impl LiveHost {
     /// service would answer for whoever that key is, not for this tenant. The
     /// default tenant, and every other set, carry the variable's.
     fn key_for(&self, ep: &Endpoint) -> Result<Option<String>, String> {
-        let Some(var) = ep.key.as_deref().filter(|v| !v.is_empty()) else {
-            return Ok(None);
+        if let Some(o) = &ep.oauth {
+            let asks = self.sign_in(ep, o)?;
+            let token =
+                crate::oauth::token(&asks, |form, basic| self.post_form(&asks.at, form, basic))?;
+            crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
+            return Ok(Some(token));
+        }
+        match ep.key.as_deref().filter(|v| !v.is_empty()) {
+            Some(var) => self.own_key(ep, var, ep.key_per_tenant),
+            None => Ok(None),
+        }
+    }
+
+    /// What the engine signs in to a set with, for the tenant it works for.
+    fn sign_in(&self, ep: &Endpoint, o: &OAuth) -> Result<crate::oauth::Asks, String> {
+        let held = |k: &KeyVar| -> Result<String, String> {
+            self.own_key(ep, &k.var, k.per_tenant)?
+                .ok_or_else(|| format!("`{}` signs in with {}, which is not set", ep.name, k.var))
         };
-        if !ep.key_per_tenant || self.tenant == crate::tenant::DEFAULT {
-            return Ok(key_of(&ep.key, ""));
+        Ok(crate::oauth::Asks {
+            at: o.token.clone(),
+            client: held(&o.client)?,
+            secret: held(&o.secret)?,
+            refresh: o.refresh.as_ref().map(held).transpose()?,
+            scopes: o.scopes.clone(),
+            // An MCP server's token is asked for that server (its
+            // authorization, RFC 8707): no other can use it.
+            resource: o
+                .resource
+                .clone()
+                .or_else(|| ep.url.clone().filter(|_| ep.apis.is_empty())),
+        })
+    }
+
+    /// The service answered that it does not know the token it was sent.
+    /// Whether there is another to be had.
+    fn signed_out(&self, ep: &Endpoint, token: &str) -> bool {
+        let Some(asks) = ep.oauth.as_ref().and_then(|o| self.sign_in(ep, o).ok()) else {
+            return false;
+        };
+        crate::oauth::forget(&asks, token);
+        true
+    }
+
+    /// A form sent to a sign-in address: what it answered, whatever it is.
+    fn post_form(&self, url: &str, form: &str, basic: Option<&str>) -> crate::oauth::Answer {
+        crate::net::guard(url, true)?;
+        let shown = crate::net::hide(url);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut req = self
+                .agent_for(url)
+                .post(url)
+                .timeout(Duration::from_secs(30))
+                .set("accept", "application/json")
+                .set("content-type", "application/x-www-form-urlencoded");
+            if let Some(b) = basic {
+                req = req.set("authorization", b);
+            }
+            let r = match req.send_string(form) {
+                Ok(r) => r,
+                Err(ureq::Error::Status(429 | 500 | 502 | 503 | 504, _)) if tries < 4 => {
+                    self.nap(tries);
+                    continue;
+                }
+                Err(ureq::Error::Status(_, r)) => r,
+                Err(e) if tries < 3 && !nobody_home(url, &e) => {
+                    self.nap(tries);
+                    continue;
+                }
+                Err(e) => {
+                    return Err(crate::redact::text(
+                        &unreachable(url, &e).replacen(url, &shown, 1),
+                    ))
+                }
+            };
+            if let Some(why) = crate::net::redirected(url, &r) {
+                return Err(why);
+            }
+            let status = r.status();
+            let body = r.into_string().map_err(|e| format!("{shown}: {e}"))?;
+            return Ok((status, body));
+        }
+    }
+
+    /// The value of a key's variable, or the tenant's own.
+    fn own_key(
+        &self,
+        ep: &Endpoint,
+        var: &str,
+        per_tenant: bool,
+    ) -> Result<Option<String>, String> {
+        if !per_tenant || self.tenant == crate::tenant::DEFAULT {
+            return Ok(key_of(&Some(var.to_string()), ""));
         }
         match crate::tenant::key(self.tenant_folder.as_deref(), &self.tenant, var) {
             Some(k) => {
@@ -2322,7 +2433,7 @@ impl LiveHost {
                 Ok(Some(k))
             }
             None => Err(format!(
-                "tools `{}`: tenant `{}` has no key of its own for {var} (`key: {var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}{}; the shared {var} is never used for a tenant",
+                "tools `{}`: tenant `{}` has no key of its own for {var} (`{var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}{}; the shared {var} is never used for a tenant",
                 ep.name,
                 self.tenant,
                 self.tenant,

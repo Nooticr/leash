@@ -1276,6 +1276,42 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### Signing in: `oauth`
+
+```
+api orders {
+  url: "https://api.partner.example"
+  oauth {
+    token: "https://auth.partner.example/oauth/token"   // the sign-in address
+    client: PARTNER_CLIENT_ID                           // variables, as a key is
+    secret: PARTNER_CLIENT_SECRET
+    refresh: PARTNER_REFRESH_TOKEN per tenant           // on behalf of someone; without it, as the program
+    scopes: ["orders:write"]
+  }
+  tool cancel(id: Text) -> Text once by id post "/orders/{id}/cancel" "Cancel an order."
+}
+```
+
+In place of `key:`, for a service that wants a token that lasts an hour and not
+a key that lasts for ever. The engine asks the sign-in address for one (OAuth,
+the client credentials grant, or the refresh token grant when there is a
+`refresh`), sends it as `Authorization: Bearer`, or in the `header:` an api
+names, and asks for the next a minute before it runs out. A service that
+answers 401 is sent another token once. Steps side by side share one.
+
+- **A token is a key.** It is held in memory, never written to a journal nor
+  shown to a model, and taken out of an error that repeats it. `client`,
+  `secret` and `refresh` are listed by `leash doctor`; each may be `per tenant`.
+- **Where the secret goes is written in the program**, on `https://`. A service
+  is never asked where to sign in: one that lies would be sent the secret. The
+  policy's `egress` holds the sign-in address as it does the service's.
+- **For an MCP server**, the token is asked for that server (`resource`, its
+  `url` unless the block says another), so that no other can use it.
+- **What is not done**: the page where a person signs in. The refresh token
+  comes from there, by the service's own means. One a service replaces at each
+  use is followed while the process lasts and not written down, so such a
+  service is signed in to again after a restart.
+
 ### A shop: `ucp`
 
 ```

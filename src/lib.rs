@@ -72,6 +72,7 @@ pub mod names;
 pub mod nats;
 pub mod natsauth;
 pub mod net;
+pub mod oauth;
 pub mod offered;
 pub mod offers;
 pub mod on_model;
@@ -3427,10 +3428,10 @@ impl Program {
             ("handlers", &self.file.handler_sets),
         ] {
             for e in sets {
-                if let Some(var) = &e.key {
+                for var in e.keys() {
                     out.push(Need {
                         what: format!("{kind} {}", e.name),
-                        var: var.clone(),
+                        var: var.to_string(),
                         set: has(var),
                         from: from(var),
                         required: true,

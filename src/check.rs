@@ -970,6 +970,26 @@ impl<'a> Checker<'a> {
             }
         }
         for e in &self.f.tools {
+            if let Some(o) = &e.oauth {
+                if e.key.is_some() {
+                    self.err(
+                        o.line,
+                        format!(
+                            "`{}` has both `key` and `oauth`: a service is sent a key of the program's, or the token of a sign-in",
+                            e.name
+                        ),
+                    );
+                }
+                if e.command.is_some() {
+                    self.err(
+                        o.line,
+                        format!(
+                            "`{}` is started on this machine: it is not signed in to, it is given its keys with `env: [...]`",
+                            e.name
+                        ),
+                    );
+                }
+            }
             if e.ucp.is_some() {
                 self.shop(e);
             }

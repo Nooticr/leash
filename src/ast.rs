@@ -3292,6 +3292,30 @@ pub struct AgentDecl {
     pub line: usize,
 }
 
+/// The NAME of a variable that holds a key, each tenant's own when
+/// `per tenant`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyVar {
+    pub var: String,
+    pub per_tenant: bool,
+}
+
+/// `oauth { token: "https://…/token"  client: ID  secret: SECRET }`: how the
+/// engine signs in to a set's service, for a token it sends as a key
+/// (`src/oauth.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OAuth {
+    /// The sign-in address, written out: where the secret is sent is the
+    /// program's to say, never the service's.
+    pub token: String,
+    pub client: KeyVar,
+    pub secret: KeyVar,
+    pub refresh: Option<KeyVar>,
+    pub scopes: Vec<String>,
+    pub resource: Option<String>,
+    pub line: usize,
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
@@ -3305,6 +3329,8 @@ pub struct Endpoint {
     /// answers for that tenant alone. A tenant with none of its own gets an
     /// error, not the shared key.
     pub key_per_tenant: bool,
+    /// `oauth { ... }`: signed in to, instead of a `key`.
+    pub oauth: Option<OAuth>,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
@@ -3381,6 +3407,17 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    /// The names of the variables that hold the set's keys.
+    pub fn keys(&self) -> Vec<&str> {
+        let o = self.oauth.iter().flat_map(|o| {
+            [Some(&o.client), Some(&o.secret), o.refresh.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|k| k.var.as_str())
+        });
+        self.key.as_deref().into_iter().chain(o).collect()
+    }
+
     /// The name the set's server knows a tool by: the program's own, unless
     /// `use:` gives it another with `as`.
     pub fn remote_name<'a>(&'a self, name: &'a str) -> &'a str {

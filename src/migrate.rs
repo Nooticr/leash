@@ -176,6 +176,14 @@ fn declarations(file: &File) -> u32 {
                     .as_ref()
                     .map(|t| format!(" timeout {t}"))
                     .unwrap_or_default()
+                    + &e.oauth
+                        .as_ref()
+                        .map(|o| {
+                            let mut o = o.clone();
+                            o.line = 0;
+                            format!(" {o:?}")
+                        })
+                        .unwrap_or_default()
                     + &e.ucp
                         .as_ref()
                         .map(|p| format!(" ucp {p}"))
